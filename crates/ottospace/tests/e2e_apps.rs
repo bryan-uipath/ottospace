@@ -744,7 +744,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
     assert_eq!(otto.call(json!({"cmd": "leave"}))["mode"], "normal");
     parked("the window to park after leaving");
     no_clicks("after leaving");
-    assert_eq!(drag_pane(1, 2, 0.5, 0.5)["state"]["layout"], split("right", 2, 1));
+    assert_eq!(drag_pane(1, 2, 0.9, 0.5)["state"]["layout"], split("right", 2, 1));
     parked("the window to park after the swap");
 
     // Another app's window over ottospace: the canary's second, which is no pane.
@@ -1350,8 +1350,11 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     assert_eq!(state()["state"]["back_to"], 1);
 
     // The window takes a title the rules say to leave alone: it is not captured again. (Back to
-    // the pane's space: the workspace made for the app.)
-    otto.call(json!({"cmd": "select_space", "index": 0}));
+    // the app's pane, a tab behind the task's conversation, the box put aside.)
+    if state()["mode"] == "compose" {
+        key("escape");
+    }
+    otto.call(json!({"cmd": "focus", "pane": 1}));
     canary.call(json!({"cmd": "retitle", "index": 0, "title": "Private notes"}));
     let refused = wait_for("the capture to be refused", || {
         let mut stream = UnixStream::connect(&otto.socket).ok()?;
@@ -1502,7 +1505,7 @@ fn the_inspector_reads_a_hosted_canary_window_and_counts_its_roles() {
     let roles: Vec<&str> = counts["roles"].as_array().unwrap().iter().filter_map(|r| r[0].as_str()).collect();
     assert!(roles.contains(&"AXWindow") && roles.contains(&"AXButton"), "{roles:?}");
     // `ax_tree` is as it was: what the inspector reads more of is not in its reply.
-    let tree = otto.call(json!({"cmd": "ax_tree"})).to_string();
+    let tree = otto.call(json!({"cmd": "ax_tree", "pane": 1})).to_string();
     assert!(!tree.contains("\"focused\"") && !tree.contains("\"settable\"") && !tree.contains("\"identifier\""));
     // It goes with its pane.
     assert!(otto.call(json!({"cmd": "close"}))["inspector"].is_null());
@@ -2096,14 +2099,10 @@ fn a_notice_moves_no_hosted_window_and_floats_over_a_live_one() {
     // A workspace closed, then back in the app: its Undo floats too, and the user's click on it
     // takes the workspace back.
     assert_eq!(otto.call(json!({"cmd": "leave"}))["mode"], "normal");
-    let sneak = otto.call(json!({"cmd": "sneak"}));
-    otto.call(json!({"cmd": "key", "keys": "escape"}));
-    let targets = sneak["sneak"]["targets"].as_array().cloned().unwrap_or_default();
-    let plus = targets.iter().find(|t| t["source"]["id"] == "top:new_workspace").expect("the top row's +");
-    let (px, py) = (plus["frame"]["x"].as_f64().unwrap() + 4., plus["frame"]["y"].as_f64().unwrap() + 4.);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "x": px, "y": py, "as": "user"}));
-    }
+    // A new workspace by the user's ⌘T at Home, its box put aside.
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     // The spaces on the top row: a closed one is off it while its Undo stands.
     let spaces =
         |s: &Value| s["spaces"].as_array().map(|all| all.iter().filter(|space| space["hidden"] != true).count());
@@ -2860,7 +2859,12 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     assert_eq!(mode, 0o600, "{look}");
     assert!(std::fs::read(&png).expect("the picture").starts_with(b"\x89PNG"));
 
-    // The user's Off (⌘⌃V, ↵ on Off): the next read refused, the pictures gone.
+    // The user's Off (⌘⌃V, ↵ on Off) on the app's pane (the task's conversation had the keys):
+    // the next read refused, the pictures gone.
+    if state()["state"]["talk"]["keys"] == true {
+        user_key("cmd-l");
+    }
+    otto.call(json!({"cmd": "focus", "pane": pane}));
     user_key("cmd-ctrl-v");
     user_key("enter");
     assert_eq!(state()["state"]["agent_mode"]["panes"][&id]["level"], "off");

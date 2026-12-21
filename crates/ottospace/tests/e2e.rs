@@ -29281,17 +29281,19 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
 
     let (root, otto) = setup("city", true);
-    // The user folds the drawer, which lies over the city (⌘⇧R: a client moves no space while
-    // their keys are in the chat).
-    otto.call(json!({"cmd": "key", "keys": "cmd-shift-r", "as": "user"}));
     // Lit, on the standing picture (a rise's frames are half size, #437).
     let standing = |c: &Value| {
         let n = |v: &Value| v.as_f64().unwrap_or(0.);
         let (b, scale) = (&c["bounds"], n(&c["scale"]));
         c["picture"][0].as_f64() == Some((n(&b[2]) * scale).round())
     };
+    // Still: its pane's place settled (two looks 300 ms apart agree).
     let lit = otto.wait_for("a lit building", |o| {
-        Some(city(o)).filter(|city| city["lit"].as_array().is_some_and(|lit| !lit.is_empty()) && standing(city))
+        let was = city(o);
+        std::thread::sleep(Duration::from_millis(300));
+        let now = city(o);
+        let lit = now["lit"].as_array().is_some_and(|lit| !lit.is_empty());
+        (lit && standing(&now) && now["lit"] == was["lit"] && now["bounds"] == was["bounds"]).then_some(now)
     });
     // Seven files and three folders (src, src/ui, docs): the ignored one is no building.
     assert_eq!((lit["places"].as_u64(), lit["groups"].as_u64()), (Some(10), Some(3)), "{lit}");
@@ -29333,7 +29335,13 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
             (low && now["lit"] == was["lit"] && now["grabbed"] == false).then_some(now)
         })
     } else {
-        lit
+        // Still: a glide or the floor settling (a slow runner) has ended.
+        otto.wait_for("the lit building still", |o| {
+            let was = city(o);
+            std::thread::sleep(Duration::from_millis(300));
+            let now = city(o);
+            (now["lit"] == was["lit"] && now["grabbed"] == false).then_some(now)
+        })
     };
     // At rest nothing is read again, however often the state is asked.
     // (The read the lit file asked for, if the first came before the agent's call, lands first.)
