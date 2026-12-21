@@ -372,21 +372,6 @@ pub fn ime_span(buffer: &Buffer, caret: &Caret) -> Range<usize> {
     buffer.line_start(first)..buffer.line_start(last) + buffer.line(last).len()
 }
 
-/// Byte `byte` of `text` as UTF-16 units from its start.
-pub fn utf16_at(text: &str, byte: usize) -> usize {
-    text.get(..byte.min(text.len())).map_or(0, |before| before.encode_utf16().count())
-}
-
-/// The byte of UTF-16 offset `units` in `text`; inside a character, its start.
-pub fn byte_at(text: &str, units: usize) -> usize {
-    let mut count = 0;
-    let found = text.char_indices().find(|(_, c)| {
-        count += c.len_utf16();
-        count > units
-    });
-    found.map_or(text.len(), |(i, _)| i)
-}
-
 /// What a press of `clicks` at `at` selects: nothing, the word or the line (with its break).
 fn unit(buffer: &Buffer, at: usize, clicks: u8) -> Range<usize> {
     let line = buffer.line_of(at);

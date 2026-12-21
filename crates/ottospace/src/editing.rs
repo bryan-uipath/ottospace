@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -24,11 +24,6 @@ use crate::Workspace;
 pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
     Some([modified.min(u128::from(u64::MAX)) as u64, meta.len(), meta.ino()])
-}
-
-/// `path`'s stamp now, through a link: none if nothing is there.
-pub(crate) fn stamp_now(path: &Path) -> caret::Stamp {
-    stamp_of(&fs::metadata(path).ok()?)
 }
 
 /// Writes `text` to `path` if its file is as `expect` says (none: no file there). Through a
@@ -47,8 +42,8 @@ pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between
             }
             between();
             let new = OpenOptions::new().write(true).create_new(true).mode(0o644).open(path);
-            return match new.and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all())) {
-                Ok(()) => Saved::Written { stamp: stamp_now(Path::new(path)) },
+            return match new.and_then(|file| written(file, text)) {
+                Ok(stamp) => Saved::Written { stamp },
                 Err(err) => failed(err),
             };
         }
@@ -65,38 +60,54 @@ pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between
     if meta.nlink() > 1 {
         between();
         let file = OpenOptions::new().write(true).truncate(true).open(&real);
-        return match file.and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all())) {
-            Ok(()) => Saved::Written { stamp: stamp_now(&real) },
+        return match file.and_then(|file| written(file, text)) {
+            Ok(stamp) => Saved::Written { stamp },
             Err(err) => failed(err),
         };
     }
     let temp = temporary(&real);
-    let written = OpenOptions::new()
+    // Its mode set on the open file: `open`'s is cut by the umask (0o664 would be 0o644).
+    let mode = fs::Permissions::from_mode(meta.mode() & 0o7777);
+    let ours = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(meta.mode() & 0o7777)
+        .mode(0o600)
         .open(&temp)
-        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()));
-    if let Err(err) = written {
-        let _ = fs::remove_file(&temp);
-        return failed(err);
-    }
+        .and_then(|file| file.set_permissions(mode).and_then(|()| written(file, text)));
+    let stamp = match ours {
+        Ok(stamp) => stamp,
+        Err(err) => {
+            let _ = fs::remove_file(&temp);
+            return failed(err);
+        }
+    };
     between();
     match swap(&temp, &real) {
         Ok(true) => {
             // `temp` now names what was there: another's write if its stamp moved since the check.
             let displaced = fs::symlink_metadata(&temp).ok().and_then(|meta| stamp_of(&meta));
-            let theirs = (displaced != expect).then(|| read_text(&temp));
-            let _ = fs::remove_file(&temp);
-            let stamp = stamp_now(&real);
-            match theirs {
-                Some(theirs) => Saved::Displaced { theirs: Arc::from(theirs), stamp },
-                None => Saved::Written { stamp },
+            if displaced == expect {
+                let _ = fs::remove_file(&temp);
+                return Saved::Written { stamp };
+            }
+            match read_text(&temp) {
+                Some(theirs) => {
+                    let _ = fs::remove_file(&temp);
+                    Saved::Displaced { theirs: Arc::from(theirs), stamp }
+                }
+                // Not text the viewer can hold: theirs put back, ours dropped, as if found changed.
+                None => match swap(&temp, &real) {
+                    Ok(true) if fs::symlink_metadata(&temp).ok().and_then(|meta| stamp_of(&meta)) == stamp => {
+                        let _ = fs::remove_file(&temp);
+                        Saved::Changed { stamp: displaced }
+                    }
+                    _ => Saved::Failed { why: format!("another write was kept as {}", temp.display()) },
+                },
             }
         }
         // A volume that cannot swap: a plain rename, the check its only guard.
         Ok(false) => match fs::rename(&temp, &real) {
-            Ok(()) => Saved::Written { stamp: stamp_now(&real) },
+            Ok(()) => Saved::Written { stamp },
             Err(err) => {
                 let _ = fs::remove_file(&temp);
                 failed(err)
@@ -131,11 +142,20 @@ fn swap(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// A displaced file's text, at most the viewer's cap; not UTF-8, as near as it can.
-fn read_text(path: &Path) -> String {
+/// `text` into `file`, synced: the stamp it then has (the same once renamed: its inode moves).
+fn written(mut file: fs::File, text: &str) -> io::Result<caret::Stamp> {
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    Ok(stamp_of(&file.metadata()?))
+}
+
+/// A displaced file's text, whole; none if it is past the viewer's cap or not UTF-8.
+fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
-    let _ = fs::File::open(path).and_then(|file| file.take(ottospace_core::viewer::MAX_BYTES).read_to_end(&mut bytes));
-    String::from_utf8_lossy(&bytes).into_owned()
+    let cap = ottospace_core::viewer::MAX_BYTES;
+    fs::File::open(path).and_then(|file| file.take(cap + 1).read_to_end(&mut bytes)).ok()?;
+    (bytes.len() as u64 <= cap).then_some(())?;
+    String::from_utf8(bytes).ok()
 }
 
 /// An editing key with its ⌘, ⌥ and ⇧, as the core names it (`caret::edit_key`): ⌫ ⌦ ↵ Tab and
@@ -145,8 +165,7 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
     if m.control || m.function && key != "delete" {
         return None;
     }
-    let on = |on: bool, name: &'static str| if on { name } else { "" };
-    let name = format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"));
+    let name = crate::viewer::with_mods(event);
     caret::edit_key(&name).filter(|_| name != "cmd-x").map(|_| name)
 }
 
@@ -176,7 +195,7 @@ impl Workspace {
         for (pane, revision, saved) in done {
             match &saved {
                 // What it wrote is no change to read again.
-                Saved::Written { .. } | Saved::Displaced { .. } => self.viewer_written(pane),
+                Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
                 Saved::Changed { .. } => self.viewer_reread(pane),
                 Saved::Failed { .. } => {}
             }
@@ -205,7 +224,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some((span, shown, _)) = self.viewer_ime() else { return false };
-        let at = |units| span.start + caret::byte_at(shown, units);
+        let at = |units| span.start + ottospace_core::edit::byte_at(shown, units);
         let over = over.map(|over| [at(over.start), at(over.end.max(over.start))]);
         let input = Input::Type { text: text.to_string(), over, mark };
         self.dispatch(Action::ViewerInput { input, at: crate::now_ms() }, self.input, window, cx);
@@ -268,7 +287,10 @@ impl Workspace {
     /// Take theirs and (for a change on disk) Show diff. A test run notes where each is.
     pub(crate) fn conflict_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let conflict = self.model.viewer(id)?.conflict?;
+        // Gone, or no longer text: nothing of theirs to take or diff.
+        let theirs = self.model.viewer_theirs(id);
         let said = match conflict {
+            Conflict::Changed if !theirs => "The file is gone or no longer text. Your changes are not saved.",
             Conflict::Changed => "The file changed on disk. Your changes are not saved.",
             Conflict::Displaced => "Saved over a change made at the same moment. Theirs is kept here.",
         };
@@ -280,7 +302,7 @@ impl Workspace {
                 }),
             )
         };
-        let diff = (conflict == Conflict::Changed).then(|| button("Show diff", Choice::Diff, 2, false));
+        let diff = (conflict == Conflict::Changed && theirs).then(|| button("Show diff", Choice::Diff, 2, false));
         Some(
             div()
                 .absolute()
@@ -300,7 +322,7 @@ impl Workspace {
                 .child(div().flex_none().text_color(rgb(theme::CONFIRM)).child("!"))
                 .child(div().flex_1().min_w_0().text_color(rgb(theme::TEXT)).child(crate::cut_text(said)))
                 .child(button("Keep mine", Choice::Mine, 0, true))
-                .child(button("Take theirs", Choice::Theirs, 1, false))
+                .children(theirs.then(|| button("Take theirs", Choice::Theirs, 1, false)))
                 .children(diff)
                 .min_h(px(28.)),
         )
@@ -310,6 +332,11 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `path`'s stamp now, through a link: none if nothing is there.
+    fn stamp_now(path: &Path) -> caret::Stamp {
+        stamp_of(&fs::metadata(path).ok()?)
+    }
 
     /// A folder of its own under the temp dir, removed on drop.
     struct Dir(PathBuf);
@@ -331,15 +358,17 @@ mod tests {
         let d = dir("link");
         let file = d.0.join("AGENTS.md");
         fs::write(&file, "old\n").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o750)).unwrap();
+        // Group-writable: a umask of 022 would take that bit from a new file.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o664)).unwrap();
         let link = d.0.join("CLAUDE.md");
         std::os::unix::fs::symlink("AGENTS.md", &link).unwrap();
         let link = link.to_str().unwrap();
         let saved = write_safely(link, "new\n", stamp_now(&file), || {});
-        assert!(matches!(saved, Saved::Written { stamp: Some(_) }), "{saved:?}");
+        // Its stamp is the file's now.
+        assert_eq!(saved, Saved::Written { stamp: stamp_now(&file) });
         assert_eq!(fs::read_to_string(&file).unwrap(), "new\n");
         assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink(), "the link stays a link");
-        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o7777, 0o750);
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o7777, 0o664);
         // Nothing left beside it.
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
     }
@@ -363,6 +392,12 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read_to_string(&file).unwrap(), "ours\n");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+        // One that is not text: put back, ours not written.
+        let read = stamp_now(&file);
+        let saved = write_safely(path, "ours again\n", read, || fs::write(&file, b"\xff\xfe").unwrap());
+        assert_eq!(saved, Saved::Changed { stamp: stamp_now(&file) });
+        assert_eq!(fs::read(&file).unwrap(), b"\xff\xfe");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
     }
 

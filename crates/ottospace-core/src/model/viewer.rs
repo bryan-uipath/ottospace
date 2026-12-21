@@ -75,7 +75,7 @@ impl Model {
         let tab = self.tab_of(from)?;
         // Never one with unsaved text: showing another file would lose it.
         let mine = |(id, view): (&PaneId, &Viewer)| {
-            (view.opener == Some(from) && self.tab_of(*id) == Some(tab) && !view.dirty).then_some(*id)
+            (view.opener == Some(from) && self.tab_of(*id) == Some(tab) && !self.viewer_unsaved(*id)).then_some(*id)
         };
         self.viewers.iter().find_map(mine)
     }
@@ -153,8 +153,9 @@ impl Model {
             return;
         }
         // With `reuse`, a viewer named `beside` takes the file itself: e.g. a proof viewer that
-        // filled an empty tab, so has no opener to be found by.
-        let named = beside.filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff && !view.dirty));
+        // filled an empty tab, so has no opener to be found by. Never one with unsaved text.
+        let named = beside
+            .filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff) && !self.viewer_unsaved(*id));
         if let Some(id) = named.or_else(|| from.filter(|_| reuse).and_then(|from| self.reusable(from))) {
             // A diff of the file is not the file: it shows the file instead.
             let diff = self.viewers.get(&id).is_some_and(|view| view.diff);
@@ -263,6 +264,9 @@ impl Model {
     pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused) else { return };
         let Some(mut tabs) = self.viewers.get(&id).and_then(|view| view.routine.clone()) else { return };
+        if self.viewer_unsaved(id) {
+            return effects.push(Effect::Notice { text: super::editing::KEEP_FIRST.into() });
+        }
         tabs.memory = memory.unwrap_or(!tabs.memory);
         self.routine_show(id, tabs, effects);
     }
@@ -523,7 +527,7 @@ impl Model {
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_editable(id)) else { return };
         let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
-        if self.viewer_dirty(id) {
+        if self.viewer_unsaved(id) {
             return effects.push(Effect::Notice { text: super::editing::SAVE_FIRST.into() });
         }
         self.show_tab_of(id, effects);

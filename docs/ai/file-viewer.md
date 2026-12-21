@@ -107,9 +107,12 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     unsaved, never: `conflict` (`changed`, or `displaced` after a save that raced) and the foot.
     Keep mine saves against the new stamp; Take theirs replaces the text as one undo step; Show
     diff opens the diff view (file against `HEAD`), not a three-way merge.
-  - Closing or quitting with unsaved viewers asks (`quit::Kind::File`, one row each). ⌃G with
-    unsaved changes: a notice, no editor (two writers on one file). Tab and workspace closes do
-    not ask, as for app panes.
+  - Unsaved (dirty, or a displaced write not yet answered): closing the pane, quitting, Done and
+    a workspace's × ask (one row each); a tab's close keeps it, focuses it and says why; a
+    client's close of it is refused (`CLOSES_ALONE`); `editor` turned off keeps it. ⌃G: a notice,
+    no editor (two writers on one file).
+  - A displaced write that is not text (binary, too large) is swapped back and comes back as
+    `Changed`; a save's stamp is the written file's own (`fstat`), so a write after it is read.
   - Deferred: one buffer per file across panes (two viewers of one file edit separately) and a
     three-way merge.
   - With `diff_comments`, letters type; the gutter's + (`ViewerComment`) comments on the caret's

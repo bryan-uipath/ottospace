@@ -597,8 +597,10 @@ impl Workspace {
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 if let Some(text) = text {
                     let stamp = core_stamp(view.stamp);
+                    // A text read anew may be a new buffer, its versions counted from 0 again.
+                    view.relexed = None;
                     actions.push(Action::ViewerText { pane: *id, path: path.clone(), text, stamp });
-                } else if view.keep && matches!(view.body, Body::Lines(..)) {
+                } else if view.keep && !kept && matches!(view.body, Body::Lines(..)) {
                     // Read before `editor` was on: again, for its text.
                     view.read(*shows);
                 }
@@ -754,10 +756,12 @@ impl Workspace {
         }
     }
 
-    /// Viewer `pane`'s save wrote its file: its stamp now is no change to read again.
-    pub(crate) fn viewer_written(&mut self, pane: PaneId) {
+    /// Viewer `pane`'s save wrote its file, `written` its stamp: no change to read again. A later
+    /// write's stamp differs, and is read.
+    pub(crate) fn viewer_written(&mut self, pane: PaneId, written: ottospace_core::caret::Stamp) {
         if let Some(view) = self.viewers.get_mut(&pane) {
-            (view.stamp, view.seen) = (stamp(&view.path), None);
+            let at = |[ns, len, ino]: [u64; 3]| (std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns), len, ino);
+            (view.stamp, view.seen) = (written.map(at), None);
         }
     }
 
@@ -817,11 +821,7 @@ impl Workspace {
             cx.notify();
             return true;
         }
-        // With the editor's caret, an arrow keeps its modifiers: ⇧ extends, ⌥ a word, ⌘ the ends.
-        // Not while `V` selects lines: its moves are plain ones.
-        let caret = (self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)))
-            .is_some_and(|v| v.caret.is_some() && v.select.is_none());
-        let Some(key) = caret.then(|| arrow_name(event)).flatten().or_else(|| key_name(event)) else { return false };
+        let Some(key) = key_name(event) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
         if !takes && self.model.viewer_pending().is_none() {
@@ -858,8 +858,11 @@ impl Workspace {
     /// The gutter's slot left of viewer `id`'s line `at`: a + on the caret's line, whose click
     /// comments on it (`ViewerComment`); empty on the others, so the numbers stay put.
     fn gutter_plus(&self, id: PaneId, at: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let on = (self.model.viewer_buffer(id).zip(self.model.viewer(id).and_then(|v| v.caret.as_ref())))
-            .is_some_and(|(buffer, caret)| buffer.line_of(caret.head) == at);
+        // Not on the empty row after a last line break: no line to comment on (`Viewer::rows`).
+        let view = self.model.viewer(id);
+        let on = (self.model.viewer_buffer(id).zip(view.and_then(|v| v.caret.as_ref())))
+            .is_some_and(|(buffer, caret)| buffer.line_of(caret.head) == at)
+            && view.is_some_and(|v| at < v.rows() as usize);
         let slot = div().flex_none().w(px(12.)).h(px(LINE));
         if !on {
             return slot.into_any_element();
@@ -1573,8 +1576,14 @@ fn arrow_name(event: &KeyDownEvent) -> Option<String> {
     if m.control || !matches!(key.as_str(), "left" | "right" | "up" | "down") {
         return None;
     }
+    Some(with_mods(event))
+}
+
+/// A key with its ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`).
+pub(crate) fn with_mods(event: &KeyDownEvent) -> String {
+    let (key, m) = (&event.keystroke.key, event.keystroke.modifiers);
     let on = |on: bool, name: &'static str| if on { name } else { "" };
-    Some(format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-")))
+    format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
 }
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).

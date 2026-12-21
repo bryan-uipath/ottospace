@@ -7241,6 +7241,15 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            // Nor closes text the user has not saved: the user's own close asks.
+            Action::Close { pane }
+                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
+            {
+                Some(editing::CLOSES_ALONE)
+            }
+            Action::CloseTab { index } if origin == Origin::Socket && self.tab_unsaved(*index).is_some() => {
+                Some(editing::CLOSES_ALONE)
+            }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
@@ -9208,6 +9217,11 @@ impl Model {
                 // Home's own tab stays.
                 if self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
                     return;
+                }
+                // Unsaved text in it: kept, and the user shown where.
+                if let Some(pane) = self.tab_unsaved(Some(index)).filter(|_| self.by_user) {
+                    self.act(Action::Focus { pane }, effects);
+                    return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
                 self.leave(effects);
                 self.park_active();
@@ -18156,6 +18170,14 @@ mod tests {
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
+                    }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
@@ -28502,6 +28524,14 @@ mod tests {
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
                     Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
+                    }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)

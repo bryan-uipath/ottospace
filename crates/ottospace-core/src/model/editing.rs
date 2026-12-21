@@ -18,6 +18,10 @@ pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a 
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
 /// Why ⌃G opens no editor: it would read the file without the unsaved changes.
 pub(crate) const SAVE_FIRST: &str = "Unsaved changes: save them (⌘S) before opening your editor";
+/// Why a tab or a routine's other tab is not shown over unsaved text.
+pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
+/// Why a client may not close a viewer's unsaved text.
+pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes";
 
 /// Typing this long after the last key starts another undo step.
 pub(crate) const PAUSE_MS: u64 = 1000;
@@ -93,9 +97,40 @@ impl Model {
         self.keyboard_editor().is_some() && caret::edit_key(key).is_some()
     }
 
+    /// True if closing viewer `pane` loses text: unsaved, or a write its save displaced, unanswered.
+    pub fn viewer_unsaved(&self, pane: PaneId) -> bool {
+        self.buffers.get(&pane).is_some_and(|doc| doc.buffer.dirty() || doc.theirs.is_some())
+    }
+
+    /// True if viewer `pane`'s conflict has their text to take (none: the file is gone or not text).
+    pub fn viewer_theirs(&self, pane: PaneId) -> bool {
+        self.buffers.get(&pane).is_some_and(|doc| doc.theirs.is_some())
+    }
+
     /// Pane `pane` holds what closing it loses: an app's unsaved window, a viewer's unsaved text.
     pub(super) fn unsaved(&self, pane: PaneId) -> bool {
-        self.edited.contains(&pane) || self.viewer_dirty(pane)
+        self.edited.contains(&pane) || self.viewer_unsaved(pane)
+    }
+
+    /// The first viewer with unsaved text in tab `index` (default: the active one).
+    pub(super) fn tab_unsaved(&self, index: Option<usize>) -> Option<PaneId> {
+        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active))?;
+        panes.into_iter().find(|pane| self.viewer_unsaved(*pane))
+    }
+
+    /// `panes`' viewers with unsaved text, as rows of a close's question (`Running`).
+    pub(super) fn unsaved_rows(&self, panes: &[PaneId]) -> Vec<super::Running> {
+        let named = |pane: &PaneId| match self.pane(*pane).map(|p| &p.kind) {
+            Some(Kind::File { path }) => Some(path.rsplit('/').next().unwrap_or(path).to_string()),
+            _ => None,
+        };
+        let rows = panes.iter().filter(|pane| self.viewer_unsaved(**pane));
+        let row = |pane: &PaneId| super::Running {
+            pane: *pane,
+            program: Some(format!("{}, unsaved changes", named(pane).unwrap_or_default())),
+            background: false,
+        };
+        rows.map(row).collect()
     }
 
     /// Text into the focused editable viewer, at `at` (ms): typed, composed, or pasted.
@@ -327,7 +362,11 @@ impl Model {
         if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || view.caret.is_none() {
             return false;
         }
-        (doc.disk, doc.theirs, view.conflict) = (None, None, Some(Conflict::Changed));
+        // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.
+        if *read == Read::Missing {
+            doc.disk = None;
+        }
+        (doc.theirs, view.conflict) = (None, Some(Conflict::Changed));
         true
     }
 
@@ -542,6 +581,24 @@ mod tests {
         typed(&mut m, "b", 0);
         m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Missing }.sent_by(Origin::System));
         assert_eq!((text(&m, id), m.viewer(id).and_then(|v| v.conflict)), ("ba\n".into(), Some(Conflict::Changed)));
+        // Nothing of theirs to take; Keep mine makes it again (expects none there).
+        assert!(!m.viewer_theirs(id));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        assert!(effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: None, .. })), "{effects:?}");
+        // No longer text: Keep mine learns its stamp from a first try, then writes over it.
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Binary }.sent_by(Origin::System));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        let revision = effects.iter().find_map(|e| match e {
+            Effect::SaveFile { revision, .. } => Some(*revision),
+            _ => None,
+        });
+        saved(&mut m, id, revision.unwrap_or_default(), Saved::Changed { stamp: Some([9, 0, 0]) });
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Binary }.sent_by(Origin::System));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        let expect = Some([9, 0, 0]);
+        assert!(effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: e, .. } if *e == expect)), "{effects:?}");
     }
 
     #[test]
@@ -561,8 +618,35 @@ mod tests {
         let (revision, _) = save(&mut m).expect("a write");
         saved(&mut m, id, revision, Saved::Displaced { theirs: Arc::from("lost\n"), stamp: Some([8, 0, 0]) });
         assert_eq!(m.viewer(id).map(|v| (v.dirty, v.conflict)), Some((false, Some(Conflict::Displaced))));
+        // Unanswered, theirs is only here: closing asks.
+        m.update(Action::Close { pane: Some(id) });
+        assert_eq!(m.confirm.as_ref().and_then(|c| c.edited), Some(id));
+        m.update(Action::QuitCancel);
         m.update(Action::ViewerConflict { pane: id, choice: Choice::Theirs });
         assert_eq!((text(&m, id), m.viewer(id).map(|v| (v.dirty, v.conflict))), ("lost\n".into(), Some((true, None))));
+    }
+
+    #[test]
+    fn unsaved_text_outlives_a_tab_close_a_clients_close_and_the_flag_turned_off() {
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        // A second tab, then the user's close of the first: kept, focused, said.
+        m.update(Action::NewTab);
+        let effects = m.update(Action::CloseTab { index: Some(0) });
+        assert!(effects.contains(&Effect::Notice { text: KEEP_FIRST.into() }), "{effects:?}");
+        assert_eq!((m.focused, text(&m, id)), (Some(id), "ba\n".to_string()));
+        // A client's close of it, or of its tab: refused.
+        let close = Action::Close { pane: Some(id) };
+        assert_eq!(m.refusal(&close, Origin::Socket), Some(CLOSES_ALONE));
+        assert_eq!(m.refusal(&Action::CloseTab { index: None }, Origin::Socket), Some(CLOSES_ALONE));
+        // `editor` off: no caret, the text kept and still asked about; on again, back.
+        let off = m.features.with(Feature::Editor, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|v| v.caret.is_none()) && m.viewer_unsaved(id));
+        let on = m.features.with(Feature::Editor, true);
+        m.update(Action::SetFeatures { features: on }.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|v| v.caret.is_some() && v.dirty));
+        assert_eq!(text(&m, id), "ba\n");
     }
 
     #[test]

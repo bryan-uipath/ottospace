@@ -74,16 +74,23 @@ impl Model {
         });
     }
 
-    /// After every step: a caret and a buffer only for a view that takes one, while `editor` is on.
+    /// After every step: a caret and a buffer only for a view that takes one, while `editor` is on;
+    /// an unsaved buffer kept while it is off.
     pub(super) fn settle_carets(&mut self) {
         let on = self.features.on(Feature::Editor);
         for (id, view) in &mut self.viewers {
-            if !(on && takes_caret(view) && self.buffers.contains_key(id)) {
+            if on && takes_caret(view) && self.buffers.contains_key(id) {
+                view.caret.get_or_insert_default();
+            } else {
                 view.caret = None;
             }
         }
+        // Unsaved text outlives `editor` turned off: back, with a caret, when it is on again.
+        let unsaved: Vec<PaneId> = self.buffers.keys().copied().filter(|id| self.viewer_unsaved(*id)).collect();
         let viewers = &self.viewers;
-        self.buffers.retain(|id, _| viewers.get(id).is_some_and(|view| view.caret.is_some()));
+        self.buffers.retain(|id, _| {
+            viewers.get(id).is_some_and(|view| view.caret.is_some() || (unsaved.contains(id) && takes_caret(view)))
+        });
         for (id, view) in &mut self.viewers {
             let doc = self.buffers.get(id);
             view.dirty = doc.is_some_and(|doc| doc.buffer.dirty());

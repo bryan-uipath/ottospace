@@ -185,7 +185,7 @@ impl Model {
             rows.push(Unsent { kind: Kind::Comments, place, of: None, space, pane: None });
         }
         // Each viewer's unsaved text, by its file's name.
-        for (id, _) in self.viewers.iter().filter(|(_, view)| view.dirty) {
+        for id in self.viewers.keys().filter(|id| self.viewer_unsaved(**id)) {
             let Some(super::Kind::File { path }) = self.pane(*id).map(|pane| &pane.kind) else { continue };
             let place = path.rsplit('/').next().unwrap_or(path).to_string();
             rows.push(Unsent { kind: Kind::File, place, of: None, space: None, pane: Some(*id) });

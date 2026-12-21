@@ -426,7 +426,7 @@ impl EntityInputHandler for Workspace {
         _: &mut Context<Self>,
     ) -> Option<String> {
         if let Some((_, shown, _)) = self.viewer_ime() {
-            use ottospace_core::caret::{byte_at, utf16_at};
+            use ottospace_core::edit::{byte_at, utf16_at};
             let (from, to) = (byte_at(shown, range.start), byte_at(shown, range.end.max(range.start)));
             adjusted.replace(utf16_at(shown, from)..utf16_at(shown, to));
             return Some(shown[from..to].to_string());
@@ -439,7 +439,7 @@ impl EntityInputHandler for Workspace {
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
         if let Some((span, shown, caret)) = self.viewer_ime() {
-            let at = |byte: usize| ottospace_core::caret::utf16_at(shown, byte.saturating_sub(span.start));
+            let at = |byte: usize| ottospace_core::edit::utf16_at(shown, byte.saturating_sub(span.start));
             let selection = caret.selection();
             let reversed = caret.head < caret.anchor;
             return Some(UTF16Selection { range: at(selection.start)..at(selection.end), reversed });
@@ -454,7 +454,7 @@ impl EntityInputHandler for Workspace {
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         if let Some((span, shown, caret)) = self.viewer_ime() {
-            let at = |byte: usize| ottospace_core::caret::utf16_at(shown, byte.saturating_sub(span.start));
+            let at = |byte: usize| ottospace_core::edit::utf16_at(shown, byte.saturating_sub(span.start));
             return caret.marked.as_ref().map(|m| at(m.start)..at(m.end));
         }
         let (_, field) = self.model.field()?;
