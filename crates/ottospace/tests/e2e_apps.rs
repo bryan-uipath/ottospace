@@ -778,8 +778,8 @@ fn a_hosted_pane_is_dragged_by_its_header() {
         // A release not taken would make the drag rightly go on: a finger cannot do that.
         released(to[0], to[1]);
         // A press on ottospace brings its window forward, and the pointer is its own until the
-        // release: the pane is dropped where the other window was (the centre of 1: a swap), and
-        // that window gets nothing.
+        // release: the pane is dropped where the other window was (the centre of 1: it joins 1's
+        // tabs, shown), and that window gets nothing.
         let held = || {
             let s = state();
             let held = json!({
@@ -789,7 +789,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
             format!("{held}; {}; canary windows {}", in_front(), canary.call(json!({"cmd": "state"}))["windows"])
         };
         let dropped =
-            wait_or("the drop", held, || Some(state()).filter(|s| s["state"]["layout"] == split("right", 1, 2)));
+            wait_or("the drop", held, || Some(state()).filter(|s| s["state"]["layout"] == json!({"leaf": 2})));
         assert_eq!((dropped["drag"].clone(), dropped["state"]["focused"].clone()), (Value::Null, json!(2)));
         assert_eq!(canary_window(1)["clicks"], json!([]), "the release did not reach the other window");
     } else {

@@ -1864,7 +1864,7 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"pane_tabs\" must be true or false",
+                "features: \"remote\" must be true or false",
                 "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
