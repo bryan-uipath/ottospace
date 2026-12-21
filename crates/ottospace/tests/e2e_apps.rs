@@ -3325,7 +3325,7 @@ fn an_agent_places_a_real_window_and_undo_puts_it_back() {
     // A second one: whichever is in front, the other is one the user is not in.
     canary.call(json!({"cmd": "open_window"}));
     wait_for("two canary windows", || (frames().len() == 2).then_some(()));
-    let otto = otto_for(&canary, "otto-place", &[("OTTOSPACE_FEATURES", "desktop_tools")]);
+    let otto = otto_for(&canary, "otto-place", &[]);
     let listed = wait_for("the canary's windows listed", || {
         let windows = otto.call(json!({"cmd": "windows"}))["windows"].as_array().cloned().unwrap_or_default();
         windows.into_iter().filter(|w| w["front"] == json!(false)).last().filter(|w| w["display"].is_u64())

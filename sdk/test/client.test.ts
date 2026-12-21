@@ -279,13 +279,6 @@ test("marks: add, list, go, rename, remove", async () => {
   });
 });
 
-test("a request of a feature that is off rejects with why", async () => {
-  await withOttospace(async (client) => {
-    assert.deepEqual((await client.state()).state.features, []);
-    await assert.rejects(client.windows(), { message: "feature off: desktop_tools" });
-  });
-});
-
 test("calendar: with no feed set it says only that", async () => {
   await withOttospace(async (client) => {
     assert.deepEqual(await client.send({ cmd: "calendar" }), { ok: true, configured: false });

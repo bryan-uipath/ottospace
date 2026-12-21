@@ -2998,7 +2998,7 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
-    /// The desktop's windows as the shell read them (`desktop_tools`). Only the shell's (System).
+    /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
     },
@@ -4548,12 +4548,6 @@ impl Action {
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
                 None
             }
-            Action::DesktopWindows { .. }
-            | Action::DesktopGrant { .. }
-            | Action::WindowPlace { .. }
-            | Action::WindowTile { .. }
-            | Action::AppOpen { .. }
-            | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
@@ -4655,6 +4649,12 @@ impl Action {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }
+            | Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
@@ -5730,11 +5730,11 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
-    /// Move and size each desktop window (`desktop_tools`), never raising it.
+    /// Move and size each desktop window, never raising it.
     MoveWindows {
         moves: Vec<desktop::Move>,
     },
-    /// Open `app` (a bundle id or a name) as it opens itself (`desktop_tools`).
+    /// Open `app` (a bundle id or a name) as it opens itself.
     OpenApp {
         app: String,
     },
@@ -6168,7 +6168,7 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
-    /// The desktop's windows, each app's grant and the arrange switch (`desktop_tools`). Not in
+    /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
@@ -8817,7 +8817,7 @@ impl Model {
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
-            _ if action.feature() == Some(Feature::DesktopTools) => self.desktop_act(action, origin, &mut effects),
+            _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -11620,9 +11620,6 @@ impl Model {
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
-        }
-        if !self.features.on(Feature::DesktopTools) {
-            self.desktop_off();
         }
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);

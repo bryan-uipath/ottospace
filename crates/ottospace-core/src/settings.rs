@@ -197,8 +197,8 @@ pub struct Settings {
     /// Unset: `default` is `act`, `local`; another `act`, `off`.
     #[serde(default)]
     pub web_profiles: Option<std::collections::BTreeMap<String, crate::agent_mode::ProfileRule>>,
-    /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
-    /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
+    /// Whether agents may open apps and place or tile windows on the desktop: `true` (default) or
+    /// `false`, for every app. The user's own asks always may.
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
@@ -1876,7 +1876,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

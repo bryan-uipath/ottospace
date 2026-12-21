@@ -1,4 +1,4 @@
-//! Desktop tools (`desktop_tools` flag): the desktop's windows, read for the core every two
+//! Desktop tools: the desktop's windows, read for the core every two
 //! seconds while the flag is on; the `windows` and `displays` requests; and placing, tiling,
 //! undoing and opening apps for agents. A test run reads and moves none (`desktop_fixture` stands
 //! for them), but an app-window run (`OTTOSPACE_HOST_ONLY`) its canary's. Design:
@@ -8,7 +8,6 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::features::Feature;
 use ottospace_core::model::{STALE_PASS, desktop};
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Effect, Origin};
@@ -44,10 +43,9 @@ impl Workspace {
     /// Reads the desktop's windows when it is time, off this thread, and tells the core when they
     /// changed (or an opened app's placement waits on them). Never in a test run.
     pub(crate) fn poll_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = self.model.features.on(Feature::DesktopTools);
         let due = self.desktop.last.is_none_or(|at| at.elapsed() >= READ_EVERY);
         let Some(only) = movable(self.host_only) else { return };
-        if !on || !due || self.desktop.busy {
+        if !due || self.desktop.busy {
             return;
         }
         self.desktop.last = Some(Instant::now());
@@ -150,9 +148,6 @@ impl Workspace {
             Ok(action) => action,
             Err(why) => return control::error(why),
         };
-        if let Some(feature) = self.model.disabled(&action) {
-            return control::error(feature.off());
-        }
         self.read_front_now(window, cx);
         if let Some(why) = self.model.refusal(&action, Origin::Socket) {
             return control::error(why);
@@ -195,9 +190,7 @@ impl Workspace {
     pub(crate) fn displays_reply(&self, window: &Window, cx: &gpui::App) -> String {
         let frame = window.display(cx).map(|_| ottospace_mac::recovery::to_frame(crate::own_frame(window, cx)));
         let own = frame.map(|frame| serde_json::json!({ "display": self.model.display_under(frame), "frame": frame }));
-        let view = self.model.displays_view();
-        view.map_or_else(control::error, |v| {
-            serde_json::json!({ "ok": true, "displays": v, "ottospace": own }).to_string()
-        })
+        let v = self.model.displays_view();
+        serde_json::json!({ "ok": true, "displays": v, "ottospace": own }).to_string()
     }
 }
