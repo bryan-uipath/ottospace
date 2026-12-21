@@ -24,3 +24,15 @@ clone of its checkout's `target/`.
 
 `du` counts shared blocks in every clone, so it overstates what a worktree takes, and what removing
 one frees.
+
+## Why not Cargo's own
+
+As of Cargo 1.100:
+
+- **A shared `CARGO_TARGET_DIR` or `build-dir`** stores dependencies once, but one lock covers it:
+  builds in several worktrees queue.
+- **`sccache`** saves time, not disk: each `target/` is still whole, and its cache is added.
+- **`cargo-sweep`** removes old files after the fact.
+
+`-Z fine-grain-locking` (unstable) locks parts of the build cache, not all of it. Once stable, a shared
+`build-dir` may do most of this: look again then, and retire `warm_target` if it does.
