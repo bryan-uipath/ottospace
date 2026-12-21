@@ -2186,6 +2186,21 @@ pub enum Action {
         path: String,
         read: crate::viewer::Read,
     },
+    /// The text of the file viewer `pane` shows, as read (`editor`): its buffer, the caret kept
+    /// within it. Never in the state. The shell's alone.
+    ViewerText {
+        pane: PaneId,
+        path: String,
+        text: std::sync::Arc<str>,
+    },
+    /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
+    /// line `line` (from 0), as the shell laid the line out.
+    ViewerPoint {
+        pane: PaneId,
+        line: u32,
+        column: u32,
+        pointer: crate::caret::Pointer,
+    },
     /// ⌘= ⌘- ⌘0 or a pinch over a picture in a viewer (default: the focused pane): its zoom,
     /// from `fit` (points a pixel, fitted to the pane, as the shell laid it out).
     ViewerZoom {
@@ -4312,6 +4327,8 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
@@ -4479,6 +4496,7 @@ impl Action {
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. } => Some(Feature::History),
+            Action::ViewerText { .. } | Action::ViewerPoint { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -5946,6 +5964,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod canvas;
+mod caret;
 mod changes;
 pub mod chat;
 pub mod city;
@@ -6610,6 +6629,9 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
+    /// Each viewer's text the shell read, by pane (`editor`): never in the state.
+    #[serde(skip)]
+    pub(crate) buffers: std::collections::BTreeMap<PaneId, crate::buffer::Buffer>,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -6943,6 +6965,7 @@ impl Default for Model {
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
+            buffers: Default::default(),
             diff_comments: Vec::new(),
             next_comment: 0,
             comment_quote: None,
@@ -7204,7 +7227,9 @@ impl Model {
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
-            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(viewer::SHELLS_ALONE)
             }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
@@ -10582,6 +10607,8 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
+            Action::ViewerText { pane, path, text } => self.viewer_text(pane, &path, &text),
+            Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.
@@ -11363,7 +11390,11 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
+        let editor = self.features.on(Feature::Editor);
         self.features = features;
+        if !editor && self.features.on(Feature::Editor) {
+            self.editor_on(effects);
+        }
         if !self.features.on(Feature::DesktopTools) {
             self.desktop_off();
         }
@@ -16517,6 +16548,8 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerRead { .. },
+        Action::ViewerText { .. },
+        Action::ViewerPoint { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
@@ -17146,6 +17179,8 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
+            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into() },
+            Action::ViewerPoint { pane: 1, line: 0, column: 0, pointer: crate::caret::Pointer::Up },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
@@ -18173,7 +18208,9 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(viewer::SHELLS_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
@@ -28521,7 +28558,9 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(viewer::SHELLS_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),

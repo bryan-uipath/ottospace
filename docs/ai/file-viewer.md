@@ -83,6 +83,14 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   `scripts/shots/viewer-markdown.jsonl` opens it at six places; and a change only under `docs/`
   runs no CI, so a change to the fixture would show no pictures.
 
+- **Caret** (`editor` flag; `docs/ai/editor/plan.md`, row 2): a code or text viewer (not a diff)
+  holds a `Buffer` of the read text in the core (`Model::buffers`, never serialized) and a
+  `caret::Caret` (anchor, head, on grapheme boundaries). The shell sends the text
+  (`Action::ViewerText`) after `ViewerRead`, and pointer events as `ViewerPoint { line, column }`
+  (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
+  (`Effect::ViewerScroll`); `j`/`k` scroll as before. ⌘C is the user's (`clip::Verb::Copied`).
+  State: `cursor` (head) and `selection` (`[anchor, head]`, only when not empty), byte offsets.
+
 ## What the renderer gets wrong in the fixture (input for C)
 
 See the pull request that built this: headings all one size, checkboxes as `[x]` text, table

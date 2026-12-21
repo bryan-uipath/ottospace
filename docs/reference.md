@@ -1323,6 +1323,11 @@ else the first pane there showing a file or page. An agent's several summaries s
   lines below the top. Past the end: the last line. A viewer of the file in the tab moves there
   instead of a new one opening. A markdown file opened at a line shows its source. The mark stays
   until the viewer is asked for other lines or another file; Esc takes it off.
+- **Caret** (`editor` flag, code and text, not markdown drawn or a diff): a click places it, a
+  drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
+  character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
+  copies, Esc clears. The view follows it; `j`/`k` still scroll. The state has `cursor` and
+  `selection` (byte offsets), never the text.
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
@@ -1801,6 +1806,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `curtain` | Preview | on | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
+| `editor` | Experimental | off | Editor: File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`),

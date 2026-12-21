@@ -76,6 +76,11 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
+/// The editor's caret keys in a viewer (`editor`).
+const CARET_KEYS: &[&str] =
+    &["left", "up", "down", "cmd-a", "shift-right", "alt-left", "shift-alt-right", "cmd-shift-down"];
+/// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
+const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",
@@ -2234,7 +2239,10 @@ const MAKERS: &[Make] = &[
         owner: g.rng.coin().then(|| g.task()),
         tab: g.rng.coin(),
     },
-    |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
+    |g| {
+        let keys = if g.rng.one_in(3) { CARET_KEYS } else { VIEWER_KEYS };
+        Action::ViewerKey { key: g.name(keys) }
+    },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
         let odd = g.rng.one_in(8).then_some(u32::MAX);
@@ -2258,6 +2266,24 @@ const MAKERS: &[Make] = &[
             _ => path,
         };
         Action::ViewerRead { pane: g.file_pane(), path, read }
+    },
+    |g| {
+        let path = match g.m.pane(g.file_pane()).map(|p| p.kind.clone()) {
+            Some(Kind::File { path }) if !g.rng.one_in(8) => path,
+            _ => g.file_path(),
+        };
+        let text = std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS));
+        Action::ViewerText { pane: g.file_pane(), path, text }
+    },
+    |g| {
+        use crate::caret::Pointer;
+        let pointer = match g.rng.below(4) {
+            0 => Pointer::Drag,
+            1 => Pointer::Up,
+            _ => Pointer::Down { clicks: 1 + g.rng.below(3) as u8, shift: g.rng.coin() },
+        };
+        let (line, column) = (g.rng.below(6) as u32, g.rng.below(20) as u32);
+        Action::ViewerPoint { pane: g.file_pane(), line, column, pointer }
     },
     |g| Action::ViewerEdit { pane: g.rng.coin().then(|| g.file_pane()) },
     |g| {
@@ -5314,6 +5340,20 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
         if let Some([a, b]) = view.select {
             ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
+        }
+        // A caret only with the editor on and a text to be in, on its boundaries.
+        let buffer = m.viewer_buffer(*id);
+        ensure!(
+            view.caret.is_some() == buffer.is_some(),
+            "viewer {id}: a caret {:?}, a text {}",
+            view.caret,
+            buffer.is_some()
+        );
+        if let (Some(c), Some(b)) = (&view.caret, buffer) {
+            ensure!(m.features.on(crate::features::Feature::Editor) && !view.diff, "viewer {id} has a caret");
+            for end in [c.anchor, c.head] {
+                ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
+            }
         }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
@@ -9385,6 +9425,7 @@ fn code(sent: &Envelope) -> String {
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
+        ("pointer", "crate::caret::Pointer"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
         ("end", "RendererEnd"),

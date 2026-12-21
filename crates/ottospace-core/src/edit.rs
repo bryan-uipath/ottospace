@@ -270,35 +270,12 @@ impl Field {
         text.graphemes(true).take_while(fits).collect()
     }
 
-    /// The word segments (UAX #29) as (range, is a word). Spaces and punctuation are segments
-    /// that are not words. Each CJK ideograph is its own word: there is no dictionary here.
-    fn segments(&self) -> impl DoubleEndedIterator<Item = (Range<usize>, bool)> + '_ {
-        self.text.split_word_bound_indices().map(|(i, s)| (i..i + s.len(), s.chars().any(char::is_alphanumeric)))
-    }
-
-    /// The segment a click at `at` is on: the one that starts at or before it.
     fn word_at(&self, at: usize) -> Range<usize> {
-        let at = at.min(self.text.len());
-        let hit = self.segments().map(|(r, _)| r).find(|r| r.start <= at && at < r.end);
-        hit.or_else(|| self.segments().next_back().map(|(r, _)| r)).unwrap_or(0..0)
+        word_at(&self.text, at)
     }
 
     fn target(&self, to: Motion) -> usize {
-        let at = self.head;
-        match to {
-            Motion::Left => self.text[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i),
-            Motion::Right => self.text[at..].graphemes(true).next().map_or(at, |g| at + g.len()),
-            // The start of the word before the cursor, over any spaces and punctuation between.
-            Motion::WordLeft => {
-                self.segments().rev().find(|(r, word)| *word && r.start < at).map_or(0, |(r, _)| r.start)
-            }
-            Motion::WordRight => {
-                self.segments().find(|(r, word)| *word && r.end > at).map_or(self.text.len(), |(r, _)| r.end)
-            }
-            Motion::Start => 0,
-            Motion::End => self.text.len(),
-            Motion::At(at) => self.snap(at),
-        }
+        target(&self.text, self.head, to)
     }
 
     /// Before a change to the text: keeps what to go back to. Typing joins the step before it,
@@ -502,6 +479,33 @@ impl Field {
         (self.anchor, self.head) = (snap.anchor, snap.head);
         (self.marked, self.pressed) = (None, None);
         self.typing = false;
+    }
+}
+
+/// The word segments (UAX #29) of `text` as (range, is a word). Spaces and punctuation are
+/// segments that are not words. Each CJK ideograph is its own word: there is no dictionary here.
+pub(crate) fn segments(text: &str) -> impl DoubleEndedIterator<Item = (Range<usize>, bool)> + '_ {
+    text.split_word_bound_indices().map(|(i, s)| (i..i + s.len(), s.chars().any(char::is_alphanumeric)))
+}
+
+/// The segment a click at `at` is on: the one that starts at or before it.
+pub(crate) fn word_at(text: &str, at: usize) -> Range<usize> {
+    let at = at.min(text.len());
+    let hit = segments(text).map(|(r, _)| r).find(|r| r.start <= at && at < r.end);
+    hit.or_else(|| segments(text).next_back().map(|(r, _)| r)).unwrap_or(0..0)
+}
+
+/// Where `to` goes in `text` from byte `at`.
+pub(crate) fn target(text: &str, at: usize, to: Motion) -> usize {
+    match to {
+        Motion::Left => text[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i),
+        Motion::Right => text[at..].graphemes(true).next().map_or(at, |g| at + g.len()),
+        // The start of the word before the cursor, over any spaces and punctuation between.
+        Motion::WordLeft => segments(text).rev().find(|(r, word)| *word && r.start < at).map_or(0, |(r, _)| r.start),
+        Motion::WordRight => segments(text).find(|(r, word)| *word && r.end > at).map_or(text.len(), |(r, _)| r.end),
+        Motion::Start => 0,
+        Motion::End => text.len(),
+        Motion::At(at) => snap(text, at),
     }
 }
 

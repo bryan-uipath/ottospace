@@ -1,0 +1,25 @@
+# The editor's caret by the pointer (`editor` flag): a click, a drag across lines, then ⇧ arrows
+# and ⌘A. For `--record`. Made-up code.
+{"env":{"OTTOSPACE_FEATURES":"editor"}}
+{"cmd":"open_file","path":"{ROOT}/code/tides.py"}
+{"until":"viewers.1.caret_rect","exists":true}
+{"settle":300}
+{"record":"start"}
+{"click":{"rect":"viewers.1.lines_rect"},"at":[0.2,0.33]}
+{"settle":700}
+{"drag":{"rect":"viewers.1.lines_rect"},"at":[0.05,0.29],"by":[330,100]}
+{"settle":700}
+{"cmd":"key","keys":"shift-down","as":"user"}
+{"settle":350}
+{"cmd":"key","keys":"shift-down","as":"user"}
+{"settle":350}
+{"cmd":"key","keys":"shift-alt-right","as":"user"}
+{"settle":350}
+{"cmd":"key","keys":"shift-alt-right","as":"user"}
+{"settle":700}
+{"cmd":"key","keys":"cmd-a","as":"user"}
+{"settle":700}
+{"cmd":"key","keys":"left","as":"user"}
+{"settle":500}
+{"record":"stop"}
+{"shot":"end"}

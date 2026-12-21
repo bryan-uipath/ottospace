@@ -37,6 +37,7 @@ impl Model {
             key == "ctrl-g"
                 || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
+                || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
@@ -394,6 +395,9 @@ impl Model {
             effects.extend(more);
             return;
         }
+        if self.caret_key(id, key, effects) {
+            return;
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
@@ -516,6 +520,7 @@ impl Model {
                 (view.pending, view.bracket, view.delete) = (vim::Keys::default(), None, false);
             }
         }
+        self.settle_carets();
     }
 
     /// A restored viewer: its file, at its line, read again.

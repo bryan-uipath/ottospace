@@ -674,6 +674,8 @@ function viewer(value: unknown, at: string): Viewer {
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
   if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
+  if (o.cursor !== undefined) view.cursor = num(o.cursor, `${at}.cursor`);
+  if (o.selection !== undefined) view.selection = pair(o.selection, `${at}.selection`);
   if (o.routine !== undefined) {
     const r = fields(o.routine, `${at}.routine`);
     view.routine = { name: str(r.name, `${at}.routine.name`), file: str(r.file, `${at}.routine.file`), notes: str(r.notes, `${at}.routine.notes`), memory: bool(r.memory, `${at}.routine.memory`) };
@@ -766,6 +768,8 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
     drawn.syntax = orNull(oneOf(langs, "a grammar"))(o.syntax, `${at}.syntax`);
   }
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
+  if (o.caret_rect !== undefined) drawn.caret_rect = orNull(rect)(o.caret_rect, `${at}.caret_rect`);
+  if (o.lines_rect !== undefined) drawn.lines_rect = rect(o.lines_rect, `${at}.lines_rect`);
   if (o.tray !== undefined) {
     drawn.tray = orNull((value: unknown, where: string) => {
       const t = fields(value, where);
@@ -2511,7 +2515,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "workers") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
   throw wrong(at, "a feature", value);
 }
 
