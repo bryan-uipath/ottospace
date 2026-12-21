@@ -1,7 +1,7 @@
 # Tabs in panes, the top row as the workspace's header: a task's title, where its work is
 # (repository › worktree) and that worktree's pull request; the + at the right, by the split
 # buttons. The repos-prs fixture: a stand-in gh, made-up repositories.
-{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh"}}
 {"cmd":"task_new","line":"Rework zoom and pan >canvas-app-3"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.0.rows.1.pr.look","is":"ready"}

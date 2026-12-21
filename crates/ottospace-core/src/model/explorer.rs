@@ -605,8 +605,8 @@ mod tests {
         let tab = m.tabs[m.active].id;
         let src = Effect::ListDir { pane: id, root: ROOT.into(), dir: "src".into() };
         assert!(m.update(Action::ExplorerClick { pane: id, row: 0 }.sent_by(Origin::Socket)).contains(&src));
-        // Its tab hidden: nothing.
-        m.update(Action::NewTab);
+        // Its workspace hidden: nothing.
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         let effects = m.update(Action::ExplorerClick { pane: id, row: 1 }.sent_by(Origin::Socket));
         assert!(effects.is_empty() && m.tabs[m.active].id != tab, "{effects:?}");
     }

@@ -61,14 +61,6 @@ macro_rules! commands {
                 match self { $(Command::$variant => Group::$group),* }
             }
 
-            /// The flag that retires it: on, it is not listed, nor is its menu item.
-            pub fn retired_by(self) -> Option<Feature> {
-                match self {
-                    // Workspaces are switched with ⌘P and the Tasks tab (`docs/ai/pane-tabs.md`).
-                    Command::NextSpace | Command::PrevSpace => Some(Feature::PaneTabs),
-                    _ => None,
-                }
-            }
         }
     };
 }
@@ -118,8 +110,6 @@ commands! {
     Decisions: "Decisions", Tasks;
     WeekFocus: "This Week's Focus…", Tasks;
     // After Next Task: a query of its name ranks a later tie lower.
-    NextSpace: "Next Tab Group", Tabs;
-    PrevSpace: "Previous Tab Group", Tabs;
     NextChat: "Next in the Drawer's Rail", Tabs;
     PrevChat: "Previous in the Drawer's Rail", Tabs;
     HideSpace: "Hide", Tabs;
@@ -188,9 +178,6 @@ pub struct Palette {
     pub tasks: Option<Vec<TaskChoice>>,
     /// Features…: the flags, each with whether it is on, not commands.
     pub features: Option<Vec<FeatureChoice>>,
-    /// The commands of features that are off, or retired by one on: not listed.
-    #[serde(skip)]
-    pub hidden: Vec<Command>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
@@ -238,7 +225,7 @@ impl Palette {
         }
         let text = self.query.text();
         let query = if self.goto.is_some() { text.strip_prefix('>').unwrap_or(text) } else { text };
-        rank(query).into_iter().filter(|command| !self.hidden.contains(command)).collect()
+        rank(query)
     }
 
     /// The flags the query matches, by id, title or description, best first, ties in their order.

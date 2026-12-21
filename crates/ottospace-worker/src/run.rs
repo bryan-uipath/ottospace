@@ -575,7 +575,9 @@ impl Worker<'_> {
             seq: *seq,
             event: event.clone(),
         }));
-        if !live.tickets.is_empty() {
+        // While it runs, the whole list, even empty: a request closed while away (its closing
+        // gone from the ring) leaves the main's card too.
+        if !live.tickets.is_empty() || live.driver.is_some() {
             out.push(ToMain::Pending {
                 job: job.clone(),
                 pending: live.tickets.values().map(|(_, p)| p.clone()).collect(),

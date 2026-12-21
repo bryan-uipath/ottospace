@@ -58,8 +58,6 @@ pub enum Binding {
     /// ⌘⇧G, the Changes section (`changes`).
     ShowChanges,
     DialToggle,
-    SpaceNumber,
-    NextSpace,
     NextChat,
     HideSpace,
     /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
@@ -116,8 +114,6 @@ pub const ALL: &[Binding] = &[
     Binding::SidebarToggle,
     Binding::ShowChanges,
     Binding::DialToggle,
-    Binding::SpaceNumber,
-    Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
     Binding::GoBack,
@@ -172,7 +168,6 @@ impl Binding {
             Binding::SidebarToggle => &[C::SidebarToggle],
             Binding::ShowChanges => &[C::ShowChanges],
             Binding::DialToggle => &[C::DialToggle],
-            Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
             Binding::GoBack => &[C::GoBack, C::GoForward],
@@ -189,7 +184,6 @@ impl Binding {
             Binding::AgentMenu => &[C::AgentMenu],
             Binding::MoveToTab
             | Binding::TabNumber
-            | Binding::SpaceNumber
             | Binding::MarkNumber
             | Binding::Copy
             | Binding::Paste
@@ -226,9 +220,7 @@ impl Binding {
             | B::MoveToTab
             | B::SidebarToggle
             | B::ShowChanges => Group::Panes,
-            B::SpaceNumber
-            | B::NextSpace
-            | B::NextChat
+            B::NextChat
             | B::HideSpace
             | B::GoBack
             | B::NewTab
@@ -295,8 +287,6 @@ impl Binding {
             B::SidebarToggle => "Collapse / open sidebar",
             B::ShowChanges => "Open / close the Changes section",
             B::DialToggle => "Open / close agent dial",
-            B::SpaceNumber => "Go to tab group",
-            B::NextSpace => "Next / previous group",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
             B::GoBack => "Back / forward through workspaces visited",
@@ -325,7 +315,6 @@ impl Binding {
             Binding::TabNumber => "⌘1–9",
             Binding::MoveToTab => "⌘⇧⌥1–9",
             Binding::MarkNumber => "⌘⌥1–9",
-            Binding::SpaceNumber => "⌘⌃1–9",
             _ => return None,
         })
     }
@@ -829,25 +818,6 @@ mod tests {
         assert!(m.keys_known_open);
         m.update(Action::KeysKnown);
         assert!(!m.keys_known_open);
-    }
-
-    /// Tabs in panes retire the workspace keys: not counted, listed or in the palette.
-    #[test]
-    fn tabs_in_panes_retire_the_workspace_keys() {
-        use crate::features::{Feature, Features};
-        use crate::model::{Action, Model, Origin};
-        let mut m = Model::default();
-        for on in [true, false] {
-            let features = Features::all().with(Feature::PaneTabs, on);
-            m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-            for binding in [Binding::NextSpace, Binding::SpaceNumber] {
-                assert_eq!(m.binding_on(binding), !on, "{binding:?}");
-            }
-            m.update(Action::PaletteOpen.sent_by(Origin::User));
-            let hidden = m.palette.as_ref().map(|p| p.hidden.clone()).unwrap_or_default();
-            assert_eq!(hidden.contains(&Command::NextSpace), on);
-            m.update(Action::ClosePalette.sent_by(Origin::User));
-        }
     }
 
     /// Ids are the command's own where a binding is one command's: one source for names.

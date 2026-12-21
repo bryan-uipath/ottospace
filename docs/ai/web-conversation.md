@@ -234,7 +234,7 @@ a paint renders at once, so a dead link would otherwise pass for drawing.
 
 ### Beyond the drawer: a page per conversation pane
 
-The drawer is expected to go (conversations in panes, `pane_tabs`). What is the page's own is
+The drawer is expected to go (conversations in panes, `pane-tabs.md`). What is the page's own is
 already per page: `web::Frame` (its size, scale, `laid`, `seq`, the begin-frame `train`, `waiting`,
 `moving`) and the page's script, which knows only the conversation pushed to it. What is the
 drawer's is a handful of singletons, each becoming keyed by the page's host (the drawer, or a

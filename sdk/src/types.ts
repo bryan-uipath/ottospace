@@ -215,7 +215,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history" | "machines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "pane_tabs"
   | "side_questions"
   | "whisper"
   | "cookie_import"
@@ -553,7 +552,7 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
-/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+/** A pane's tabs: the others than `shown` are in no layout. */
 export interface Stack {
   tabs: PaneId[];
   shown: PaneId;
@@ -2194,7 +2193,7 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
-  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  /** Panes of several tabs: `tabs` in order, `shown` the one its layout leaf names. */
   stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
@@ -3355,7 +3354,7 @@ export interface Snapshot {
     width: number;
     /** Collapsed into its rail, which always shows: nothing in its place. Only the user collapses or opens it (⌘⇧R, its → and ←). */
     collapsed: boolean;
-    /** With tabs in panes (`pane_tabs`): the transcript shown over the panes from the left rail. */
+    /** The transcript shown over the panes from the left rail. */
     transcript_left: boolean;
     agents: Record<string, { model: string; ended: boolean; cols: number; rows: number; lines: string[] }>;
     /**
@@ -3371,7 +3370,7 @@ export interface Snapshot {
      * reported. Never a word.
      */
     page: ChatPage;
-    /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
+    /** The other conversation panes on show: each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number; shown: boolean })[];
     /**
      * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;

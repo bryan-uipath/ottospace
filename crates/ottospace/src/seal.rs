@@ -9,7 +9,6 @@ use std::time::Instant;
 use gpui::{
     AnyElement, Bounds, Context, Div, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, rgb,
 };
-use ottospace_core::model::rail::RailItem;
 use ottospace_core::seal::{self, Frame};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
@@ -29,8 +28,6 @@ pub(crate) struct Sealing {
     since: Instant,
     panel: Option<Bounds<Pixels>>,
     item: Option<Bounds<Pixels>>,
-    /// Its place among the rail's tasks: kept empty until it lands, so the next does not move up under it.
-    slot: Option<usize>,
 }
 
 /// The seal playing, if one is, and the frames it asked for (`counts`, test runs).
@@ -51,15 +48,7 @@ impl Workspace {
         let panel = self.controls.bounds("talk");
         let control = |id: TaskId| format!("drawer-rail:{id}");
         let item = self.controls.bounds(&control(task));
-        let above = |at: &Bounds<Pixels>| {
-            let ids = self.model.rail().into_iter().filter_map(|item| match item {
-                RailItem::Task { id } => Some(id),
-                RailItem::Transcript => None,
-            });
-            ids.filter_map(|id| self.controls.bounds(&control(id))).filter(|b| b.origin.y < at.origin.y).count()
-        };
-        let slot = item.as_ref().map(above);
-        self.seals.now = Some(Sealing { task, since: Instant::now(), panel, item, slot });
+        self.seals.now = Some(Sealing { task, since: Instant::now(), panel, item });
     }
 
     /// A Decisions card was answered: its seal plays over the card pane, the next card under it.
@@ -89,11 +78,6 @@ impl Workspace {
         };
         let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
         Some(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element())
-    }
-
-    /// Where the rail keeps an empty place for the task landing, while it does.
-    pub(crate) fn seal_slot(&self) -> Option<usize> {
-        self.seals.now.as_ref().and_then(|sealing| sealing.slot)
     }
 
     /// The seal's frame now, over everything; none at rest. Asks for the next while it plays.

@@ -95,6 +95,16 @@ impl Ticket {
     pub fn full(&self) -> &Untrusted {
         &self.full
     }
+
+    /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.
+    pub fn relayed(id: u64) -> Self {
+        Self::new(Value::from(id), TicketKind::Relayed)
+    }
+
+    /// A relayed request's number.
+    pub fn relayed_id(&self) -> Option<u64> {
+        matches!(self.kind, TicketKind::Relayed).then(|| self.id.as_u64()).flatten()
+    }
 }
 
 #[derive(Clone)]
@@ -108,6 +118,8 @@ enum TicketKind {
     CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
+    /// A worker's request (remote workers): its answer goes back over the link.
+    Relayed,
 }
 
 impl PartialEq for Ticket {
@@ -578,6 +590,49 @@ fn excerpt(full: &str) -> (Untrusted, bool) {
     }
 }
 
+/// A worker's request as a card (`Ticket::relayed`): `full`, all it asks, shown in part as a
+/// local request is. Longer than `MAX_APPROVABLE`, or not drawn as it came (an escape, a hidden
+/// mark: the worker escapes what it sends): `AutoDenied`, the caller then denies it.
+pub fn relayed(
+    id: u64,
+    tool: String,
+    label: String,
+    full: &str,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let reason = match full {
+        _ if full.len() > MAX_APPROVABLE => TOO_LONG,
+        _ if ottospace_core::transcript::clean(full) != full => UNDRAWN,
+        _ => {
+            return permission(
+                Ticket::relayed(id),
+                (tool, Station::Other, label),
+                full,
+                Untrusted::default(),
+                questions,
+            );
+        }
+    };
+    let (detail, _) = excerpt(Untrusted::new(full, MAX_APPROVABLE).text());
+    Event::AutoDenied { tool, label, reason, detail }
+}
+
+/// Why a relayed request is denied when its card would not show it as it came.
+const UNDRAWN: &str = "not shown as it came";
+
+/// `Permission` for `full`, all it asks: its excerpt shown, the whole of it on the ticket.
+fn permission(
+    mut ticket: Ticket,
+    (tool, station, label): (String, Station, String),
+    full: &str,
+    claim: Untrusted,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let (detail, cut) = excerpt(full);
+    ticket.full = Untrusted(full.to_string());
+    Event::Permission { ticket, tool, station, label, detail, len: full.len(), cut, claim, questions }
+}
+
 /// A permission request, from the payload it asks to approve (built only by `Payload::field`,
 /// so every value is escaped) and the model's claim about it.
 struct Ask<'a> {
@@ -591,17 +646,12 @@ struct Ask<'a> {
 impl Ask<'_> {
     /// `Permission`, or `AutoDenied` when the payload is longer than `MAX_APPROVABLE`: the
     /// caller then denies it.
-    fn event(self, mut ticket: Ticket) -> Event {
+    fn event(self, ticket: Ticket) -> Event {
         if self.payload.len() > MAX_APPROVABLE {
             return self.denied(TOO_LONG);
         }
-        let full = self.payload.text();
-        let (detail, cut) = excerpt(full);
-        let len = full.len();
-        ticket.full = Untrusted(full.to_string());
         let claim = Untrusted::new(&ottospace_core::escape::escaped(self.claim), MAX_DETAIL);
-        let (tool, label, station) = (self.tool, self.label, self.station);
-        Event::Permission { ticket, tool, station, label, detail, len, cut, claim, questions: Vec::new() }
+        permission(ticket, (self.tool, self.station, self.label), self.payload.text(), claim, Vec::new())
     }
 
     /// The request, denied without asking for `reason`; what it asked is still shown.

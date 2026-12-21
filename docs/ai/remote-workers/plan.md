@@ -165,7 +165,7 @@ write while `main_approves_shell` is on.
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
-| Folders | Path checks; Seatbelt (slice 7) | Landlock or bubblewrap | Path checks |
+| Folders | Path checks; Seatbelt (slice 8) | Landlock or bubblewrap | Path checks |
 | Read-only folder | Path checks, with the shell off | The sandbox | Not offered |
 | Shell `ask` | Each command on the main | Each command on the main, in the sandbox | Each command on the main |
 | Shell `allowed`, `bypass`, network off | Seatbelt | The sandbox | Refused |
@@ -246,10 +246,14 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    `claude.cmd` is not found.
 5. **Main:** listener, SSH carrier, pairing, the Machines pane; a first task on the Windows
    laptop. Cut: 5a this note and the pane over what exists; 5b the listener and pairing; 5c each
-   worker's status in the pane; 5d tasks sent, their approvals as cards, *Run here*; 5e the SSH
-   carrier.
-6. **The worker's overlay** (Windows first); then routines.
-7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
+   worker's status in the pane; 5d tasks sent; 5d2 their approvals as cards, *Run here*, an
+   unsent `Start` kept across a restart; 5e the SSH carrier.
+6. **Install** (the owner, 2026-12-21): a packaged Windows download of the worker and its window,
+   no Rust or cargo. It opens to the pairing code; folders are granted in its window (no
+   `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
+   chosen in the Machines pane (no settings JSON). Signing: open decision 8.
+7. **The worker's overlay** (Windows first); then routines.
+8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;
    GNOME Wayland a tray and a companion window.
 
@@ -263,7 +267,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
 7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask
-   before 4b ships; sign if required.
+   before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
 
