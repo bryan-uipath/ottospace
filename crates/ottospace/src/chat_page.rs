@@ -501,6 +501,8 @@ impl Workspace {
             let at = self.cells.get(pane).map(|cell| cell.get().origin).unwrap_or_default();
             let mut page = snapshot(true, sent, [f32::from(at.x), f32::from(at.y)]);
             page["pane"] = json!(pane);
+            // It painted its conversation since it was opened or swapped: no cover over it.
+            page["shown"] = json!(sent.shown());
             page
         };
         Value::Array(panes.into_iter().map(page).collect())
@@ -604,8 +606,9 @@ impl Workspace {
             std::mem::swap(&mut *page, sent);
             // Each shows once it painted its next push, which adds or drops the composer: never a
             // frame of the other's (the native drawer covers the shown one, the ground the kept one).
+            // Each pushed again, even unchanged: its next paint shows it.
             for sent in [&mut *page, sent] {
-                sent.began = sent.serial + 1;
+                (sent.began, sent.signature) = (sent.serial + 1, None);
             }
             self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
         }
@@ -836,7 +839,7 @@ impl Workspace {
             (placeholder, hint) = ("".into(), "");
         }
         let editing = self.model.edits(subject).then(|| self.editing_words());
-        let open = t.live || (talk && self.model.shown_draft_chat().is_some());
+        let open = self.model.draft_open(subject);
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
         let keyed = talk && !chat.deny && !chat.answers_other();
         let draft = (open && editing.is_none()).then(|| self.page_draft(&chat.draft, keyed));
@@ -884,7 +887,7 @@ impl Workspace {
             handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
-            switch: !self.model.talk_models(subject).is_empty(),
+            switch: talk && !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -1155,7 +1158,10 @@ impl Workspace {
             sent.card = card_text;
         }
         if sent.foot != foot_text {
-            let draft = foot_json["draft"].to_string();
+            // Its text and caret, not who has the keys: a press on it as it takes them still lands.
+            let mut draft = foot_json["draft"].clone();
+            draft.as_object_mut().map(|d| d.remove("keys"));
+            let draft = draft.to_string();
             if sent.draft != draft {
                 (sent.draft, sent.draft_at) = (draft, sent.serial);
             }
@@ -1507,6 +1513,12 @@ impl Workspace {
             self.drawer.page.borrow_mut().said = Some(at);
             match asked {
                 Ok(_) if !told && self.chat_page_subject().as_ref() != Some(&subject) => {}
+                // Pressed while kept, heard once swapped in (`chat_talk_follows`): the press only
+                // focused its pane. Its caret's place still lands.
+                Ok(ref ask)
+                    if !told
+                        && !self.chat_page_shown()
+                        && !matches!(ask, Ask::Press { .. } | Ask::Drag(_) | Ask::Keys) => {}
                 Ok(ask) => self
                     .with_origin(Origin::User, |this| this.chat_page_asked(ChatHost::Talk, &subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
@@ -1653,7 +1665,9 @@ impl Workspace {
                 self.chat_page_edit(Edit::Click { at: byte(self, at), count, shift }, window, cx)
             }
             Ask::Drag(to) => self.chat_page_edit(Edit::Drag { to: byte(self, to) }, window, cx),
-            Ask::Caret { up, down, .. } => self.field.borrow_mut().set_page_moves(up, down),
+            // The shown page's field alone: a kept page's draft is not the one typed in.
+            Ask::Caret { up, down, .. } if host == ChatHost::Talk => self.field.borrow_mut().set_page_moves(up, down),
+            Ask::Caret { .. } => {}
             Ask::Queue { id, edit: true } => drop(self.dispatch(Action::QueueEdit { id }, Origin::User, window, cx)),
             Ask::Queue { id, edit: false } => drop(self.dispatch(Action::QueueRemove { id }, Origin::User, window, cx)),
             Ask::QueueNow => drop(self.dispatch(Action::QueueSendAll, Origin::User, window, cx)),

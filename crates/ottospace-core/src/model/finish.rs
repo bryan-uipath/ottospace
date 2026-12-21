@@ -797,6 +797,25 @@ mod tests {
         assert_eq!(m.composer_button(), Some(Primary::Resume));
     }
 
+    /// Task 495: an ended conversation that ↵ goes on with takes a message shown or not (a kept
+    /// pane's composer draws its draft).
+    #[test]
+    fn an_ended_resumable_conversation_takes_a_message_shown_or_not() {
+        let mut m = idle();
+        m.update(Action::TaskDone { id: 1 });
+        events(&mut m, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::DoneUndo);
+        assert_eq!(m.composer_button(), Some(Primary::Resume));
+        assert!(m.draft_open(&ONE) && m.shown_draft_chat().is_some());
+        // Not the shown conversation now: still open to a message.
+        if let Some(talk) = m.talk.as_mut() {
+            talk.open = false;
+        }
+        assert!(m.draft_open(&ONE) && m.shown_draft_chat().is_none());
+        assert!(!m.draft_open(&Subject::Task(2)), "no conversation");
+    }
+
     #[test]
     fn the_offer_to_take_done_back_lasts_six_seconds_or_until_dismissed() {
         let mut m = idle();

@@ -282,9 +282,15 @@ impl Model {
     /// ended and ↵ can go on with it (`talk_resumes`). Not a watched one.
     pub fn shown_draft_chat(&self) -> Option<&Chat> {
         let talk = self.talk.as_ref().filter(|talk| talk.open)?;
-        let chat = self.chat(&talk.task)?;
-        let native = self.talk_view(&talk.task) == View::Native;
-        (chat.transcript.live || (native && !chat.transcript.watched && self.talk_resumes().is_some())).then_some(chat)
+        self.chat(&talk.task).filter(|_| self.draft_open(&talk.task))
+    }
+
+    /// True if `subject`'s composer takes a message, shown or kept in a pane: its agent runs, or it
+    /// ended and ↵ can go on with it (`resumes`). Not a watched one.
+    pub fn draft_open(&self, subject: &Subject) -> bool {
+        let Some(chat) = self.chat(subject) else { return false };
+        let native = self.talk_view(subject) == View::Native;
+        chat.transcript.live || (native && !chat.transcript.watched && self.resumes(subject).is_some())
     }
 
     fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {

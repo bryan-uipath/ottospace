@@ -11699,7 +11699,11 @@ impl Model {
     /// `Some(false)` start a new one (its task's prompt sent once), `None` nothing (its agent runs,
     /// or cannot be started from here: `talk_note` says why).
     pub fn talk_resumes(&self) -> Option<bool> {
-        let subject = &self.talk.as_ref().filter(|talk| talk.open)?.task;
+        self.resumes(&self.talk.as_ref().filter(|talk| talk.open)?.task)
+    }
+
+    /// As `talk_resumes`, for `subject` shown or not (a kept pane's).
+    pub fn resumes(&self, subject: &Subject) -> Option<bool> {
         if self.talk_live(subject) || self.history_inspects(subject) {
             return None;
         }

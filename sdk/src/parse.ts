@@ -1956,6 +1956,7 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     kept_pages: list((value: unknown, at: string) => ({
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
+      shown: bool(fields(value, at).shown, `${at}.shown`),
     }))(o.kept_pages, `${at}.kept_pages`),
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),

@@ -20059,12 +20059,26 @@ fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
     let row = format!("session:claude:{id}");
     let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
     otto.user_click(at(at_row, 0.3, 0.3));
-    // The task's page, kept: its composer still drawn, with the draft.
-    let page = otto.wait_for("the task's kept page", |o| {
-        let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
-        let page = kept.as_array()?.iter().find(|p| p["pane"] == task_pane)?.clone();
-        (page["ready"] == true && !page["foot"].is_null()).then_some(page)
+    // The kept page of `pane`, painted (no cover over it), its composer drawn.
+    let kept = |pane: u64| {
+        move |o: &Otto| {
+            let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
+            let page = kept.as_array()?.iter().find(|p| p["pane"] == pane)?.clone();
+            (page["ready"] == true && page["shown"] == true && !page["foot"].is_null()).then_some(page)
+        }
+    };
+    let page = otto.wait_for("the task's kept page", kept(task_pane));
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let session_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    // Back and forth: the pages swap, each painted again, never left under its cover.
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
     });
+    let middle = |o: &Otto, pane: u64| at(rect(&o.drawn()["bounds"][pane.to_string()]), 0.5, 0.4);
+    otto.user_click(middle(&otto, task_pane));
+    otto.wait_for("the session's kept page", kept(session_pane));
+    otto.user_click(middle(&otto, session_pane));
+    let page = otto.wait_for("the task's kept page again", kept(task_pane));
     assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
     let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     assert_eq!(chat["draft_chars"], "draft".len(), "{chat}");

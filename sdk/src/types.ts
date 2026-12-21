@@ -3300,7 +3300,7 @@ export interface Snapshot {
      */
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
-    kept_pages: (ChatPage & { pane: number })[];
+    kept_pages: (ChatPage & { pane: number; shown: boolean })[];
     /**
      * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
      * `native_height`: the native field's height the page leaves room for, null without it.
