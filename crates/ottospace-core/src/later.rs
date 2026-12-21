@@ -1,4 +1,4 @@
-//! Later, with a When (`docs/ai/later.md`, `later` flag): a task off the person's plate says when
+//! Later, with a When (`docs/ai/later.md`): a task off the person's plate says when
 //! it comes back and what happens then. Two kinds so far: a task not started yet, filed to start
 //! by itself at a time (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
 //!

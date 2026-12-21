@@ -428,7 +428,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -676,6 +676,8 @@ function viewer(value: unknown, at: string): Viewer {
   if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
   if (o.cursor !== undefined) view.cursor = num(o.cursor, `${at}.cursor`);
   if (o.selection !== undefined) view.selection = pair(o.selection, `${at}.selection`);
+  if (o.dirty !== undefined) view.dirty = bool(o.dirty, `${at}.dirty`);
+  if (o.conflict !== undefined) view.conflict = oneOf(["changed", "displaced"] as const, "a conflict")(o.conflict, `${at}.conflict`);
   if (o.routine !== undefined) {
     const r = fields(o.routine, `${at}.routine`);
     view.routine = { name: str(r.name, `${at}.routine.name`), file: str(r.file, `${at}.routine.file`), notes: str(r.notes, `${at}.routine.notes`), memory: bool(r.memory, `${at}.routine.memory`) };
@@ -770,6 +772,13 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
   if (o.caret_rect !== undefined) drawn.caret_rect = orNull(rect)(o.caret_rect, `${at}.caret_rect`);
   if (o.lines_rect !== undefined) drawn.lines_rect = rect(o.lines_rect, `${at}.lines_rect`);
+  if (o.plus_rect !== undefined) drawn.plus_rect = orNull(rect)(o.plus_rect, `${at}.plus_rect`);
+  if (o.conflict_rects !== undefined) {
+    drawn.conflict_rects = orNull((value: unknown, where: string) => {
+      const c = fields(value, where);
+      return { mine: orNull(rect)(c.mine, `${where}.mine`), theirs: orNull(rect)(c.theirs, `${where}.theirs`), diff: orNull(rect)(c.diff, `${where}.diff`) };
+    })(o.conflict_rects, `${at}.conflict_rects`);
+  }
   if (o.tray !== undefined) {
     drawn.tray = orNull((value: unknown, where: string) => {
       const t = fields(value, where);
@@ -2515,7 +2524,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
   throw wrong(at, "a feature", value);
 }
 

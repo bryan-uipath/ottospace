@@ -76,9 +76,27 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
-/// The editor's caret keys in a viewer (`editor`).
-const CARET_KEYS: &[&str] =
-    &["left", "up", "down", "cmd-a", "shift-right", "alt-left", "shift-alt-right", "cmd-shift-down"];
+/// The editor's caret and editing keys in a viewer (`editor`).
+const CARET_KEYS: &[&str] = &[
+    "left",
+    "up",
+    "down",
+    "cmd-a",
+    "shift-right",
+    "alt-left",
+    "shift-alt-right",
+    "cmd-shift-down",
+    "backspace",
+    "alt-backspace",
+    "cmd-backspace",
+    "delete",
+    "enter",
+    "tab",
+    "cmd-x",
+    "cmd-z",
+    "cmd-shift-z",
+    "cmd-s",
+];
 /// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
 const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
 const CONTROLS: &[&str] = &[
@@ -2273,8 +2291,39 @@ const MAKERS: &[Make] = &[
             _ => g.file_path(),
         };
         let text = std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS));
-        Action::ViewerText { pane: g.file_pane(), path, text }
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
+        Action::ViewerText { pane: g.file_pane(), path, text, stamp }
     },
+    |g| {
+        use crate::caret::Input;
+        let text = g.rng.pick(&["x", "é", "\n", "\r\n", "e\u{301}", "👍🏽", ""]).to_string();
+        let input = match g.rng.below(4) {
+            0 => Input::Unmark,
+            1 => Input::Paste { text },
+            _ => {
+                let over = g.rng.coin().then(|| [g.rng.below(40), g.rng.below(40)]);
+                Input::Type { text, over, mark: g.rng.coin() }
+            }
+        };
+        Action::ViewerInput { input, at: g.rng.below(5000) as u64 }
+    },
+    |g| {
+        use crate::caret::Saved;
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let saved = match g.rng.below(4) {
+            0 => Saved::Written { stamp },
+            1 => Saved::Changed { stamp },
+            2 => Saved::Displaced { theirs: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp },
+            _ => Saved::Failed { why: "made-up".into() },
+        };
+        Action::ViewerSaved { pane: g.file_pane(), revision: g.rng.below(12) as u64, saved }
+    },
+    |g| {
+        use crate::caret::Choice;
+        let choice = g.rng.pick(&[Choice::Mine, Choice::Theirs, Choice::Diff]);
+        Action::ViewerConflict { pane: g.file_pane(), choice }
+    },
+    |g| Action::ViewerComment { pane: g.file_pane(), line: g.rng.below(6) as u32 },
     |g| {
         use crate::caret::Pointer;
         let pointer = match g.rng.below(4) {
@@ -5354,7 +5403,15 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
+            ensure!(
+                c.marked.as_ref().is_none_or(|r| r.start <= r.end && r.end <= b.text().len()),
+                "viewer {id} marks {:?} past its text",
+                c.marked
+            );
         }
+        // The dot says unsaved, and a conflict asks only of a text.
+        ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
+        ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
         ensure!(view.zoom.is_none_or(|z| (MIN_ZOOM..=MAX_ZOOM).contains(&z)), "viewer {id} zoomed to {:?}", view.zoom);
@@ -5582,7 +5639,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids.sort_unstable();
         ids
     };
-    // The State view also lists the tasks snoozed for a time, under Snoozed.
+    // The State view also lists the tasks snoozed for a time, under Later.
     let timed = m.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone() && t.state.group().is_some());
     let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
     state.sort_unstable();
@@ -6185,7 +6242,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar();
-        let transcript_was = m.transcript_left();
+        let (transcript_was, listened_was) = (m.transcript_left(), m.listen_shown());
         let paned_was = m.paned_talk();
         let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
         let tabs_were = m.tools_left();
@@ -6308,12 +6365,14 @@ impl Run {
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer.
+        // (its flag off, no feed) closes it, as tabs in panes turned on or off moves the transcript
+        // between the drawer and the left rail.
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                open_was == m.on_left.is_some() || (transcript_was && tabs_were != m.tools_left()),
+                open_was == m.on_left.is_some()
+                    || (listened_was && tabs_were != m.tools_left() && transcript_was != m.transcript_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
         }
@@ -7797,6 +7856,14 @@ impl Run {
                 Effect::CommentsAnchor { pane } => {
                     let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
+                }
+                // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
+                Effect::SaveFile { pane, path, text, .. } => {
+                    let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
+                        || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
+                    let shows = m.pane(*pane).is_some_and(|p| p.kind == Kind::File { path: path.clone() });
+                    let same = m.viewer_buffer(*pane).is_some_and(|b| b.text() == &**text);
+                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {path:?}");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
@@ -9426,6 +9493,9 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("pointer", "crate::caret::Pointer"),
+        ("input", "crate::caret::Input"),
+        ("saved", "crate::caret::Saved"),
+        ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
         ("end", "RendererEnd"),
@@ -14852,6 +14922,20 @@ fn seed_791_a_routed_failure_is_told() {
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pinned, the drawer's transcript went to the left rail as tabs in panes turned on: the check
+/// allowed only the way back (#1115 narrowed it; a stacked PR's seeds, after #1283).
+#[test]
+fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
+    replay(&[
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.sent_by(Origin::User),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::SidebarPin.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }

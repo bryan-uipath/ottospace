@@ -1,4 +1,4 @@
-# Snooze ▾ mid-turn, 3 hours: off the rail, under Snoozed `in 3h`; its turn's end does not bring it back.
+# Snooze ▾ mid-turn, 3 hours: off the rail, under Later `back in 3h`; its turn's end does not bring it back.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}

@@ -28,7 +28,7 @@ running, and the rest of the design is not built: see the
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
-| Tasks inbox, by state: Needs you, Running, Snoozed (its fact when it is back: `in 52m`, or `on reply` for one snoozed in its header), Later (captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (`P1` before an urgent one) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks inbox, by state: Needs you, Running, Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (`P1` before an urgent one) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
 | Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
@@ -345,9 +345,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
    next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
-   needed you, it is under Snoozed in Tasks, `on reply` (mid-turn, under Running). **Snooze ▾** opens
+   needed you, it is under Later in Tasks, `when it needs you` (mid-turn too). **Snooze ▾** opens
    a menu of how long: Until it needs you (as above), 1 hour, 3 hours, or Tomorrow 09:00; a time
-   brings it back then alone, whatever it needs meanwhile (under Snoozed: `in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
+   brings it back then alone, whatever it needs meanwhile (under Later: `back in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
@@ -899,7 +899,7 @@ window; Screen Recording), then lays it over the window:
   No folder for worktrees: nothing is filed, and a toast says so. Done keeps that
   worktree unless the repository is in Repos.
 - **Save for Later** files the same task and brief, but makes no worktree and starts no agent:
-  it waits in Tasks (under Later with the `later` flag) until you start it, e.g. near a usage
+  it waits in Tasks (under Later) until you start it, e.g. near a usage
   limit. Its start makes the worktree first, as Send would; the agent starts there.
 - The picture may show anything ottospace draws at that moment (a meeting title, a transcript, a
   terminal's text). It stays on this Mac.
@@ -1326,8 +1326,18 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Caret** (`editor` flag, code and text, not markdown drawn or a diff): a click places it, a
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
-  copies, Esc clears. The view follows it; `j`/`k` still scroll. The state has `cursor` and
-  `selection` (byte offsets), never the text.
+  copies, Esc clears. The view follows it. The state has `cursor` and `selection` (byte offsets),
+  never the text.
+- **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
+  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end), ⌘V
+  pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
+  a paste or a cut starts another). ● after its name: unsaved. ⌘S saves: through a symlink to its
+  file, its mode kept, the file replaced whole. Only yours: a socket client's keys edit nothing.
+  Changed on disk while clean, it reads again, the caret kept; while unsaved, a foot asks: **Keep
+  mine** (saves over it), **Take theirs** (drops yours; ⌘Z brings them back), **Show diff** (the
+  file against its last commit). ⌘S saves nothing while it asks. Closing it, quitting, Done or a
+  workspace's × asks first; closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. + in the gutter
+  comments on the caret's lines (letters type instead of `V`, `c`).
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
@@ -1797,7 +1807,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
-| `later` | Preview | on | Later, with a When: One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when |
 | `desktop_tools` | Experimental | off | Desktop tools: agents arrange the desktop's windows: Agents open apps and place or tile windows on the desktop, not in panes; `windows` lists the desktop's windows, each one's title only once you grant its app See (design: docs/ai/desktop-tools.md) |
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
@@ -1806,7 +1815,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `curtain` | Preview | on | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
-| `editor` | Experimental | off | Editor: File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md) |
+| `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`),

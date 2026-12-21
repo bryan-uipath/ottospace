@@ -52,6 +52,8 @@ pub struct Buffer {
     floor: u64,
     /// `undo`'s bytes, as `trim` counts them.
     kept: usize,
+    /// Each change to the text counts one: what was drawn of it is stale when this moves.
+    version: u64,
 }
 
 impl Buffer {
@@ -67,6 +69,7 @@ impl Buffer {
             saved: 0,
             floor: 0,
             kept: 0,
+            version: 0,
         };
         buffer.starts = starts(&buffer.text);
         buffer
@@ -195,6 +198,23 @@ impl Buffer {
         self.saved = self.top();
     }
 
+    /// What the text is now, as undo knows it: a save names it (`saved_as`). Sealed first, so
+    /// a change after it starts another step and another revision.
+    pub fn revision(&mut self) -> u64 {
+        self.open = false;
+        self.top()
+    }
+
+    /// The text at `revision` was written to the file: clean when undo comes back to it.
+    pub fn saved_as(&mut self, revision: u64) {
+        self.saved = revision;
+    }
+
+    /// How many changes the text has had since it was read.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Differs from what was last read or saved, as far as undo knows: typing a letter and
     /// deleting it is two steps, and dirty.
     pub fn dirty(&self) -> bool {
@@ -204,6 +224,7 @@ impl Buffer {
     /// Swaps `start..end` for `text` and keeps `starts`: lines that started inside the old span
     /// go, the new text's are added, those after shift.
     fn put(&mut self, start: usize, end: usize, text: &str) {
+        self.version += 1;
         self.text.replace_range(start..end, text);
         let first = self.line_of(start);
         let after = self.starts.partition_point(|s| *s <= end);

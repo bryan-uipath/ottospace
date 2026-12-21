@@ -234,17 +234,12 @@ impl Field {
 
     /// A byte offset as UTF-16 code units: what the input method and JavaScript count in.
     pub fn utf16(&self, byte: usize) -> usize {
-        self.text[..self.snap(byte)].encode_utf16().count()
+        utf16_at(&self.text, self.snap(byte))
     }
 
     /// The byte offset of a UTF-16 offset. One inside a character or a cluster moves to its start.
     pub fn byte(&self, utf16: usize) -> usize {
-        let mut units = 0;
-        let at = self.text.char_indices().find(|(_, c)| {
-            units += c.len_utf16();
-            units > utf16
-        });
-        self.snap(at.map_or(self.text.len(), |(i, _)| i))
+        self.snap(byte_at(&self.text, utf16))
     }
 
     fn snap(&self, byte: usize) -> usize {
@@ -526,6 +521,21 @@ pub(crate) fn snap_up(text: &str, byte: usize) -> usize {
         return before;
     }
     text[before..].graphemes(true).next().map_or(text.len(), |g| before + g.len())
+}
+
+/// Byte `byte` of `text` as UTF-16 units from its start.
+pub fn utf16_at(text: &str, byte: usize) -> usize {
+    text.get(..byte.min(text.len())).map_or(0, |before| before.encode_utf16().count())
+}
+
+/// The byte of UTF-16 offset `units` in `text`; inside a character, its start.
+pub fn byte_at(text: &str, units: usize) -> usize {
+    let mut count = 0;
+    let found = text.char_indices().find(|(_, c)| {
+        count += c.len_utf16();
+        count > units
+    });
+    found.map_or(text.len(), |(i, _)| i)
 }
 
 fn clean(text: &str, breaks: bool) -> String {

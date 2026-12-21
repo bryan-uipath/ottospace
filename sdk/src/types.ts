@@ -222,7 +222,6 @@ export type Feature =
   | "suggested_reply"
   | "side_questions"
   | "whisper"
-  | "later"
   | "cookie_import"
   | "history"
   | "curtain"
@@ -301,7 +300,6 @@ export type RailSection = "workspace" | "everywhere";
 export type Heading =
   | "needs_you"
   | "running"
-  | "snoozed"
   | "later"
   | "done_today"
   | "done"
@@ -419,6 +417,10 @@ export interface Viewer {
   cursor?: number;
   /** The editor's selection, while not empty: `[anchor, head]`, bytes. */
   selection?: [number, number];
+  /** Unsaved changes (`editor`). */
+  dirty?: boolean;
+  /** The file changed on disk under unsaved changes (`editor`): the foot asks. */
+  conflict?: "changed" | "displaced";
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
@@ -517,6 +519,10 @@ export interface ViewerDrawn {
   /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
   caret_rect?: Rect | null;
   lines_rect?: Rect;
+  /** A test run's (`editor`, `diff_comments`): the gutter's + on the caret's line. */
+  plus_rect?: Rect | null;
+  /** A test run's (`editor`): the conflict foot's buttons, while it shows. */
+  conflict_rects?: { mine: Rect | null; theirs: Rect | null; diff: Rect | null } | null;
   /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
   tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */
@@ -602,7 +608,7 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then, in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
   then: "start" | "back";
@@ -616,7 +622,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time. Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -3086,7 +3092,7 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words (`later`): `now`, `at 22:00`. Null: the flag is off. */ when: string | null } | null;
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null } | null;
   /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */

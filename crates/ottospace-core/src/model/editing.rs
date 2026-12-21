@@ -1,0 +1,693 @@
+//! Editing a file viewer's text (`editor`, insert mode): typing and the input method, editing
+//! keys, paste, cut, undo, ⌘S and what the disk says back. Only the user edits or saves; the
+//! shell writes (`Effect::SaveFile`) and says how it went (`ViewerSaved`). A clean text follows
+//! the disk; an unsaved one never reloads or overwrites: its foot asks. Design:
+//! `docs/ai/editor/plan.md`.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use super::{Effect, Kind, Model, PaneId};
+use crate::buffer::Buffer;
+use crate::caret::{self, Caret, Choice, Conflict, EditKey, Input, Saved, Stamp};
+use crate::viewer::{Read, Viewer};
+
+/// Why a client may not type in, save or answer for a file the user edits.
+pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
+/// Why a client may not say what a save did.
+pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
+/// Why ⌃G opens no editor: it would read the file without the unsaved changes.
+pub(crate) const SAVE_FIRST: &str = "Unsaved changes: save them (⌘S) before opening your editor";
+/// Why a tab or a routine's other tab is not shown over unsaved text.
+pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
+/// Why a client may not close a viewer's unsaved text.
+pub(crate) const CLOSES_ALONE: &str = "only the user closes a file with unsaved changes";
+
+/// Typing this long after the last key starts another undo step.
+pub(crate) const PAUSE_MS: u64 = 1000;
+
+/// What a run of edits is, for undo's steps: typing joins typing (without a pause), deleting
+/// joins deleting; anything else is a step of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Run {
+    #[default]
+    Alone,
+    Typing {
+        at: u64,
+    },
+    Deleting,
+}
+
+/// A viewer's text and what editing it keeps. Never in the state.
+#[derive(Clone, Debug)]
+pub(crate) struct Doc {
+    pub(crate) buffer: Buffer,
+    run: Run,
+    /// Where the caret was after the last edit; none once a key or the pointer moved it: the
+    /// next edit then starts a step.
+    pub(super) after: Option<usize>,
+    /// The file's stamp when its saved text was read or written: a save expects it there.
+    base: Stamp,
+    /// The file's latest stamp seen, read or found by a save: Keep mine expects it.
+    disk: Stamp,
+    /// Their text: the file's, read under unsaved changes, or a write a save displaced.
+    theirs: Option<Arc<str>>,
+    /// A save on its way: the revision it writes.
+    saving: Option<u64>,
+}
+
+impl Doc {
+    pub(crate) fn new(text: &str, stamp: Stamp) -> Self {
+        let buffer = Buffer::new(text);
+        Doc { buffer, run: Run::Alone, after: None, base: stamp, disk: stamp, theirs: None, saving: None }
+    }
+}
+
+/// Lines as the viewer counts them (`Read::Shown`): a last one with no break counts, an empty
+/// text has none.
+fn counted(buffer: &Buffer) -> u32 {
+    let text = buffer.text();
+    let lines = buffer.lines() - usize::from(text.is_empty() || text.ends_with('\n'));
+    lines.min(u32::MAX as usize) as u32
+}
+
+/// `view` after its text changed: its lines counted again, its marks and picked rows within them.
+fn recounted(view: &mut Viewer, buffer: &Buffer) {
+    let lines = counted(buffer);
+    view.read = Read::Shown { lines };
+    view.marked = view.marked.and_then(|at| at.within(lines));
+    if view.select.is_some_and(|[a, b]| a.max(b) >= lines) {
+        view.select = None;
+    }
+}
+
+impl Model {
+    /// True if viewer `pane`'s text has unsaved changes.
+    pub fn viewer_dirty(&self, pane: PaneId) -> bool {
+        self.buffers.get(&pane).is_some_and(|doc| doc.buffer.dirty())
+    }
+
+    /// The focused viewer, if its text can be edited (`editor`).
+    pub fn keyboard_editor(&self) -> Option<PaneId> {
+        self.keyboard_viewer().filter(|id| self.viewers.get(id).is_some_and(|view| view.caret.is_some()))
+    }
+
+    /// True if `key` changes the focused viewer's text or saves it: the user's alone.
+    pub(super) fn edit_keyed(&self, key: &str) -> bool {
+        self.keyboard_editor().is_some() && caret::edit_key(key).is_some()
+    }
+
+    /// True if closing viewer `pane` loses text: unsaved, or a write its save displaced, unanswered.
+    pub fn viewer_unsaved(&self, pane: PaneId) -> bool {
+        self.buffers.get(&pane).is_some_and(|doc| doc.buffer.dirty() || doc.theirs.is_some())
+    }
+
+    /// True if viewer `pane`'s conflict has their text to take (none: the file is gone or not text).
+    pub fn viewer_theirs(&self, pane: PaneId) -> bool {
+        self.buffers.get(&pane).is_some_and(|doc| doc.theirs.is_some())
+    }
+
+    /// Pane `pane` holds what closing it loses: an app's unsaved window, a viewer's unsaved text.
+    pub(super) fn unsaved(&self, pane: PaneId) -> bool {
+        self.edited.contains(&pane) || self.viewer_unsaved(pane)
+    }
+
+    /// The first viewer with unsaved text in tab `index` (default: the active one).
+    pub(super) fn tab_unsaved(&self, index: Option<usize>) -> Option<PaneId> {
+        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active))?;
+        panes.into_iter().find(|pane| self.viewer_unsaved(*pane))
+    }
+
+    /// `panes`' viewers with unsaved text, as rows of a close's question (`Running`).
+    pub(super) fn unsaved_rows(&self, panes: &[PaneId]) -> Vec<super::Running> {
+        let named = |pane: &PaneId| match self.pane(*pane).map(|p| &p.kind) {
+            Some(Kind::File { path }) => Some(path.rsplit('/').next().unwrap_or(path).to_string()),
+            _ => None,
+        };
+        let rows = panes.iter().filter(|pane| self.viewer_unsaved(**pane));
+        let row = |pane: &PaneId| super::Running {
+            pane: *pane,
+            program: Some(format!("{}, unsaved changes", named(pane).unwrap_or_default())),
+            background: false,
+        };
+        rows.map(row).collect()
+    }
+
+    /// Text into the focused editable viewer, at `at` (ms): typed, composed, or pasted.
+    pub(super) fn viewer_input(&mut self, input: Input, at: u64, effects: &mut Vec<Effect>) {
+        let Some(id) = self.keyboard_editor() else { return };
+        let Some((caret, doc)) = self.viewers.get(&id).and_then(|v| v.caret.clone()).zip(self.buffers.get(&id)) else {
+            return;
+        };
+        let len = doc.buffer.text().len();
+        match input {
+            Input::Type { text, over, mark } => {
+                let over = match over {
+                    Some([a, b]) => a.min(len)..b.min(len),
+                    None => caret.marked.clone().unwrap_or_else(|| caret.selection()),
+                };
+                // A line break typed is a step of its own, as ↵ is.
+                let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
+                self.change(id, over, &text, run, mark, effects);
+            }
+            Input::Unmark => {
+                if let Some(view) = self.viewers.get_mut(&id).and_then(|v| v.caret.as_mut()) {
+                    view.marked = None;
+                }
+            }
+            Input::Paste { text } => {
+                let text = caret::pasted(&doc.buffer, &text);
+                self.change(id, caret.selection(), &text, Run::Alone, false, effects);
+            }
+        }
+    }
+
+    /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
+    pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
+        let Some((caret, doc)) = self.viewers.get(&id).and_then(|v| v.caret.clone()).zip(self.buffers.get_mut(&id))
+        else {
+            return;
+        };
+        match key {
+            EditKey::Delete { back, by } => {
+                let gone = caret.deletion(&doc.buffer, back, by);
+                self.change(id, gone, "", Run::Deleting, false, effects);
+            }
+            EditKey::Newline => {
+                let text = caret::newline(&doc.buffer, caret.selection().start);
+                self.change(id, caret.selection(), &text, Run::Alone, false, effects);
+            }
+            EditKey::Tab => {
+                let text = caret::indent(&doc.buffer);
+                self.change(id, caret.selection(), text, Run::Alone, false, effects);
+            }
+            // The shell put the selection on the clipboard first.
+            EditKey::Cut if !caret.selection().is_empty() => {
+                self.change(id, caret.selection(), "", Run::Alone, false, effects);
+            }
+            EditKey::Cut => {}
+            EditKey::Undo | EditKey::Redo => {
+                let back = if key == EditKey::Undo { doc.buffer.undo() } else { doc.buffer.redo() };
+                let Some(back) = back else { return };
+                doc.run = Run::Alone;
+                doc.after = None;
+                self.caret_after(id, Caret::at(back.end), effects);
+            }
+            EditKey::Save => self.save(id, false, effects),
+        }
+    }
+
+    /// `over` replaced by `text` in viewer `id`, joining the open undo step if `run` goes on
+    /// from it; the caret after it (`mark`: what landed is the input method's, marked).
+    fn change(&mut self, id: PaneId, over: Range<usize>, text: &str, run: Run, mark: bool, effects: &mut Vec<Effect>) {
+        let Some((view, doc)) = self.viewers.get_mut(&id).zip(self.buffers.get_mut(&id)) else { return };
+        let head = view.caret.as_ref().map(|c| c.head);
+        let joins = doc.after == head
+            && match (doc.run, run) {
+                (Run::Typing { at: was }, Run::Typing { at }) => at.saturating_sub(was) < PAUSE_MS,
+                (Run::Deleting, Run::Deleting) => true,
+                _ => false,
+            };
+        if !joins {
+            doc.buffer.seal();
+        }
+        let landed = doc.buffer.replace(over, text);
+        if run == Run::Alone {
+            doc.buffer.seal();
+        }
+        let mut now = Caret::at(landed.end);
+        now.marked = Some(landed).filter(|landed| mark && !landed.is_empty());
+        (doc.run, doc.after) = (run, Some(now.head));
+        self.caret_after(id, now, effects);
+    }
+
+    /// Viewer `id`'s caret is `now` after its text changed: its lines counted, the view on it.
+    fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+        let Some((view, doc)) = self.viewers.get_mut(&id).zip(self.buffers.get(&id)) else { return };
+        recounted(view, &doc.buffer);
+        let line = doc.buffer.line_of(now.head) as u32;
+        (view.caret, view.pending, view.dirty) = (Some(now), Default::default(), doc.buffer.dirty());
+        if let Some(top) = view.follow(line) {
+            effects.push(Effect::ViewerScroll { pane: id, top });
+        }
+    }
+
+    /// ⌘S, or Keep mine (`anyway`): the text to the shell to write, expecting the file as last
+    /// read or saved (Keep mine: as last seen). Not while a conflict asks, a save is on its way,
+    /// or nothing changed.
+    fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
+        let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
+        let (Some(view), Some(doc)) = (self.viewers.get(&id), self.buffers.get_mut(&id)) else { return };
+        if doc.saving.is_some() || (!anyway && (view.conflict.is_some() || !doc.buffer.dirty())) {
+            return;
+        }
+        let revision = doc.buffer.revision();
+        doc.saving = Some(revision);
+        let expect = if anyway { doc.disk } else { doc.base };
+        let text = Arc::from(doc.buffer.text());
+        effects.push(Effect::SaveFile { pane: id, path, text, revision, expect });
+    }
+
+    /// What the shell's write of viewer `pane`'s `revision` did.
+    pub(super) fn viewer_saved(&mut self, pane: PaneId, revision: u64, saved: Saved, effects: &mut Vec<Effect>) {
+        let Some((view, doc)) = self.viewers.get_mut(&pane).zip(self.buffers.get_mut(&pane)) else { return };
+        if doc.saving != Some(revision) {
+            return;
+        }
+        doc.saving = None;
+        match saved {
+            Saved::Written { stamp } => {
+                doc.buffer.saved_as(revision);
+                (doc.base, doc.disk) = (stamp, stamp);
+            }
+            Saved::Changed { stamp } => {
+                doc.disk = stamp;
+                view.conflict = Some(Conflict::Changed);
+            }
+            Saved::Displaced { theirs, stamp } => {
+                doc.buffer.saved_as(revision);
+                (doc.base, doc.disk, doc.theirs) = (stamp, stamp, Some(theirs));
+                view.conflict = Some(Conflict::Displaced);
+            }
+            Saved::Failed { why } => effects.push(Effect::Notice { text: format!("Not saved: {why}") }),
+        }
+        view.dirty = doc.buffer.dirty();
+    }
+
+    /// The user's answer to viewer `pane`'s conflict: write theirs over (Keep mine), take their
+    /// text as one undoable change (Take theirs), or the file's diff beside it (Show diff).
+    pub(super) fn viewer_conflict(&mut self, pane: PaneId, choice: Choice, effects: &mut Vec<Effect>) {
+        let Some(conflict) = self.viewers.get(&pane).and_then(|view| view.conflict) else { return };
+        match choice {
+            Choice::Mine => {
+                if let Some((view, doc)) = self.viewers.get_mut(&pane).zip(self.buffers.get_mut(&pane)) {
+                    (view.conflict, doc.theirs) = (None, None);
+                }
+                // Displaced: ours is on disk already.
+                if conflict == Conflict::Changed {
+                    self.save(pane, true, effects);
+                }
+            }
+            Choice::Theirs => {
+                let Some(doc) = self.buffers.get_mut(&pane) else { return };
+                let Some(theirs) = doc.theirs.take() else { return };
+                doc.buffer.seal();
+                let len = doc.buffer.text().len();
+                doc.buffer.replace(0..len, &theirs);
+                // The disk has theirs: clean, and undo brings ours back, unsaved.
+                if conflict == Conflict::Changed {
+                    let revision = doc.buffer.revision();
+                    doc.buffer.saved_as(revision);
+                    doc.base = doc.disk;
+                }
+                doc.buffer.seal();
+                (doc.run, doc.after) = (Run::Alone, None);
+                let head = self.viewers.get(&pane).and_then(|v| v.caret.as_ref()).map_or(0, |c| c.head);
+                let now = Caret::at(doc.buffer.snap(head));
+                if let Some(view) = self.viewers.get_mut(&pane) {
+                    view.conflict = None;
+                }
+                self.caret_after(pane, now, effects);
+            }
+            Choice::Diff => {
+                let Some(Kind::File { path }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
+                self.open_diff(path, Some(pane), None, effects);
+            }
+        }
+    }
+
+    /// The shell read viewer `pane`'s file as `text`, its stamp `stamp`. New: its text, the caret
+    /// kept within. The same as ours: clean. Changed under a clean text: read again, the caret
+    /// kept. Changed under unsaved changes (or a save on its way): kept, and the foot asks.
+    pub(super) fn viewer_text(&mut self, pane: PaneId, path: &str, text: &str, stamp: Stamp) {
+        let shows = self.pane(pane).is_some_and(|open| open.kind == Kind::File { path: path.to_string() });
+        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && super::caret::takes_caret(view)) else {
+            return;
+        };
+        let reload = |view: &mut Viewer| {
+            let doc = Doc::new(text, stamp);
+            view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
+            view.conflict = None;
+            doc
+        };
+        let doc = match self.buffers.remove(&pane) {
+            None => reload(view),
+            Some(mut doc) if doc.buffer.text() == text => {
+                doc.disk = stamp;
+                if doc.saving.is_none() {
+                    let revision = doc.buffer.revision();
+                    doc.buffer.saved_as(revision);
+                    doc.base = stamp;
+                    if view.conflict == Some(Conflict::Changed) {
+                        (view.conflict, doc.theirs) = (None, None);
+                    }
+                }
+                doc
+            }
+            Some(doc) if !doc.buffer.dirty() && doc.saving.is_none() && view.conflict.is_none() => reload(view),
+            Some(mut doc) => {
+                (doc.disk, doc.theirs, view.conflict) = (stamp, Some(Arc::from(text)), Some(Conflict::Changed));
+                doc
+            }
+        };
+        recounted(view, &doc.buffer);
+        view.dirty = doc.buffer.dirty();
+        self.buffers.insert(pane, doc);
+    }
+
+    /// The file under viewer `pane`'s unsaved changes is gone or no longer text: they are kept,
+    /// with its read as it was, and the foot asks. True: so kept.
+    pub(super) fn viewer_lost(&mut self, pane: PaneId, read: &Read) -> bool {
+        let (Some(view), Some(doc)) = (self.viewers.get_mut(&pane), self.buffers.get_mut(&pane)) else { return false };
+        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || view.caret.is_none() {
+            return false;
+        }
+        // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.
+        if *read == Read::Missing {
+            doc.disk = None;
+        }
+        (doc.theirs, view.conflict) = (None, Some(Conflict::Changed));
+        true
+    }
+
+    /// The gutter's + on viewer `pane`'s `line` (`editor`): a comment on the
+    /// caret's selected lines, if `line` is one of them, else on that line.
+    pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
+        let Some((view, doc)) = self.viewers.get_mut(&pane).zip(self.buffers.get(&pane)) else { return };
+        let Some(caret) = view.caret.as_ref().filter(|_| view.selectable() && line < view.rows()) else { return };
+        let [first, last] = caret.lines(&doc.buffer);
+        let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
+        view.select = Some(picked);
+        effects.extend(self.comment_open(pane));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::Feature;
+    use crate::layout::Axis;
+    use crate::model::{Action, Origin};
+
+    const PATH: &str = "/w/app/src/main.rs";
+    const STAMP: Stamp = Some([1, 2, 3]);
+
+    fn opened(text: &str) -> (Model, PaneId) {
+        let mut m = Model::default();
+        let open = Action::OpenFile {
+            path: PATH.into(),
+            axis: Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        m.update(open);
+        let id = m.focused.unwrap_or_default();
+        let read = Read::Shown { lines: text.lines().count() as u32 };
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read }.sent_by(Origin::System));
+        read_text(&mut m, id, text, STAMP);
+        (m, id)
+    }
+
+    fn read_text(m: &mut Model, id: PaneId, text: &str, stamp: Stamp) {
+        let read = Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(text), stamp };
+        m.update(read.sent_by(Origin::System));
+    }
+
+    fn text(m: &Model, id: PaneId) -> String {
+        m.viewer_buffer(id).map(|b| b.text().to_string()).unwrap_or_default()
+    }
+
+    fn typed(m: &mut Model, words: &str, at: u64) -> Vec<Effect> {
+        let input = Input::Type { text: words.into(), over: None, mark: false };
+        m.update(Action::ViewerInput { input, at })
+    }
+
+    fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
+        keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    fn save(m: &mut Model) -> Option<(u64, Stamp)> {
+        keys(m, &["cmd-s"]).into_iter().find_map(|e| match e {
+            Effect::SaveFile { revision, expect, .. } => Some((revision, expect)),
+            _ => None,
+        })
+    }
+
+    fn saved(m: &mut Model, id: PaneId, revision: u64, saved: Saved) -> Vec<Effect> {
+        m.update(Action::ViewerSaved { pane: id, revision, saved }.sent_by(Origin::System))
+    }
+
+    #[test]
+    fn typing_runs_are_one_undo_step_and_a_pause_or_a_move_starts_another() {
+        let (mut m, id) = opened("fn main() {}\n");
+        keys(&mut m, &["cmd-right"]);
+        for (n, c) in " // hi".chars().enumerate() {
+            typed(&mut m, &c.to_string(), 100 + n as u64 * 50);
+        }
+        assert_eq!(text(&m, id), "fn main() {} // hi\n");
+        // A pause, then more: its own step.
+        typed(&mut m, "!", 5000);
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "fn main() {} // hi\n");
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "fn main() {}\n");
+        assert_eq!(m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head), Some(12));
+        keys(&mut m, &["cmd-shift-z"]);
+        assert_eq!(text(&m, id), "fn main() {} // hi\n");
+        // A move between two keys splits them.
+        typed(&mut m, "a", 6000);
+        keys(&mut m, &["left", "right"]);
+        typed(&mut m, "b", 6010);
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "fn main() {} // hia\n");
+        // Deletes run together, apart from typing.
+        keys(&mut m, &["backspace", "backspace", "alt-backspace"]);
+        assert_eq!(text(&m, id), "fn main() {} // \n");
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "fn main() {} // hia\n");
+    }
+
+    #[test]
+    fn keys_delete_by_character_word_and_line_and_enter_keeps_the_ending_and_indent() {
+        let (mut m, id) = opened("a\r\n    let x = 1;\r\n");
+        keys(&mut m, &["down", "cmd-right"]);
+        keys(&mut m, &["enter"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = 1;\r\n    \r\n", "CRLF and the indent");
+        keys(&mut m, &["cmd-backspace"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = 1;\r\n\r\n", "⌘⌫: to the line's start");
+        keys(&mut m, &["backspace"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = 1;\r\n", "over `\\r\\n` at once");
+        keys(&mut m, &["alt-backspace"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = \r\n", "⌥⌫: the word and what follows it");
+        // ⌦ a space, ⌥⌦ to `let`'s end; Tab indents as the file does (its least indent, 1: two spaces).
+        keys(&mut m, &["cmd-left", "delete", "alt-delete", "tab"]);
+        assert_eq!(text(&m, id), "a\r\n   x = \r\n");
+    }
+
+    #[test]
+    fn paste_takes_the_files_line_endings_and_cut_takes_the_selection() {
+        let (mut m, id) = opened("one\r\ntwo\r\n");
+        keys(&mut m, &["down", "shift-cmd-right"]);
+        keys(&mut m, &["cmd-x"]);
+        assert_eq!(text(&m, id), "one\r\n\r\n");
+        let paste = Input::Paste { text: "a\nb".into() };
+        m.update(Action::ViewerInput { input: paste, at: 0 });
+        assert_eq!(text(&m, id), "one\r\na\r\nb\r\n");
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "one\r\n\r\n", "a paste is its own step");
+    }
+
+    #[test]
+    fn the_input_method_marks_its_text_until_it_commits() {
+        let (mut m, id) = opened("x\n");
+        let mark = |text: &str| Input::Type { text: text.into(), over: None, mark: true };
+        m.update(Action::ViewerInput { input: mark("n"), at: 0 });
+        m.update(Action::ViewerInput { input: mark("に"), at: 10 });
+        let marked = m.viewer(id).and_then(|v| v.caret.as_ref()).and_then(|c| c.marked.clone());
+        assert_eq!((text(&m, id), marked), ("にx\n".into(), Some(0..3)));
+        typed(&mut m, "日", 20);
+        let marked = m.viewer(id).and_then(|v| v.caret.as_ref()).and_then(|c| c.marked.clone());
+        assert_eq!((text(&m, id), marked), ("日x\n".into(), None));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(text(&m, id), "x\n", "the composition and its word, one step");
+    }
+
+    #[test]
+    fn save_writes_and_cleans_only_once_the_shell_says_it_wrote() {
+        let (mut m, id) = opened("a\n");
+        assert_eq!(save(&mut m), None, "clean: nothing to write");
+        typed(&mut m, "b", 0);
+        assert!(m.viewer(id).is_some_and(|v| v.dirty));
+        let (revision, expect) = save(&mut m).expect("a write");
+        assert_eq!(expect, STAMP);
+        assert!(save(&mut m).is_none(), "one save at a time");
+        // Typed during the write: still dirty after it.
+        typed(&mut m, "c", 10);
+        saved(&mut m, id, revision, Saved::Written { stamp: Some([9, 9, 9]) });
+        assert!(m.viewer(id).is_some_and(|v| v.dirty));
+        keys(&mut m, &["cmd-z"]);
+        assert!(m.viewer(id).is_some_and(|v| !v.dirty), "undone to what was written");
+        // A failure says why and keeps the changes.
+        keys(&mut m, &["cmd-shift-z"]);
+        let (revision, expect) = save(&mut m).expect("a write");
+        assert_eq!(expect, Some([9, 9, 9]), "expects what it wrote");
+        let said = saved(&mut m, id, revision, Saved::Failed { why: "disk full".into() });
+        assert_eq!(said, vec![Effect::Notice { text: "Not saved: disk full".into() }]);
+        assert!(m.viewer(id).is_some_and(|v| v.dirty));
+        // A socket client neither types nor saves.
+        let typed = Action::ViewerInput { input: Input::Paste { text: "x".into() }, at: 0 };
+        assert_eq!(m.refusal(&typed, Origin::Socket), Some(USERS_ALONE));
+        assert_eq!(m.refusal(&Action::ViewerKey { key: "cmd-s".into() }, Origin::Socket), Some(USERS_ALONE));
+        assert_eq!(m.refusal(&Action::ViewerKey { key: "cmd-down".into() }, Origin::Socket), None);
+        let saved = Action::ViewerSaved { pane: id, revision, saved: Saved::Written { stamp: None } };
+        assert_eq!(m.refusal(&saved, Origin::Socket), Some(SHELLS_ALONE));
+    }
+
+    #[test]
+    fn a_clean_text_follows_the_disk_and_a_dirty_one_asks() {
+        let (mut m, id) = opened("one\ntwo\n");
+        keys(&mut m, &["down", "right"]);
+        read_text(&mut m, id, "one\ntwo\nthree\n", Some([2, 0, 0]));
+        assert_eq!((text(&m, id), m.viewer(id).and_then(|v| v.conflict)), ("one\ntwo\nthree\n".into(), None));
+        assert_eq!(m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head), Some(5), "the caret kept");
+        assert_eq!(m.viewer(id).map(|v| v.read.clone()), Some(Read::Shown { lines: 3 }));
+        // Dirty: kept, and asked; ⌘S writes nothing meanwhile.
+        typed(&mut m, "X", 0);
+        read_text(&mut m, id, "agent's\n", Some([3, 0, 0]));
+        assert_eq!(text(&m, id), "one\ntXwo\nthree\n");
+        assert_eq!(m.viewer(id).and_then(|v| v.conflict), Some(Conflict::Changed));
+        assert_eq!(save(&mut m), None);
+        // Take theirs: one undoable step, clean; undo brings ours back, unsaved.
+        m.update(Action::ViewerConflict { pane: id, choice: Choice::Theirs });
+        assert_eq!((text(&m, id), m.viewer(id).map(|v| v.dirty)), ("agent's\n".into(), Some(false)));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!((text(&m, id), m.viewer(id).map(|v| v.dirty)), ("one\ntXwo\nthree\n".into(), Some(true)));
+        // Keep mine: written over theirs, expecting theirs on disk.
+        read_text(&mut m, id, "again\n", Some([4, 0, 0]));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        let expect = effects.iter().find_map(|e| match e {
+            Effect::SaveFile { expect, .. } => Some(*expect),
+            _ => None,
+        });
+        assert_eq!((expect, m.viewer(id).and_then(|v| v.conflict)), (Some(Some([4, 0, 0])), None));
+        // Read back what we have, while it is written: kept dirty until the write says so.
+        read_text(&mut m, id, "one\ntXwo\nthree\n", Some([5, 0, 0]));
+        assert!(m.viewer(id).is_some_and(|v| v.dirty && v.conflict.is_none()));
+        // Gone under unsaved changes: kept, asked.
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Missing }.sent_by(Origin::System));
+        assert_eq!((text(&m, id), m.viewer(id).and_then(|v| v.conflict)), ("ba\n".into(), Some(Conflict::Changed)));
+        // Nothing of theirs to take; Keep mine makes it again (expects none there).
+        assert!(!m.viewer_theirs(id));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        assert!(effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: None, .. })), "{effects:?}");
+        // No longer text: Keep mine learns its stamp from a first try, then writes over it.
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Binary }.sent_by(Origin::System));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        let revision = effects.iter().find_map(|e| match e {
+            Effect::SaveFile { revision, .. } => Some(*revision),
+            _ => None,
+        });
+        saved(&mut m, id, revision.unwrap_or_default(), Saved::Changed { stamp: Some([9, 0, 0]) });
+        m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Binary }.sent_by(Origin::System));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
+        let expect = Some([9, 0, 0]);
+        assert!(effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: e, .. } if *e == expect)), "{effects:?}");
+    }
+
+    #[test]
+    fn a_save_that_finds_the_file_changed_or_displaces_a_write_asks() {
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        let (revision, _) = save(&mut m).expect("a write");
+        saved(&mut m, id, revision, Saved::Changed { stamp: Some([7, 0, 0]) });
+        assert_eq!(m.viewer(id).map(|v| (v.dirty, v.conflict)), Some((true, Some(Conflict::Changed))));
+        // Theirs read: Show diff opens the file's diff beside it.
+        read_text(&mut m, id, "theirs\n", Some([7, 0, 0]));
+        let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Diff });
+        assert!(m.viewers.values().any(|v| v.diff), "{effects:?}");
+        // Displaced: ours on disk, clean; Take theirs puts theirs back as an unsaved change.
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        let (revision, _) = save(&mut m).expect("a write");
+        saved(&mut m, id, revision, Saved::Displaced { theirs: Arc::from("lost\n"), stamp: Some([8, 0, 0]) });
+        assert_eq!(m.viewer(id).map(|v| (v.dirty, v.conflict)), Some((false, Some(Conflict::Displaced))));
+        // Unanswered, theirs is only here: closing asks.
+        m.update(Action::Close { pane: Some(id) });
+        assert_eq!(m.confirm.as_ref().and_then(|c| c.edited), Some(id));
+        m.update(Action::QuitCancel);
+        m.update(Action::ViewerConflict { pane: id, choice: Choice::Theirs });
+        assert_eq!((text(&m, id), m.viewer(id).map(|v| (v.dirty, v.conflict))), ("lost\n".into(), Some((true, None))));
+    }
+
+    #[test]
+    fn unsaved_text_outlives_a_tab_close_a_clients_close_and_the_flag_turned_off() {
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        // A second tab, then the user's close of the first: kept, focused, said.
+        m.update(Action::NewTab);
+        let effects = m.update(Action::CloseTab { index: Some(0) });
+        assert!(effects.contains(&Effect::Notice { text: KEEP_FIRST.into() }), "{effects:?}");
+        assert_eq!((m.focused, text(&m, id)), (Some(id), "ba\n".to_string()));
+        // A client's close of it, or of its tab: refused.
+        let close = Action::Close { pane: Some(id) };
+        assert_eq!(m.refusal(&close, Origin::Socket), Some(CLOSES_ALONE));
+        assert_eq!(m.refusal(&Action::CloseTab { index: None }, Origin::Socket), Some(CLOSES_ALONE));
+        // `editor` off: no caret, the text kept and still asked about; on again, back.
+        let off = m.features.with(Feature::Editor, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|v| v.caret.is_none()) && m.viewer_unsaved(id));
+        let on = m.features.with(Feature::Editor, true);
+        m.update(Action::SetFeatures { features: on }.sent_by(Origin::System));
+        assert!(m.viewer(id).is_some_and(|v| v.caret.is_some() && v.dirty));
+        assert_eq!(text(&m, id), "ba\n");
+    }
+
+    #[test]
+    fn closing_or_quitting_over_unsaved_text_asks_and_ctrl_g_waits_for_a_save() {
+        let (mut m, id) = opened("a\n");
+        typed(&mut m, "b", 0);
+        m.update(Action::Close { pane: Some(id) });
+        assert_eq!(m.confirm.as_ref().and_then(|c| c.edited), Some(id));
+        m.update(Action::QuitCancel);
+        let quit = m.update(Action::QuitAsked { running: Vec::new() });
+        assert!(quit.is_empty(), "asked first");
+        let rows = m.confirm.as_ref().map(|c| c.unsent.iter().map(|u| u.line()).collect::<Vec<_>>());
+        assert_eq!(rows, Some(vec!["Unsaved changes · main.rs".to_string()]));
+        m.update(Action::QuitCancel);
+        assert_eq!(keys(&mut m, &["ctrl-g"]), vec![Effect::Notice { text: SAVE_FIRST.into() }]);
+        // A reused viewer with unsaved text is not reused: the next file opens beside it.
+        let open = Action::OpenFile {
+            path: "/w/b.rs".into(),
+            axis: Axis::Right,
+            beside: Some(id),
+            reuse: true,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        m.update(open);
+        assert!(m.pane(id).is_some_and(|p| p.kind == Kind::File { path: PATH.into() }));
+    }
+
+    #[test]
+    fn the_gutter_plus_comments_on_the_selected_lines_or_its_own() {
+        let (mut m, id) = opened("a\nb\nc\n");
+        keys(&mut m, &["shift-down", "shift-down"]);
+        m.update(Action::ViewerComment { pane: id, line: 1 });
+        assert_eq!(m.viewer(id).and_then(|v| v.select), Some([0, 1]), "line 2's start ends it: lines 1 and 2");
+        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })));
+        let (mut m, id) = opened("a\nb\nc\n");
+        m.update(Action::ViewerComment { pane: id, line: 2 });
+        assert_eq!(m.viewer(id).and_then(|v| v.select), Some([2, 2]));
+        // Letters type; they are no comment keys.
+        keys(&mut m, &["escape"]);
+        assert!(!m.viewer_takes("V") && !m.viewer_takes("j") && m.viewer_takes("ctrl-d"));
+    }
+}

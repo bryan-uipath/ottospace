@@ -113,6 +113,7 @@ mod dictate_live;
 mod divider;
 mod drawer_rail;
 mod ear;
+mod editing;
 mod editor;
 mod event_log;
 mod evidence;
@@ -939,6 +940,11 @@ enum Mark {
     ViewerMarked(PaneId),
     /// A viewer's caret (`editor`): a test run's `caret_rect`.
     ViewerCaret(PaneId),
+    /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
+    /// `viewers[n].conflict_rects`.
+    Conflict(PaneId, u8),
+    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
@@ -1183,6 +1189,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// Saves being written (`editing`): the viewer, its text's revision, and what the write did.
+    saves: Vec<(PaneId, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
@@ -1944,6 +1952,7 @@ impl Workspace {
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
+                    this.sync_saves(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2269,6 +2278,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            saves: Vec::new(),
             web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
@@ -2929,6 +2939,7 @@ impl Workspace {
                             Mark::Close(pane.id),
                             Mark::ViewerMarked(pane.id),
                             Mark::ViewerCaret(pane.id),
+                            Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)
                     });
@@ -3238,6 +3249,9 @@ impl Workspace {
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::SaveFile { pane, path, text, revision, expect } => {
+                    self.save_file(*pane, path, text.clone(), *revision, *expect)
+                }
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
                     if let Err(why) = self.open_editor(text) {
@@ -5386,6 +5400,19 @@ impl Workspace {
         {
             let paste = Action::Paste { pane, amount: clip::Amount::default() };
             if let Some(why) = self.model.refusal(&paste, Origin::Socket) {
+                return Some(why);
+            }
+        }
+        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
+            let m = key.modifiers;
+            let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
+            let input = ottospace_core::caret::Input::Type { text: String::new(), over: None, mark: false };
+            let action = match types {
+                true => Action::ViewerInput { input, at: 0 },
+                false => Action::ViewerKey { key: viewer::with_mods(key) },
+            };
+            if let Some(why) = self.model.refusal(&action, Origin::Socket) {
                 return Some(why);
             }
         }
@@ -7758,7 +7785,10 @@ impl Workspace {
             return;
         }
         let text = self.clipboard.text(cx);
-        if self.editor_paste(text.as_deref()) || self.talk_paste(text.clone()) {
+        if self.editor_paste(text.as_deref())
+            || self.talk_paste(text.clone())
+            || self.viewer_paste(text.clone(), window, cx)
+        {
             return;
         }
         let (Some(pane), Some(text)) = (self.model.keyboard_terminal(), text) else { return };
@@ -8741,6 +8771,10 @@ impl Workspace {
                 let same =
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
                 format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
+            }
+            // Unsaved changes (`editor`): a dot after its name.
+            Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
+                format!("{} ●", viewer::name_and_dir(path).0)
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
@@ -11948,7 +11982,7 @@ impl Workspace {
             )
             .on_action(cx.listener(|this, _: &PasteText, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &Cut, window, cx| {
-                if !this.web_edit(web::WebEdit::Cut) {
+                if !this.web_edit(web::WebEdit::Cut) && !this.viewer_cut(window, cx) {
                     this.field_menu(edit::Key::Cut, window, cx)
                 }
             }))
@@ -11962,12 +11996,18 @@ impl Workspace {
             }))
             // ⌘Z and ⇧⌘Z: the field's, else in annotate mode what was drawn.
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
-                if !this.web_edit(web::WebEdit::Undo) && !this.annotate_step(Action::AnnotateUndo, window, cx) {
+                if !this.web_edit(web::WebEdit::Undo)
+                    && !this.annotate_step(Action::AnnotateUndo, window, cx)
+                    && !this.viewer_undo(false, window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::Undo), window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
-                if !this.web_edit(web::WebEdit::Redo) && !this.annotate_step(Action::AnnotateRedo, window, cx) {
+                if !this.web_edit(web::WebEdit::Redo)
+                    && !this.annotate_step(Action::AnnotateRedo, window, cx)
+                    && !this.viewer_undo(true, window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::Redo), window, cx);
                 }
             }))
@@ -12386,6 +12426,8 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::Conflict(..)
+                    | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
             )
         };

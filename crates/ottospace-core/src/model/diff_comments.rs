@@ -247,7 +247,7 @@ impl Model {
     }
 
     /// `c` over a selection: a field for its comment, the one it overlaps written again.
-    fn comment_open(&mut self, id: PaneId) -> Vec<Effect> {
+    pub(super) fn comment_open(&mut self, id: PaneId) -> Vec<Effect> {
         let old = self.selected_comment(id);
         let (comment, words) = old.map_or((None, ""), |c| (Some(c.id), c.text.as_str()));
         let text = Field::new(words, MAX_COMMENT);

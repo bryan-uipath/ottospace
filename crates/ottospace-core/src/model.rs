@@ -2192,6 +2192,32 @@ pub enum Action {
         pane: PaneId,
         path: String,
         text: std::sync::Arc<str>,
+        /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
+        stamp: crate::caret::Stamp,
+    },
+    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// or pasted. The user's alone.
+    ViewerInput {
+        input: crate::caret::Input,
+        at: u64,
+    },
+    /// What the shell's write of viewer `pane`'s text at `revision` did (`Effect::SaveFile`).
+    /// The shell's alone.
+    ViewerSaved {
+        pane: PaneId,
+        revision: u64,
+        saved: crate::caret::Saved,
+    },
+    /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
+    ViewerConflict {
+        pane: PaneId,
+        choice: crate::caret::Choice,
+    },
+    /// The user's click on the gutter's + of viewer `pane`'s `line` (from 0; `diff_comments`): a
+    /// comment on it, or on the caret's selected lines if it is one of them.
+    ViewerComment {
+        pane: PaneId,
+        line: u32,
     },
     /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
@@ -4329,6 +4355,10 @@ impl Action {
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
@@ -4496,7 +4526,12 @@ impl Action {
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. } => Some(Feature::History),
-            Action::ViewerText { .. } | Action::ViewerPoint { .. } => Some(Feature::Editor),
+            Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -5409,6 +5444,16 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
+    /// Write viewer `pane`'s `text` (at `revision`) to `path` (`editor`, the user's ⌘S): only if
+    /// the file is as `expect` says, safely (`docs/ai/editor/plan.md`, "Writing safely"); then
+    /// `ViewerSaved`.
+    SaveFile {
+        pane: PaneId,
+        path: String,
+        text: std::sync::Arc<str>,
+        revision: u64,
+        expect: crate::caret::Stamp,
+    },
     /// Scroll viewer `pane` so line `top` is the first on show.
     ViewerScroll {
         pane: PaneId,
@@ -5973,6 +6018,7 @@ pub mod comment;
 mod cookie_import;
 mod dictate;
 pub mod diff_comments;
+pub mod editing;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -6629,9 +6675,10 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each viewer's text the shell read, by pane (`editor`): never in the state.
+    /// Each viewer's text the shell read and what editing it keeps, by pane (`editor`): never in
+    /// the state.
     #[serde(skip)]
-    pub(crate) buffers: std::collections::BTreeMap<PaneId, crate::buffer::Buffer>,
+    pub(crate) buffers: std::collections::BTreeMap<PaneId, editing::Doc>,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -7231,6 +7278,21 @@ impl Model {
                 if origin == Origin::Socket =>
             {
                 Some(viewer::SHELLS_ALONE)
+            }
+            // A file the user edits is theirs to change and save; what a save wrote, the shell's.
+            Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                Some(editing::USERS_ALONE)
+            }
+            Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            // Nor closes text the user has not saved: the user's own close asks.
+            Action::Close { pane }
+                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
+            {
+                Some(editing::CLOSES_ALONE)
+            }
+            Action::CloseTab { index } if origin == Origin::Socket && self.tab_unsaved(*index).is_some() => {
+                Some(editing::CLOSES_ALONE)
             }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
@@ -8719,7 +8781,7 @@ impl Model {
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
-                None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
+                None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
                 None if let Some(path) = &confirm.unlist => self.repos.iter().any(|r| r.path == *path),
                 // "Delete this worktree?" goes once it is not listed, or something works in it.
@@ -9139,7 +9201,7 @@ impl Model {
             Action::Close { pane } => {
                 // The user's close of an owned window with unsaved changes asks first.
                 match pane.or(self.focused) {
-                    Some(id) if self.by_user && self.edited.contains(&id) => {
+                    Some(id) if self.by_user && self.unsaved(id) => {
                         self.leave(effects);
                         self.confirm = Some(Confirm { edited: Some(id), ..Confirm::default() });
                     }
@@ -9201,6 +9263,11 @@ impl Model {
                 // Home's own tab stays.
                 if self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
                     return;
+                }
+                // Unsaved text in it: kept, and the user shown where.
+                if let Some(pane) = self.tab_unsaved(Some(index)).filter(|_| self.by_user) {
+                    self.act(Action::Focus { pane }, effects);
+                    return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
                 self.leave(effects);
                 self.park_active();
@@ -10607,7 +10674,11 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerText { pane, path, text } => self.viewer_text(pane, &path, &text),
+            Action::ViewerText { pane, path, text, stamp } => self.viewer_text(pane, &path, &text, stamp),
+            Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
+            Action::ViewerSaved { pane, revision, saved } => self.viewer_saved(pane, revision, saved, effects),
+            Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
+            Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
@@ -13918,17 +13989,13 @@ impl Model {
         // Done since the local day began, as the shell says it.
         let day = self.local_day;
         let today = |task: &Task| day > 0 && task.finished_at.is_some_and(|at| at >= day);
-        // `later` on: what waits is one heading, Later, in place of Snoozed.
-        let later = self.features.on(Feature::Later);
-        let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
-                // Snoozed in its header: off Needs you until its agent's news. With `later`, also
-                // while its turn runs (its row keeps the running dot).
-                Heading::NeedsYou if self.snoozed(task.id) => snoozed,
-                Heading::Running if later && self.snoozed(task.id) => Heading::Later,
+                // Snoozed in its header: under Later until its agent's news, also while its turn
+                // runs (its row keeps the running dot).
+                Heading::NeedsYou | Heading::Running if self.snoozed(task.id) => Heading::Later,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
@@ -13939,12 +14006,12 @@ impl Model {
         timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
-            places.push(TaskPlace { heading: snoozed, group, task });
+            places.push(TaskPlace { heading: Heading::Later, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         let when = |place: &TaskPlace| match self.back_at(place.task) {
-            _ if !later || place.heading != Heading::Later => (0, 0),
+            _ if place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -14093,12 +14160,7 @@ impl Model {
             section.count += 1;
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
-                if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(self.back_at(task), now));
-                } else if heading == Heading::Later
-                    && self.features.on(Feature::Later)
-                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
-                {
+                if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
@@ -14208,9 +14270,8 @@ impl Model {
             name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
-            state: if self.features.on(Feature::Later)
-                && task.state.group().is_some_and(|g| g != tasks::Group::Done)
+            // Snoozed, captured and on hold are all Later; a done one is Done.
+            state: if task.state.group().is_some_and(|g| g != tasks::Group::Done)
                 && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
@@ -14609,7 +14670,7 @@ impl Model {
         self.tasks.needs_you() - self.snoozed_needing() + cards
     }
 
-    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
         self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
@@ -16550,6 +16611,10 @@ mod tests {
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
+        Action::ViewerInput { .. },
+        Action::ViewerSaved { .. },
+        Action::ViewerConflict { .. },
+        Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
@@ -17179,8 +17244,12 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
-            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into() },
+            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into(), stamp: None },
             Action::ViewerPoint { pane: 1, line: 0, column: 0, pointer: crate::caret::Pointer::Up },
+            Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 },
+            Action::ViewerSaved { pane: 1, revision: 0, saved: crate::caret::Saved::Written { stamp: None } },
+            Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
+            Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
@@ -18212,6 +18281,19 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
+                    }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
@@ -28562,6 +28644,19 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
+                    }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {

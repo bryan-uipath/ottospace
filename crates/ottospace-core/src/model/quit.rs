@@ -26,6 +26,8 @@ pub enum Kind {
     Editor,
     /// A workspace's review comments (`diff_comments`), not sent.
     Comments,
+    /// A file viewer's unsaved changes (`editor`).
+    File,
 }
 
 /// A draft quitting would lose.
@@ -40,6 +42,9 @@ pub struct Unsent {
     /// Review comments' workspace: going to it shows it.
     #[serde(skip)]
     pub space: Option<super::spaces::Owner>,
+    /// An unsaved file's viewer: going to it focuses it.
+    #[serde(skip)]
+    pub pane: Option<super::PaneId>,
 }
 
 impl Unsent {
@@ -53,6 +58,7 @@ impl Unsent {
             Kind::Capture => "Capture draft",
             Kind::Editor => "Message open in your editor",
             Kind::Comments => "Review comments",
+            Kind::File => "Unsaved changes",
         };
         match self.place.is_empty() {
             true => what.into(),
@@ -119,7 +125,8 @@ impl Model {
     pub fn unsent(&self) -> Vec<Unsent> {
         let editing = self.editing.as_ref().map(|editing| &editing.target);
         let mut rows = Vec::new();
-        let mut row = |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None });
+        let mut row =
+            |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None, pane: None });
         for chat in &self.chats {
             let (subject, place) = (&chat.subject, self.row_named(&chat.subject));
             // The editor's row stands for the message it holds.
@@ -175,7 +182,13 @@ impl Model {
         }
         for space in spaces {
             let (place, space) = (self.space_title(space), Some(space.clone()));
-            rows.push(Unsent { kind: Kind::Comments, place, of: None, space });
+            rows.push(Unsent { kind: Kind::Comments, place, of: None, space, pane: None });
+        }
+        // Each viewer's unsaved text, by its file's name.
+        for id in self.viewers.keys().filter(|id| self.viewer_unsaved(**id)) {
+            let Some(super::Kind::File { path }) = self.pane(*id).map(|pane| &pane.kind) else { continue };
+            let place = path.rsplit('/').next().unwrap_or(path).to_string();
+            rows.push(Unsent { kind: Kind::File, place, of: None, space: None, pane: Some(*id) });
         }
         rows
     }
@@ -194,6 +207,7 @@ impl Model {
             _ => Action::TalkKeys { on: true },
         };
         let open = match (&go.of, &go.space) {
+            _ if let Some(pane) = go.pane => vec![Action::Focus { pane }],
             (_, Some(space)) => vec![Action::SpaceOpen { space: space.clone() }],
             (of, None) => match of {
                 Some(Subject::Task(id)) => vec![Action::TaskTalk { id: *id }, keys],

@@ -99,8 +99,8 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
-    /// Snoozed by the user: back under Needs you at its time, or at its agent's next news.
-    Snoozed,
+    /// What waits: captured, on hold, or snoozed by the user (back under Needs you at its time,
+    /// or at its agent's next news).
     Later,
     /// Done since the local day began, under the active ones.
     DoneToday,
@@ -115,7 +115,6 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
-            Heading::Snoozed => "Snoozed",
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -221,19 +220,17 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
-/// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
-/// its agent's next news (its turn ends, it asks, it exits).
-pub(crate) fn back(until: Option<u64>, now: u64) -> String {
-    let Some(until) = until else { return "on reply".into() };
+/// When a snoozed row is back: `until` its time (ms since 1970), `in 52m`.
+pub(crate) fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
 
-/// A snoozed row's fact under Later (`later`): `back in 52m`, or `when it needs you` (snoozed in
+/// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
 /// its header, back at its agent's news).
 pub(crate) fn when(until: Option<u64>, now: u64) -> String {
     match until {
-        Some(_) => format!("back {}", back(until, now)),
+        Some(until) => format!("back {}", back(until, now)),
         None => "when it needs you".into(),
     }
 }
@@ -305,7 +302,7 @@ impl Segments {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
                 Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
-                Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
+                Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
         s
@@ -411,7 +408,7 @@ pub struct Task {
     #[serde(default = "default_priority")]
     pub priority: u8,
     /// Off the person's plate until its When: snoozed (`Then::Back`), or filed to start by itself
-    /// (`Then::Start`, `later` flag). See `later`.
+    /// (`Then::Start`). See `later`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<crate::later::Later>,
     /// A file's snooze from before snoozes were a Later, read once (`restore`), never written. Not
@@ -1504,12 +1501,11 @@ mod tests {
 
     #[test]
     fn back_says_when_a_snoozed_task_returns() {
-        let at = |until| back(Some(until), 0);
+        let at = |until| back(until, 0);
         assert_eq!(
             [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
             ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
         );
-        assert_eq!(back(None, 0), "on reply");
     }
 
     #[test]
