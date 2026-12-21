@@ -197,6 +197,7 @@ mod typing_log;
 mod ui;
 mod viewer;
 mod viewer_picture;
+mod warm_target;
 mod watchdog;
 mod web;
 #[cfg(feature = "web")]
@@ -3131,7 +3132,8 @@ impl Workspace {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
+                    let warm = self.model.features.on(Feature::WarmTarget);
+                    worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, warm, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::StopStray { group, started } => self.strays.stop(*group, *started),
