@@ -104,7 +104,7 @@ impl Workspace {
                     .when(typed == 0, |d| d.text_color(rgb(theme::MUTED)))
                     .child(if typed == 0 { "Type the code the worker shows".to_string() } else { dots });
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(self.reach_line(&reach, cx))
+                body.child(self.reach_line("machines:copy-pair", &reach, cx))
                     .child(field)
                     .children(error.clone().map(|e| div().text_xs().text_color(rgb(theme::ERROR)).child(e)))
                     .child(buttons(vec![cancel]))
@@ -112,7 +112,7 @@ impl Workspace {
             Pairing::Waiting { closes } => {
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
                 body.child(line(format!("Waiting for the worker… {} left", left(*closes, now))))
-                    .child(self.reach_line(&reach, cx))
+                    .child(self.reach_line("machines:copy-pair", &reach, cx))
                     .child(buttons(vec![cancel]))
             }
             Pairing::Compare { peer, allowed, closes } => {
@@ -160,13 +160,13 @@ impl Workspace {
     }
 
     /// The address a worker types, with Copy; none checked, where to check one.
-    fn reach_line(&self, reach: &[std::net::SocketAddr], cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn reach_line(&self, id: &'static str, reach: &[std::net::SocketAddr], cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(addr) = reach.first().map(|a| a.to_string()) else {
             let why = "No network checked under Trusted networks: a worker can't reach this Mac.";
             return div().text_xs().text_color(rgb(theme::ERROR)).child(why).into_any_element();
         };
-        let copy = ui::button("machines:copy", ui::Button::Ghost(ui::Face::Label("Copy".into())), ui::State::Rest)
-            .child(self.controls.mark("machines:copy"))
+        let copy = ui::button(id, ui::Button::Ghost(ui::Face::Label("Copy".into())), ui::State::Rest)
+            .child(self.controls.mark(id))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.copy_text(addr.clone(), None, ottospace_core::clip::Verb::Copied, cx);
@@ -216,10 +216,14 @@ impl Workspace {
         }
         children.extend(well(rows, 0.));
         let reach = self.workers.reach(&self.model.workers_reach);
-        children.push(div().px_2().pt_1().child(self.reach_line(&reach, cx)).into_any_element());
-        let open = match self.workers.addresses().is_empty() {
-            true => "The port opens while a worker is paired or pairing.",
-            false => "Open now.",
+        children.push(div().px_2().pt_1().child(self.reach_line("machines:copy", &reach, cx)).into_any_element());
+        // An address it could not take (another program holds the port) is said, never shown as open.
+        let shut: Vec<String> =
+            reach.iter().filter(|a| !self.workers.listens(Some(**a))).map(|a| a.to_string()).collect();
+        let open = match (self.workers.listens(None), shut.is_empty()) {
+            (false, _) => "The port opens while a worker is paired or pairing.".to_string(),
+            (true, true) => "Open now.".to_string(),
+            (true, false) => format!("Not open on {}: another program may hold the port.", shut.join(", ")),
         };
         children.push(hint(open));
     }

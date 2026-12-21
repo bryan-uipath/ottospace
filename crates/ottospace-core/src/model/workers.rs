@@ -43,16 +43,11 @@ impl Model {
                 other => self.pairing = other,
             },
             Action::MachinesPairing { pair } => self.pair_step(pair),
+            // Held once the file is read again: the pane, the state and the listener agree.
             Action::MachinesReach { interface, on } => {
-                let reach = &mut self.workers_reach;
-                let Some(interfaces) = workers::reach(&reach.interfaces, &interface, on) else { return };
-                reach.interfaces = interfaces;
-                // The whole key: a port set by hand stays.
-                let mut value = serde_json::json!({ "interfaces": reach.interfaces });
-                if let Some(port) = reach.port {
-                    value["port"] = port.into();
+                if let Some(interfaces) = workers::reach(&self.workers_reach.interfaces, &interface, on) {
+                    effects.push(Effect::SaveWorkersInterfaces { interfaces });
                 }
-                effects.push(Effect::WriteSetting { key: "workers".into(), value: value.to_string() });
             }
             Action::MachineOpen { worker } => {
                 if self.machines_open.contains(&worker) {
@@ -391,18 +386,20 @@ mod tests {
         let read = |m: &mut Model, text: &str| m.update(Action::SettingsRead { text: text.into(), written: false });
         read(&mut m, r#"{"workers": {"port": 9000, "interfaces": ["utun4"]}}"#);
         let check = |name: &str, on| Action::MachinesReach { interface: name.into(), on };
+        let save = |names: &[&str]| {
+            [Effect::SaveWorkersInterfaces { interfaces: names.iter().map(|n| n.to_string()).collect() }]
+        };
         assert!(m.update(check("en0", true).sent_by(Origin::Socket)).is_empty(), "only the user's");
-        let written = m.update(check("en0", true).sent_by(Origin::User));
-        let value = r#"{"interfaces":["utun4","en0"],"port":9000}"#.to_string();
-        assert_eq!(written, [Effect::WriteSetting { key: "workers".into(), value }], "the port set by hand stays");
-        assert_eq!(m.workers_reach.interfaces, ["utun4", "en0"], "checked at once, before the file is read again");
+        assert_eq!(m.update(check("en0", true).sent_by(Origin::User)), save(&["utun4", "en0"]));
+        assert_eq!(m.workers_reach.interfaces, ["utun4"], "held once the file is read again");
+        read(&mut m, r#"{"workers": {"port": 9000, "interfaces": ["utun4", "en0"]}}"#);
+        assert_eq!((m.workers_reach.interfaces.len(), m.workers_reach.port), (2, Some(9000)));
         assert!(m.update(check("en0", true).sent_by(Origin::User)).is_empty(), "already on: nothing written");
         assert!(m.update(check("en 0", true).sent_by(Origin::User)).is_empty(), "no interface's name");
-        let written = m.update(check("utun4", false).sent_by(Origin::User));
-        let value = r#"{"interfaces":["en0"],"port":9000}"#.to_string();
-        assert_eq!(written, [Effect::WriteSetting { key: "workers".into(), value }]);
-        read(&mut m, "{}");
-        assert_eq!(m.workers_reach, crate::settings::Workers::default(), "the file read again decides");
+        assert_eq!(m.update(check("utun4", false).sent_by(Origin::User)), save(&["en0"]));
+        // A name written by hand that is no interface's is unchecked all the same.
+        read(&mut m, r#"{"workers": {"interfaces": ["Wi-Fi"]}}"#);
+        assert_eq!(m.update(check("Wi-Fi", false).sent_by(Origin::User)), save(&[]));
     }
 
     #[test]

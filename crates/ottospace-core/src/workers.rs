@@ -246,11 +246,11 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
     }
 }
 
-/// `interfaces` with `name` checked (added last) or unchecked; `None` if that changes nothing or
-/// `name` is no interface's (`en0`, `utun4`: letters and digits, at most 15).
+/// `interfaces` with `name` checked (added last) or unchecked; `None` if that changes nothing, or
+/// checks a name no interface has (`en0`, `utun4`: letters and digits, at most 15).
 pub fn reach(interfaces: &[String], name: &str, on: bool) -> Option<Vec<String>> {
     let named = !name.is_empty() && name.len() <= 15 && name.chars().all(|c| c.is_ascii_alphanumeric());
-    if !named || interfaces.iter().any(|i| i == name) == on {
+    if (on && !named) || interfaces.iter().any(|i| i == name) == on {
         return None;
     }
     let mut out: Vec<String> = interfaces.iter().filter(|i| *i != name).cloned().collect();

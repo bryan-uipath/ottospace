@@ -3034,6 +3034,11 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::SaveWorkersInterfaces { interfaces } => {
+                    if let Err(why) = config::save_workers_interfaces(interfaces) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));

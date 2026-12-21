@@ -8567,18 +8567,8 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
-                    // Or the user's check of a network: the interfaces held, the port kept.
-                    let reach = || {
-                        let mut held = serde_json::json!({ "interfaces": m.workers_reach.interfaces });
-                        if let Some(port) = m.workers_reach.port {
-                            held["port"] = port.into();
-                        }
-                        held.to_string()
-                    };
-                    let checked =
-                        matches!(action, Action::MachinesReach { .. }) && key == "workers" && *value == reach();
                     ensure!(
-                        user && (same || picked || checked),
+                        user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
@@ -8821,6 +8811,14 @@ impl Run {
                     ensure!(
                         user && matches!(action, Action::ComposePen) && m.compose_pen,
                         "{origin:?}'s {action:?} started the pen"
+                    )
+                }
+                // Only the user's check of a network writes the interfaces, one changed from those held.
+                Effect::SaveWorkersInterfaces { interfaces } => {
+                    let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
+                    ensure!(
+                        user && matches!(action, Action::MachinesReach { .. }) && one,
+                        "{origin:?}'s {action:?} wrote workers.interfaces {interfaces:?}"
                     )
                 }
                 Effect::SaveDefaultAgent { agent } => {

@@ -1186,6 +1186,17 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
+/// `text` with `workers.interfaces` set to `interfaces`: its port, and every other key, as they were.
+pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<String, String> {
+    let mut keys = match object(text)?.remove("workers") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(keys)) => keys,
+        Some(_) => return Err("`workers` is not an object: { \"interfaces\": [\"en0\"] }".into()),
+    };
+    keys.insert("interfaces".into(), interfaces.into());
+    with_value(text, "workers", &serde_json::Value::Object(keys))
+}
+
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
 /// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
@@ -1887,6 +1898,10 @@ mod tests {
             "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
+        // Machines' networks write the interfaces alone: a port set by hand stays.
+        let set = with_workers_interfaces(r#"{"workers": {"port": 9000, "interfaces": []}}"#, &["en0".into()]).unwrap();
+        let workers = Settings::read(&set).0.workers.unwrap_or_default();
+        assert_eq!((workers.port, workers.interfaces), (Some(9000), vec!["en0".to_string()]));
         // A retired flag only warns: the rest of the file still applies.
         let text = r#"{"features": {"tabs": true, "whisper": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);

@@ -5309,6 +5309,11 @@ pub enum Effect {
         mode: crate::awake::Saved,
         unlocked: bool,
     },
+    /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
+    /// of the file as it is now (a port set by hand stays).
+    SaveWorkersInterfaces {
+        interfaces: Vec<String>,
+    },
     /// The user's ⌥↵ in the box's agent list: write `default_agent` in the settings file.
     SaveDefaultAgent {
         agent: String,

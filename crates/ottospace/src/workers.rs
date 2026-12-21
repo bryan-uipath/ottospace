@@ -94,8 +94,6 @@ pub(crate) struct Link {
     tx: SyncSender<In>,
     rx: Receiver<In>,
     listening: Vec<Acceptor>,
-    /// The addresses wanted, and when they were read.
-    read: Option<(Instant, Vec<SocketAddr>)>,
     conns: HashMap<ConnId, Conn>,
     next: ConnId,
     gate: Gate,
@@ -125,7 +123,6 @@ impl Default for Link {
             tx,
             rx,
             listening: Vec::new(),
-            read: None,
             conns: HashMap::new(),
             next: 0,
             // A pinned worker's hello may list 64 aliases: more than a stranger's 4 KiB.
@@ -176,9 +173,8 @@ pub(crate) struct Nic {
     pub(crate) kind: Option<String>,
 }
 
-/// Each up interface with an IPv4 address another machine could dial, its first one: not loopback
-/// or link-local. A test run reads `OTTOSPACE_INTERFACES` (made-up JSON, `Nic`'s fields) instead,
-/// never the Mac's.
+/// Each up interface's IPv4 addresses but loopback, one `Nic` each. A test run reads
+/// `OTTOSPACE_INTERFACES` (made-up JSON, `Nic`'s fields) instead, never the Mac's.
 fn read_nics() -> Vec<Nic> {
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let json = std::env::var("OTTOSPACE_INTERFACES").ok();
@@ -187,12 +183,13 @@ fn read_nics() -> Vec<Nic> {
     let ports = hardware_ports();
     let mut nics: Vec<Nic> = Vec::new();
     for (name, ip) in crate::remote::interface_ips() {
-        if ip.is_loopback() || ip.is_link_local() || nics.iter().any(|n| n.name == name) {
+        if ip.is_loopback() {
             continue;
         }
-        // 100.64.0.0/10: Tailscale's addresses.
-        let tailnet = ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]);
-        let kind = if tailnet { Some("tailnet".into()) } else { ports.and_then(|p| p.get(&name).cloned()) };
+        // Its hardware port's name; else 100.64.0.0/10 on a tunnel: Tailscale's addresses.
+        let tailnet = ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]) && name.starts_with("utun");
+        let port = ports.and_then(|p| p.get(&name).cloned());
+        let kind = port.or_else(|| tailnet.then(|| "tailnet".into()));
         nics.push(Nic { name, ip: Some(ip), kind });
     }
     nics
@@ -227,16 +224,25 @@ fn hardware_ports_of(text: &str) -> HashMap<String, String> {
     ports
 }
 
-/// The interfaces the pane lists: those up, then those checked but down.
+/// The interfaces the pane lists, one row each (its first address not link-local, else its
+/// first): those up, then those checked but down.
 pub(crate) fn nics_listed(up: &[Nic], chosen: &[String]) -> Vec<Nic> {
-    let mut out = up.to_vec();
+    let mut out: Vec<Nic> = Vec::new();
+    for nic in up {
+        let link_local = |n: &Nic| n.ip.is_some_and(|ip| ip.is_link_local());
+        match out.iter_mut().find(|n| n.name == nic.name) {
+            Some(row) if link_local(row) && !link_local(nic) => *row = nic.clone(),
+            Some(_) => {}
+            None => out.push(nic.clone()),
+        }
+    }
     for name in chosen.iter().filter(|c| !up.iter().any(|n| &n.name == *c)) {
         out.push(Nic { name: name.clone(), ip: None, kind: None });
     }
     out
 }
 
-/// Where workers reach this Mac: loopback (an SSH forward's), then each checked interface's address.
+/// Where workers reach this Mac: loopback (an SSH forward's), then each checked interface's addresses.
 fn reach_addrs(port: u16, chosen: &[String], nics: &[Nic]) -> Vec<SocketAddr> {
     let mut addrs = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)];
     let ips = nics.iter().filter(|n| chosen.contains(&n.name)).filter_map(|n| n.ip);
@@ -337,7 +343,7 @@ impl Link {
         self.book.as_ref().is_some_and(|b| b.paired.iter().any(|p| !p.revoked))
     }
 
-    /// The interfaces as last read: the pane's, while it shows.
+    /// The interfaces as last read: the pane's and the listener's.
     pub(crate) fn nics(&self) -> &[Nic] {
         self.nics.as_ref().map_or(&[], |(_, nics)| nics)
     }
@@ -348,11 +354,9 @@ impl Link {
         addrs.into_iter().filter(|a| !a.ip().is_loopback()).collect()
     }
 
-    /// Where it listens now, for the pane: `192.168.1.20:7879`, loopback last.
-    pub(crate) fn addresses(&self) -> Vec<SocketAddr> {
-        let mut addrs: Vec<SocketAddr> = self.listening.iter().map(|a| a.addr).collect();
-        addrs.sort_by_key(|a| a.ip().is_loopback());
-        addrs
+    /// Whether it listens now, on `addr` (`None`: on any address).
+    pub(crate) fn listens(&self, addr: Option<SocketAddr>) -> bool {
+        self.listening.iter().any(|a| addr.is_none_or(|addr| a.addr == addr))
     }
 
     fn send(&self, conn: ConnId, bytes: Vec<u8>) {
@@ -382,7 +386,7 @@ impl Workspace {
             if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
                 let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
                 ids.into_iter().for_each(|id| drop(self.workers.close(id)));
-                (self.workers.listening, self.workers.read, self.workers.window) = (Vec::new(), None, None);
+                (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
             return;
         };
@@ -401,6 +405,18 @@ impl Workspace {
         // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
         if self.workers.paired() {
             let _ = self.workers.load_keys(&home, false);
+        }
+        // The interfaces, read again while the pane shows or the port is wanted: a new Wi-Fi
+        // address shows, and is listened on.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        if (shown || self.workers.wanted())
+            && self.workers.nics.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY)
+        {
+            let nics = read_nics();
+            if self.workers.nics() != nics.as_slice() {
+                cx.notify();
+            }
+            self.workers.nics = Some((Instant::now(), nics));
         }
         self.keep_listening();
         let news: Vec<In> = self.workers.rx.try_iter().collect();
@@ -431,15 +447,6 @@ impl Workspace {
             self.workers.code.clear();
         }
         // Its clocks count down in the pane: once a second while one runs and it shows.
-        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
-        // The interfaces it lists, read again while it shows: a new Wi-Fi address shows.
-        if shown && self.workers.nics.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY) {
-            let nics = read_nics();
-            if self.workers.nics() != nics.as_slice() {
-                cx.notify();
-            }
-            self.workers.nics = Some((Instant::now(), nics));
-        }
         let counting = matches!(
             self.model.pairing,
             Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
@@ -451,20 +458,16 @@ impl Workspace {
         }
     }
 
-    /// The listener on the wanted addresses: started, moved or stopped.
+    /// The listener on the wanted addresses (the checked networks the pane shows): started, moved
+    /// or stopped.
     fn keep_listening(&mut self) {
         let link = &mut self.workers;
         if !link.wanted() {
             link.listening.clear();
-            link.read = None;
             return;
         }
-        let due = link.read.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY);
-        if due {
-            let settings = config::live().workers.clone().unwrap_or_default();
-            link.read = Some((Instant::now(), reach_addrs(settings.port(), &settings.interfaces, &read_nics())));
-        }
-        let want = link.read.as_ref().map(|(_, addrs)| addrs.clone()).unwrap_or_default();
+        let reach = &self.model.workers_reach;
+        let want = reach_addrs(reach.port(), &reach.interfaces, link.nics());
         link.listening.retain(|a| want.contains(&a.addr));
         for addr in want {
             if !link.listening.iter().any(|a| a.addr == addr)
@@ -1000,6 +1003,10 @@ mod tests {
         let addrs: Vec<String> = reach_addrs(7879, &chosen, &up).iter().map(ToString::to_string).collect();
         assert_eq!(addrs, ["127.0.0.1:7879", "100.101.1.2:7879"], "en5 is down: no address");
         assert_eq!(nics_listed(&up, &chosen).last(), Some(&nic("en5", None)), "checked but down: listed");
+        // Every address of a checked interface is bound; its row shows the one not link-local.
+        let two = [nic("en0", Some([169, 254, 1, 2])), nic("en0", Some([192, 168, 1, 20]))];
+        assert_eq!(reach_addrs(7879, &["en0".into()], &two).len(), 3);
+        assert_eq!(nics_listed(&two, &[]), [nic("en0", Some([192, 168, 1, 20]))]);
         let text = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: x\n\nHardware Port: Thunderbolt Bridge\nDevice: bridge0\n";
         let ports = hardware_ports_of(text);
         assert_eq!((ports["en0"].as_str(), ports["bridge0"].as_str(), ports.len()), ("Wi-Fi", "Thunderbolt Bridge", 2));

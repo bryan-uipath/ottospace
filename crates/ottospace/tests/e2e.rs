@@ -31714,8 +31714,9 @@ fn the_machines_pane_checks_a_network_workers_reach_this_mac_on() {
     otto.click(at(otto.control("machines:net:en0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["machines"]["networks"][0]["on"], false, "a client's click checks nothing");
     otto.user_click(at(otto.control("machines:net:en0"), 0.5, 0.5));
-    let m = otto.drawn()["machines"].clone();
-    assert_eq!((&m["networks"][0]["on"], &m["reachable"]), (&json!(true), &json!(true)));
+    // Held once the file is read again: the pane, the state and the listener agree.
+    let m = otto.wait_for("checked", |o| Some(o.drawn()["machines"].clone()).filter(|m| m["reachable"] == true));
+    assert_eq!(m["networks"][0]["on"], true);
     let written = otto.wait_for("settings.json written", |_| {
         let text = std::fs::read_to_string(home.join("settings.json")).ok()?;
         let v: Value = serde_json::from_str(&text).ok()?;
@@ -31732,7 +31733,7 @@ fn the_machines_pane_checks_a_network_workers_reach_this_mac_on() {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).ok()?).ok()?;
         (v["workers"]["interfaces"] == json!([])).then_some(())
     });
-    assert_eq!(otto.drawn()["machines"]["reachable"], false);
+    otto.wait_for("unchecked in the pane", |o| (o.drawn()["machines"]["reachable"] == false).then_some(()));
     let _ = std::fs::remove_dir_all(&home);
 }
 
