@@ -388,7 +388,7 @@ pub struct Made {
     pub root: String,
     #[serde(default)]
     pub removed: bool,
-    /// Its task got a workspace of its own for it, which Done closes; false: it joined one.
+    /// Its task got a workspace of its own for it, which Done closes; false: it joined one (#1145's).
     #[serde(default = "own_space")]
     pub own: bool,
 }

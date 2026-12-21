@@ -165,7 +165,7 @@ Key Counts forgets it.
 | Start a task in a repository's empty tab | Just type, the box is open at the tab's foot; Esc blurs it, a click brings it back |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
-| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`): the task joins your workspace, its tabs kept, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
+| Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵ |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
@@ -194,7 +194,7 @@ Key Counts forgets it.
 | Add files to the task | Drag them from Finder onto the box, click +, or copy in Finder and ⌘V: each becomes a `/path` |
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
-| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) in a workspace (one you made, or a task's) puts it there, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
+| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) in a workspace (one you made, or a task's) puts it there (a new worktree's: in its own), tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
 | The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |

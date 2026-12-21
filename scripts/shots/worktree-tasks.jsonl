@@ -1,5 +1,5 @@
-# Two tasks in new worktrees, from a repository's workspace with a terminal open: each joins it,
-# the terminal kept. The top row says `2 tasks ▾`; its menu puts one in front.
+# From a repository's workspace with a terminal open: a task in this checkout (⌥⌘N) joins it, the
+# terminal kept; one in a new worktree (the default) gets its own. The box says which.
 {"commit":"repos/canvas"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.0"}
@@ -7,14 +7,14 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
+{"shot":"box-this-checkout"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":1500}
 {"shot":"one-task"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"t r y space t h e space n e w space f l o w","as":"user"}
+{"shot":"box-new-worktree"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":1500}
 {"shot":"two-tasks"}
-{"click":"space-tasks"}
-{"settle":300}
-{"shot":"the-menu"}

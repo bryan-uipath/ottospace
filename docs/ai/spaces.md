@@ -248,13 +248,15 @@ main checkout.
   task would start an agent in a listed checkout (the line's `>repo`, else the workspace's default
   or its front task's repository), not in a folder taken in the box, and `worktrees_dir` is set.
   Picks `this checkout` (default) / `new worktree`, ⌥⌘N switches; reset when the box closes. The
-  user's ↵ (`ComposeSubmit { open }` by the user alone) files the task and joins it as any ↵ does
-  (#584 gave it a workspace of its own; the owner, 2026-12-18, after the browser pane they meant
-  it to use stayed behind: back to joining), then asks for `Effect::AddWorktree { fresh: true }` on `repos::branch_for` the title (first four
+  user's ↵ (`ComposeSubmit { open }` by the user alone) files the task in a workspace of its own,
+  selected (#584; #1145 made it join, 2026-12-18, after a browser pane the task was meant to use
+  stayed behind; the owner, 2026-12-21, after unrelated tasks piled into one workspace: back to its
+  own. `this checkout` joins, for a task that needs the panes on show, and the box says which:
+  "in its own workspace" / "in this workspace"), then asks for `Effect::AddWorktree { fresh: true }` on `repos::branch_for` the title (first four
   plain words, lowercase, `-`; `-2`… past a listed branch or folder) and remembers it (`making`):
   meanwhile `agent_start` is `None` and the drawer says "making its worktree …".
-  Only a task with a workspace made for it (`Made::own`: from Home, a later start, a bug
-  report) has Done close that workspace, and has its default follow the task into the worktree;
+  Only a task with a workspace made for it (`Made::own`: every new worktree's but
+  those #1145 joined) has Done close that workspace, and has its default follow the task into the worktree;
   one it joined stays, its tabs and its default as they were (Done removes the worktree).
   `WorktreeAdded` with that `asked` path: the task's folder is the worktree, the default of a
   workspace of that one task follows from its old checkout (`default_follows`, #186's rule), and
@@ -376,8 +378,8 @@ workspace (a task is always associated with a workspace, but a workspace may hav
 tasks)"; "lets join the workspace and share the checkout"; "switching between them is enough
 right now"; "i'd expect < 5 so the ui should be suitable for that".
 
-- **↵ joins.** The user's ↵ in the new-task box, in a workspace made with + or in a task's
-  space, with or without tasks: the task is in that workspace. No space is made, no pane
+- **↵ joins**, but for a new worktree's task (its own workspace). The user's ↵ in the new-task
+  box, in a workspace made with + or in a task's space, with or without tasks: the task is in that workspace. No space is made, no pane
   moves, nothing closes; its conversation is in front. It works in the folder of the task
   that was in front, unless its line names a repository or a folder. The box says "↵ starts
   it in this workspace" (after the plan when there is one) while the workspace holds a pane or
