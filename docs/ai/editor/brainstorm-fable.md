@@ -217,7 +217,7 @@ PRs 1 to 3 are the editor. Stop there and it is already useful.
    2026-11-25.
 6. **Per-key cost through `Model::update`** and `settle_viewers` after every step. Unmeasured. PR 3 should add the
    editor to `typing_time` and hold it to the terminal's numbers.
-7. **Glide feel.** 80/120 ms are guesses from Onivim's feel, not measured. Put both in `developer.*` settings while tuning.
+7. **Glide feel.** 80/120 ms are guesses, not measured. Put both in `developer.*` settings while tuning.
 8. **F8 and the gutter `+`** are proposals; the key map needs the owner's pick.
 9. **Tabs, wide characters, ligatures**: the viewer's gutter assumes 7-point cells. PR 2 must use shaped positions or
    cursors drift on CJK and tabs.
