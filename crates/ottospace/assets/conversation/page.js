@@ -664,6 +664,13 @@
     const txt = el("span", "txt", said.join(" · "));
     if (!h.open) txt.appendChild(el("i", null, " · " + h.summary.split("\n")[0]));
     r.appendChild(txt);
+    // Opened: the next runner takes the task over, this checkpoint its first message. In the row,
+    // so a long checkpoint's scroll never hides it.
+    if (h.open && h.next) {
+      const go = ctl(el("span", "act", "Continue with " + h.next), "talk:handoff-continue");
+      go.dataset.act = "handoff_continue"; go.title = "A new session of the other runner, told this checkpoint";
+      r.appendChild(go);
+    }
     r.appendChild(el("span", "chev", h.open ? "▾" : "▴"));
     box.appendChild(r);
     if (h.open) {
