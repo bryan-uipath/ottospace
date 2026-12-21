@@ -11654,9 +11654,11 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
-            // A worker's task: this Mac never starts it (plan rule 7).
+            // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
+            // here resumes it.
             Subject::Task(id)
-                if self.tasks.get(*id).is_some_and(|t| t.machine.is_some()) && self.features.on(Feature::Workers) =>
+                if self.tasks.get(*id).is_some_and(|t| t.machine.is_some() && t.started_at.is_some())
+                    && self.features.on(Feature::Workers) =>
             {
                 None
             }

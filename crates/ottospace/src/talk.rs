@@ -180,6 +180,11 @@ impl Workspace {
         brief: Option<&str>,
         command_text: Option<&str>,
     ) -> Result<Option<String>, String> {
+        // A worker's task runs there (`workers` flag), never here.
+        let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
+        if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
+            return self.start_remote(subject, worker, start);
+        }
         folder_there(cwd)?;
         let task = subject.task();
         let brief =

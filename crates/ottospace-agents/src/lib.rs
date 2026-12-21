@@ -52,6 +52,11 @@ impl Untrusted {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// A worker's text as its link carried it (`ottospace-link`), at most `MAX_TEXT` bytes.
+    pub fn carried(text: &str) -> Self {
+        Self::new(text, MAX_TEXT)
+    }
 }
 
 impl fmt::Debug for Untrusted {

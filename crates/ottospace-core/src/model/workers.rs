@@ -451,8 +451,10 @@ mod tests {
         assert_eq!(json["machine"], 9);
         let back: crate::tasks::Task = serde_json::from_value(json).expect("a task file");
         assert_eq!(back.machine, Some(WorkerId(9)));
-        // This Mac never starts a worker's task.
+        // Its start is the shell's to send to the worker, once: started, nothing here resumes it.
         let id = task.as_ref().map_or(0, |t| t.id);
+        assert!(matches!(m.agent_start(&Subject::Task(id)), Some((crate::agents::Start::New(_), _))));
+        m.tasks.started(id, Some(1_000));
         assert_eq!(m.agent_start(&Subject::Task(id)), None);
         // A suggestion alone moves nothing; the newest task of the repository ran here.
         m.update(Action::OpenCompose { text: "build the .exe >app".into() });

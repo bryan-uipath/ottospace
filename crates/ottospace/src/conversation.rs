@@ -683,6 +683,50 @@ impl Workspace {
         Ok(session)
     }
 
+    /// A task's agent on `worker` (plan §7): its `Start` queued for the worker's link, its
+    /// conversation drawn natively from what the worker sends. Only a new session: a worker's
+    /// session is never resumed here.
+    pub(crate) fn start_remote(
+        &mut self,
+        subject: &Subject,
+        worker: ottospace_core::workers::WorkerId,
+        start: &Start,
+    ) -> Result<Option<String>, String> {
+        let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
+        let task = subject.task().and_then(|id| self.model.tasks.get(id)).ok_or("a worker runs tasks only")?;
+        // The worker grants a folder by its repository's name.
+        let repo = task.repo.as_deref().and_then(|path| Path::new(path).file_name()?.to_str());
+        let alias = task.alias.as_deref().or(repo).ok_or("a worker needs its repository")?.to_string();
+        let job = crate::talk::new_uuid().ok_or("no random bytes for a job id")?;
+        let msg = ottospace_link::msg::ToWorker::Start {
+            job: ottospace_link::msg::JobId(job),
+            runner: launch.runner.spec().terminal.program.into(),
+            model: launch.model.clone(),
+            alias,
+            mode: None,
+            prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
+            policy_rev: w.policy_rev,
+        };
+        let name = w.name.clone();
+        let remote = self.workers.jobs.start(worker, msg).ok_or("no job")?;
+        let model = launch.model.clone().unwrap_or_else(|| format!("{} on {name}", launch.runner.name()));
+        let native = Native {
+            driver: Box::new(remote),
+            pid: 0,
+            tickets: Vec::new(),
+            decision: None,
+            next: 0,
+            since: Instant::now(),
+            model,
+            session: None,
+            cwd: None,
+            pass: None,
+        };
+        self.drawer.native.insert(subject.clone(), native);
+        Ok(None)
+    }
+
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
     /// and its transcript is left, natively or watched.
     pub(crate) fn is_native(&self, subject: &Subject) -> bool {
@@ -4027,9 +4071,9 @@ pub enum NativeInput {
 }
 
 impl Native {
-    /// Its CLI's process id.
-    pub(crate) fn pid(&self) -> i32 {
-        self.pid
+    /// Its CLI's process id: none for a worker's, whose CLI is not on this Mac.
+    pub(crate) fn pid(&self) -> Option<i32> {
+        (self.pid > 0).then_some(self.pid)
     }
 
     /// Its process has exited.

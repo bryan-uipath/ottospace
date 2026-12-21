@@ -5310,7 +5310,7 @@ impl Workspace {
         // A watched conversation on show: is its holder an agent an earlier ottospace left?
         let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
         let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
-        self.strays.note(self.drawer.native.values().map(|native| native.pid()));
+        self.strays.note(self.drawer.native.values().filter_map(|native| native.pid()));
         if let Some(strays) = self.strays.poll(watched) {
             self.dispatch(Action::SessionStrays { strays }, Origin::System, window, cx);
             cx.notify();
