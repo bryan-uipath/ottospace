@@ -847,18 +847,10 @@ impl Workspace {
         // The app's name, as the file's header has it: a window's title is content.
         let source = Some(self.model.listen_head(on.source, false, 0).app);
         let paused = on.status == Status::Paused;
-        // Paused: the word and Resume where the meter was.
-        let paused_note = paused.then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child("Paused")
-                .child(self.listen_button("listen-resume", "Resume", "view", cx))
-        });
+        // Paused: the word and Resume where the meter was. The word gives way; Resume does not.
+        let paused_note =
+            paused.then(|| div().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED)).child("Paused"));
+        let resume = paused.then(|| self.listen_button("listen-resume", "Resume", "view", cx).text_xs());
         // ⋯: Pause or Resume (`MenuOf::Transcript`). None while it starts: nothing to pause yet.
         let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Transcript);
         let dots = (!self.model.menu_items(&MenuOf::Transcript).is_empty()).then(|| {
@@ -896,8 +888,10 @@ impl Workspace {
             // What it hears now, for the eye alone: never in the state.
             .children(self.listen_hearing().map(|hearing| {
                 let colour = if hearing == Hearing::Silent { theme::SNEAK } else { theme::MUTED };
+                // Clipped: past its label, the bars give way too.
                 div()
                     .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap_1p5()
@@ -912,6 +906,7 @@ impl Workspace {
                     })
             }))
             .children(paused_note)
+            .children(resume)
             .child(self.listen_button("listen-stop", "Stop", "view", cx).text_xs())
             .children(dots);
         let speaker = |from: Speaker| match from {

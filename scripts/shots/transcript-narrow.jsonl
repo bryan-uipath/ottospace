@@ -1,6 +1,6 @@
 # The live transcript over the left rail (`pane_tabs`), as narrow as the sidebar: the app's name
 # gives way, then the meter's label; the time stays clear of the meter (#1041). Made-up lines.
-{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-hearing/fixture.jsonl"}}
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-hearing/fixture.jsonl"}}
 {"cmd":"split"}
 {"cmd":"wait","pattern":"^\\$"}
 {"click":"rail:transcript"}
