@@ -71,10 +71,6 @@ const MAC_PORT: u16 = 7879;
 
 /// `host:port` as typed, or `host` with the Mac's port: `192.168.1.20` → `192.168.1.20:7879`.
 fn with_port(addr: &str) -> String {
-    // A bare IPv6 address, `::` ending one included: bracketed, the Mac's port added.
-    if let Ok(ip) = addr.trim().parse::<std::net::Ipv6Addr>() {
-        return format!("[{ip}]:{MAC_PORT}");
-    }
     let addr = addr.trim().trim_end_matches(':');
     let bracketed = addr.starts_with('[');
     let has_port = match addr.rsplit_once(':') {
@@ -91,22 +87,16 @@ fn with_port(addr: &str) -> String {
     }
 }
 
-/// The policy with the Mac's approval of commands off, saved with no worker running: Allow with
-/// the box unchecked at a first pairing. Through `ottospace-worker policy`, which checks it.
-fn narrow_offline() -> Result<(), String> {
-    let out = login_command(&["policy"]).map_err(|e| format!("ottospace-worker: {e}"))?;
-    let mut policy: Policy = serde_json::from_slice(&out.stdout).map_err(|e| format!("the policy: {e}"))?;
-    policy.main_approves_shell = false;
-    let file = home().join("worker-window-policy.json");
-    let text = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(home()).and_then(|_| std::fs::write(&file, text)).map_err(|e| e.to_string())?;
-    let saved = login_command(&["policy", &file.to_string_lossy()]);
-    let _ = std::fs::remove_file(&file);
-    match saved {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        Err(e) => Err(format!("ottospace-worker: {e}")),
-    }
+/// The last Mac address paired with (or tried), kept beside the worker's own files.
+fn last_mac() -> PathBuf {
+    home().join("worker-window-last-mac")
+}
+
+/// An address pasted or read back: `192.0.2.10:7879` from `http://192.0.2.10:7879/` or with spaces.
+fn pasted(text: &str) -> String {
+    let text = text.trim();
+    let text = text.split_once("://").map_or(text, |(_, rest)| rest);
+    text.trim_end_matches('/').chars().filter(|c| c.is_ascii_alphanumeric() || ".:-[]".contains(*c)).collect()
 }
 
 /// Whether a main is paired, as `ottospace-worker status` says with no worker running (its
@@ -159,10 +149,6 @@ impl Panel {
         let done = self.pairing.as_ref().filter(|p| p.outcome.as_ref().is_some_and(|(ok, _)| *ok)).map(|p| p.id);
         if let Some(id) = done.filter(|id| self.started_for != Some(*id)) {
             (self.started_for, self.paired) = (Some(id), true);
-            // Start at login as the box shows: checked unless unchecked, the worker running or not.
-            if self.login == "unset" {
-                self.set_login(self.login_box);
-            }
             if self.state.is_none() {
                 self.start_worker();
             }
@@ -243,12 +229,8 @@ impl Panel {
         if pairing.shell_by_main {
             return pairing.answer(true);
         }
-        // No worker running (a first pairing): the policy narrowed on disk, as `policy <file>` does.
         let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()) else {
-            match narrow_offline() {
-                Ok(()) => pairing.answer(true),
-                Err(e) => self.said = Some((false, e)),
-            }
+            self.said = Some((false, "start the worker first, to change what it allows".into()));
             return;
         };
         let id = pairing.id;
@@ -312,7 +294,9 @@ impl Panel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
-        if self.pairing_holds_policy() {
+        // The pairing screen showed the policy as it was: a main must not pair under another.
+        if self.pairing.as_ref().is_some_and(|p| p.outcome.is_none()) {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
             return;
         }
         if self.state.as_ref().is_some_and(|s| s.policy == d) {
@@ -325,29 +309,6 @@ impl Panel {
         self.act(Req::Policy { policy: Some(Box::new(d)), base }, cx, move |this, ok| {
             // Only what was sent: an edit made meanwhile stays.
             if ok && this.draft.as_ref() == Some(&sent) {
-                this.draft = None;
-            }
-        });
-    }
-
-    /// The pairing screen showed the policy as it was: a main must not pair under another, so no
-    /// save while one is open (said why).
-    fn pairing_holds_policy(&mut self) -> bool {
-        let open = self.pairing.as_ref().is_some_and(Pairing::open);
-        if open {
-            self.said = Some((false, "finish or cancel the pairing first".into()));
-        }
-        open
-    }
-
-    /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
-    fn save_now(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.draft.clone() else { return };
-        if self.pairing_holds_policy() {
-            return;
-        }
-        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
-            if this.draft.as_ref() == Some(&d) {
                 this.draft = None;
             }
         });
@@ -375,7 +336,7 @@ impl Panel {
                     });
                 }
                 if save {
-                    this.save_now(cx);
+                    this.save(cx);
                 }
                 cx.notify();
             });
@@ -389,6 +350,8 @@ impl Panel {
             return;
         }
         let addr = with_port(&self.addr);
+        // Prefilled next time: a second Mac, or a pairing tried again later.
+        let _ = std::fs::create_dir_all(home()).and_then(|_| std::fs::write(last_mac(), &addr));
         (self.pairing, self.adding, self.said) = (Some(Pairing::start(worker(), &addr)), false, None);
     }
 
@@ -403,7 +366,7 @@ impl Panel {
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         // A held key repeats: never into the next screen's button.
-        if e.is_held {
+        if e.is_held && k.key == "enter" {
             return;
         }
         if let Some(p) = &self.pairing {
@@ -418,10 +381,17 @@ impl Panel {
         if !self.fresh() && !self.adding {
             return;
         }
+        // Typing clears what the last try said.
+        self.said = None;
         match k.key.as_str() {
             "backspace" => drop(self.addr.pop()),
             "enter" => self.pair(),
             "escape" => self.adding = false,
+            // ⌘V (Windows: Ctrl+V): the address copied on the Mac.
+            "v" if k.modifiers.platform || k.modifiers.control => {
+                let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                self.addr = pasted(&text);
+            }
             _ if k.modifiers.platform || k.modifiers.control => return,
             _ => {
                 let typed = k.key_char.as_deref().unwrap_or_default();
@@ -638,7 +608,7 @@ impl Panel {
             title,
             Some(
                 "On the Mac: Machines, Trusted networks. Check the network this PC shares with it, \
-                 then copy the address under it."
+                 then Copy the address under it and paste it here. The port is 7879 unless typed."
                     .into(),
             ),
         )
@@ -795,8 +765,7 @@ impl Render for Panel {
         let Some(state) = state else { return root };
         // Paired, nothing granted yet: the Mac can start nothing until a folder is.
         let policy = self.policy().cloned().unwrap_or_default();
-        let pairing = self.pairing.as_ref().is_some_and(Pairing::open);
-        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() && !pairing {
+        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() {
             root = root.child(
                 section("Next: a folder for the Mac's tasks")
                     .child("Its tasks work only in folders granted here; change them any time under Grants.")
@@ -905,7 +874,7 @@ pub(crate) fn main() {
                     state: None,
                     draft: None,
                     said: None,
-                    addr: String::new(),
+                    addr: std::fs::read_to_string(last_mac()).map(|a| pasted(&a)).unwrap_or_default(),
                     focus,
                     pairing: None,
                     started: None,
@@ -1001,13 +970,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_address_is_read_plain() {
+        assert_eq!(pasted(" http://192.0.2.10:7879/\n"), "192.0.2.10:7879");
+        assert_eq!(pasted("192.0.2.10"), "192.0.2.10");
+        assert_eq!(with_port(&pasted("192.0.2.10 ")), "192.0.2.10:7879");
+    }
+
+    #[test]
     fn an_address_typed_without_a_port_gets_the_macs() {
         for (typed, want) in [
             ("192.168.1.20", "192.168.1.20:7879"),
             (" 192.168.1.20:9000 ", "192.168.1.20:9000"),
             ("mac.tail1234.ts.net", "mac.tail1234.ts.net:7879"),
             ("fe80::1", "[fe80::1]:7879"),
-            ("2001:db8::", "[2001:db8::]:7879"),
             ("[fe80::1]", "[fe80::1]:7879"),
             ("[fe80::1]:9000", "[fe80::1]:9000"),
             ("mac:", "mac:7879"),
