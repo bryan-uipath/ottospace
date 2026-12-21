@@ -350,7 +350,8 @@ slice 0: that 16 kHz 16-bit sound gives words as good as the microphone's.
 
 Replaced (the owner, 2026-12-20): its controls are the **Remote UIs** and **Trusted networks**
 sections of one Machines pane ([remote-workers](../remote-workers/plan.md) §7), beside worker
-machines. What follows holds for those sections.
+machines. Machines shows with the `workers` flag, at the left rail's foot; `remote` gates only
+what those two sections hold. What follows holds for them, its icon and placement replaced.
 
 The owner, 2026-12-07: "an additional 'tool' in the bottom right like a phone/mobile app to
 manage connectivity". One place for all of it, beside the transcript's tool, wherever that is,

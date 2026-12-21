@@ -4407,6 +4407,11 @@ fn check(m: &Model) -> Result<(), String> {
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
+    // Machines is open, or has the rail's keyboard, only with the `workers` flag.
+    let machines_shown =
+        m.sidebar() == Some(Section::Machines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Machines));
+    ensure!(!machines_shown || m.features.on(Feature::Workers), "the Machines section with the flag off");
+
     // History is open, or has the rail's keyboard, only while sessions are read; newest first.
     let history_shown =
         m.sidebar() == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));

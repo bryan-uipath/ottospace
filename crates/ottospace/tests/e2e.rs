@@ -31172,6 +31172,9 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert!(cell[0] < 56. && cell[1] > tasks[1], "at the left rail's foot: {cell:?}");
     otto.user_click(at(cell, 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "machines");
+    for heading in ["machines:workers", "machines:remote", "machines:networks"] {
+        assert!(otto.control_opt(heading).is_some(), "{heading} drawn");
+    }
     otto.user_click(at(otto.control("rail:machines"), 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], Value::Null, "again: hidden");
     drop(otto);
