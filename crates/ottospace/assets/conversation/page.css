@@ -97,7 +97,7 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* Under the brief's 40vh: both open still leave the composer room. */
 .handoffslot { min-height: 0; }
 .handoffslot > .brief { max-height: 25vh; }
-.handoff-foot { grid-column: 1 / -1; display: flex; padding-top: 6px; }
+.handoff .brief-row .act { flex: none; margin-left: auto; padding: 1px 8px; }
 .brief-body .v.pre { white-space: pre-wrap; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
