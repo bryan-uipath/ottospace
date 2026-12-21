@@ -3462,6 +3462,24 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
+    /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
+    /// (`crate::act`).
+    ActStarted {
+        pane: PaneId,
+        act: u64,
+        task: TaskId,
+        what: crate::agent_mode::AppUse,
+        target: Option<Rect>,
+        at: u64,
+    },
+    /// The shell's: act number `act` on `pane` landed (`ok`) or failed, at `at`.
+    ActEnded {
+        pane: PaneId,
+        act: u64,
+        ok: bool,
+        at: u64,
+    },
     /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
     /// `Contents/Frameworks` (`ax_mode::family`). The shell's alone: the mode is written there.
     AxFacts {
@@ -4167,7 +4185,9 @@ impl Action {
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
-            | Action::TaskMachine { .. } => false,
+            | Action::TaskMachine { .. }
+            | Action::ActStarted { .. }
+            | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
@@ -4482,6 +4502,7 @@ impl Action {
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. } => Some(Feature::Workers),
+            Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5976,6 +5997,7 @@ mod task_name;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
+mod act;
 mod agent;
 mod ax_mode;
 pub mod btw;
@@ -6436,6 +6458,9 @@ pub struct Model {
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
+    /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
+    #[serde(skip)]
+    pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -6891,6 +6916,7 @@ impl Default for Model {
             clone: None,
             cookie_import: None,
             workers: Vec::new(),
+            acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -7187,6 +7213,9 @@ impl Model {
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+                Some(crate::act::SHELLS_ALONE)
+            }
             // What an app is and what its tree did are the shell's: a client's would aim a write
             // at another process. Turning a mode off is the user's click.
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
@@ -8305,6 +8334,7 @@ impl Model {
         }
         self.settle_compose_to();
         self.settle_agent();
+        self.settle_acts();
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -11259,6 +11289,7 @@ impl Model {
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }) => self.worker_act(action),
+            action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -16698,6 +16729,8 @@ mod tests {
         Action::WorkerSaid { .. },
         Action::WorkerLost { .. },
         Action::TaskMachine { .. },
+        Action::ActStarted { .. },
+        Action::ActEnded { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -17347,6 +17380,15 @@ mod tests {
             },
             Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
             Action::TaskMachine { task: 1, machine: None },
+            Action::ActStarted {
+                pane: 1,
+                act: 1,
+                task: 1,
+                what: crate::agent_mode::AppUse::Click,
+                target: None,
+                at: 0,
+            },
+            Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -17596,6 +17638,9 @@ mod tests {
                 Some(crate::agent_mode::USERS_ALONE)
             }
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+                Some(crate::act::SHELLS_ALONE)
+            }
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
                 if origin == Origin::Socket =>
             {
