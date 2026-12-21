@@ -2989,8 +2989,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
-                // Not wired yet (`desktop_tools`: off): no app opens.
-                Effect::OpenApp { .. } => {}
+                Effect::OpenApp { app } => self.open_desktop_app(app.clone(), cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
                 Effect::AskWarm => self.ask_warm(cx),
@@ -4442,11 +4441,34 @@ impl Workspace {
                 }
                 Request::Windows => {
                     let caller = self.caller(pass.as_ref());
-                    let _ = reply.send(self.desktop_view(Some(caller)));
+                    let _ = reply.send(self.windows_reply(caller));
                     continue;
                 }
                 Request::Displays => {
-                    let _ = reply.send(self.desktop_view(None));
+                    let _ = reply.send(self.displays_reply(window, cx));
+                    continue;
+                }
+                Request::WindowPlace { window: id, display, region, rect } => {
+                    let action = match control::region(region, rect) {
+                        Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),
+                        Ok(None) => Err("give a region or a rect"),
+                        Err(why) => Err(why),
+                    };
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::WindowTile { windows, display } => {
+                    let action = Ok(Action::WindowTile { windows, display });
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::LayoutUndo => {
+                    let _ = reply.send(self.serve_desktop_act(Ok(Action::LayoutUndo), pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::AppOpen { app, region, rect } => {
+                    let action = control::region(region, rect).map(|region| Action::AppOpen { app, region });
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
                     continue;
                 }
                 Request::DesktopFixture { windows } => {
@@ -5023,6 +5045,7 @@ impl Workspace {
                             uid: d.uid,
                             frame: ottospace_core::ax::Frame::new(d.frame[0], d.frame[1], d.frame[2], d.frame[3]),
                             scale: d.scale,
+                            visible: d.visible.map(|[x, y, w, h]| ottospace_core::ax::Frame::new(x, y, w, h)),
                         })
                         .collect();
                     let main = main.or_else(|| displays.first().map(|d| d.uid.clone()));

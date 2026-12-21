@@ -2522,6 +2522,8 @@ export interface MadeUpDisplay {
   uid: string;
   frame: Rect;
   scale?: number;
+  /** Below a made-up menu bar and Dock; none: all of it. */
+  visible?: Rect;
 }
 
 /** The key reference as a test run's state gives it: ids only, no counts. */
@@ -3740,7 +3742,15 @@ export interface WindowsReply {
 /** `displays`: each display, by the index `windows` gives. */
 export interface DisplaysReply {
   ok: true;
-  displays: { index: number; frame: Frame; main: boolean }[];
+  displays: { index: number; frame: Frame; visible: Frame; main: boolean }[];
+  /** ottospace's window: its display and frame; null when it has none. */
+  ottospace: { display: number | null; frame: Frame } | null;
+}
+
+/** `windowPlace`, `windowTile`, `layoutUndo`, `appOpen`: each window moved and its frame. */
+export interface MovesReply {
+  ok: true;
+  moves: { window: number; frame: Frame }[];
 }
 
 /** `appPress`, `appSet`: what was done. */
