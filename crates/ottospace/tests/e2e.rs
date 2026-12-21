@@ -31644,11 +31644,10 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machine:0"), 0.5, 0.5));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], true);
     // Its run gone: reconnecting, no lease with no job; back: online again.
-    let _ = run.kill();
-    let _ = run.wait();
+    drop(run);
     otto.wait_for("lost", |o| (o.drawn()["machines"]["workers"][0]["state"] == "reconnecting").then_some(()));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["lease_left"], Value::Null);
-    let mut run = worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("back", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
     // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
