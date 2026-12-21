@@ -1300,6 +1300,7 @@ mod tests {
             next_fire: Some(9),
             model: None,
             agent: None,
+            effort: None,
             permission: Some(BYPASS.into()),
             body: "Made up.".into(),
             hash: "h1".into(),

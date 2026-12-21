@@ -13570,7 +13570,7 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        self.assign(id, Assign { agent: routine.agent(), effort: routine.effort(), ..Assign::default() });
         self.routines.filed.push(id);
         id
     }
@@ -13626,6 +13626,7 @@ impl Model {
         let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
             && task.agent == routine.agent()
+            && task.effort == routine.effort()
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -13662,6 +13663,17 @@ impl Model {
     /// Its row offers ■ then, ▶ otherwise.
     pub fn routine_stoppable(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| self.run_at_work(task.id))
+    }
+
+    /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
+    /// worker (claude-opus-5-6)`. None named: the worker as set now.
+    pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
+        let (default, tag) = (self.default_agent(), routine.agent());
+        let name = tag.as_deref().unwrap_or(default);
+        let (models, saved, worker) = (&self.models, &self.saved_agents, self.default_effort.as_deref());
+        let effort = agents::effort(name, routine.effort().as_deref(), default, worker, models, saved);
+        let agent = tag.map_or_else(|| format!("the worker ({default})"), |tag| tag.clone());
+        effort.map_or_else(|| format!("agent {agent}"), |level| format!("agent {agent} · effort {level}"))
     }
 
     /// The routine `name`'s latest run: its newest task.

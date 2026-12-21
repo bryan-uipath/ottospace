@@ -72,8 +72,10 @@ pub struct Routine {
     /// `model`, as written: one or a list, `runner/model@effort` or an alias. Not resolved yet.
     pub model: Option<String>,
     /// `agent`: a saved agent (`~/.ottospace/agents/<name>.md`) or any `@agent` tag its run starts,
-    /// over `model`.
+    /// over `model`; `claude-opus-5-6@high` its effort too.
     pub agent: Option<String>,
+    /// `effort`: its run's level (`high`), over its agent's and model's `@high`. Checked when read.
+    pub effort: Option<String>,
     /// `permission_mode`, if the file names one. None: the runner asks, as for any task.
     pub permission: Option<String>,
     /// What follows the frontmatter: the run's instructions, as written.
@@ -452,6 +454,11 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
          07:30). ottospace fires only cron triggers.\n\
          - model: only if the user named one, as runner/model (claude/claude-opus-5-5, \
          codex/gpt-6.2-astra@high); else leave it out for the default agent.\n\
+         - agent: only if the user named one: a saved agent (bob), or a runner and model as a tag \
+         (claude-opus-5-6, codex-gpt-6-astra); else leave it out: its runs follow the worker, the default \
+         agent, wherever it is set.\n\
+         - effort: only if the user named a level (low, medium, high, xhigh, max); else leave it out for \
+         its agent's own.\n\
          - permission_mode: bypassPermissions only if the user asked that its runs never ask; else leave \
          it out (a run asks for permission and waits).\n\n\
          Its body is what the run's agent follows alone, with no one to ask: what to check, where \
@@ -787,7 +794,16 @@ impl Routine {
     /// The `@agent` tag its run starts (`agents::read` reads it): its `agent`, else its model's
     /// (`agents::model_tag`); none, the default agent.
     pub fn agent(&self) -> Option<String> {
-        self.agent.clone().or_else(|| agents::model_tag(None, self.model.as_deref()))
+        let agent = self.agent.as_deref().map(|agent| agents::split(agent).0.to_string());
+        agent.or_else(|| agents::model_tag(None, self.model.as_deref()))
+    }
+
+    /// The effort its run asks for: its `effort`, else its agent's `@high`, else its model's. None:
+    /// its agent's own, else the worker's (`agents::effort`).
+    pub fn effort(&self) -> Option<String> {
+        let tagged = self.agent.as_deref().and_then(|agent| agents::split(agent).1).map(String::from);
+        let effort = self.effort.clone().or(tagged).or_else(|| self.model.as_deref().and_then(agents::model_effort));
+        effort.filter(|level| agents::is_effort(level))
     }
 
     /// What its run is asked after its name: what ottospace says of a run (`by`: `the user`, `its
@@ -892,6 +908,7 @@ mod tests {
             next_fire,
             model,
             agent: None,
+            effort: None,
             permission,
             body,
             hash,
@@ -1034,6 +1051,59 @@ mod tests {
         // A saved agent, over the model.
         let bob = Routine { agent: Some("bob".into()), model: Some("codex".into()), ..cron("x", None) };
         assert_eq!(bob.agent().as_deref(), Some("bob"));
+    }
+
+    /// The owner: routines "map to the 'worker' persona by default, and then i could just update it
+    /// in one place". With no agent or model a run starts the worker as it is set at its start, at
+    /// the worker's effort; else its `effort`, then its agent's or model's `@level`, then its saved
+    /// agent's, then the worker's.
+    #[test]
+    fn a_routines_run_follows_the_worker_unless_it_names_an_agent_or_effort() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::transcript::View;
+        let mut m = Model::default();
+        let saved =
+            vec![crate::agents::Saved::new("bob".into(), Some("claude"), Some("claude-sonnet-5-6@medium"), "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        let worker = |m: &mut Model, default: &str, effort: &str| {
+            let (default, effort) = (Some(default.to_string()), Some(effort.to_string()));
+            m.update(Action::SetAgents { claude: None, codex: None, default, effort, shows: View::Native });
+        };
+        // Each routine's run: the model and effort its agent starts with.
+        let run = |m: &mut Model, routine: Routine| {
+            let name = routine.name.clone();
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![routine], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            let effects = m.update(Action::RoutineRun { name });
+            let launch = effects.iter().find_map(|effect| match effect {
+                Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch.clone()),
+                _ => None,
+            });
+            let launch = launch.expect("a run started");
+            (launch.model, launch.effort)
+        };
+        let some = |model: &str, effort: &str| (Some(model.to_string()), Some(effort.to_string()));
+        // None named: the worker, then the worker changed in one place.
+        worker(&mut m, "claude-opus-5-6", "high");
+        assert_eq!(run(&mut m, cron("a", None)), some("claude-opus-5-6", "high"));
+        worker(&mut m, "claude-opus-5-5", "max");
+        assert_eq!(run(&mut m, cron("b", None)), some("claude-opus-5-5", "max"));
+        // Its own level, its agent's tag's, its model's.
+        let own = Routine { effort: Some("low".into()), ..cron("c", None) };
+        assert_eq!(run(&mut m, own), some("claude-opus-5-5", "low"));
+        let tagged = Routine { agent: Some("claude-opus-5-6@medium".into()), ..cron("d", None) };
+        assert_eq!(run(&mut m, tagged), some("claude-opus-5-6", "medium"));
+        let model = Routine { model: Some("claude/claude-haiku-5-5@low".into()), ..cron("e", None) };
+        assert_eq!(run(&mut m, model), some("claude-haiku-5-5", "low"));
+        // A saved agent: its own level, unless the routine's model names one.
+        let bob = Routine { agent: Some("bob".into()), ..cron("f", None) };
+        assert_eq!(run(&mut m, bob.clone()), some("claude-sonnet-5-6", "medium"));
+        let bob = Routine { name: "g".into(), model: Some("claude/opus@xhigh".into()), ..bob };
+        assert_eq!(run(&mut m, bob), some("claude-sonnet-5-6", "xhigh"));
+        // Its hover says who and at what.
+        assert_eq!(m.routine_runner(&cron("h", None)), "agent the worker (claude-opus-5-5) · effort max");
+        let bob = Routine { agent: Some("bob".into()), ..cron("i", None) };
+        assert_eq!(m.routine_runner(&bob), "agent bob · effort medium");
     }
 
     #[test]

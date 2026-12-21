@@ -31,6 +31,7 @@ struct Front {
     name: Option<String>,
     model: Option<Model>,
     agent: Option<String>,
+    effort: Option<String>,
     permission_mode: Option<String>,
     trigger: Spec,
 }
@@ -155,6 +156,10 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
     let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
+    let effort = front.effort.map(|effort| effort.trim().to_string()).filter(|effort| !effort.is_empty());
+    if let Some(effort) = effort.as_deref().filter(|effort| !ottospace_core::agents::is_effort(effort)) {
+        return Err(format!("effort {effort:?}: not a level, e.g. high"));
+    }
     let (permission, body) = (front.permission_mode, body.trim().to_string());
     let (file, hash) = (file.into(), String::new());
     Ok(Routine {
@@ -167,6 +172,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         next_fire,
         model,
         agent,
+        effort,
         permission,
         body,
         hash,
@@ -314,6 +320,13 @@ pub(crate) mod tests {
         let bob = parse("b.md", "---\nagent: bob\nmodel: codex\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap();
         assert_eq!((bob.agent.as_deref(), bob.agent().as_deref()), (Some("bob"), Some("bob")));
         assert_eq!(ci.agent, None);
+        // `effort:` its level, checked; the model's `@high` its effort too.
+        let high = parse("h.md", "---\nagent: claude-opus-5-6\neffort: high\ntrigger:\n  watch: x\n---\n", 0);
+        let high = high.unwrap().unwrap();
+        assert_eq!((high.agent().as_deref(), high.effort().as_deref()), (Some("claude-opus-5-6"), Some("high")));
+        assert_eq!(event.effort().as_deref(), Some("high"));
+        let odd = parse("o.md", "---\neffort: --max\ntrigger:\n  watch: x\n---\n", 0).unwrap();
+        assert_eq!(odd.err().as_deref(), Some(r#"effort "--max": not a level, e.g. high"#));
         assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");
     }
 
