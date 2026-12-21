@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 pub(crate) enum Line {
-    Out(String),
+    /// A line, and when it was read: the code's expiry counts from then.
+    Out(String, std::time::Instant),
     Err(String),
     Done,
 }
@@ -91,7 +92,7 @@ impl Pairing {
         let Some(lines) = self.lines.take() else { return };
         for line in lines.try_iter() {
             match line {
-                Line::Out(text) => self.read(&text),
+                Line::Out(text, at) => self.read_at(&text, at),
                 Line::Err(text) => self.error = Some(text.trim_start_matches("ottospace-worker: ").to_string()),
                 Line::Done => self.closed += 1,
             }
@@ -105,6 +106,13 @@ impl Pairing {
             });
         } else {
             self.lines = Some(lines);
+        }
+    }
+
+    fn read_at(&mut self, line: &str, at: std::time::Instant) {
+        self.read(line);
+        if line.starts_with("Pairing code: ") {
+            self.code_at = Some(at);
         }
     }
 
@@ -133,6 +141,10 @@ impl Pairing {
     }
 
     pub(crate) fn answer(&mut self, allow: bool) {
+        // Once: an Allow after Doesn't match (or twice) is no answer.
+        if self.answered {
+            return;
+        }
         (self.answered, self.allowed) = (true, allow);
         if let Some(stdin) = &mut self.stdin {
             let _ = stdin.write_all(if allow { b"y\n" } else { b"n\n" });

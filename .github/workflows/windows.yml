@@ -102,6 +102,7 @@ jobs:
             $env:OTTOSPACE_WORKER_WINDOW_PAIRING = $screens[$name]
             $s = Start-Process -FilePath target\debug\ottospace-worker-window.exe -PassThru
             Start-Sleep -Seconds 6
+            if ($s.HasExited) { throw "the window exited before its $name screenshot: $($s.ExitCode)" }
             Shot $name
             Stop-Process -Id $s.Id -ErrorAction SilentlyContinue
           }
