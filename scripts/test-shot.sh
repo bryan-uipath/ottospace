@@ -114,6 +114,10 @@ echo "# refusals"
 run "$shot" no-such-scenario --bin "$bin" --out "$work/none"
 check "an unknown scenario fails, naming the others" says "no scenario no-such-scenario"
 check "and leaves nothing" [ "$(leftovers)" = 0 ]
+run "$shot" first-run --fps 60 --bin "$bin" --out "$work/none"
+check "--fps without --record is refused" says "--fps: with --record, 1 to 120"
+run "$shot" first-run --record --fps 0 --bin "$bin" --out "$work/none"
+check "--fps out of range is refused" says "--fps: with --record, 1 to 120"
 
 echo
 echo "$passed passed, $failed failed"

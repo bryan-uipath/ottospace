@@ -2,7 +2,7 @@
 """Pictures of ottospace for a pull request: runs a scenario on a private test instance and
 takes its window, by window id only.
 
-  scripts/shot <scenario>... [--out DIR] [--bin PATH] [--record]
+  scripts/shot <scenario>... [--out DIR] [--bin PATH] [--record [--fps N]]
   scripts/shot --compare <base-ref> <scenario>... [--bin-before PATH --bin-after PATH] [--out DIR]
   scripts/shot --list
 
@@ -39,7 +39,8 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"serve":"page.html","as":"URL"}   a file of the instance's folder on 127.0.0.1, for every path, as `{URL}`
                               (a page an agent acts on: never a local file), until the scenario ends
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
-                              "repeat":30000: its text that many times (a big file)
+                              "repeat":30000: its text that many times (a big file), `{N}` in it each time's number;
+                              "tail": text after them
                               "executable":true: its mode 755 (a change of mode alone)
                               "first":true: written before the app starts (what it reads only then: a kept task)
   {"remove":"repos/app/old.md"} a file in the instance's own folder removed (a rename: remove, write, commit)
@@ -128,7 +129,9 @@ def write_step(at, step):
         raise Failed(f"write outside the instance: {step['write']}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".new", "w") as f:
-        f.write(step["text"] * step.get("repeat", 1))
+        # Each time its own: `{N}` is the time's number, from 1 (a long file's sections told apart).
+        f.write("".join(step["text"].replace("{N}", str(n + 1)) for n in range(step.get("repeat", 1))))
+        f.write(step.get("tail", ""))
     os.replace(path + ".new", path)
     if step.get("executable"):
         os.chmod(path, 0o755)
@@ -661,7 +664,7 @@ def measure(frames_dir, rect, out_base):
 
 
 def encode(frames_dir, stop_ms, out_base):
-    """The recorded frames as a steady 30 fps MP4 and a small GIF. Returns a line about it."""
+    """The recorded frames as a steady MP4 (`FPS`, `--fps`) and a small 15 fps GIF. Returns a line about it."""
     rows = read_frames(frames_dir)
     if not rows:
         raise Failed("the recording has no frames (Screen Recording permission? a locked screen?)")
@@ -993,11 +996,13 @@ def compare(args, scratch):
 
 
 def main():
+    global FPS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenarios", nargs="*")
     parser.add_argument("--out", default=os.path.join(REPO, ".shots"))
     parser.add_argument("--bin", help="the ottospace binary (default: cargo build this tree)")
     parser.add_argument("--record", action="store_true", help="also a GIF and an MP4 of each scenario (ffmpeg)")
+    parser.add_argument("--fps", type=int, help=f"with --record: the MP4's frame rate (default {FPS}; 60 for motion)")
     parser.add_argument("--compare", metavar="BASE", help="before (BASE) and after (this tree), side by side")
     parser.add_argument("--bin-before")
     parser.add_argument("--bin-after")
@@ -1014,6 +1019,10 @@ def main():
         return 2
     if args.record and args.compare:
         parser.error("--record and --compare: one at a time")
+    if args.fps is not None and (not args.record or not 1 <= args.fps <= 120):
+        parser.error("--fps: with --record, 1 to 120")
+    if args.fps:
+        FPS = args.fps
     if screen_locked():
         say("the screen is locked: nothing draws. Unlock it and run again")
         return 3
