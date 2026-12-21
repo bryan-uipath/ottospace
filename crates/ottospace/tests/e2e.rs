@@ -4680,6 +4680,73 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a moved ask's slip is first in
+/// the page of the task it went on in: the user's own words sent at once, tagged Send, folding on
+/// its row's click; the dispatcher's words held open with Send, which only the user's click sends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bin) = web_bin() else { return };
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let extra = [("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")];
+    let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
+    let router = root.join("router");
+    let script = r#"#!/bin/sh
+in=$(cat)
+t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p')
+case "$in" in
+  *'<words>hurry up</words>'*) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\"}" ;;
+  *) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main.\"}" ;;
+esac
+"#;
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "ask-slip", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    otto.wait_for("its turn drawn", |o| (page(o)["rows"]["says"] == 1 && page(o)["ready"] == true).then_some(()));
+    // Asked with its conversation open, then put away: it goes on in a task of its own.
+    let moved = |o: &Otto, words: &str| {
+        o.call(json!({"cmd": "ask_bar", "text": words}));
+        o.wait_for("the pill's ×", |o| o.call(json!({"cmd": "state"}))["ask_rects"]["close"].as_array().map(|_| ()));
+        let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
+        // A client's click: a test run draws the pill in the window, where the user's would fold the drawer.
+        o.click(at(rect(&rects["close"]), 0.5, 0.5), 1);
+    };
+    moved(&otto, "hurry up");
+    let slip =
+        otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
+    assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
+    assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
+    // Its row folds it, the user's click alone.
+    let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
+    otto.click(at(fold, 0.5, 0.5), 1);
+    assert_eq!(page(&otto)["dispatched"]["open"], true);
+    otto.user_click(at(fold, 0.5, 0.5));
+    otto.wait_for("folded", |o| (page(o)["dispatched"]["open"] == false).then_some(()));
+    // The dispatcher's words: held open with Send; a client's click sends nothing.
+    moved(&otto, "tell it to rebase");
+    let held = otto.wait_for("held", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "held"));
+    assert_eq!(
+        (&held["open"], &held["held"], &held["lines"][0]["trust"]),
+        (&json!(true), &json!(true), &json!("held"))
+    );
+    let send = otto.wait_for("Send drawn", |o| o.control_opt("chat-dispatch:1:send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(page(&otto)["dispatched"]["state"], "held");
+    otto.user_click(at(send, 0.5, 0.5));
+    let sent = otto.wait_for("sent", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
+    assert_eq!((&sent["held"], &sent["lines"][0]["trust"]), (&json!(false), &json!("send")), "{sent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.

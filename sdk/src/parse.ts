@@ -9,6 +9,7 @@ import type {
   ChatPageFoot,
   ChatPageAsk,
   ChatPageCard,
+  ChatPageDispatched,
   ChatPageHead,
   CopyAsk,
   ExplorerShape,
@@ -2036,7 +2037,29 @@ function chatPage(value: unknown, at: string): ChatPage {
     card: orNull(card)(o.card, `${at}.card`),
     ask: orNull(ask)(o.ask, `${at}.ask`),
     menu: orNull(menu)(o.menu, `${at}.menu`),
+    dispatched: orNull(dispatched)(o.dispatched, `${at}.dispatched`),
+    dispatch_note: orNull(dispatchNote)(o.dispatch_note, `${at}.dispatch_note`),
   };
+}
+
+function dispatched(value: unknown, at: string): ChatPageDispatched {
+  const d = fields(value, at);
+  const line = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { trust: orNull(str)(l.trust, `${at}.trust`), state: str(l.state, `${at}.state`) };
+  };
+  return {
+    state: str(d.state, `${at}.state`),
+    open: bool(d.open, `${at}.open`),
+    held: bool(d.held, `${at}.held`),
+    outcome: bool(d.outcome, `${at}.outcome`),
+    lines: list(line)(d.lines, `${at}.lines`),
+  };
+}
+
+function dispatchNote(value: unknown, at: string): { undo: string | null } {
+  const n = fields(value, at);
+  return { undo: orNull(str)(n.undo, `${at}.undo`) };
 }
 
 function chatPageHead(value: unknown, at: string): ChatPageHead {

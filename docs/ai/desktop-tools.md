@@ -252,6 +252,27 @@ come first.
    own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
    ask. Left Running with no ask (the app quit before the answer), the task is done at the next
    tick.
+
+   **The dispatch slip in the task it went on in.** In the web build the conversation of the task a
+   moved ask messaged, filed, snoozed or proposes to shows the ask first in its scroll, the `.brief`
+   readout (`Model::dispatched`, `chat_page::Dispatched`): Heard, Done here (a local match done while
+   it waited), Looked up (reads with their answers: none yet, the dispatcher runs no tools), Will do
+   (what it did or holds), Outcome. Each line wears a trust tag the core sets from what it does,
+   never the model's say (`ask_bar::Trust`): `Look` a read, `Arrange` a move undoable (a snooze),
+   `Send` words to an agent or a task filed, `Held` any of them the dispatcher wrote until the user
+   sends it. A held proposal is always open with its exact words and Send and Drop (the same
+   `AskTaskAnswer` as the ask's own task); it never folds. Once ended and left (the drawer shows
+   another conversation, or closes), it folds to one row: what it did, how long, what it heard; its
+   click opens or folds it (`Action::AskPreFold`). A snooze leaves no preamble, one line under the
+   conversation (`Model::dispatch_note`). Undo is offered only where it is real: a snooze, woken
+   only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
+   Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
+   message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
+   why. A proposal whose own task was dismissed, or any with Ask off, shows none (its Send is gone).
+   Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
+   ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
+   The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
+   lite build draws neither slip nor line.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

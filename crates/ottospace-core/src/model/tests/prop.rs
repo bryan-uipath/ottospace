@@ -2808,6 +2808,17 @@ const MAKERS: &[Make] = &[
         Action::AskTaskAnswer { task, send: g.rng.coin() }
     },
     |g| {
+        // Mostly a moved ask's, else a made-up one.
+        let ask = g.m.dispatches.iter().map(|d| d.id).last().filter(|_| g.rng.below(4) > 0);
+        Action::AskPreFold { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
+    },
+    |g| {
+        // Mostly a moved ask that snoozed, so its Undo and Redo run.
+        let ask = g.m.dispatches.iter().filter(|d| d.snoozed.is_some()).map(|d| d.id).last();
+        let ask = ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64);
+        Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
+    },
+    |g| {
         let moved = g.m.dispatches.iter().map(|d| d.task).last();
         Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
     },
@@ -8353,6 +8364,7 @@ impl Run {
                                 | Action::SayToggle { .. }
                                 | Action::AskTaskAnswer { .. }
                         ))
+                        // The answer: refused only from a client (`ask_bar_refusal`).
                         || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
                         (user
@@ -9918,6 +9930,18 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
         set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
         Action::TalkCycle { delta: 1 }.into(),
+    ])
+    .unwrap();
+}
+
+/// A moved ask's answer from the user's origin (refused only from a client) tells where it went:
+/// the check allowed only the system's (seed 568, with the dispatch slip's makers).
+#[test]
+fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
+    replay(&[
+        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
+        Action::AskBarClose.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("prose".into()) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

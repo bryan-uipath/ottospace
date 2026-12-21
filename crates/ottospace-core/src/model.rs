@@ -2943,6 +2943,17 @@ pub enum Action {
         task: crate::tasks::TaskId,
         send: bool,
     },
+    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
+    /// user's.
+    AskPreFold {
+        ask: u64,
+    },
+    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
+    /// it no longer offers does nothing. Only the user's.
+    AskUndo {
+        ask: u64,
+        redo: bool,
+    },
     /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
     /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
     /// the shell's.
@@ -4129,6 +4140,8 @@ impl Action {
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
@@ -4382,6 +4395,8 @@ impl Action {
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
@@ -8058,6 +8073,8 @@ impl Model {
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
+        let talk_was = self.talk_open_task();
+        let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -8175,7 +8192,17 @@ impl Model {
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
+        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        if self.talk_open_task() != talk_was {
+            self.ask_seen(talk_was, &ended);
+        }
+        self.ask_snoozes_watch();
         effects
+    }
+
+    /// The task whose conversation the drawer shows open.
+    fn talk_open_task(&self) -> Option<TaskId> {
+        self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task())
     }
 
     fn step(&mut self, sent: Envelope) -> Vec<Effect> {
@@ -10977,6 +11004,8 @@ impl Model {
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
@@ -16433,6 +16462,8 @@ mod tests {
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
         Action::AskTaskAnswer { .. },
+        Action::AskPreFold { .. },
+        Action::AskUndo { .. },
         Action::AskTaskFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
@@ -17046,6 +17077,8 @@ mod tests {
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskTaskAnswer { task: 1, send: true },
+            Action::AskPreFold { ask: 1 },
+            Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
@@ -17891,7 +17924,9 @@ mod tests {
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
-                    | Action::AskTaskAnswer { .. } => Some(ask_bar::USERS_ALONE),
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
                     }
@@ -28225,7 +28260,9 @@ mod tests {
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
-                    | Action::AskTaskAnswer { .. } => Some(ask_bar::USERS_ALONE),
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
                         Some(ask_bar::SHELLS_ALONE)
                     }

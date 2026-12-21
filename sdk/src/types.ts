@@ -1186,6 +1186,20 @@ export interface ChatPage {
   ask: ChatPageAsk | null;
   /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
   menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
+  /** A dispatcher's ask first in its scroll: its state, open, held words, each line's trust and Undo; never its words. */
+  dispatched: ChatPageDispatched | null;
+  /** The line a dispatcher's ask that only arranged leaves under it, and its Undo or Redo. */
+  dispatch_note: { undo: string | null } | null;
+}
+
+export interface ChatPageDispatched {
+  /** `held`, `done`, `dropped`, `failed`. */
+  state: string;
+  open: boolean;
+  held: boolean;
+  outcome: boolean;
+  /** Each line: `look`, `arrange`, `send`, `held`; `ok`, `held`, `gone`. */
+  lines: { trust: string | null; state: string }[];
 }
 
 export interface ChatPageAsk {
