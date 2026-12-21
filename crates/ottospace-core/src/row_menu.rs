@@ -101,8 +101,8 @@ pub enum Item {
     Priority(u8),
 }
 
-/// A task row's priorities offered: `P1` to `P5`.
-pub const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
+/// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
+pub(crate) const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
 
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,8 +347,9 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
-            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => {
-                return std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
+            MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
+                let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
+                return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
@@ -1113,7 +1114,7 @@ mod tests {
         assert_eq!(order(&m), [ListRow::Task(1), ListRow::Task(2)]);
         m.update(open(ListRow::Task(2).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
-        let want: Vec<Item> = std::iter::once(Item::Rename).chain((1..=5).map(Item::Priority)).collect();
+        let want: Vec<Item> = std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
         assert_eq!(items, want);
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
         assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
@@ -1121,6 +1122,11 @@ mod tests {
         assert!(m.row_menu().is_none());
         assert_eq!(m.tasks.get(2).map(|task| task.priority), Some(1));
         assert_eq!(order(&m), [ListRow::Task(2), ListRow::Task(1)]);
+        // Past P5 (`p9` when filed): its own offered too, checked.
+        m.tasks.set_priority(1, 9);
+        m.update(open(ListRow::Task(1).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held
