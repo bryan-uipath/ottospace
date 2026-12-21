@@ -3151,12 +3151,18 @@ export interface Snapshot {
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
    * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
-   * now. Else null. */
+   * now; its card's `step` (never its words): `secs` while asking, `here` for a local match's
+   * outcome. Else null. */
   ask_bar: {
     said: string | null;
     waiting: boolean;
     proposal: Record<string, unknown> | null;
     keys: { escape: boolean; enter: boolean; send: boolean };
+    step: {
+      name: "listening" | "asking" | "proposal" | "outcome";
+      secs?: number;
+      here?: boolean;
+    } | null;
   } | null;
   /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
   ask_rects: { panel: Rect | null } | null;

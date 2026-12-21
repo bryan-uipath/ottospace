@@ -212,6 +212,25 @@ come first.
    dictation or its command card has them. A line alone takes no key and closes by itself
    (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
    card instead: no panel opens on the user's screen.
+
+   **Steps, and a warm router.** The card shows one step at a time (`Model::ask_step`): listening;
+   asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
+   Motion, and its seconds, the core due each whole second), which takes no key and, in a test
+   run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
+   `Done here, no dispatcher`. An ask goes to say's kept router, one process
+   shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
+   words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
+   busy, or failed but for time, it goes to a router started for it; a device's say waits for an
+   ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
+   context; a turn from the other side starts it again, and a device's ends with its listener. The
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
+   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   login or provider set in the user's settings) is asked again under them, and routers start so
+   from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
+   message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
+   kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
+   whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
+   Each ask's time and router go to the event log (`ask_routed`), never its words.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

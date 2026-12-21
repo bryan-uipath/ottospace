@@ -53,6 +53,10 @@ pub const USER: Grants = Grants { read: true, answer: true, start: true, control
 pub struct AskBar {
     /// What the last ask did, for the panel's line: `Opened Slack`. Never the words asked.
     pub said: Option<String>,
+    /// The words of the last ask, shown over its outcome: `You said: open slack`.
+    pub(crate) heard: Option<String>,
+    /// Its line is a local match's: done here, no dispatcher.
+    pub(crate) here: bool,
     /// The ask waiting for the dispatcher.
     pub(crate) asked: Option<Asked>,
     /// What the dispatcher proposes: carried out on ↵ (`AskBarConfirm`), dropped on close.
@@ -68,11 +72,6 @@ impl AskBar {
     /// An ask waits for the dispatcher.
     pub fn waiting(&self) -> bool {
         self.asked.is_some()
-    }
-
-    /// The words of the ask waiting, for the panel.
-    pub fn asked_words(&self) -> Option<&str> {
-        self.asked.as_ref().map(|asked| asked.words.as_str())
     }
 
     /// Nothing in it yet: opened, nothing asked, said or proposed.
@@ -92,6 +91,22 @@ pub(crate) struct Asked {
     pub(crate) id: u64,
     words: String,
     pub(crate) context: Context,
+    /// When it was sent (`Model::now`): the card counts the seconds since.
+    since: u64,
+}
+
+/// What Ask's card shows now (`Model::ask_step`), one step of an ask at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step<'a> {
+    /// Say anything listens: the meter and the words heard so far.
+    Listening,
+    /// The dispatcher has the words: `Asking the dispatcher… 3s`, a one-line pill. `said`: a line
+    /// shown meanwhile (`Still asking…`, a local match done while it waits).
+    Asking { words: &'a str, secs: u64, said: Option<&'a str> },
+    /// The dispatcher's proposal, for ↵ or ⌘↵.
+    Proposal { words: Option<&'a str>, decision: &'a Decision },
+    /// What the ask did: `here`, a local match's, no dispatcher.
+    Outcome { words: Option<&'a str>, said: &'a str, here: bool },
 }
 
 /// What a local match makes of the words.
@@ -195,7 +210,10 @@ impl Model {
 
     pub(super) fn ask_bar_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
-            Action::AskBarOpen => self.ask_bar = Some(AskBar::default()),
+            Action::AskBarOpen => {
+                self.ask_bar = Some(AskBar::default());
+                self.ask_warm(effects);
+            }
             Action::AskBarClose => self.ask_bar = None,
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, effects),
             Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
@@ -205,18 +223,42 @@ impl Model {
         }
     }
 
+    /// Ask opened or listening: the kept router started now, ready when the words come.
+    pub(super) fn ask_warm(&self, effects: &mut Vec<Effect>) {
+        effects.push(Effect::AskWarm);
+    }
+
     fn ask_bar_confirm(&mut self, effects: &mut Vec<Effect>) {
         let proposal = self.ask_bar.as_mut().and_then(|bar| bar.proposal.take());
         if let Some(decision) = proposal {
             // Checked again: the model may have moved since it was proposed.
             let said = self.ask_bar_carry(self.remote_say_check(decision, USER), effects);
-            self.ask_bar = Some(AskBar { said: Some(said), ..AskBar::default() });
+            let heard = self.ask_bar.as_mut().and_then(|bar| bar.heard.take());
+            self.ask_bar = Some(AskBar { said: Some(said), heard, ..AskBar::default() });
         }
     }
 
     /// Ask listening: its dictation, not yet closing.
     fn ask_listening(&self) -> Option<Press> {
         self.dictation.as_ref().filter(|on| on.target == Target::Ask).map(|on| on.press)
+    }
+
+    /// What Ask's card shows now; none while closed or empty.
+    pub fn ask_step(&self) -> Option<Step<'_>> {
+        let bar = self.ask_bar.as_ref()?;
+        if self.ask_listening().is_some() {
+            return Some(Step::Listening);
+        }
+        let words = bar.heard.as_deref();
+        if let Some(decision) = &bar.proposal {
+            return Some(Step::Proposal { words, decision });
+        }
+        if let Some(asked) = &bar.asked {
+            let secs = self.now.saturating_sub(asked.since) / 1_000;
+            return Some(Step::Asking { words: &asked.words, secs, said: bar.said.as_deref() });
+        }
+        let said = bar.said.as_deref()?;
+        Some(Step::Outcome { words, said, here: bar.here })
     }
 
     /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
@@ -289,6 +331,11 @@ impl Model {
             return Some(if armed > self.now { armed } else { shown.saturating_add(PROPOSAL_MS) });
         }
         let listening = self.ask_listening().is_some();
+        // Waiting: the next whole second, for the card's count.
+        if let Some(asked) = bar.asked.as_ref().filter(|_| !listening) {
+            let secs = self.now.saturating_sub(asked.since) / 1_000;
+            return Some(asked.since.saturating_add(secs.saturating_add(1).saturating_mul(1_000)));
+        }
         bar.said_only().then_some(()).filter(|_| !listening).map(|_| bar.until.unwrap_or(0))
     }
 
@@ -320,7 +367,7 @@ impl Model {
                 (decision, false) => (Some(self.ask_bar_carry(decision, effects)), None),
             },
         };
-        self.ask_bar = Some(AskBar { said, proposal, ..AskBar::default() });
+        self.ask_bar = Some(AskBar { said, proposal, heard: Some(asked.words), ..AskBar::default() });
     }
 
     /// Carries out a checked `decision` as the user's: what the panel says of it.
@@ -372,14 +419,14 @@ impl Model {
                 self.desktop_act(action, Origin::User, effects);
                 // Nothing moved (no undo left, already there): it says so, never that it did.
                 let said = if effects.len() > before { said } else { "Nothing to move".into() };
-                AskBar { said: Some(said), asked, ..AskBar::default() }
+                AskBar { said: Some(said), asked, heard: Some(text), here: true, ..AskBar::default() }
             }
             None if asked.is_some() => AskBar { said: Some(STILL_ASKING.into()), asked, ..AskBar::default() },
             None => {
                 self.ask_bar_asks += 1;
-                let (id, context) = (self.ask_bar_asks, self.ask_context());
+                let (id, context, since) = (self.ask_bar_asks, self.ask_context(), self.now);
                 effects.push(Effect::AskDispatch { id, words: text.clone(), context: context.clone() });
-                AskBar { asked: Some(Asked { id, words: text, context }), ..AskBar::default() }
+                AskBar { asked: Some(Asked { id, words: text, context, since }), ..AskBar::default() }
             }
         };
         self.ask_bar = Some(bar);
@@ -680,8 +727,8 @@ mod tests {
         let mut m = with_task();
         submit(&mut m, "what is next?");
         let reply = r#"{"do":"reply","task":null,"text":"Rebase it waits."}"#;
-        // Waiting: never closed by time.
-        assert_eq!(m.ask_bar_due(), None);
+        // Waiting: never closed by time; due each whole second, for the card's count.
+        assert_eq!(m.ask_bar_due(), Some(1_000));
         routed(&mut m, 1, reply);
         // Due at once: the first tick times it.
         assert_eq!(m.ask_bar_due(), Some(0));
@@ -771,6 +818,41 @@ mod tests {
         key(&mut m, true);
         mic_closed(&mut m);
         assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn the_card_shows_each_step_of_an_ask() {
+        let mut m = listening("tell the rebase to hurry");
+        tick(&mut m, 10_000);
+        assert_eq!(m.ask_step(), Some(Step::Listening));
+        key(&mut m, true);
+        mic_closed(&mut m);
+        let words = "tell the rebase to hurry";
+        assert_eq!(m.ask_step(), Some(Step::Asking { words, secs: 0, said: None }));
+        // Seconds counted, the next one due.
+        tick(&mut m, 12_500);
+        assert_eq!(m.ask_step(), Some(Step::Asking { words, secs: 2, said: None }));
+        assert_eq!(m.ask_bar_due(), Some(13_000));
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let decision = &Decision::Message { task: 1, text: "hurry up".into() };
+        assert_eq!(m.ask_step(), Some(Step::Proposal { words: Some(words), decision }));
+        m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(m.ask_step(), Some(Step::Outcome { words: Some(words), said: "Sent to Rebase it", here: false }));
+        // A local match: done here.
+        submit(&mut m, "tile slack and zoom");
+        let said = "Tiled Slack and Zoom";
+        assert_eq!(m.ask_step(), Some(Step::Outcome { words: Some("tile slack and zoom"), said, here: true }));
+        // Empty, or closed: nothing.
+        m.update(Action::AskBarOpen.sent_by(Origin::User));
+        assert_eq!(m.ask_step(), None);
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        assert_eq!(m.ask_step(), None);
+    }
+
+    #[test]
+    fn opening_ask_warms_the_router() {
+        let mut m = model();
+        assert_eq!(m.update(Action::AskBarOpen.sent_by(Origin::User)), [Effect::AskWarm]);
     }
 
     fn submit_open(m: &mut Model, text: &str) -> Vec<Effect> {
