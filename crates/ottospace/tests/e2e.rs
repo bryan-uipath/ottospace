@@ -5658,17 +5658,16 @@ fn every_empty_place_shows_the_one_empty_state() {
         let a = &state["home_drawn"]["area"];
         [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap())
     };
-    // There the box at the foot says what New task's row did.
-    let placed = &ids[..3];
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     let tab = list(&otto, "home");
-    assert_eq!(names(&tab), placed);
+    assert_eq!(names(&tab), ids);
     assert!((tab[0].1[3] - home[0].1[3]).abs() <= 1.);
     let floor = area(&otto);
     assert!(tab[0].1[1] + tab[0].1[3] < floor[1] + floor[3] / 2., "{tab:?} over the middle of {floor:?}");
     otto.call(json!({"cmd": "task_new", "line": "Fix the login loop #auth"}));
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
-    assert_eq!(names(&list(&otto, "home")), placed);
+    // Past a first run, the box at the foot says what New task's row did.
+    assert_eq!(names(&list(&otto, "home")), &ids[..3]);
     // An empty pane beside a terminal: ⌘E's row alone, as tall, just above its middle, centred.
     otto.call(json!({"cmd": "split"}));
     let reply = otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -8950,7 +8949,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // that is one line or two (the owner: rows were two lines tall, a one-line one bottom-heavy).
     let whole = |reply: &Value| {
         let rows = reply["palette_rows"].as_array().expect("rows");
-        // A flask for an Experimental flag only: the first, New task in an empty place, is Preview.
+        // A flask for an Experimental flag only: the first, Short task names, is Preview.
         let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
         assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
@@ -9660,6 +9659,14 @@ impl Otto {
         }
     }
 
+    /// `aside`, then the conversation the box's Esc may have folded, by the user's ⌘⇧R.
+    fn talk_back(&self) {
+        self.aside();
+        if self.call(json!({"cmd": "state"}))["state"]["talk"]["open"] == false {
+            self.user_key("cmd-shift-r");
+        }
+    }
+
     fn user_start(&self) -> Value {
         self.user_click(at(self.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start")), 0.5, 0.5))
     }
@@ -9690,7 +9697,7 @@ impl Otto {
     fn start_task(&self, task: u64) -> Value {
         self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
         // Its empty space's box put aside: the drawer and its Start show again.
-        self.aside();
+        self.talk_back();
         // With Chromium, the page's Start (its composer drawn) or a stopped page's native one: the
         // native Start a late page shows can be replaced between press and release, starting nothing.
         if self.call(json!({"cmd": "state"}))["drawer"]["page"]["on"] == true {
@@ -11089,6 +11096,7 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
         );
         assert_eq!(made["workbooks"][0]["open"], true);
         // Again, by its label: another, named apart. Nothing is "updated".
+        otto.aside();
         let (_, labels) = sneak(&otto);
         let second = otto.user_key(&letters(&labels["top:new_workspace"]));
         assert_eq!(
@@ -11100,7 +11108,7 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
         let third = otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
         assert_eq!(
             (names(&third).len(), &third["workbook_offer"], &third["mode"]),
-            (3, &Value::Null, &json!("normal"))
+            (3, &Value::Null, &json!("compose"))
         );
         assert_eq!(third["state"]["tabs"][0]["space"]["kind"], "workbook");
         assert_eq!(third["state"]["tabs"][3]["space"]["kind"], "task");
@@ -21159,7 +21167,7 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     otto.user_key("enter");
     otto.wait_for("the first reply, in its worktree", |o| answered(o).then_some(()));
     // Its empty space's box put aside: Done's controls show.
-    otto.aside();
+    otto.talk_back();
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     (root, home, app, made, otto)
 }
@@ -29628,8 +29636,11 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let rows = ["home:open_app", "home:explorer"].map(|id| otto.control_opt(id));
     let below = rows.iter().flatten().map(|r| r[1] + r[3]).fold(0., f64::max) + 12.;
     let top = numbers(&city(&otto)["lit_tops"][0]);
-    let lit = if top[1] < below + 220. {
-        let (x, y, by) = (top[0], below + 30., below + 220. - top[1]);
+    // Above the new-task box's room at the foot (`FOOT_ROOM`, 160 points): the city's pointer stops there.
+    let foot = a[1] + a[3] - 160.;
+    let (low, high) = (below + (foot - below) * 0.4, foot - 8.);
+    let lit = if !(low..high).contains(&top[1]) {
+        let (x, y, by) = (top[0], below + 10., (low + high) / 2. - top[1]);
         let drag = |action: &str, y: f64| json!({"cmd": "mouse", "action": action, "x": x, "y": y, "button": "middle", "as": "user"});
         otto.call(drag("down", y));
         otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + by / 2., "as": "user"}));
@@ -29642,7 +29653,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
             let was = city(o);
             std::thread::sleep(Duration::from_millis(300));
             let now = city(o);
-            let low = now["lit_tops"][0][1].as_f64().is_some_and(|y| y >= below + 150.);
+            let low = now["lit_tops"][0][1].as_f64().is_some_and(|y| (low..high).contains(&y));
             (low && now["lit"] == was["lit"] && now["grabbed"] == false).then_some(now)
         })
     } else {
