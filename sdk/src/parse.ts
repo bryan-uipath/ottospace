@@ -786,6 +786,8 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
   if (o.styled !== undefined) drawn.styled = orNull(list(viewerSpan))(o.styled, `${at}.styled`);
   if (o.caret_rect !== undefined) drawn.caret_rect = orNull(rect)(o.caret_rect, `${at}.caret_rect`);
+  if (o.drawn_caret_rect !== undefined) drawn.drawn_caret_rect = orNull(rect)(o.drawn_caret_rect, `${at}.drawn_caret_rect`);
+  if (o.trail_rect !== undefined) drawn.trail_rect = orNull(rect)(o.trail_rect, `${at}.trail_rect`);
   if (o.lines_rect !== undefined) drawn.lines_rect = rect(o.lines_rect, `${at}.lines_rect`);
   if (o.plus_rect !== undefined) drawn.plus_rect = orNull(rect)(o.plus_rect, `${at}.plus_rect`);
   if (o.conflict_rects !== undefined) {

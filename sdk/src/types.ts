@@ -514,6 +514,9 @@ export interface ViewerDrawn {
   styled?: ViewerSpan[] | null;
   /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
   caret_rect?: Rect | null;
+  /** A test run's (`editor`): where the caret is drawn this frame (on its way: within the lines), and its trail's span (null with none). */
+  drawn_caret_rect?: Rect | null;
+  trail_rect?: Rect | null;
   lines_rect?: Rect;
   /** A test run's (`editor`, `diff_comments`): the gutter's + on the caret's line. */
   plus_rect?: Rect | null;
