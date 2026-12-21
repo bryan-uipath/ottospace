@@ -651,6 +651,8 @@ pub struct AskView {
     /// Questions answered.
     pub answers: usize,
     pub more: usize,
+    /// A task decision's proof, drawn above its options (`card_shelf`; the shell adds it).
+    pub proof: Option<BriefShelf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -785,7 +787,13 @@ pub fn ask_view(
         hint,
         answers: form.answers(),
         more: t.cards.len() - 1,
+        proof: None,
     })
+}
+
+/// The question card on show draws piece `n`, its copy there.
+fn card_opens(view: &View, n: u32) -> bool {
+    view.ask.as_ref().and_then(|ask| ask.proof.as_ref()).is_some_and(|shelf| shelf.opens(n))
 }
 
 /// A request's tool input (its `input:` line, as the runner wrote it escaped), parsed.
@@ -1194,8 +1202,7 @@ pub struct Brief {
 impl Brief {
     /// Piece `n` is drawn on the open brief's shelf: a tile, or a pair's before.
     pub fn opens(&self, n: u32) -> bool {
-        let tiles = self.shelf.as_ref().map(|s| &s.tiles[..]).unwrap_or_default();
-        self.open && tiles.iter().any(|t| t.n == n || t.before == Some(n))
+        self.open && self.shelf.as_ref().is_some_and(|shelf| shelf.opens(n))
     }
 }
 
@@ -1211,6 +1218,13 @@ pub struct BriefShelf {
     pub glyphs: String,
 }
 
+impl BriefShelf {
+    /// A tile draws piece `n`, its copy there.
+    pub fn opens(&self, n: u32) -> bool {
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+    }
+}
+
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProofTile {
@@ -1223,6 +1237,11 @@ pub struct ProofTile {
     pub verdict: Option<String>,
     pub failing: bool,
     pub glyph: String,
+    /// On a question card: verified on older code, or its copy gone (it opens nothing), and
+    /// the words for it. The brief's shelf shows none.
+    pub old: bool,
+    pub gone: bool,
+    pub said: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1231,29 +1250,74 @@ pub struct ProofSnippet {
     pub text: String,
 }
 
+/// Piece `p`'s tile, `before` its pair's.
+fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
+    use crate::evidence::Kind;
+    let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
+    let failing = p.verdict.is_some_and(|v| v.failed > 0);
+    let glyph = match (p.kind, p.verdict) {
+        (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
+        (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
+        // No counts read: no tick, never a pass it cannot show.
+        (Kind::Tests, None) => "≡".into(),
+        _ if before.is_some() => "◧".into(),
+        (Kind::Demo, _) => "▶".into(),
+        (Kind::Html, _) => "▤".into(),
+        _ => "▣".into(),
+    };
+    ProofTile {
+        n: p.n,
+        before,
+        kind: p.kind,
+        label,
+        verdict: verdict(p),
+        failing,
+        glyph,
+        old: false,
+        gone: false,
+        said: None,
+    }
+}
+
+/// Task `id`'s question card's proof (`task_decision`'s `proof`), drawn as the brief's shelf is:
+/// a tile each, a pair one. None for a card that names none.
+pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
+    use crate::evidence::Status;
+    let chat = m.chat(&crate::talk::Subject::Task(id))?;
+    let form = chat.transcript.cards.front()?.ask.as_ref().filter(|form| !form.proof.is_empty())?;
+    let pieces: Vec<_> = m.evidence.of(id).collect();
+    let statuses = m.evidence.statuses(id).unwrap_or_default();
+    let status = |n: u32| statuses.iter().find(|(p, _)| p.n == n).map(|(_, s)| *s);
+    let gone: Vec<u32> = statuses.iter().filter(|(_, s)| *s == Status::Missing).map(|(p, _)| p.n).collect();
+    let tiles: Vec<ProofTile> = crate::evidence::named(&pieces, &form.proof, &gone)
+        .into_iter()
+        .filter_map(|(n, before)| {
+            let mut tile = proof_tile(pieces.iter().find(|p| p.n == n)?, before);
+            tile.old = status(n) == Some(Status::Stale);
+            tile.gone = [Some(n), before].into_iter().flatten().any(|n| gone.contains(&n));
+            // Said as a proof row says it.
+            let place = match () {
+                _ if tile.gone => Some(crate::evidence::Place::Missing),
+                _ if tile.old => Some(crate::evidence::Place::Stale),
+                _ => None,
+            };
+            tile.said = place.map(|place| place_words(place).to_string());
+            Some(tile)
+        })
+        .collect();
+    if tiles.is_empty() {
+        return None;
+    }
+    let glyphs = tiles.iter().map(|t| t.glyph.as_str()).collect::<Vec<_>>().join(" ");
+    Some(BriefShelf { task: id, tiles, snippet: None, stale: 0, glyphs })
+}
+
 /// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
 pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
-    use crate::evidence::Kind;
     let pieces = m.evidence.statuses(id)?;
     let shelf = crate::evidence::shelf(&pieces);
     let of = |n: u32| pieces.iter().map(|(p, _)| *p).find(|p| p.n == n);
-    let tile = |n: u32, before: Option<u32>| {
-        let p = of(n)?;
-        let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
-        let verdict = verdict(p);
-        let failing = p.verdict.is_some_and(|v| v.failed > 0);
-        let glyph = match (p.kind, p.verdict) {
-            (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
-            (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
-            // No counts read: no tick, never a pass it cannot show.
-            (Kind::Tests, None) => "≡".into(),
-            _ if before.is_some() => "◧".into(),
-            (Kind::Demo, _) => "▶".into(),
-            (Kind::Html, _) => "▤".into(),
-            _ => "▣".into(),
-        };
-        Some(ProofTile { n, before, kind: p.kind, label, verdict, failing, glyph })
-    };
+    let tile = |n: u32, before: Option<u32>| Some(proof_tile(of(n)?, before));
     let see = match shelf.see[..] {
         [before, after] => tile(after, Some(before)),
         [one] => tile(one, None),
@@ -1690,6 +1754,8 @@ pub enum Ask {
     Group(u64),
     /// Open or close call row `id`, as its click.
     Row(u64),
+    /// Piece `n` on the question card, opened beside (`card_shelf`).
+    Proof(u32),
     /// Link `n` of reply `id` as drawn at revision `rev`, in the order its markdown listed them
     /// then (`⌘`: as the native ⌘-click). A reply that grows keeps its links: the shell reads
     /// them from that revision's push.
@@ -1891,6 +1957,7 @@ impl Ask {
             | Ask::Frames { .. } => Reach::Told,
             Ask::Group(_)
             | Ask::Row(_)
+            | Ask::Proof(_)
             | Ask::Link { .. }
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
@@ -2024,6 +2091,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let offered = foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some());
             offered.then_some(Ask::HandoffContinue).ok_or_else(|| "no Continue".into())
+        }
+        // A piece on the question card: opened beside, as a proof row's.
+        Some("card_proof") => {
+            let n = value["n"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("no piece")?;
+            card_opens(view, n).then_some(Ask::Proof(n)).ok_or_else(|| "not on the card".into())
         }
         Some("brief") => {
             use crate::summary::Act;
@@ -2824,6 +2896,9 @@ mod tests {
                         verdict: None,
                         failing: false,
                         glyph: "▣".into(),
+                        old: false,
+                        gone: false,
+                        said: None,
                     }],
                     snippet: None,
                     stale: 0,

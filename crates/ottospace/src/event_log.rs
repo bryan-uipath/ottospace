@@ -200,6 +200,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
         "host_failed" | "give_back_failed" => &["window"],
+        // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
+        "window_move_failed" => &["window", "why"],
+        "app_open_failed" => &["by"],
         // Remote devices' listener: how many addresses and the port; never an address or the token.
         "remote_listening" => &["addresses", "port", "control", "missing"],
         "remote_failed" => &["error"],
@@ -559,6 +562,8 @@ mod tests {
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
+            ("window_move_failed", json!({ "window": 77, "why": "the app would not move it" })),
+            ("app_open_failed", json!({ "by": "-a" })),
             ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false, "missing": 0 })),
             ("remote_failed", json!({ "error": "AddrInUse" })),
             ("quit", json!({ "hosted": 1 })),

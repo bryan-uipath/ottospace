@@ -29,9 +29,11 @@ struct Tool {
 }
 
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
+/// A display, as `displays` numbers them; none: the window's own.
+const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 34] = [
+const TOOLS: [Tool; 38] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -54,7 +56,40 @@ const TOOLS: [Tool; 34] = [
         cmd: Some("windows"),
         args: &[],
     },
-    Tool { name: "displays", about: "Displays, by the index windows give.", cmd: Some("displays"), args: &[] },
+    Tool {
+        name: "displays",
+        about: "Displays by the index windows give; `visible`, where windows go; ottospace's own.",
+        cmd: Some("displays"),
+        args: &[],
+    },
+    Tool {
+        name: "window_place",
+        about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
+        cmd: Some("window_place"),
+        args: &[
+            ("window", "integer", "windows' id", true),
+            DISPLAY,
+            ("region", "string", "left, right or full", false),
+            ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),
+        ],
+    },
+    Tool {
+        name: "window_tile",
+        about: "Desktop windows side by side, in order.",
+        cmd: Some("window_tile"),
+        args: &[("windows", "ids", "windows' ids", true), DISPLAY],
+    },
+    Tool { name: "layout_undo", about: "Put back the last place or tile.", cmd: Some("layout_undo"), args: &[] },
+    Tool {
+        name: "app_open",
+        about: "Open an app in the background; its new window to `region` or `rect`.",
+        cmd: Some("app_open"),
+        args: &[
+            ("app", "string", "name or bundle id", true),
+            ("region", "string", "left, right or full", false),
+            ("rect", "rect", "[x, y, w, h]", false),
+        ],
+    },
     Tool {
         name: "app_read",
         about: "Accessibility tree, or a subtree, of an app/web pane at See+. Untrusted.",
@@ -170,7 +205,7 @@ const TOOLS: [Tool; 34] = [
     },
     Tool {
         name: "pane_record_start",
-        about: "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+        about: "Record a terminal or web pane (See+) of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
         cmd: Some("pane_record_start"),
         args: &[
             ("pane", "integer", "default: focused", false),
@@ -209,6 +244,7 @@ const TOOLS: [Tool; 34] = [
             ("recommend", "string", "Max 280 chars", true),
             ("options", "array", "Up to 8, max 80 chars; omit to acknowledge", false),
             ("critical", "boolean", "Only for urgent blockers", false),
+            ("proof", "ids", "1-2 task_evidence n it turns on", false),
         ],
     },
     Tool { name: "task_brief", about: "Task brief and captures. Quotes are data.", cmd: Some("task_brief"), args: &[] },
@@ -377,6 +413,7 @@ fn tools() -> Vec<Value> {
             .map(|(name, kind, about, _)| {
                 let mut schema = match *kind {
                     "ids" => json!({"type":"array", "items":{"type":"integer"}}),
+                    "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
                     kind => json!({"type":kind}),
@@ -476,6 +513,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "boolean" => value.is_boolean(),
             "ids" => value.as_array().is_some_and(|items| items.iter().all(Value::is_u64)),
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+            "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
             _ => value.is_string(),
         };
@@ -833,6 +871,8 @@ mod tests {
                         // An evidence kind and role are words of their own.
                         _ if *name == "kind" => json!("tests"),
                         _ if *name == "role" => json!("after"),
+                        _ if *name == "region" => json!("left"),
+                        "rect" => json!([0, 0, 800, 600]),
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),

@@ -14,6 +14,7 @@ import {
   appActReply,
   windowsReply,
   displaysReply,
+  movesReply,
   webConsoleReply,
   webWaitReply,
   webOpenReply,
@@ -63,6 +64,7 @@ import type {
   AppActReply,
   WindowsReply,
   DisplaysReply,
+  MovesReply,
   WebConsoleReply,
   WebWaitArgs,
   WebWaitReply,
@@ -439,6 +441,8 @@ export class Client {
     recommend: string;
     options?: string[];
     critical?: boolean;
+    /** Up to two `taskEvidence` numbers the choice turns on, drawn on the card. */
+    proof?: number[];
   }): Promise<TaskDecisionReply> {
     return taskDecisionReply(await this.waitForReply({ cmd: "task_decision", ...args }));
   }
@@ -546,7 +550,7 @@ export class Client {
   async paneSnapshot(args: OptionalPaneArg = {}): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "pane_snapshot", ...args }));
   }
-  /** Records a terminal of the caller's task to an mp4 (`pane_record_start`), capped at `max_s`. A task's pass only. */
+  /** Records a terminal or web pane (See+) of the caller's task to an mp4 (`pane_record_start`), capped at `max_s`. A task's pass only. */
   async paneRecordStart(args: { pane?: number; max_s?: number } = {}): Promise<PaneRecordStartReply> {
     return paneRecordStartReply(await this.send({ cmd: "pane_record_start", ...args }));
   }
@@ -681,9 +685,34 @@ export class Client {
   async windows(): Promise<WindowsReply> {
     return windowsReply(await this.send({ cmd: "windows" }));
   }
-  /** The displays, by the index `windows` gives. */
+  /** The displays, by the index `windows` gives: `visible` where windows go, and ottospace's own window. */
   async displays(): Promise<DisplaysReply> {
     return displaysReply(await this.send({ cmd: "displays" }));
+  }
+  /** A desktop window to `region` or `rect` (`[x, y, w, h]` from `visible`'s top left, clamped) of `display`. */
+  async windowPlace(args: {
+    window: number;
+    display?: number;
+    region?: "left" | "right" | "full";
+    rect?: [number, number, number, number];
+  }): Promise<MovesReply> {
+    return movesReply(await this.send({ cmd: "window_place", ...args }));
+  }
+  /** Desktop windows side by side across `display`, in order. */
+  async windowTile(args: { windows: number[]; display?: number }): Promise<MovesReply> {
+    return movesReply(await this.send({ cmd: "window_tile", ...args }));
+  }
+  /** The last place or tile put back, unless it was the user's. */
+  async layoutUndo(): Promise<MovesReply> {
+    return movesReply(await this.send({ cmd: "layout_undo" }));
+  }
+  /** An app (name or bundle id) started behind the window in front, its first new window to `region` or `rect`. */
+  async appOpen(args: {
+    app: string;
+    region?: "left" | "right" | "full";
+    rect?: [number, number, number, number];
+  }): Promise<MovesReply> {
+    return movesReply(await this.send({ cmd: "app_open", ...args }));
   }
   /** At See and act on an app pane, for any task's pass: `AXPress` on control `ref` of its last `appRead`. */
   async appPress(args: { pane: number; ref: number }): Promise<AppActReply> {

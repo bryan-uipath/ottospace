@@ -61,7 +61,7 @@
     },
     {
       "name": "displays",
-      "description": "Displays, by the index windows give.",
+      "description": "Displays by the index windows give; `visible`, where windows go; ottospace's own.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -70,6 +70,116 @@
       },
       "annotations": {
         "readOnlyHint": true
+      }
+    },
+    {
+      "name": "window_place",
+      "description": "Move a desktop window to `region` or `rect` of a display's `visible`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "integer",
+            "description": "windows' id"
+          },
+          "display": {
+            "type": "integer",
+            "description": "displays' index"
+          },
+          "region": {
+            "type": "string",
+            "description": "left, right or full"
+          },
+          "rect": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x, y, w, h] from visible's top left, clamped"
+          }
+        },
+        "required": [
+          "window"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "window_tile",
+      "description": "Desktop windows side by side, in order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "windows": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "windows' ids"
+          },
+          "display": {
+            "type": "integer",
+            "description": "displays' index"
+          }
+        },
+        "required": [
+          "windows"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "layout_undo",
+      "description": "Put back the last place or tile.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "app_open",
+      "description": "Open an app in the background; its new window to `region` or `rect`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "name or bundle id"
+          },
+          "region": {
+            "type": "string",
+            "description": "left, right or full"
+          },
+          "rect": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x, y, w, h]"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
       }
     },
     {
@@ -445,7 +555,7 @@
     },
     {
       "name": "pane_record_start",
-      "description": "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+      "description": "Record a terminal or web pane (See+) of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -562,6 +672,13 @@
           "critical": {
             "type": "boolean",
             "description": "Only for urgent blockers"
+          },
+          "proof": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "1-2 task_evidence n it turns on"
           }
         },
         "required": [

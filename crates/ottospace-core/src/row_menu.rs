@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename, its priority), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -27,9 +27,6 @@ pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
-    /// The transcript on: its streams stop, or start again.
-    Pause,
-    Resume,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
@@ -97,7 +94,12 @@ pub enum Item {
     AgentColour(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
+    /// A task row's priority, 1 most urgent: the inbox sorts by it.
+    Priority(u8),
 }
+
+/// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
+pub(crate) const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
 
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,8 +129,6 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
-            Item::Pause => "pause",
-            Item::Resume => "resume",
             Item::DeleteWorktree => "delete_worktree",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
@@ -169,6 +169,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Back(_) => "back",
+            Item::Priority(_) => "priority",
         }
     }
 
@@ -176,8 +177,6 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
-            Item::Pause => "Pause",
-            Item::Resume => "Resume",
             Item::DeleteWorktree => "Delete worktree…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
@@ -218,6 +217,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Back(_) => "Back",
+            Item::Priority(_) => "Priority",
         }
     }
 }
@@ -225,13 +225,11 @@ impl Item {
 /// How much of a pull request's title its menu row draws.
 const MENU_TITLE: usize = 48;
 
-/// Whose menu it is: a row of the bar's, a workspace's item on the top row, or the drawer's
-/// transcript header's.
+/// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuOf {
     Row(ListRow),
     Space(WorkbookId),
-    Transcript,
     /// The Repos section's +.
     ReposAdd,
     /// An app pane's or a slot's ⋯ (`slots` on).
@@ -340,7 +338,10 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
-            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
+            MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
+                let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
+                return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
+            }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
@@ -388,12 +389,6 @@ impl Model {
                 Some((_, true)) => &[Item::CopyPath, Item::Reveal, Item::OpenInBrowser],
                 Some((_, false)) => &[Item::CopyPath, Item::Reveal],
                 None => &[],
-            },
-            // One decision with the palette's and the menu bar's (`listen_pause_action`).
-            MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen_shown()) {
-                Some(Action::ListenPause { .. }) => &[Item::Pause],
-                Some(Action::ListenResume { .. }) => &[Item::Resume],
-                _ => &[],
             },
         };
         items.to_vec()
@@ -486,6 +481,17 @@ impl Model {
                 let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
                 if on { format!("✓ {name}") } else { name.to_string() }
             }
+            // Its level, the task's own checked: `✓ P3 · default`.
+            Item::Priority(level) => {
+                let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
+                let on = self.tasks.get(*id).is_some_and(|task| task.priority == level);
+                let note = match level {
+                    1 => " · urgent",
+                    3 => " · default",
+                    _ => "",
+                };
+                format!("{}P{level}{note}", if on { "✓ " } else { "" })
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -500,7 +506,7 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
+            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -588,8 +594,6 @@ impl Model {
         let item = items.get(index.or(menu.selected)?)?;
         let at = self.now;
         let workbook = match (&menu.row, item) {
-            (_, Item::Pause) => return Some(Action::ListenPause { at }),
-            (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
@@ -663,6 +667,8 @@ impl Model {
             }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Taken as the menu closes (`row_menu_choose`).
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -700,6 +706,11 @@ impl Model {
         {
             return self.agent_colour(key, *colour, effects);
         }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
+            && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.tasks.set_priority(*id, *level);
+        }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
         {
@@ -725,9 +736,7 @@ impl Model {
             Action::TaskRename { id } => self.task_rename_edit(id),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
-            action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
-                self.listen_act(action, effects)
-            }
+            action @ Action::ListenShow { .. } => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
@@ -1061,7 +1070,7 @@ mod tests {
         m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(open(ListRow::Task(1).into(), true));
-        assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
+        assert_eq!(m.row_menu().map(|(_, items)| items.first().copied()), Some(Some(Item::Rename)));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
 
@@ -1071,6 +1080,34 @@ mod tests {
         assert!(m.task_hover());
         m.update(open(ListRow::Task(1).into(), false));
         assert!(!m.task_hover());
+    }
+
+    /// A task row's menu sets its priority: the current one checked, the inbox sorted by it.
+    #[test]
+    fn a_tasks_row_menu_sets_its_priority() {
+        let mut m = Model::default();
+        for title in ["First", "Second"] {
+            let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::NeedsYou);
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state, tab: None, assign });
+        }
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let order = |m: &Model| m.list_rows().into_iter().filter(|r| matches!(r, ListRow::Task(_))).collect::<Vec<_>>();
+        assert_eq!(order(&m), [ListRow::Task(1), ListRow::Task(2)]);
+        m.update(open(ListRow::Task(2).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        let want: Vec<Item> = std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
+        assert_eq!(items, want);
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(2).map(|task| task.priority), Some(1));
+        assert_eq!(order(&m), [ListRow::Task(2), ListRow::Task(1)]);
+        // Past P5 (`p9` when filed): its own offered too, checked.
+        m.tasks.set_priority(1, 9);
+        m.update(open(ListRow::Task(1).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

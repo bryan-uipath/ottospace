@@ -1,10 +1,11 @@
-// A task's recording of a terminal (`mp4.rs`): RGBA frames into an H.264 mp4 by AVAssetWriter,
-// each at its own time; the last held until the close. Frames come from ottospace's own drawing of
-// the terminal's rows: nothing on screen is captured.
+// A task's recording of a pane (`mp4.rs`): frames into an H.264 mp4 by AVAssetWriter, each at its
+// own time; the last held until the close. Frames are a terminal's rows as ottospace draws them
+// (RGBA), or a web page's own buffer (Chromium's paint, copied): nothing on screen is captured.
 
 import AVFoundation
 import CoreVideo
 import Foundation
+import VideoToolbox
 
 final class Recorder {
     let writer: AVAssetWriter
@@ -14,6 +15,8 @@ final class Recorder {
     let height: Int
     var last = CMTime.invalid
     var held: CVPixelBuffer?
+    /// Scales a page's buffer into the video's size, letterboxed: made at its first.
+    var transfer: VTPixelTransferSession?
 
     init?(url: URL, width: Int, height: Int) {
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
@@ -32,6 +35,14 @@ final class Recorder {
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
         (self.writer, self.input, self.adaptor, self.width, self.height) = (writer, input, adaptor, width, height)
+    }
+
+    /// A buffer of the video's size, from the writer's pool.
+    func fresh() -> CVPixelBuffer? {
+        guard let pool = adaptor.pixelBufferPool else { return nil }
+        var made: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess else { return nil }
+        return made
     }
 
     /// `buffer` shown from `ms`; a time not after the last is dropped.
@@ -64,9 +75,7 @@ public func ottospace_rec_frame(
     _ handle: UnsafeMutableRawPointer, _ rgba: UnsafePointer<UInt8>, _ stride: Int, _ ms: Int64
 ) -> Bool {
     let recorder = Unmanaged<Recorder>.fromOpaque(handle).takeUnretainedValue()
-    guard let pool = recorder.adaptor.pixelBufferPool else { return false }
-    var made: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made else { return false }
+    guard let buffer = recorder.fresh() else { return false }
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
     guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return false }
@@ -82,6 +91,25 @@ public func ottospace_rec_frame(
             to[x * 4 + 3] = 255
         }
     }
+    return recorder.append(buffer, ms)
+}
+
+/// One frame: `source` (a CVPixelBuffer, BGRA, any size) fitted into the video, letterboxed,
+/// shown from `ms`.
+@_cdecl("ottospace_rec_buffer")
+public func ottospace_rec_buffer(_ handle: UnsafeMutableRawPointer, _ source: UnsafeMutableRawPointer, _ ms: Int64) -> Bool {
+    let recorder = Unmanaged<Recorder>.fromOpaque(handle).takeUnretainedValue()
+    let from = Unmanaged<CVPixelBuffer>.fromOpaque(source).takeUnretainedValue()
+    if recorder.transfer == nil {
+        var made: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &made) == noErr, let session = made else {
+            return false
+        }
+        VTSessionSetProperty(session, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Letterbox)
+        recorder.transfer = session
+    }
+    guard let session = recorder.transfer, let buffer = recorder.fresh() else { return false }
+    guard VTPixelTransferSessionTransferImage(session, from: from, to: buffer) == noErr else { return false }
     return recorder.append(buffer, ms)
 }
 

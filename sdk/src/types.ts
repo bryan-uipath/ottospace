@@ -15,7 +15,7 @@ export interface NativeChat {
     groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
-    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
+    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null; in a test run the first's `proof`, a task decision's tiles `{n, before, old, gone}`. Never a word of it. */
     cards: {
       tool: string;
       label: string;
@@ -212,7 +212,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history" | "machines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "pane_tabs"
@@ -887,11 +887,14 @@ export interface WorkspacePane {
 }
 
 /** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
- * whether the Develop tools answer (`local`: pages on this Mac), and the user's words on its logins. */
+ * whether the Develop tools answer (`local`: pages on this Mac), where a task may send its pages
+ * (`reach`: `public` the internet, `local` also this Mac, `network` also the local network), and
+ * the user's words on its logins. */
 export interface WebProfile {
   name: string;
   agents: AgentLevel;
   devtools: "off" | "local" | "on";
+  reach: "public" | "local" | "network";
   about?: string;
 }
 
@@ -2051,14 +2054,12 @@ export type MarkInput =
   /** A comment on viewer `pane`'s selection is being typed (`diff_comments`), `comment`'s if it writes one again. Never its words. */
   | { type: "comment"; pane: PaneId; comment: number | null };
 
-/** The open menu of a row of the bar (its …), or of the drawer's transcript header (its ⋯): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
+/** The open menu of a row of the bar (its …): whose, the item the keys are on, and its items. Only the user opens one or chooses from it. */
 export interface RowMenu {
   /** The workspace whose item on the top row it is of. */
   workbook: number | null;
   /** The workspace's item on the top row's (Rename). */
   space: boolean;
-  /** The transcript header's: Pause, or Resume while paused. */
-  transcript: boolean;
   /** A linked worktree's row of the Repos section, by path (a right click opened it). */
   worktree: string | null;
   /** An app pane's or a slot's ⋯, by pane: Create slot…, or Edit slot… and Clear slot. */
@@ -2079,10 +2080,10 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history" | "changes" | "machines"
       | "open_in_browser"
       | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
     label: string;
@@ -2531,6 +2532,8 @@ export interface MadeUpDisplay {
   uid: string;
   frame: Rect;
   scale?: number;
+  /** Below a made-up menu bar and Dock; none: all of it. */
+  visible?: Rect;
 }
 
 /** The key reference as a test run's state gives it: ids only, no counts. */
@@ -3172,8 +3175,8 @@ export interface Snapshot {
   /** Test runs only: the transcript drawer's rows, the volatile lines last. Else null. */
   listen_lines: ListenLine[] | null;
   /** Test runs only: where a transcript's controls were drawn, by id (`listen-start:3`,
-   * `listen-header:<pane>`, `listen-stop:header-<pane>`, `listen-stop:view`, `listen-resume:view`,
-   * `listen-menu`, `listen-view`,
+   * `listen-header:<pane>`, `listen-stop:header-<pane>`, `listen-stop:view`, `listen-pause:view`,
+   * `listen-resume:view`, `listen-view`,
    * `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`). Else null. */
   listen_rects: Record<string, Rect> | null;
   /** Test runs only: where dictation's parts were drawn (`mic`, `strip`, `cancel`, `keep`, `ring`, `status`); never the words. */
@@ -3575,7 +3578,8 @@ export interface EvidenceShelf {
 /** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+  /** `same`: the same bytes as a piece kept (kind, subject, role, unchanged code): that piece, no new copy. */
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[]; same: boolean };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */
@@ -3724,7 +3728,8 @@ export interface AppReadReply {
   task: TaskId | null;
   window: Frame;
   millis: number;
-  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+  /** `stopped`: why a step of the page was stopped past its profile's reach, until one goes. */
+  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string; stopped?: string };
 }
 
 /** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
@@ -3748,7 +3753,15 @@ export interface WindowsReply {
 /** `displays`: each display, by the index `windows` gives. */
 export interface DisplaysReply {
   ok: true;
-  displays: { index: number; frame: Frame; main: boolean }[];
+  displays: { index: number; frame: Frame; visible: Frame; main: boolean }[];
+  /** ottospace's window: its display and frame; null when it has none. */
+  ottospace: { display: number | null; frame: Frame } | null;
+}
+
+/** `windowPlace`, `windowTile`, `layoutUndo`, `appOpen`: each window moved and its frame. */
+export interface MovesReply {
+  ok: true;
+  moves: { window: number; frame: Frame }[];
 }
 
 /** `appPress`, `appSet`: what was done. */

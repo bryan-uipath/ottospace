@@ -840,40 +840,28 @@ mod tests {
         assert!(m.listen_shown());
     }
 
-    /// Pause and Resume are in the header's ⋯: one item, the one that fits its status, the user's alone.
+    /// The header's ⏸ or ▶ (`listen_pause_action`, as the palette's and the menu bar's): the one
+    /// that fits its status, the user's alone.
     #[test]
-    fn the_headers_menu_pauses_and_resumes() {
-        use crate::row_menu::{Item, MenuOf};
-        let open = Action::RowMenu { row: MenuOf::Transcript, dots: None, keys: true };
-        let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec());
+    fn the_headers_toggle_pauses_and_resumes() {
         let mut m = model();
-        // Starting: nothing to pause, so no menu, and the palette's Pause or Resume does nothing.
+        // Starting: nothing to pause.
         assert_eq!(m.listen_pause_action(5), None);
         m.update(start(2));
-        m.update(open.clone());
-        assert_eq!((items(&m), m.listen_pause_action(5)), (None, None));
+        assert_eq!(m.listen_pause_action(5), None);
         m.update(Action::ListenBegan { id: "t2".into(), at: 1_200 }.sent_by(Origin::System));
-        m.update(open.clone());
-        assert_eq!(items(&m), Some(vec![Item::Pause]));
         assert_eq!(m.listen_pause_action(5), Some(Action::ListenPause { at: 5 }));
-        m.update(Action::Tick { now: 2_000 }.sent_by(Origin::System));
-        let effects = m.update(Action::RowMenuChoose { index: None });
+        let effects = m.update(Action::ListenPause { at: 2_000 });
         assert!(effects.contains(&Effect::ListenPauseStreams { id: "t2".into() }), "{effects:?}");
-        assert_eq!((status(&m), m.row_menu.is_none()), (Some(Status::Paused), true));
-        m.update(open.clone());
-        assert_eq!(items(&m), Some(vec![Item::Resume]));
-        assert_eq!(m.listen_pause_action(5), Some(Action::ListenResume { at: 5 }));
-        // A client neither chooses from it nor closes it.
-        let choose = Action::RowMenuChoose { index: None };
-        assert_eq!(m.refusal(&choose, Origin::Socket), Some(crate::workbook::USERS_ALONE));
-        m.update(choose.sent_by(Origin::Socket));
         assert_eq!(status(&m), Some(Status::Paused));
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.listen_pause_action(5), Some(Action::ListenResume { at: 5 }));
+        // A client's click resumes nothing.
+        let resume = Action::ListenResume { at: 2_100 };
+        assert_eq!(m.refusal(&resume, Origin::Socket), Some(listen::USERS_ALONE));
+        m.update(resume.clone().sent_by(Origin::Socket));
+        assert_eq!(status(&m), Some(Status::Paused));
+        m.update(resume);
         assert_eq!(status(&m), Some(Status::On));
-        // The transcript put away: its menu goes with it.
-        m.update(open);
-        m.update(Action::TalkToggle);
-        assert!(m.row_menu.is_none());
     }
 
     #[test]

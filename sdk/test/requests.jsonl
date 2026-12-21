@@ -50,7 +50,7 @@
 {"cmd":"repo_add","path":"/Users/me/code/app"}
 {"cmd":"task_add","title":"Fix the zoom flicker","priority":1,"state":"needs_you","tab":2,"agent":"codex","paths":["/src/export"],"skills":["code-review"]}
 {"cmd":"pane_focus","panes":[1,2]}
-{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}
+{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true,"proof":[3,1]}
 {"cmd":"task_set_state","id":1,"state":"running"}
 {"cmd":"task_snooze","id":1,"seconds":3600}
 {"cmd":"task_snooze","id":1}
@@ -100,6 +100,11 @@
 {"cmd":"app_look","pane":1}
 {"cmd":"windows"}
 {"cmd":"displays"}
+{"cmd":"window_place","window":41,"region":"left"}
+{"cmd":"window_place","window":41,"display":1,"rect":[0,0,1200,800]}
+{"cmd":"window_tile","windows":[41,42]}
+{"cmd":"layout_undo"}
+{"cmd":"app_open","app":"Notes","region":"right"}
 {"cmd":"app_press","pane":1,"ref":3}
 {"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}
 {"cmd":"web_click","pane":1,"ref":12}

@@ -57,9 +57,24 @@ impl Model {
         }
     }
 
-    /// A profile's `agents` and `devtools`, as the settings say or by default.
-    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools) {
+    /// A profile's `agents`, `devtools` and `reach`, as the settings say or by default.
+    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools, agent_mode::WebReach) {
         agent_mode::profile_rule(&self.agent.profiles, self.agent.profiles_unread, name)
+    }
+
+    /// Where a task may send a page of profile `name` (`web_go`, `web_open`): its `reach`, at most
+    /// `public` with `web_go_loopback: false` (the older switch).
+    pub fn web_reach(&self, name: &str) -> agent_mode::WebReach {
+        let cap = if self.agent.public_only { agent_mode::WebReach::Public } else { agent_mode::WebReach::Network };
+        self.profile_rule(name).2.min(cap)
+    }
+
+    /// The reach each step of `pane`'s page is checked against (`ax_web::hop`) while a task holds it
+    /// (a grant, or its own `web_open`): its profile's. None: the user's alone, never checked.
+    pub fn web_guard(&self, pane: PaneId) -> Option<agent_mode::WebReach> {
+        let held = self.agent.level(pane) != Level::Off || self.agent.opened.contains_key(&pane);
+        let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
+        (held && web).then(|| self.web_reach(self.profile_of(pane).as_deref().unwrap_or(agent_mode::DEFAULT_PROFILE)))
     }
 
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
@@ -69,9 +84,11 @@ impl Model {
         names.insert(agent_mode::DEFAULT_PROFILE.into());
         names.extend(self.panes.iter().filter_map(|pane| self.profile_of(pane.id)));
         let views = names.into_iter().map(|name| {
-            let (agents, devtools) = self.profile_rule(&name);
+            let (agents, devtools, _) = self.profile_rule(&name);
+            // The reach that holds: `web_go_loopback: false` caps it.
+            let reach = self.web_reach(&name);
             let about = self.agent.profiles.get(&name).and_then(|rule| rule.about.clone());
-            agent_mode::ProfileView { name, agents, devtools, about }
+            agent_mode::ProfileView { name, agents, devtools, reach, about }
         });
         views.filter(|view| view.agents > Level::Off).collect()
     }
@@ -176,9 +193,7 @@ impl Model {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
         if grant.level < Level::See {
-            return Err(format!(
-                "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
-            ));
+            return Err(off_at(pane));
         }
         if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
             return Err(Feature::WebDevtools.off().into());
@@ -213,6 +228,11 @@ impl Model {
             return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
+    }
+
+    /// `pane` is at See or more (`app_look`, a recording of a page); else why not.
+    pub(super) fn sees(&self, pane: PaneId) -> Result<(), String> {
+        (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
     /// Whether `caller` may read terminal pane `pane` (`capture`, `wait`): a task's agent (its pass)
@@ -319,6 +339,7 @@ impl Model {
             .collect::<Result<_, _>>()?;
         Ok(TaskQuestion {
             panes,
+            proof: vec![],
             question: Question {
                 header: Text::new("Navigation"),
                 question: Text::new("Which pane should open?"),
@@ -403,4 +424,9 @@ impl Model {
             chat.transcript.app_used(Notice::AppUsed { what, app, pane, refused }, &label, failed, at);
         }
     }
+}
+
+/// Why a pane below See is not read, looked at or recorded.
+fn off_at(pane: PaneId) -> String {
+    format!("agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)")
 }

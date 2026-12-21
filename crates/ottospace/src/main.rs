@@ -139,6 +139,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod machines;
 mod markdown;
 mod marks;
 mod mcp;
@@ -648,6 +649,7 @@ impl AssetSource for Assets {
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
+            "icons/machines.svg" => Some(include_bytes!("../assets/icons/machines.svg")),
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
@@ -817,7 +819,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 10] = [
+const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -828,6 +830,7 @@ const SECTIONS: [(Section, &str, &str); 10] = [
     (Section::Marks, "icons/marks.svg", "Marks"),
     (Section::Changes, "icons/changes.svg", "Changes"),
     (Section::History, "icons/history.svg", "History"),
+    (Section::Machines, "icons/machines.svg", "Machines"),
 ];
 
 /// A small label shown when the pointer rests on a rail icon.
@@ -2553,6 +2556,7 @@ impl Workspace {
                     web::PAINTED.rung().await;
                     // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
                     let told = this.update_in(cx, |this, window, cx| {
+                        this.web.looked();
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
@@ -2990,8 +2994,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
-                // Not wired yet (`desktop_tools`: off): no app opens.
-                Effect::OpenApp { .. } => {}
+                Effect::OpenApp { app } => self.open_desktop_app(app.clone(), cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
                 Effect::AskWarm => self.ask_warm(cx),
@@ -3107,7 +3110,7 @@ impl Workspace {
                 },
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
-                Effect::WebGo { pane, step } => self.web.go(*pane, *step),
+                Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
@@ -4443,11 +4446,34 @@ impl Workspace {
                 }
                 Request::Windows => {
                     let caller = self.caller(pass.as_ref());
-                    let _ = reply.send(self.desktop_view(Some(caller)));
+                    let _ = reply.send(self.windows_reply(caller));
                     continue;
                 }
                 Request::Displays => {
-                    let _ = reply.send(self.desktop_view(None));
+                    let _ = reply.send(self.displays_reply(window, cx));
+                    continue;
+                }
+                Request::WindowPlace { window: id, display, region, rect } => {
+                    let action = match control::region(region, rect) {
+                        Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),
+                        Ok(None) => Err("give a region or a rect"),
+                        Err(why) => Err(why),
+                    };
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::WindowTile { windows, display } => {
+                    let action = Ok(Action::WindowTile { windows, display });
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::LayoutUndo => {
+                    let _ = reply.send(self.serve_desktop_act(Ok(Action::LayoutUndo), pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::AppOpen { app, region, rect } => {
+                    let action = control::region(region, rect).map(|region| Action::AppOpen { app, region });
+                    let _ = reply.send(self.serve_desktop_act(action, pass.as_ref(), window, cx));
                     continue;
                 }
                 Request::DesktopFixture { windows } => {
@@ -4478,14 +4504,17 @@ impl Workspace {
                     }
                     continue;
                 }
-                Request::TaskDecision { question, why, recommend, options, critical } => {
+                Request::TaskDecision { question, why, recommend, options, critical, proof } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("task_decision requires a live task pass"));
                         continue;
                     };
-                    match ottospace_core::ask::task_question(&question, &why, &recommend, options, critical) {
+                    let question = ottospace_core::ask::task_question(&question, &why, &recommend, options, critical)
+                        .map_err(str::to_string)
+                        .and_then(|question| self.model.proof_question(id, question, proof));
+                    match question {
                         Ok(question) => self.task_decision(id, question, reply, client, window, cx),
-                        Err(why) => drop(reply.send(control::error(why))),
+                        Err(why) => drop(reply.send(control::error(&why))),
                     }
                     continue;
                 }
@@ -5021,6 +5050,7 @@ impl Workspace {
                             uid: d.uid,
                             frame: ottospace_core::ax::Frame::new(d.frame[0], d.frame[1], d.frame[2], d.frame[3]),
                             scale: d.scale,
+                            visible: d.visible.map(|[x, y, w, h]| ottospace_core::ax::Frame::new(x, y, w, h)),
                         })
                         .collect();
                     let main = main.or_else(|| displays.first().map(|d| d.uid.clone()));
@@ -8684,6 +8714,7 @@ impl Workspace {
             Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
+            Section::Machines => self.render_machines_section(cx).into_any_element(),
         });
         self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();
@@ -12326,14 +12357,15 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden; the one with the
-        // keyboard, in the window that has it, is focused.
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records it
+        // (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, shown.contains(&p.id), keyboard == Some(p.id)))
+                let painting = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, painting, keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12354,6 +12386,9 @@ impl Render for Workspace {
         });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
+            self.web.guard(pane.id, self.model.web_guard(pane.id));
+        }
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).

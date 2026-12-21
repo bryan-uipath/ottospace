@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, App, Context, Div, Stateful, Window, actions, div, prelude::*, px, rgb};
 use ottospace_core::listen::file::PastLine;
 use ottospace_core::listen::{self, Heard, Record, Row, Speaker, Status};
-use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Effect, Origin, PaneId, theme};
 use serde::Deserialize;
 
@@ -146,7 +145,15 @@ fn new_id(at: u64) -> String {
     format!("t{at}-{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// A small button of the indicator: `Pause`, `Stop`, `×`.
+/// The drawer's width below which its meter drops its words (`Hearing speech`).
+const WORDS_ROOM: f32 = 300.;
+
+/// What the header's buttons do, said on hover.
+const STOP_TIP: &str = "Stop transcribing: it ends; what was heard stays in its file · ⌘⌃T";
+const PAUSE_TIP: &str = "Pause: stops listening until you resume";
+const RESUME_TIP: &str = "Resume: listens again; the gap shows as paused";
+
+/// A small button of the indicator: `■`, `⏸`, `▶`, `×`.
 fn button(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
@@ -252,7 +259,11 @@ impl Workspace {
                 self.listen_flush(window, cx);
                 Action::ListenStop { at }
             }
-            "listen-resume" => Action::ListenResume { at },
+            // As the palette's: what was heard before a pause goes to the core first.
+            "listen-pause" | "listen-resume" => {
+                self.listen_pause(self.input, window, cx);
+                return true;
+            }
             "listen-header" | "listen-dot" => Action::ListenShow { on: true },
             "listen-pick" => {
                 self.listen_pick(window, cx);
@@ -271,11 +282,6 @@ impl Workspace {
             // The header's →, as ⌘⇧R.
             "listen-collapse" if self.model.tools_left() => Action::ListenShow { on: false },
             "listen-collapse" => Action::TalkToggle,
-            // Only a label comes here (a click opens it itself): the keys on its first item.
-            "listen-menu" => {
-                self.open_row_menu(MenuOf::Transcript, true, window, cx);
-                return true;
-            }
             _ => return false,
         };
         self.dispatch(action, self.input, window, cx);
@@ -735,7 +741,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.click_listen("listen-header", "", window, cx);
             }));
-        let stop = self.listen_button("listen-stop", "Stop", &format!("header-{pane}"), cx).text_xs();
+        let stop = self.listen_button("listen-stop", "■", &format!("header-{pane}"), Some(STOP_TIP), cx).text_xs();
         let wide = !under(HEADER_ROOM);
         Some(div().flex().items_center().gap_1().child(row).when(wide, |el| el.child(stop)).into_any_element())
     }
@@ -773,7 +779,7 @@ impl Workspace {
             .child(grey_dot())
             .child(div().min_w_0().truncate().text_color(rgb(theme::MUTED)).child("Transcript stopped: no sound"))
             .child(self.controls.mark("listen-lost"))
-            .child(self.listen_button("listen-stop", "×", "lost", cx))
+            .child(self.listen_button("listen-stop", "×", "lost", None, cx))
             .into_any_element()
     }
 
@@ -789,16 +795,20 @@ impl Workspace {
         self.listen_meter.as_ref().filter(|_| on).map(|meter| meter.hearing(Instant::now()))
     }
 
-    /// One of the indicator's buttons, in the pane's header or the drawer (`place`).
+    /// One of the indicator's buttons, in the pane's header or the drawer (`place`); `tip` on hover.
     fn listen_button(
         &self,
         kind: &'static str,
         label: &'static str,
         place: &str,
+        tip: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         button(kind, label)
             .child(self.controls.mark(format!("{kind}:{place}")))
+            .when_some(tip, |d, tip| {
+                d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.click_listen(kind, "", window, cx);
@@ -847,28 +857,13 @@ impl Workspace {
         // The app's name, as the file's header has it: a window's title is content.
         let source = Some(self.model.listen_head(on.source, false, 0).app);
         let paused = on.status == Status::Paused;
-        // Paused: the word and Resume where the meter was.
-        let paused_note = paused.then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child("Paused")
-                .child(self.listen_button("listen-resume", "Resume", "view", cx))
-        });
-        // ⋯: Pause or Resume (`MenuOf::Transcript`). None while it starts: nothing to pause yet.
-        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Transcript);
-        let dots = (!self.model.menu_items(&MenuOf::Transcript).is_empty()).then(|| {
-            button("listen-menu", "⋯")
-                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
-                .child(self.controls.mark("listen-menu"))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_row_menu(MenuOf::Transcript, false, window, cx);
-                }))
+        // Paused: the word where the meter was; it gives way.
+        let paused_note =
+            paused.then(|| div().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED)).child("Paused"));
+        // ⏸ or ▶, as fits its status (`listen_pause_action`). None while it starts: nothing to pause yet.
+        let toggle = self.model.listen_pause_action(0).map(|action| match action {
+            Action::ListenResume { .. } => self.listen_button("listen-resume", "▶", "view", Some(RESUME_TIP), cx),
+            _ => self.listen_button("listen-pause", "⏸", "view", Some(PAUSE_TIP), cx),
         });
         let header = div()
             .px_3()
@@ -880,32 +875,34 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_sm()
             .child(if paused { dot(true) } else { pulse(self.listen_level()) })
-            // The app's name gives way; the time always shows.
+            // The app's name gives way, then the meter's label; the time always shows. Its own
+            // child here: inside the name's box it would overflow onto the meter (#1041).
+            .child(div().flex_1().min_w_0().truncate().child(format!(
+                "{}{}",
+                if paused { "" } else { "Transcribing " },
+                source.filter(|s| !s.is_empty()).unwrap_or_else(|| "pane".into())
+            )))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .gap_1()
-                    .child(div().min_w_0().truncate().child(format!(
-                        "{}{}",
-                        if paused { "" } else { "Transcribing " },
-                        source.filter(|s| !s.is_empty()).unwrap_or_else(|| "pane".into())
-                    )))
-                    .child(div().flex_none().child(format!("· {}", self.listen_clock()))),
+                    .flex_none()
+                    .child(format!("· {}", self.listen_clock()))
+                    .when(std::env::var_os("OTTOSPACE_E2E").is_some(), |d| d.child(self.controls.mark("listen-clock"))),
             )
             // What it hears now, for the eye alone: never in the state.
             .children(self.listen_hearing().map(|hearing| {
                 let colour = if hearing == Hearing::Silent { theme::SNEAK } else { theme::MUTED };
+                // Clipped: past its label, the bars give way too.
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap_1p5()
                     .text_xs()
                     .text_color(rgb(colour))
                     .child(bars(self.listen_level()))
-                    .child(hearing.label())
+                    // Narrower than `WORDS_ROOM`: the bars alone, not a word cut short ("Hea").
+                    .when(width >= WORDS_ROOM, |d| d.child(div().min_w_0().truncate().child(hearing.label())))
                     // Named by what it hears only in a test run: every mark is a sneak target, and
                     // sneak mode's state goes to every client.
                     .when(std::env::var_os("OTTOSPACE_E2E").is_some(), |d| {
@@ -913,8 +910,8 @@ impl Workspace {
                     })
             }))
             .children(paused_note)
-            .child(self.listen_button("listen-stop", "Stop", "view", cx).text_xs())
-            .children(dots);
+            .children(toggle.map(|toggle| toggle.text_xs()))
+            .child(self.listen_button("listen-stop", "■", "view", Some(STOP_TIP), cx).text_xs());
         let speaker = |from: Speaker| match from {
             Speaker::Them => ("them", theme::PRIMARY),
             Speaker::Me => ("me", theme::PICK),
@@ -1346,8 +1343,8 @@ impl Workspace {
     }
 
     /// Test runs only: where each of a transcript's controls was drawn, by id (`listen-start:3`,
-    /// `listen-header:<pane>`, `listen-stop:header-<pane>`, `listen-stop:view`, `listen-resume:view`,
-    /// `listen-menu`, `listen-file`, `listen-view`,
+    /// `listen-header:<pane>`, `listen-stop:header-<pane>`, `listen-stop:view`, `listen-pause:view`,
+    /// `listen-resume:view`, `listen-file`, `listen-view`,
     /// `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`).
     /// Null outside a test run.
     /// The recogniser hearing transcript `id`: the one its start chose, else (a test run's fixture)

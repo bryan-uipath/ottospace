@@ -70,6 +70,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={lib}");
     println!("cargo:rustc-link-lib=static=OttospaceListen");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=VideoToolbox");
 }
 
 /// `swift --version` is 6.2 or later.

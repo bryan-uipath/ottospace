@@ -319,6 +319,9 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `drawer.native.chats[k].transcript.entries[n].proof`: a `task_evidence` call's piece
     (`n`), where it is on the brief (`place`, null before a check) and its item's id (`row`, its
     control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
+  - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
+    card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
+    gone); controls `talk:card-proof:<n>` (`decision:card-proof:<n>` in Decisions). Never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
@@ -430,7 +433,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`docs/ai/ui.md`), for `scripts/shot ui-gallery`; `"page":"dialogs"` or `"examples"`: the
     dialogs' parts, or a question and a form whole (`ui-dialogs`). Outside a test run no client covers the
     user's workspace.
-  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale"}]`, `"main"`: a uid, default
+  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale", "visible"}]`, `visible` optional: below a made-up menu bar and Dock, `"main"`: a uid, default
     the first): made-up displays in place of the real ones from then on, sent to the core as the
     display watcher would (`Action::SetDisplays`). Leaving one out unplugs it, putting it back
     plugs it in again (`model/displays.rs`). Outside a test run only ottospace reads the displays.
