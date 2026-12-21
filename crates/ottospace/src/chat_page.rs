@@ -78,6 +78,9 @@ const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 pub(crate) struct Sent {
     /// The page loaded and asked for the view: before then, nothing is sent.
     ready: bool,
+    /// Its header as a kept pane drew it, until swapped in heard a header press: a first click on
+    /// Done is read against it (the shown one's may have none: over a sub-agent).
+    kept_head: Option<chat_page::Head>,
     /// What the view was made from last (`signature`): the same, and nothing is made or sent.
     signature: Option<u64>,
     key: String,
@@ -597,10 +600,9 @@ impl Workspace {
 
     /// The shown conversation was a kept pane's: that page is its now, the old one that pane's.
     /// Before any push to the shown one's page, which would load it there anew.
-    /// True if it swapped them.
-    fn chat_talk_follows(&self) -> bool {
+    fn chat_talk_follows(&self) {
         let talk = self.chat_page_held().map(|subject| crate::talk::key(&subject));
-        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return false };
+        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return };
         let mut kept = self.drawer.kept.borrow_mut();
         if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
             let mut page = self.drawer.page.borrow_mut();
@@ -611,10 +613,9 @@ impl Workspace {
             for sent in [&mut *page, sent] {
                 (sent.began, sent.signature) = (sent.serial + 1, None);
             }
+            page.kept_head = page.view.as_ref().and_then(|view| view.head.clone());
             self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
-            return true;
         }
-        false
     }
 
     /// One page for each kept conversation pane (`chat_pages_kept`), laid out at its pane's size.
@@ -1473,7 +1474,7 @@ impl Workspace {
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
         // A press that focused a kept pane: its page is the shown one's before its click is heard,
         // so the click acts (Allow, Send now, Done) at once.
-        let swapped = self.chat_talk_follows();
+        self.chat_talk_follows();
         let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
             return self.chat_kept_heard(window, cx);
@@ -1499,21 +1500,27 @@ impl Workspace {
                 continue;
             }
             let Some(subject) = subject.clone() else { continue };
-            // Swapped in by the press that sent it: its header as kept, which the press was on (the
-            // shown one's may differ: none over a sub-agent).
-            let empty = View::default();
-            let pressed = swapped
-                .then(|| chat_page::ask(&message, self.drawer.page.borrow().view.as_ref().unwrap_or(&empty), &key))
-                .filter(|asked| matches!(asked, Ok(Ask::Head(_))));
             // Read against the model as it is now: a click queued across a file read anew names an
             // entry since replaced, whose revision is newer than the one drawn (`ask` refuses it).
             self.chat_page_push(ChatHost::Talk, &subject);
             let sent = self.drawer.page.borrow();
+            let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
-            let asked = match (asked, pressed) {
-                (Err(_), Some(pressed)) => pressed,
+            drop(sent);
+            // A header press from when it was kept: Done, read against the header it was on.
+            let head_press = serde_json::from_str::<Value>(&message).is_ok_and(|m| m["t"] == "head");
+            let was_kept = head_press.then(|| self.drawer.page.borrow_mut().kept_head.take()).flatten();
+            let asked = match (asked, was_kept) {
+                (Err(_), Some(head)) => {
+                    let view = View { head: Some(head), ..View::default() };
+                    chat_page::ask(&message, &view, &key).and_then(|ask| match ask {
+                        Ask::Head(id) if id == "talk-done" => Ok(Ask::Head(id)),
+                        _ => Err("not Done".into()),
+                    })
+                }
                 (asked, _) => asked,
             };
+            let sent = self.drawer.page.borrow();
             // A place in the draft measured on an older one (a key came between): dropped.
             let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
                 && serde_json::from_str::<Value>(&message)
@@ -1614,6 +1621,10 @@ impl Workspace {
     fn page_drew(&self, host: ChatHost, serial: u64) {
         let Some(mut sent) = self.sent_at(host) else { return };
         sent.drawn = sent.drawn.max(serial);
+        // It drew as the shown one's: a press after this was on that header.
+        if serial >= sent.began {
+            sent.kept_head = None;
+        }
         let said = sent.said.unwrap_or_else(std::time::Instant::now);
         sent.heard = Some((sent.drawn, said));
         if sent.echo == Some(serial) {

@@ -1354,8 +1354,8 @@
   headBox.addEventListener("mousedown", e => {
     const b = e.target.closest("[data-head]");
     pressed = b && !b.classList.contains("off") ? { id: b.dataset.head, of: key } : null;
-    // A kept pane's: the press focuses it and redraws its header (Stop comes), so it acts now.
-    if (pressed && keptPage) {
+    // A kept pane's Done: the press focuses it and redraws its header (Stop comes), so it acts now.
+    if (pressed && keptPage && pressed.id === "talk-done") {
       post(b.dataset.face ? { t: "head", id: pressed.id, face: b.dataset.face } : { t: "head", id: pressed.id, cmd: e.metaKey });
       pressed = null;
     }
