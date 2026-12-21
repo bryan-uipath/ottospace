@@ -3066,7 +3066,7 @@ impl Workspace {
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
-                Effect::OpenEvidence { task, n, keys } => self.open_evidence(*task, *n, *keys, window, cx),
+                Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
                         self.error = Some(format!("decisions: {err}"));

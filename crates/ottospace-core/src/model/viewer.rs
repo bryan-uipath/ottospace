@@ -178,12 +178,18 @@ impl Model {
             effects.push(Effect::ViewFile { pane: id });
             return self.focus(id, effects);
         }
+        let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
         let id = self.open(Kind::File { path: path.clone() }, axis, from, effects);
         let opener = from.filter(|from| reuse && *from != id);
         self.viewers.insert(id, Viewer::at(&path, at, opener));
         effects.push(Effect::ViewFile { pane: id });
+        // Back to the opener without focusing it again: the drawer keeps its conversation and its
+        // keyboard (Esc still answers its card), even when the opener is another conversation's pane.
         if let Some(from) = opener {
-            self.focus(from, effects);
+            self.focused = Some(from);
+            if let Some(talk) = self.talk.as_mut() {
+                talk.keys = keys;
+            }
         }
     }
 
@@ -661,6 +667,25 @@ mod tests {
         // Its opener closed: the viewer is no one's to reuse.
         m.update(Action::Close { pane: Some(opener) });
         assert!(m.viewers.values().all(|v| v.opener.is_none()));
+    }
+
+    /// A viewer opened to be reused leaves the drawer its conversation and keyboard, also when its
+    /// opener is another conversation's pane (Esc still answers the card it shows).
+    #[test]
+    fn a_viewer_opened_to_be_reused_leaves_the_drawer_its_keyboard() {
+        use crate::talk::{Subject, Talk};
+        let mut m = Model::default();
+        let (task, other) = (Subject::Task(1), Subject::Task(2));
+        for opener in [Kind::Terminal, Kind::Conversation { subject: other.clone() }] {
+            m.update(Action::Open { kind: opener, axis: Axis::Right, beside: None });
+            let from = m.focused.unwrap_or_default();
+            m.talk = Some(Talk { task: task.clone(), open: true, keys: true });
+            // The open alone: the drawer's own settling (its space, its agent) is not this rule's.
+            m.open_file(format!("/w/app/{from}.png"), Axis::Right, None, true, None, false, &mut Vec::new());
+            let talk = m.talk.as_ref().map(|t| (t.task.clone(), t.keys));
+            assert_eq!((m.focused, talk), (Some(from), Some((task.clone(), true))));
+            assert_eq!(m.viewers.values().filter(|v| v.opener == Some(from)).count(), 1);
+        }
     }
 
     #[test]

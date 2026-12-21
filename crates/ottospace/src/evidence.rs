@@ -209,9 +209,8 @@ impl Workspace {
 
     /// `Effect::OpenEvidence`: piece `n`'s kept copy beside the brief, in the one viewer the last
     /// click opened; an HTML page as a page of ours (a build with no browser: its source); a video
-    /// in the browser, which plays it. The user's click asked for it; `keys`: the conversation had
-    /// the keyboard and gets it back.
-    pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, keys: bool, window: &Window, cx: &mut Context<Self>) {
+    /// in the browser, which plays it. The user's click asked for it.
+    pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
         let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
         let Some(path) = kept_copy(&self.model, task, n) else { return };
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -224,8 +223,10 @@ impl Workspace {
             }
             return;
         }
-        // A viewer an earlier piece of this task opened takes this one, by its opener or itself.
-        let beside = self.model.viewers.iter().find_map(|(id, view)| {
+        // A viewer an earlier piece of this task opened takes this one, by its opener or itself; only
+        // in the tab on show, so no other workspace (and its conversation) comes forward.
+        let shown = self.model.tab_panes().get(self.model.active).cloned().unwrap_or_default();
+        let beside = self.model.viewers.iter().filter(|(id, _)| shown.contains(id)).find_map(|(id, view)| {
             let shows = |pane: &ottospace_core::Pane| {
                 matches!(&pane.kind, ottospace_core::Kind::File { path } if Path::new(path).starts_with(&folder))
             };
@@ -247,12 +248,7 @@ impl Workspace {
             _ => viewer(path),
         };
         cx.spawn_in(window, async move |this, cx| {
-            this.update_in(cx, |this, window, cx| {
-                this.dispatch(open, Origin::User, window, cx);
-                if keys {
-                    this.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                }
-            })
+            this.update_in(cx, |this, window, cx| this.dispatch(open, Origin::User, window, cx))
         })
         .detach();
     }

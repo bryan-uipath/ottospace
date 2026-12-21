@@ -51,11 +51,7 @@ impl Model {
                     .statuses(task)
                     .is_some_and(|all| all.iter().any(|(p, s)| p.n == n && *s == crate::evidence::Status::Missing));
                 if !gone && self.evidence.of(task).any(|p| p.n == n) {
-                    effects.push(Effect::OpenEvidence {
-                        task,
-                        n,
-                        keys: self.talk.as_ref().is_some_and(|talk| talk.keys),
-                    });
+                    effects.push(Effect::OpenEvidence { task, n });
                 }
                 return;
             }
@@ -241,7 +237,7 @@ mod tests {
         let open = |m: &mut Model, n, origin| m.update(Action::Brief { id, does: Act::Proof(n) }.sent_by(origin));
         assert!(open(&mut m, 2, Origin::Socket).is_empty());
         assert!(open(&mut m, 9, Origin::User).is_empty());
-        assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2, keys: false }]);
+        assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2 }]);
         // The code moved on: nothing current, a count of the stale.
         let effects = m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
         assert!(!effects.iter().any(|e| matches!(e, Effect::CheckEvidence { .. })), "checked once is enough");
@@ -313,11 +309,7 @@ mod tests {
         let open = |m: &mut Model, n, origin| m.update(Action::EvidenceOpen { task: id, n }.sent_by(origin));
         assert!(open(&mut m, 1, Origin::Socket).is_empty());
         assert!(open(&mut m, 9, Origin::User).is_empty());
-        assert_eq!(open(&mut m, 1, Origin::User), [Effect::OpenEvidence { task: id, n: 1, keys: false }]);
-        // The conversation has the keyboard: it is given back after the open, so Esc still answers.
-        m.talk = Some(crate::talk::Talk { task: crate::talk::Subject::Task(id), open: true, keys: true });
-        assert_eq!(open(&mut m, 1, Origin::User), [Effect::OpenEvidence { task: id, n: 1, keys: true }]);
-        m.talk = None;
+        assert_eq!(open(&mut m, 1, Origin::User), [Effect::OpenEvidence { task: id, n: 1 }]);
         // Its copy gone: nothing to open.
         m.update(
             Action::EvidenceChecked { task: id, check: m.evidence.checks, tree: Some("def".into()), gone: vec![1] }

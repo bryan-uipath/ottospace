@@ -5277,12 +5277,10 @@ pub enum Effect {
         check: u64,
     },
     /// The user's click on piece `n` of task `task`'s shelf: its kept copy in a pane beside, as
-    /// `Action::OpenFile` (an HTML page as `Action::OpenPage`). `keys`: the conversation had the
-    /// keyboard, so it gets it back after (Esc still answers its card).
+    /// `Action::OpenFile` (an HTML page as `Action::OpenPage`).
     OpenEvidence {
         task: TaskId,
         n: u32,
-        keys: bool,
     },
     /// Start recording terminal `pane` for `task` (`Model::recordings`): its frames into an mp4.
     PaneRecord {
