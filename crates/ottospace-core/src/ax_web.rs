@@ -387,9 +387,10 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
         std::net::IpAddr::V6(v6) => v6.segments()[..2] == [0x64, 0xff9b] && v6.segments()[2..6] != [0; 4],
         std::net::IpAddr::V4(_) => false,
     };
-    // IPv4 inside IPv6 is that IPv4's, but never this Mac (`::ffff:127.0.0.1` is local).
+    // IPv4 inside IPv6 (mapped, compatible, NAT64, 6to4) is that IPv4's, but never this Mac
+    // (`::ffff:127.0.0.1` is local; `::169.254.169.254` never).
     if let std::net::IpAddr::V6(v6) = ip
-        && let Some(v4) = v6.to_ipv4_mapped()
+        && let Some(v4) = embedded_v4(v6)
     {
         return match ip_reach(v4.into()) {
             Reach::Loopback => Reach::Local,
@@ -419,6 +420,20 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
         Reach::Internet
     } else {
         Reach::Local
+    }
+}
+
+/// The IPv4 an IPv6 address carries: `::ffff:a.b.c.d`, `::a.b.c.d` (not `::` or `::1`),
+/// NAT64's `64:ff9b::a.b.c.d`, 6to4's `2002:aabb:ccdd::`. As `calendar::public_address` reads them.
+fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let ip = u128::from(v6);
+    let within = |net: u128, len: u32| ip >> (128 - len) == net >> (128 - len);
+    if within(0xffff << 32, 96) || (within(0, 96) && ip > 1) || within(0x0064_ff9b << 96, 96) {
+        Some((ip as u32).into())
+    } else if within(0x2002 << 112, 16) {
+        Some(((ip >> 80) as u32).into())
+    } else {
+        None
     }
 }
 
@@ -977,6 +992,10 @@ mod tests {
             "fd00:ec2::254",
             "::ffff:169.254.169.254",
             "::ffff:0.0.0.0",
+            "::169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "2002:a9fe:a9fe::",
+            "2002:e000:1::",
         ] {
             assert_eq!(agent_resolved(&ips(&[never]), WebReach::Network), Err(NEVER), "{never}");
         }
@@ -987,10 +1006,13 @@ mod tests {
             "http://[::]/",
             "http://224.0.0.1/",
             "http://[::ffff:169.254.169.254]/",
+            "http://[::169.254.169.254]/",
+            "http://[2002:a9fe:a9fe::]/",
         ] {
             assert_eq!(agent_address(never, WebReach::Network), Err(NEVER), "{never}");
         }
         assert!(agent_address("http://169.254.1.1/", WebReach::Network).is_ok(), "link-local, not metadata");
+        assert!(agent_address("http://[::1]/", WebReach::Local).is_ok(), "::1 stays this Mac");
         for unread in [
             "http://１２７．０．０．１/",
             "http://127.0.0.1\u{ad}/",
