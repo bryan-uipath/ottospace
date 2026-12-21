@@ -150,10 +150,7 @@ impl Feature {
             | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor => Stage::Experimental,
-            Feature::TaskNames
-            | Feature::PaneTabs
-            | Feature::TaskSummaries
-            | Feature::SuggestedReply => Stage::Preview,
+            Feature::TaskNames | Feature::PaneTabs | Feature::TaskSummaries | Feature::SuggestedReply => Stage::Preview,
         }
     }
 
