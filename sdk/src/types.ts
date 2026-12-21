@@ -2924,6 +2924,8 @@ export interface CityChanges {
   glows: number;
   /** A dot for each changed file too small to see or in a closed folder, close ones merged (`change_dots` on). */
   dots: ChangeDot[];
+  /** How many changed files' names stand on beams (`change_dots` on), never the names. */
+  pins: number;
   /** A point over each lit building's top, in window points. */
   spots: ChangeSpot[];
   /** A review list's cursor's beam (foot and end), if drawn. */

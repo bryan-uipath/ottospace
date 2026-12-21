@@ -28662,8 +28662,8 @@ fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
     // The removed file is listed, and has no building.
     assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 1}), "{changes}");
     assert_eq!(
-        (&changes["glows"], &changes["dots"], &changes["cursor"]),
-        (&json!(0), &json!([]), &Value::Null),
+        (&changes["glows"], &changes["dots"], &changes["pins"], &changes["cursor"]),
+        (&json!(0), &json!([]), &json!(0), &Value::Null),
         "{changes}"
     );
     assert!(!lit.to_string().contains("new.rs") && !lit.to_string().contains("SECRET"), "no path or line: {lit}");

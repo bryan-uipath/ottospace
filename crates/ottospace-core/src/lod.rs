@@ -20,7 +20,12 @@ pub const HOLD_MS: u64 = 300;
 pub const FADE_MS: u64 = 200;
 /// A changed file's own highlight shows once its footprint is this many points across on screen (its inset and glow are seen):
 /// smaller, or inside a closed box, it is a dot (`Tree::change_dots`).
-pub const DOT_HIDE_PT: f32 = 5.;
+pub const DOT_HIDE_PT: f32 = 9.;
+/// A dot fades from this size of its footprint on screen (points) to none at `DOT_HIDE_PT`: as
+/// its building comes near, the building's own highlight takes over.
+pub const DOT_FADE_PT: f32 = 3.;
+/// A dot fainter than this is none.
+const DOT_GONE: f32 = 0.1;
 /// Dots closer than this many points merge into one, the strongest change's.
 pub const DOT_MERGE_PT: f32 = 8.;
 
@@ -35,6 +40,9 @@ pub struct Dot {
     pub lines: u32,
     /// The files it stands for, strongest first: a hover names them.
     pub members: Vec<Member>,
+    /// How much of it shows, 1 to 0, as its building comes near (`DOT_FADE_PT`); merged, the
+    /// most of any.
+    pub fade: f32,
 }
 
 /// A file a dot stands for: a changed file's block, or a removed file (`Tree::removed_path`).
@@ -85,14 +93,14 @@ fn span<'a>(mut blocks: impl Iterator<Item = &'a Block>) -> Option<Block> {
     }))
 }
 
-fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member)>, size: [f32; 2]) -> Vec<Dot> {
+fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member, f32)>, size: [f32; 2]) -> Vec<Dot> {
     wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
     let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
     let cell = |p: [f32; 2]| ((p[0] / DOT_MERGE_PT).floor() as i64, (p[1] / DOT_MERGE_PT).floor() as i64);
     // Each cell's dots: a dot within `DOT_MERGE_PT` is in its own cell or one beside it.
     let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
     let mut dots: Vec<Dot> = Vec::new();
-    for (status, at, lines, member) in wanted {
+    for (status, at, lines, member, fade) in wanted {
         let p = pt(at);
         let (cx, cy) = cell(p);
         let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
@@ -105,10 +113,11 @@ fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member)>, size: [f32; 2]) 
             Some(d) => {
                 (dots[d].files, dots[d].lines) = (dots[d].files + 1, dots[d].lines + lines);
                 dots[d].members.push(member);
+                dots[d].fade = dots[d].fade.max(fade);
             }
             None => {
                 cells.entry((cx, cy)).or_default().push(dots.len());
-                dots.push(Dot { at, status, files: 1, lines, members: vec![member] });
+                dots.push(Dot { at, status, files: 1, lines, members: vec![member], fade });
             }
         }
     }
@@ -243,11 +252,22 @@ impl Tree {
     /// The same file is at the same place open or closed: zooming never moves or drops one. Only
     /// those in the picture.
     pub fn change_dots(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        self.changes_at(scene, size, true)
+    }
+
+    /// Every changed file's place in the picture, as `change_dots` but large ones too: where its
+    /// name's beam rises from, at any zoom.
+    pub fn change_pins(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        self.changes_at(scene, size, false)
+    }
+
+    /// `change_dots` (`hide`: none once large enough) or `change_pins`.
+    fn changes_at(&self, scene: &Scene, size: [f32; 2], hide: bool) -> Vec<Dot> {
         let Some(camera) = scene.camera else { return Vec::new() };
         // One matrix for every point: a change of thousands of files is projected each frame.
         let m = camera.matrix();
         let project = |p: [f32; 3]| camera.project_by(&m, p);
-        let mut wanted: Vec<(Status, [f32; 2], u32, Member)> = Vec::new();
+        let mut wanted: Vec<(Status, [f32; 2], u32, Member, f32)> = Vec::new();
         for (i, status) in scene.changes.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
             let Some(b) = scene.blocks.get(i) else { continue };
             let mut on = i;
@@ -255,12 +275,14 @@ impl Tree {
                 let Some(p) = self.parent(on) else { break };
                 on = p;
             }
-            // At its foot, where new work is (a building grows up from its base). Open: no dot once
-            // its footprint is `DOT_HIDE_PT` across, its own highlight shows.
+            // At its foot, where new work is (a building grows up from its base). Open, it fades as
+            // its footprint grows from `DOT_FADE_PT` across, none from `DOT_HIDE_PT`.
             let y = b.min[1];
             let corners =
                 [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
-            if on == i
+            let mut fade = 1.;
+            if hide
+                && on == i
                 && let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners.map(project)
             {
                 let span = |k: fn(&(f32, f32)) -> f32, s: f32| {
@@ -268,13 +290,25 @@ impl Tree {
                     (v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)) * s
                 };
                 // Its sides' mean (a thin sliver seen edge-on is not seen).
-                if (span(|p| p.0, size[0]) * span(|p| p.1, size[1])).sqrt() >= DOT_HIDE_PT {
+                let side = (span(|p| p.0, size[0]) * span(|p| p.1, size[1])).sqrt();
+                if side >= DOT_HIDE_PT {
+                    continue;
+                }
+                fade = ((DOT_HIDE_PT - side) / (DOT_HIDE_PT - DOT_FADE_PT)).clamp(0., 1.);
+                // All but gone: none, so no unseen dot takes a hover.
+                if fade < DOT_GONE {
                     continue;
                 }
             }
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
-                wanted.push((status, [at.0, at.1], self.lines.get(i).copied().unwrap_or_default(), Member::File(i)));
+                wanted.push((
+                    status,
+                    [at.0, at.1],
+                    self.lines.get(i).copied().unwrap_or_default(),
+                    Member::File(i),
+                    fade,
+                ));
             }
         }
         // A removed file: at its folder's middle on the ground, however near.
@@ -291,10 +325,16 @@ impl Tree {
             let Some(b) = b else { continue };
             let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
-                wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k)));
+                wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k), 1.));
             }
         }
-        merge_dots(wanted, size)
+        if hide {
+            return merge_dots(wanted, size);
+        }
+        // A pin each: close files are named apart, never as one.
+        (wanted.into_iter())
+            .map(|(status, at, lines, member, fade)| Dot { at, status, files: 1, lines, members: vec![member], fade })
+            .collect()
     }
 
     /// The box `i` stands in, if any.
@@ -631,8 +671,21 @@ mod tests {
         for (a, b) in closed.iter().zip(&open) {
             assert!((a.at[0] - b.at[0]).abs() < 0.02 && a.status == b.status, "{a:?} {b:?}");
         }
-        // Large enough on screen, open: each file's own highlight, no dot.
+        // Large enough on screen, open: each file's own highlight, no dot; its pin stays.
         assert!(dots(true, 100_000.).is_empty());
+        // Growing, it fades: whole while small, fainter as it nears, then none (never too faint to see).
+        let fades: Vec<f32> = (0..80)
+            .map(|k| 100. * 1.1_f32.powi(k))
+            .map(|size| dots(true, size).iter().map(|d| d.fade).fold(0., f32::max))
+            .collect();
+        assert_eq!(fades.first(), Some(&1.));
+        assert!(fades.windows(2).all(|w| w[1] <= w[0]), "{fades:?}");
+        assert!(fades.iter().any(|f| (0.2..0.9).contains(f)), "{fades:?}");
+        assert!(fades.iter().all(|f| *f == 0. || *f >= DOT_GONE), "{fades:?}");
+        let mut scene = layout.scene(&View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changes);
+        (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![true; n], since: vec![None; n] }, 0, 0);
+        assert_eq!(tree.change_pins(&scene, [100_000., 100_000.]).len(), 3);
         // Closed, each at its own footprint's middle on the ground: new work is at the base.
         let mut scene = layout.scene(&View::default());
         scene.changes = block_changes(&plan, &scene.blocks, &changes);
@@ -694,16 +747,20 @@ mod tests {
         let at = |x: f32, y: f32| [x / 100., y / 100.];
         let merged = merge_dots(
             vec![
-                (Status::Modified, at(8.1, 4.), 3, Member::File(1)),
-                (Status::Added, at(7.9, 4.), 40, Member::File(2)),
+                (Status::Modified, at(8.1, 4.), 3, Member::File(1), 0.5),
+                (Status::Added, at(7.9, 4.), 40, Member::File(2), 0.2),
             ],
             [100., 100.],
         );
         assert_eq!(merged.len(), 1);
         assert_eq!((merged[0].status, merged[0].files, merged[0].lines), (Status::Added, 2, 43));
         assert_eq!(merged[0].members, [Member::File(2), Member::File(1)], "strongest first");
+        assert_eq!(merged[0].fade, 0.5, "the most of any");
         let apart = merge_dots(
-            vec![(Status::Added, at(0.1, 0.1), 1, Member::File(1)), (Status::Added, at(7.9, 7.9), 1, Member::File(2))],
+            vec![
+                (Status::Added, at(0.1, 0.1), 1, Member::File(1), 1.),
+                (Status::Added, at(7.9, 7.9), 1, Member::File(2), 1.),
+            ],
             [100., 100.],
         );
         assert_eq!(apart.len(), 2);
