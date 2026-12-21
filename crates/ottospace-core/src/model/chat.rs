@@ -631,6 +631,10 @@ impl Model {
             let text = format!("{} not started: it is no longer listed", to.name);
             return effects.push(Effect::Notice { text });
         };
+        // Held by a turn with none saved: the handoff came, the messages go to the one picked.
+        if let Some(chat) = self.chat_mut(&subject) {
+            chat.held = false;
+        }
         self.continue_with(id, to.tag, effects);
     }
 
@@ -3612,6 +3616,7 @@ pub(in crate::model) mod tests {
         assert_eq!(launch.runner, RunnerId::Codex);
         assert!(launch.body.as_deref().is_some_and(|body| body.contains("<handoff>")));
         assert!(m.handing(id).is_none());
+        assert!(m.chat(&two).is_some_and(|chat| !chat.held), "the message goes on to Bob");
         // A pick of its own agent takes a waiting one back.
         m.update(Action::HandoffContinue { id, agent: Some(WORKER.into()) });
         assert!(m.handing(id).is_some());
