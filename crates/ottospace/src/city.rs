@@ -4067,11 +4067,16 @@ fn dot_radius(dot: &lod::Dot) -> f32 {
     (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.)
 }
 
-/// The dot (index into `dots`, window points) under `at`, the last drawn first: 10 points at the least.
+/// The dot (index into `dots`, window points) under `at`: the nearest within its reach, 10 points
+/// at the least (the last drawn on a tie).
 fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> {
     let (x, y) = (f32::from(at.x), f32::from(at.y));
     let reach = |d: &lod::Dot| (dot_radius(d) + 6.).max(10.);
-    dots.iter().rposition(|(d, p)| (x - p[0]).powi(2) + (y - p[1]).powi(2) <= reach(d).powi(2))
+    let far = |p: &[f32; 2]| (x - p[0]).powi(2) + (y - p[1]).powi(2);
+    (dots.iter().enumerate())
+        .filter(|(_, (d, p))| far(p) <= reach(d).powi(2))
+        .min_by(|(i, (_, a)), (j, (_, b))| far(a).total_cmp(&far(b)).then(j.cmp(i)))
+        .map(|(i, _)| i)
 }
 
 /// A pin's name: its file's, or how many files it stands for.
