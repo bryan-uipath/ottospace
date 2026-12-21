@@ -103,17 +103,16 @@ pub enum Pairing {
     Waiting {
         closes: u64,
     },
-    /// The worker proved the code: compare the digits. `allowed`: its user pressed Allow.
+    /// The worker proved the code: compare the digits (the shell's alone). `allowed`: its user
+    /// pressed Allow.
     Compare {
         peer: Peer,
-        digits: String,
         allowed: bool,
         closes: u64,
     },
     /// The user pressed Pair: the pins are being written.
     Confirmed {
         peer: Peer,
-        digits: String,
     },
     Failed {
         why: String,
@@ -133,7 +132,6 @@ pub enum PairStep {
     },
     Compare {
         peer: Peer,
-        digits: String,
     },
     Allowed,
     /// Both pins written: the worker joins the list.
@@ -150,6 +148,11 @@ pub enum PairStep {
 /// left, `worker`.
 pub fn tag_name(name: &str) -> String {
     let mut tag = String::new();
+    // A Mac's host name, `atlas.local`: `atlas`, as the Mac calls itself.
+    let local = name.len() > 6
+        && name.is_char_boundary(name.len() - 6)
+        && name[name.len() - 6..].eq_ignore_ascii_case(".local");
+    let name = if local { &name[..name.len() - 6] } else { name };
     for c in name.chars().flat_map(char::to_lowercase) {
         match c.is_ascii_alphanumeric() {
             true => tag.push(c),
@@ -421,6 +424,7 @@ mod tests {
     fn a_name_is_made_a_tag_and_kept_apart() {
         assert_eq!(tag_name("DESKTOP-4F2K9"), "desktop-4f2k9");
         assert_eq!(tag_name("Bryan's PC"), "bryan-s-pc");
+        assert_eq!((tag_name("atlas.local"), tag_name(".local")), ("atlas".into(), "local".into()));
         assert_eq!((tag_name("42box"), tag_name("--"), tag_name("Zoë")), ("box".into(), "worker".into(), "zo".into()));
         assert_eq!(tag_name(&"a".repeat(40)).len(), 32);
         assert_eq!(unique_name("atlas", &["Atlas", "atlas-2"]), "atlas-3");

@@ -105,10 +105,14 @@ pub(crate) fn token(home: &Path) -> io::Result<String> {
 /// Loopback and each named interface's IPv4 addresses, on `port`. An interface that is down or
 /// unknown gives none.
 fn addresses(remote: &settings::Remote) -> Vec<SocketAddr> {
-    let port = remote.port();
+    addresses_on(remote.port(), &remote.interfaces)
+}
+
+/// Loopback and `interfaces`' IPv4 addresses on `port`: remote devices' listener's, and workers'.
+pub(crate) fn addresses_on(port: u16, interfaces: &[String]) -> Vec<SocketAddr> {
     let mut addrs = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)];
     for (name, ip) in interface_ips() {
-        if remote.interfaces.contains(&name) && !ip.is_loopback() {
+        if interfaces.contains(&name) && !ip.is_loopback() {
             addrs.push(SocketAddr::new(IpAddr::V4(ip), port));
         }
     }

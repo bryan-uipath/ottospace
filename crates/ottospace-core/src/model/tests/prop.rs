@@ -503,7 +503,7 @@ impl Gen<'_> {
         match self.rng.below(6) {
             0 => PairStep::Waiting { closes: self.time() },
             1 => PairStep::Mistyped { why: "typo".into() },
-            2 => PairStep::Compare { peer, digits: "123456".into() },
+            2 => PairStep::Compare { peer },
             3 => PairStep::Allowed,
             4 => PairStep::Paired { worker: self.worker() },
             _ => PairStep::Failed { why: "gone".into() },

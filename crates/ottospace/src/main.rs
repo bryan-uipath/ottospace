@@ -6901,7 +6901,11 @@ impl Workspace {
         self.row_menu_spent = false;
         // The pairing code's field, while the Machines section shows it.
         let plain = !(key.modifiers.platform || key.modifiers.control || key.modifiers.alt);
-        if plain && self.pair_code_key(&key.key, key.key_char.as_deref(), window, cx) {
+        let paste = key.modifiers.platform && !key.modifiers.control && !key.modifiers.alt && key.key == "v";
+        let pair_key = if paste { Some("paste") } else { plain.then_some(key.key.as_str()) };
+        if let Some(pair_key) = pair_key
+            && self.pair_code_key(pair_key, key.key_char.as_deref(), window, cx)
+        {
             return cx.stop_propagation();
         }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and

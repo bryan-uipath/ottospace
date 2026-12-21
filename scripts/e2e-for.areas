@@ -43,9 +43,9 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
-^crates/ottospace-link/                                                       -
+^crates/ottospace-link/                                                       machines
 ^crates/ottospace-worker-core/                                                -
-^crates/ottospace-worker/                                                     -
+^crates/ottospace-worker/                                                     machines
 ^crates/ottospace-worker-window/                                              -
 
 # Reaches every test.

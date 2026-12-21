@@ -15,17 +15,22 @@ impl Model {
                 self.workers.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
             }
+            // The code field takes the keyboard: the section's, as list mode's.
             Action::MachinesPair => {
                 self.end_pairing(effects);
                 self.pairing = Some(Pairing::Code { error: None });
+                if self.sidebar() == Some(crate::model::Section::Machines) {
+                    self.leave(effects);
+                    self.list = Some(0);
+                }
             }
             Action::MachinesPairCancel => {
                 self.end_pairing(effects);
                 self.pairing = None;
             }
             Action::MachinesPairConfirm => match self.pairing.take() {
-                Some(Pairing::Compare { peer, digits, allowed: true, .. }) => {
-                    self.pairing = Some(Pairing::Confirmed { peer, digits });
+                Some(Pairing::Compare { peer, allowed: true, .. }) => {
+                    self.pairing = Some(Pairing::Confirmed { peer });
                     effects.push(Effect::WorkerPairConfirm);
                 }
                 other => self.pairing = other,
@@ -98,13 +103,15 @@ impl Model {
         self.pairing = match (self.pairing.take(), step) {
             (Some(Pairing::Code { .. }), PairStep::Waiting { closes }) => Some(Pairing::Waiting { closes }),
             (Some(Pairing::Code { .. }), PairStep::Mistyped { why }) => Some(Pairing::Code { error: Some(why) }),
-            (Some(Pairing::Waiting { closes }), PairStep::Compare { peer, digits }) => {
-                Some(Pairing::Compare { peer, digits, allowed: false, closes })
+            (Some(Pairing::Waiting { closes }), PairStep::Compare { peer }) => {
+                Some(Pairing::Compare { peer, allowed: false, closes })
             }
-            (Some(Pairing::Compare { peer, digits, closes, .. }), PairStep::Allowed) => {
-                Some(Pairing::Compare { peer, digits, allowed: true, closes })
+            (Some(Pairing::Compare { peer, closes, .. }), PairStep::Allowed) => {
+                Some(Pairing::Compare { peer, allowed: true, closes })
             }
+            // Paired again (its user forgot this Mac): the new pairing's row replaces its old one.
             (Some(Pairing::Confirmed { .. }), PairStep::Paired { worker }) => {
+                self.workers.retain(|w| w.id != worker.id);
                 self.add_worker(worker);
                 None
             }
@@ -258,10 +265,10 @@ mod tests {
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
         // No digits before the window is open, and no Pair before the worker's Allow.
-        step(&mut m, PairStep::Compare { peer: peer(), digits: "123456".into() });
+        step(&mut m, PairStep::Compare { peer: peer() });
         assert!(matches!(m.pairing, Some(Pairing::Code { .. })));
         step(&mut m, PairStep::Waiting { closes: 120_000 });
-        step(&mut m, PairStep::Compare { peer: peer(), digits: "123456".into() });
+        step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
         step(&mut m, PairStep::Allowed);
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());

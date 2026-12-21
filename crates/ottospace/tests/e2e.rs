@@ -31402,8 +31402,23 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
 }
 
-/// The worker binary, built if it is not: `cargo test --workspace` builds it before CI's e2e step.
+/// A child process killed when dropped: a failed assertion leaves no worker running.
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The worker binary, built once (`cargo test --workspace` builds it before CI's e2e step).
 fn worker_bin() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_worker).clone()
+}
+
+fn build_worker() -> PathBuf {
     // Beside the app's binary: `<target>/debug/ottospace`, whatever the target dir.
     let app = Path::new(env!("CARGO_BIN_EXE_ottospace"));
     let target = app.parent().and_then(Path::parent).unwrap();
@@ -31442,8 +31457,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
     assert_eq!(otto.drawn()["machines"]["pairing"], "code");
     let addr = format!("127.0.0.1:{port}");
-    let mut pair = worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let mut lines = BufReader::new(pair.stdout.take().unwrap()).lines().map_while(Result::ok);
+    let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
     let code = lines.find_map(|l| l.strip_prefix("Pairing code: ").map(str::to_string)).unwrap();
     // A client's keys type nothing into the field; the user's do.
     let spelled: Vec<String> = code.chars().map(|c| c.to_ascii_lowercase().to_string()).collect();
@@ -31460,7 +31475,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains(&digits), "the digits never in the state");
     // No Pair before the worker's Allow; then the user's.
-    pair.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
+    pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
     otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
     otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
     let r = otto.wait_for("paired", |o| {
@@ -31468,9 +31483,9 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
     });
     assert_eq!(r["workers"][0]["state"], "reconnecting", "paired; not dialed yet");
-    assert!(pair.wait().unwrap().success(), "the worker's pair ends paired");
+    assert!(pair.0.wait().unwrap().success(), "the worker's pair ends paired");
     // Its run dials with its pinned key and says hello: online.
-    let mut run = worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
     // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
@@ -31481,6 +31496,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let deadline = Instant::now() + Duration::from_secs(10);
     let status = loop {
         let out = worker(&["status"]).output().unwrap();
+        assert!(out.status.success(), "status ran: {}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         if !text.contains(&addr) || Instant::now() > deadline {
             break text;
@@ -31488,8 +31504,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         std::thread::sleep(Duration::from_millis(200));
     };
     assert!(!status.contains(&addr), "the worker forgot this Mac: {status}");
-    let _ = run.kill();
-    let _ = run.wait();
+    drop(run);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

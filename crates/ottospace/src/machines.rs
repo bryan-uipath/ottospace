@@ -96,7 +96,8 @@ impl Workspace {
                     .children(addr.map(|a| line(format!("Its address for this Mac: {a}"))))
                     .child(buttons(vec![cancel]))
             }
-            Pairing::Compare { peer, digits, allowed, closes } => {
+            Pairing::Compare { peer, allowed, closes } => {
+                let digits = self.workers.digits.clone().unwrap_or_default();
                 let (a, b) = digits.split_at(digits.len() / 2);
                 let pair = match allowed {
                     true => self.machines_button(
