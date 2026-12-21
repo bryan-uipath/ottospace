@@ -630,7 +630,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build-web`, `bench`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build-web`, `bench`, `e2e`, `hero`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:

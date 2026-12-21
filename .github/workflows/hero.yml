@@ -7,21 +7,28 @@ name: Hero probe
 on:
   workflow_dispatch:
   pull_request:
-    types: [labeled, synchronize]
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
+# A run that probes nothing (no label, or another label added) gets its own group, so it cannot
+# cancel one that does.
 concurrency:
-  group: hero-${{ github.ref }}
+  group: hero-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'pr-hero') || (github.event.action == 'labeled' && github.event.label.name != 'pr-hero')) && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
+# bash -eo pipefail: a failed probe piped into tee shows red (continue-on-error still runs the rest).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   probe:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'pr-hero') }}
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'pr-hero') && (github.event.action != 'labeled' || github.event.label.name == 'pr-hero'))
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -35,23 +42,27 @@ jobs:
           system_profiler SPDisplaysDataType | tee "$RUNNER_TEMP/hero/display.txt"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install displayplacer ffmpeg >/dev/null
           displayplacer list | tee "$RUNNER_TEMP/hero/modes.txt"
-      # Raise the display to the largest mode it lists (1600 wide or more makes hero clips); says if it cannot.
+      # Raise the display to the widest mode it lists, by mode number (its scaling as listed); says if it cannot.
       - name: Larger display
         continue-on-error: true
         run: |
-          id=$(displayplacer list | awk '/Persistent screen id:/ {print $4; exit}')
-          mode=$(displayplacer list | grep -oE 'res:[0-9]+x[0-9]+' | sed 's/res://' | sort -t x -k1,1n | tail -1)
-          echo "screen $id, largest mode $mode"
-          displayplacer "id:$id res:$mode scaling:off origin:(0,0) degree:0" || echo "could not set $mode"
+          modes="$RUNNER_TEMP/hero/modes.txt"
+          id=$(awk '/Persistent screen id:/ {print $4; exit}' "$modes")
+          line=$(grep -E '^ *mode [0-9]+: res:[0-9]+x' "$modes" | awk -F'res:' '{split($2, r, "x"); print r[1] " " $0}' | sort -n | tail -1 | cut -d' ' -f2-)
+          n=$(echo "$line" | grep -oE 'mode [0-9]+' | cut -d' ' -f2)
+          echo "screen $id, widest: $line"
+          displayplacer "id:$id mode:$n origin:(0,0) degree:0"
           system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' | tee "$RUNNER_TEMP/hero/after.txt"
       # A whole-display still and 8 s of video: proves Screen Recording for the display, not just a window.
       - name: Whole-display recording
         continue-on-error: true
         run: |
-          screencapture -x "$RUNNER_TEMP/hero/display.png"
+          screencapture -x "$RUNNER_TEMP/hero/display.png" || echo "no still"
           screencapture -x -v -V 8 "$RUNNER_TEMP/hero/display.mov" &
+          recorder=$!
           open -a Safari https://example.com || true
-          sleep 10
+          # The movie is whole only once the recorder exits.
+          wait "$recorder"
           ffprobe -v error -show_entries stream=width,height,avg_frame_rate -of compact "$RUNNER_TEMP/hero/display.mov" | tee "$RUNNER_TEMP/hero/mov.txt"
       - name: Rust toolchain
         run: |
