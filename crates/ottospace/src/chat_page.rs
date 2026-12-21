@@ -1121,7 +1121,7 @@ impl Workspace {
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
-            // A kept pane's: its header's buttons act on the press, which also focuses its pane.
+            // A kept pane's: its header's Done acts on the press, which also focuses its pane.
             "kept": host != ChatHost::Talk,
         });
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
@@ -1510,7 +1510,9 @@ impl Workspace {
             // A header press from when it was kept: Done, read against the header it was on.
             let head_press = serde_json::from_str::<Value>(&message).is_ok_and(|m| m["t"] == "head");
             let was_kept = head_press.then(|| self.drawer.page.borrow_mut().kept_head.take()).flatten();
-            let asked = match (asked, was_kept) {
+            // Done still on offer (not while its agent stops).
+            let done = self.model.finish(&subject).is_some_and(|buttons| buttons.done);
+            let asked = match (asked, was_kept.filter(|_| done)) {
                 (Err(_), Some(head)) => {
                     let view = View { head: Some(head), ..View::default() };
                     chat_page::ask(&message, &view, &key).and_then(|ask| match ask {
