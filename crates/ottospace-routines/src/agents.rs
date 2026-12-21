@@ -1,5 +1,5 @@
 //! Reads saved agents: each `<name>.md` in a folder (`~/.ottospace/agents`), its frontmatter's
-//! `runner:` and `model:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
+//! `runner:`, `model:` and `effort:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ const MAX_AGENTS: usize = 200;
 struct Front {
     runner: Option<String>,
     model: Option<crate::Model>,
+    effort: Option<String>,
 }
 
 /// Each `<name>.md` in `dir`, by name, past hidden names; a link read as the file it points to. A
@@ -49,7 +50,10 @@ fn saved(name: String, text: &str) -> Saved {
     let (front, body) = crate::frontmatter(text).unwrap_or(("", text));
     let front: Front = serde_norway::from_str(front).unwrap_or_default();
     let model = front.model.map(crate::Model::text);
-    Saved::new(name, front.runner.as_deref(), model.as_deref(), body)
+    let saved = Saved::new(name, front.runner.as_deref(), model.as_deref(), body);
+    // `effort:` over the model's `@effort`; a word no level is, none.
+    let effort = front.effort.map(|level| level.trim().to_string());
+    Saved { effort: effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort), ..saved }
 }
 
 #[cfg(test)]
@@ -82,7 +86,7 @@ mod tests {
         let dir = &temp.0;
         std::fs::create_dir_all(dir.join("folder.md")).unwrap();
         let files = [
-            ("bob.md", "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nBe Bob.\n"),
+            ("bob.md", "---\nrunner: codex\nmodel: gpt-6-astra\neffort: high\n---\n\nBe Bob.\n"),
             ("ana.md", "---\nmodel: [claude/claude-opus-5-5@high, codex/gpt-6-astra]\n---\nBe Ana."),
             ("plain.md", "No frontmatter."),
             ("odd.md", "---\nrunner: [\n---\nBody."),
@@ -96,6 +100,12 @@ mod tests {
             std::fs::write(dir.join(file), text).unwrap();
         }
         crate::tests::link(dir.join("real.txt"), dir.join("eve.md"));
+        // `effort:`, else the model's `@effort`; a word no level is, none.
+        let efforts: Vec<_> = read(dir).into_iter().map(|agent| (agent.name, agent.effort)).collect();
+        let level = |name: &str, level: Option<&str>| (name.to_string(), level.map(str::to_string));
+        let want =
+            [level("Cy", None), level("ana", Some("high")), level("bob", Some("high")), level("dee", Some("high"))];
+        assert_eq!(efforts[..4], want);
         let read: Vec<_> =
             read(dir).into_iter().map(|agent| (agent.name, agent.runner, agent.model, agent.instructions)).collect();
         let some = |text: &str| Some(text.to_string());

@@ -3700,8 +3700,8 @@ fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
     let otto = Otto::launch_with("later-clock", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(otto.user_key("cmd-n")["compose_choices"]["when"], "now");
     otto.user_key("t i d y");
-    // Keys only: Tab to the clock (#, >, @, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
-    for mark in ["#", ">", "@", "~"] {
+    // Keys only: Tab to the clock (#, >, @, !, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
+    for mark in ["#", ">", "@", "!", "~"] {
         assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
     }
     otto.wait_for("tomorrow's row", |o| {
@@ -7521,6 +7521,76 @@ fn the_models_are_the_clis_read_at_start_and_rechecked() {
     });
     assert_eq!(told, "Models: Claude Code 1 · Codex 1");
     offered(&["claude", "claude-opus-5-7", "codex", "codex-gpt-7-made-up"]);
+}
+
+/// The owner: "specify effort in ottospace (for runners + models that support it)". The effort
+/// picker shows only for a model its CLI lists levels for, offers those, and the agent starts with
+/// `--effort`: the picked level, else the worker's `default_effort`.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_effort_is_picked_for_a_model_that_takes_one_and_given_to_its_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-effort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    // Claude's `initialize` answer: Opus takes three levels, Haiku none.
+    let opus = json!({"value": "opus", "resolvedModel": "claude-opus-5-6", "supportsEffort": true,
+        "supportedEffortLevels": ["low", "high", "max"]});
+    let haiku = json!({"value": "haiku", "resolvedModel": "claude-haiku-5-5", "supportsEffort": false});
+    let response = json!({"request_id": "ottospace-models", "response": {"models": [opus, haiku]}});
+    std::fs::write(root.join("claude"), format!("{}\n", json!({"type": "control_response", "response": response})))
+        .unwrap();
+    let stand_in = root.join("models");
+    std::fs::write(
+        &stand_in,
+        format!("#!/bin/sh\n[ \"$1\" = app-server ] && exit 0\nexec cat '{}/claude'\n", root.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"repos": [], "session_dirs": {"claude": [sessions.join("claude")]},
+        "conversation_view": "terminal", "default_effort": "max"});
+    let home = user_folder("effort", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_MODELS", stand_in.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("effort", &env);
+    let effort = |reply: &Value| reply["compose_choices"]["effort"].clone();
+    // Once the CLI's list is read: Haiku takes none, no picker; Opus the picker, the worker's level.
+    otto.call(json!({"cmd": "compose", "text": "@"}));
+    otto.wait_for("the CLI's list", |o| {
+        menu(&o.call(json!({"cmd": "state"}))).0.contains(&"claude-opus-5-6".into()).then_some(())
+    });
+    otto.user_key("escape escape");
+    assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "a @claude-haiku-5-5 "}))), Value::Null);
+    otto.user_key("escape escape");
+    assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "one @claude-opus-5-6 "}))), "max effort");
+    // Its list: the worker's level first, then the levels Opus takes; ↓ ↓ ↵ takes `high`.
+    let box_ = otto.call(json!({"cmd": "state"}));
+    let open = otto.user_click(at(rect(&box_["compose_rects"]["picker:!"]), 0.5, 0.5));
+    let rows = open["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
+    let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
+    assert_eq!(names, ["default · max", "low", "high", "max"]);
+    otto.user_key("down down enter");
+    assert_eq!(effort(&otto.call(json!({"cmd": "state"}))), "high effort");
+    otto.user_key("enter");
+    let argv = |want: &'static str| {
+        let bin = bin.clone();
+        move |_: &Otto| agent_argv(&bin, "claude").filter(|argv| argv.windows(2).any(|w| w == ["--effort", want]))
+    };
+    let first = otto.wait_for("its agent at high", argv("high"));
+    assert!(first.windows(2).any(|w| w == ["--model", "claude-opus-5-6"]), "{first:?}");
+    // A task on the worker's runner with no level of its own: the worker's.
+    std::fs::remove_file(bin.join("claude.argv")).unwrap();
+    // The drawer has the keyboard: ⌘L gives it back.
+    otto.user_key("cmd-l");
+    otto.call(json!({"cmd": "compose", "text": "two @claude-opus-5-6 "}));
+    otto.user_key("enter");
+    otto.wait_for("its agent at the worker's level", argv("max"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A folder of repositories for a test of the new-task box: `flow-app`, with `src/export/a.md`
@@ -15573,6 +15643,44 @@ fn a_running_agents_model_switches_from_the_foot() {
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let set = stdin.lines().find(|line| line.contains(r#""subtype":"set_model""#)).unwrap_or_default();
     assert!(set.contains(r#""model":"claude-haiku-5-5""#), "{stdin}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The foot's effort chip, beside the model's, opens the levels its model takes. The user's pick
+/// is the level of the agent's next start (`--effort`): the CLI fixes it at start.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_foots_effort_chip_picks_the_level_of_its_next_start() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, record, env) = native_setup("effort-chip", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("effort-chip", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let turn =
+        |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["turn"].clone();
+    otto.wait_for("the turn's end", |o| std::fs::metadata(record.join("argv")).ok().filter(|_| turn(o).is_null()));
+    let argv = || std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(!argv().contains("--effort"), "none set: the CLI's own: {}", argv());
+    let button = otto.wait_for("the foot's effort", |o| o.control_opt("talk:talk-effort"));
+    // A client's click: no menu.
+    assert!(otto.click(at(button, 0.5, 0.5), 1)["row_menu"].is_null());
+    let menu = otto.user_click(at(button, 0.5, 0.5))["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["✓ Default · the CLI's", "low", "medium", "high", "xhigh", "max"], "{menu}");
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    // On no session of its own (the fake keeps none): kept for its next start, nothing ended.
+    let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    assert_eq!(task(&otto)["effort"], "high");
+    assert!(!argv().contains("--effort"), "{}", argv());
+    stop_the_agent(&otto);
+    otto.user_click(at(otto.wait_for("Start again", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    otto.wait_for("its start at high", |_| argv().lines().any(|line| line == "high").then_some(()));
+    assert!(argv().lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--effort", "high"]), "{}", argv());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

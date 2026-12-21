@@ -70,7 +70,14 @@ impl Model {
             (None, _) => ("no runner".to_string(), true),
         };
         let default = self.default_agent();
+        // Its effort after what it runs: `claude claude-opus-5-6 · high`.
+        let effort = |name: &str, detail: String| {
+            let level =
+                agents::effort(name, None, default, self.default_effort.as_deref(), &self.models, &self.saved_agents);
+            level.map_or_else(|| detail.clone(), |level| format!("{detail} · {level}"))
+        };
         let (detail, broken) = what(self.agent(default));
+        let detail = effort(default, detail);
         // The default a saved agent: its name first (`bob · codex gpt-6-astra`).
         let detail = if self.is_saved(default) { format!("{default} · {detail}") } else { detail };
         let worker = Persona {
@@ -118,7 +125,9 @@ impl Model {
             let (detail, broken) = what(agents::Agent {
                 runner: start.as_ref().map(|start| start.runner),
                 model: start.and_then(|start| start.model),
+                effort: None,
             });
+            let detail = effort(&saved.name, detail);
             Persona {
                 name: saved.name.clone(),
                 kind: Kind::Saved,
@@ -391,6 +400,29 @@ mod tests {
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// The owner: the worker's effort beside its model, one place for every untagged task (and
+    /// routine); a saved agent's own `effort:` on its row.
+    #[test]
+    fn the_workers_row_says_its_effort_and_a_saved_agent_its_own() {
+        let mut m = Model::default();
+        let bob =
+            Saved { effort: Some("low".into()), ..Saved::new("bob".into(), Some("codex"), Some("gpt-6-astra"), "") };
+        m.update(Action::SetSavedAgents { saved: vec![bob], dir: None }.sent_by(Origin::System));
+        let set = Action::SetAgents {
+            claude: None,
+            codex: None,
+            default: Some("claude-opus-5-6".into()),
+            effort: Some("high".into()),
+            shows: crate::transcript::View::Native,
+        };
+        m.update(set);
+        let details: Vec<String> = m.personas().into_iter().map(|p| p.detail).collect();
+        assert_eq!(
+            (details[0].as_str(), details[3].as_str()),
+            ("claude claude-opus-5-6 · high", "codex gpt-6-astra · low")
+        );
     }
 
     /// The dispatcher runs two jobs: its row says dictation's model where its setting makes it another.
