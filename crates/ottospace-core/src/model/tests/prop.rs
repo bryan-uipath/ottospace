@@ -389,9 +389,8 @@ impl Gen<'_> {
             } else {
                 self.m.space().clone()
             }),
-            2 if self.rng.coin() => MenuOf::RailTools,
             6 if self.rng.coin() => MenuOf::Back,
-            2 => MenuOf::Transcript,
+            2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
@@ -5223,7 +5222,6 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
-            MenuOf::Transcript => m.listen_shown() && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),

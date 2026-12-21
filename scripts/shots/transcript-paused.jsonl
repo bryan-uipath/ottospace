@@ -1,5 +1,5 @@
-# Transcripts: the drawer's header holds the controls: Stop, and ⋯ with Pause. Paused, "Paused" and
-# Resume where the meter was. The fixture's made-up lines stand in for the sound.
+# Transcripts: the drawer's header holds the controls: ⏸ and ■, each saying on hover what it does.
+# Paused, "Paused" where the meter was and ▶ in ⏸'s place. The fixture's made-up lines stand in for the sound.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
 {"cmd":"split"}
 {"cmd":"wait","pattern":"^\\$"}
@@ -7,9 +7,11 @@
 {"cmd":"wait","pattern":"^weekly sync$"}
 {"click":"listen-start:1"}
 {"until":"listen_lines","len":6}
-{"click":"listen-menu"}
-{"settle":300}
-{"shot":"menu"}
-{"click":"row-menu:0"}
+{"hover":"listen-stop:view"}
+{"settle":1000}
+{"shot":"stop-tip"}
+{"click":"listen-pause:view"}
 {"until":"state.listen.status","is":"paused"}
+{"hover":"listen-resume:view"}
+{"settle":1000}
 {"shot":"paused"}
