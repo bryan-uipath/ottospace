@@ -18329,9 +18329,9 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
         let blanked = otto.wait_for("the rebound page left", |o| {
             let reply = o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
             std::thread::sleep(Duration::from_millis(500));
-            (reply["captured"]["url"] == "about:blank").then_some(reply)
+            reply["error"].as_str().is_some_and(|e| e.contains("its page was left")).then_some(reply)
         });
-        let why = blanked["captured"]["stopped"].as_str().unwrap_or_default();
+        let why = blanked["error"].as_str().unwrap_or_default();
         assert!(why.contains("reach local"), "{blanked}");
         assert!(!blanked.to_string().contains(&rebound), "the address is in no reply: {blanked}");
     }

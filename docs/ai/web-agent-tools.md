@@ -96,10 +96,11 @@ sends requests as the signed-in user. So it is never implied by act.
   `file:`, only the file the pane shows reloads.
 - Rebinding (4b): while a task holds a page, `Network` is on and each response's
   `remoteIPAddress` is checked at the reach (`ax_web::came_from`), the page's own requests too;
-  one past it leaves the page for `about:blank`, `captured.stopped` saying why. After the fact: a
-  script may see that one response first (Chromium's Private Network Access is the inline guard).
-  None for a cached response, a service worker's, or the user's own navigation; nor a cross-site
-  frame's or worker's (their own DevTools targets).
+  one past it leaves the page for `about:blank`, a read's refusal saying why. After the fact: a
+  script may see that one response first (CEF's resource hooks carry no address; Chromium's
+  Private Network Access is the inline guard). None for a service worker's response (no address:
+  refusing them would blank every app with one), a WebSocket's, or the user's own navigation; nor
+  a cross-site frame's or worker's (their own DevTools targets; `Target.setAutoAttach` would reach them).
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 
