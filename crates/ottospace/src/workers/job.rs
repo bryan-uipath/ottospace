@@ -71,6 +71,8 @@ struct Job {
     tx: Sender<Event>,
     reaped: Arc<AtomicBool>,
     start: ToWorker,
+    /// Sent on this connection: a new job's `Start` goes out at once, then at each connection.
+    sent: bool,
     answered: bool,
     seq: u64,
     queued: Vec<ToWorker>,
@@ -98,7 +100,7 @@ impl Jobs {
         let (tx, events) = channel();
         let reaped = Arc::new(AtomicBool::new(false));
         let queued = Vec::new();
-        let entry = Job { worker, tx, reaped: reaped.clone(), start, answered: false, seq: 0, queued };
+        let entry = Job { worker, tx, reaped: reaped.clone(), start, sent: false, answered: false, seq: 0, queued };
         self.jobs.insert(job.clone(), entry);
         Some(Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) })
     }
@@ -112,14 +114,18 @@ impl Jobs {
         }
     }
 
-    /// What `worker` should be sent now, its link up: on `connected`, each unanswered `Start`
-    /// again and a `Resume` for each answered job (the worker replays what was not acked).
+    /// What `worker` should be sent now, its link up: a new job's `Start`; on `connected`, each
+    /// unanswered `Start` again and a `Resume` for each answered job (the worker replays what was
+    /// not acked).
     pub(crate) fn outgoing(&mut self, worker: WorkerId, connected: bool) -> Vec<ToWorker> {
         let mut out = Vec::new();
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
-            if connected {
-                out.push(if j.answered { ToWorker::Resume { job: job.clone() } } else { j.start.clone() });
+            match (j.answered, connected || !j.sent) {
+                (true, true) if connected => out.push(ToWorker::Resume { job: job.clone() }),
+                (false, true) => out.push(j.start.clone()),
+                _ => {}
             }
+            j.sent = true;
             out.append(&mut j.queued);
         }
         out
@@ -334,6 +340,8 @@ mod tests {
         let mut jobs = Jobs::default();
         let remote = jobs.start(WorkerId(1), start("a")).unwrap();
         assert_eq!(jobs.outgoing(WorkerId(2), true), [], "another worker's");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [start("a")], "a new job's, at once");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [], "once");
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")]);
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")], "again at the next connection");
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });

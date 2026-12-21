@@ -31829,8 +31829,6 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         state["state"]["tasks"]["list"].as_array()?.first().cloned()
     });
     assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.start_task(task["id"].as_u64().unwrap());
     // The worker ran it: the prompt on the fake's stdin there, in the granted folder.
     let stdin = otto.wait_for("the prompt on the worker", |_| {
         std::fs::read_to_string(fake.join("stdin")).ok().filter(|s| s.contains("say hi"))
