@@ -33,6 +33,8 @@
   let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
+  // A kept conversation pane's page (`patch.kept`), not the shown one's.
+  let keptPage = false;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
   // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
@@ -1441,6 +1443,11 @@
   headBox.addEventListener("mousedown", e => {
     const b = e.target.closest("[data-head]");
     pressed = b && !b.classList.contains("off") ? { id: b.dataset.head, of: key } : null;
+    // A kept pane's Done: the press focuses it and redraws its header (Stop comes), so it acts now.
+    if (pressed && keptPage && pressed.id === "talk-done") {
+      post({ t: "head", id: pressed.id });
+      pressed = null;
+    }
   });
   headBox.addEventListener("mouseup", e => {
     const b = e.target.closest("[data-head]"), was = pressed;
@@ -1580,6 +1587,7 @@
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
+    keptPage = !!patch.kept;
     // The new-task box's page: its composer alone (`boxEl`).
     document.documentElement.classList.toggle("box", key === "box");
     document.body.classList.toggle("box", key === "box");

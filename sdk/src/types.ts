@@ -1281,6 +1281,8 @@ export interface ChatPageCard {
   note: { chars: number; keys: boolean } | null;
   /** Test runs only. */
   rect: Rect | null;
+  /** Its Allow. Test runs only. */
+  allow: Rect | null;
 }
 
 export interface ChatPageHead {
@@ -1306,7 +1308,7 @@ export interface ChatPageHead {
   faces_more: number;
   switcher: boolean;
   /** Test runs only: where its parts were drawn, in the window's points. */
-  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
+  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null; done: Rect | null } | null;
 }
 
 export interface ChatPageFoot {
@@ -3369,7 +3371,7 @@ export interface Snapshot {
      */
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
-    kept_pages: (ChatPage & { pane: number })[];
+    kept_pages: (ChatPage & { pane: number; shown: boolean })[];
     /**
      * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
      * `native_height`: the native field's height the page leaves room for, null without it.
