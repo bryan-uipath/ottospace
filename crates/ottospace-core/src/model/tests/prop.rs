@@ -2292,7 +2292,9 @@ const MAKERS: &[Make] = &[
         };
         let text = std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS));
         let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
-        Action::ViewerText { pane: g.file_pane(), path, text, stamp }
+        // Its real path: its own, or a link's target another path shares.
+        let file = if g.rng.one_in(4) { "/w/real.rs".to_string() } else { path.clone() };
+        Action::ViewerText { pane: g.file_pane(), path, file, text, stamp }
     },
     |g| {
         use crate::caret::Input;
@@ -2316,7 +2318,9 @@ const MAKERS: &[Make] = &[
             2 => Saved::Displaced { theirs: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp },
             _ => Saved::Failed { why: "made-up".into() },
         };
-        Action::ViewerSaved { pane: g.file_pane(), revision: g.rng.below(12) as u64, saved }
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
         use crate::caret::Choice;
@@ -5414,6 +5418,10 @@ fn check_explorers(m: &Model) -> Result<(), String> {
 }
 
 fn check_viewers(m: &Model) -> Result<(), String> {
+    // A file's text is kept only while a viewer is on it.
+    for file in m.buffers.keys() {
+        ensure!(!m.file_viewers(file).is_empty(), "the text of {file} kept with no viewer on it");
+    }
     for pane in &m.panes {
         if let Kind::File { path } = &pane.kind {
             ensure!(crate::viewer::sound(path), "pane {} shows a file by {path:?}", pane.id);
@@ -5460,6 +5468,18 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
+        // Every pane on a file shows its one text, dot and conflict; each caret on its boundaries.
+        if let Some(file) = &view.file {
+            for other in m.file_viewers(file) {
+                let theirs = m.viewer(other);
+                let ptr = |b: Option<&crate::buffer::Buffer>| b.map(|b| b as *const crate::buffer::Buffer);
+                ensure!(
+                    ptr(m.viewer_buffer(other)) == ptr(buffer)
+                        && theirs.is_some_and(|v| v.dirty == view.dirty && v.conflict == view.conflict),
+                    "viewers {id} and {other} on {file} disagree"
+                );
+            }
+        }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
         ensure!(view.zoom.is_none_or(|z| (MIN_ZOOM..=MAX_ZOOM).contains(&z)), "viewer {id} zoomed to {:?}", view.zoom);
@@ -7901,12 +7921,12 @@ impl Run {
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
                 // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
-                Effect::SaveFile { pane, path, text, .. } => {
+                Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
-                    let shows = m.pane(*pane).is_some_and(|p| p.kind == Kind::File { path: path.clone() });
-                    let same = m.viewer_buffer(*pane).is_some_and(|b| b.text() == &**text);
-                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {path:?}");
+                    let shows = !m.file_viewers(file).is_empty();
+                    let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
+                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
