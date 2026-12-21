@@ -2510,7 +2510,12 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::pane_record::Stopped;
         let pane = g.m.recordings.keys().next().copied().filter(|_| g.rng.coin()).unwrap_or_else(|| g.pane());
-        Action::PaneRecordStop { pane, why: g.rng.pick(&[Stopped::Agent, Stopped::User, Stopped::Cap, Stopped::Gone]) }
+        let task = g.rng.coin().then(|| g.task());
+        Action::PaneRecordStop {
+            pane,
+            why: g.rng.pick(&[Stopped::Agent, Stopped::User, Stopped::Cap, Stopped::Gone]),
+            task,
+        }
     },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
@@ -8150,8 +8155,14 @@ impl Run {
                     let held = m.recordings.get(pane).map(|r| r.task);
                     ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
                 }
-                Effect::PaneRecordEnd { pane, .. } => {
+                Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
+                    // An agent ends its own task's alone.
+                    let own = matches!(action, Action::PaneRecordStop { task: Some(by), .. } if by == *task);
+                    ensure!(
+                        *why != crate::model::pane_record::Stopped::Agent || own,
+                        "{action:?} ended task {task}'s recording"
+                    );
                 }
                 // What is written is what is held.
                 Effect::SaveEvidence { task, kept, .. } => {

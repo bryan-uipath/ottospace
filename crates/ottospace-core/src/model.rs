@@ -2480,10 +2480,12 @@ pub enum Action {
         task: TaskId,
         ms: Option<u64>,
     },
-    /// A recording stops: its agent's (a client's), the user's ■ on its mark, or the shell's.
+    /// A recording stops: its agent's (a client's: `task` its pass's, only its own recording), the
+    /// user's ■ on its mark, or the shell's.
     PaneRecordStop {
         pane: PaneId,
         why: pane_record::Stopped,
+        task: Option<TaskId>,
     },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
@@ -17299,7 +17301,7 @@ mod tests {
             Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
             Action::EvidenceOpen { task: 1, n: 1 },
             Action::PaneRecordStart { pane: 1, task: 1, ms: None },
-            Action::PaneRecordStop { pane: 1, why: pane_record::Stopped::User },
+            Action::PaneRecordStop { pane: 1, why: pane_record::Stopped::User, task: None },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();

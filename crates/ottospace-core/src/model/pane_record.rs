@@ -75,7 +75,13 @@ impl Model {
                 self.recordings.insert(pane, Recording { task, until });
                 effects.push(Effect::PaneRecord { pane, task });
             }
-            Action::PaneRecordStop { pane, why } => self.record_stop(pane, why, effects),
+            // An agent's stop ends its own task's recording alone.
+            Action::PaneRecordStop { pane, why: Stopped::Agent, task } => {
+                if task.is_some() && self.recordings.get(&pane).map(|r| r.task) == task {
+                    self.record_stop(pane, Stopped::Agent, effects);
+                }
+            }
+            Action::PaneRecordStop { pane, why, .. } => self.record_stop(pane, why, effects),
             _ => {}
         }
     }
@@ -162,18 +168,25 @@ mod tests {
         assert!(m.recordings.is_empty());
     }
 
-    /// A client starts one and stops it as its agent, never as the user; the shell at its cap.
+    /// A client starts one and stops its own task's as its agent, never another's or as the user; the shell at its cap.
     #[test]
     fn who_starts_and_stops_a_recording() {
         let (mut m, task, pane, _) = with_task_terminal();
         let start = Action::PaneRecordStart { pane, task, ms: None };
         assert!(m.refusal(&start, Origin::System).is_some());
-        m.update(start.sent_by(Origin::Socket));
-        let stop = |why| Action::PaneRecordStop { pane, why };
+        m.update(start.clone().sent_by(Origin::Socket));
+        let stop = |why| Action::PaneRecordStop { pane, why, task: None };
         assert!(m.refusal(&stop(Stopped::User), Origin::Socket).is_some(), "a client is not the user");
         assert!(m.refusal(&stop(Stopped::Cap), Origin::Socket).is_some());
         assert!(m.refusal(&stop(Stopped::Agent), Origin::System).is_some());
         assert_eq!(m.refusal(&stop(Stopped::Cap), Origin::System), None);
+        // Another task's agent stops nothing; its own does.
+        let agent =
+            |task| Action::PaneRecordStop { pane, why: Stopped::Agent, task: Some(task) }.sent_by(Origin::Socket);
+        assert!(ended(&m.update(agent(task + 1))).is_empty(), "another task's stop");
+        assert!(ended(&m.update(stop(Stopped::Agent).sent_by(Origin::Socket))).is_empty(), "no task named");
+        assert_eq!(ended(&m.update(agent(task))), [(pane, Stopped::Agent)]);
+        m.update(start.sent_by(Origin::Socket));
         let effects = m.update(Envelope { action: stop(Stopped::User), origin: Origin::User });
         assert_eq!(ended(&effects), [(pane, Stopped::User)]);
     }
