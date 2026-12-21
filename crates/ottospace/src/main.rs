@@ -942,6 +942,10 @@ enum Mark {
     ViewerMarked(PaneId),
     /// A viewer's caret (`editor`): a test run's `caret_rect`.
     ViewerCaret(PaneId),
+    /// Where it is drawn this frame, and its trail's span (`editor`): a test run's
+    /// `drawn_caret_rect` and `trail_rect`.
+    ViewerDrawn(PaneId),
+    ViewerTrail(PaneId),
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
@@ -2947,6 +2951,8 @@ impl Workspace {
                             Mark::Close(pane.id),
                             Mark::ViewerMarked(pane.id),
                             Mark::ViewerCaret(pane.id),
+                            Mark::ViewerDrawn(pane.id),
+                            Mark::ViewerTrail(pane.id),
                             Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)
