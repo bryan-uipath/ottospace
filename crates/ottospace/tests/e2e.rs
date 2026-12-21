@@ -22523,7 +22523,7 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
 }
 
 /// A page served on 127.0.0.1, the same `body` for every path; each path asked, kept.
-fn page_server(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+fn page_server_seen(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -22559,7 +22559,7 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         <button style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
         <input aria-label='Vanishing' oninput='this.remove()' style='position:absolute;left:100px;top:240px'>\
         </body>";
-    let (port, seen) = page_server(PAGE);
+    let (port, seen) = page_server_seen(PAGE);
     for calm in [false, true] {
         let name = if calm { "ghost-calm" } else { "ghost" };
         let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
