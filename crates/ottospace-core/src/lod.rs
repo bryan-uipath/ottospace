@@ -27,12 +27,21 @@ pub const DOT_MERGE_PT: f32 = 8.;
 /// A changed file, or several merged, too small to see: where (shares of the picture), the
 /// strongest change among them (`Status::strength`), how many files, and their lines changed
 /// (added and removed: its size).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Dot {
     pub at: [f32; 2],
     pub status: Status,
     pub files: usize,
     pub lines: u32,
+    /// The files it stands for, strongest first: a hover names them.
+    pub members: Vec<Member>,
+}
+
+/// A file a dot stands for: a changed file's block, or a removed file (`Tree::removed_path`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Member {
+    File(usize),
+    Removed(usize),
 }
 
 /// The ladder of a laid-out city: each box's parent (the box it stands in), and for each box
@@ -53,7 +62,7 @@ pub struct Tree {
     lines: Vec<u32>,
     /// Each removed file's nearest folder still there, by block, and its lines (`with_files`): it
     /// has no building of its own, so its dot stands at that folder's middle.
-    removed: Vec<(usize, u32)>,
+    removed: Vec<(usize, u32, String)>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -65,14 +74,14 @@ pub struct Detail {
 
 /// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
 /// distance on screen (`size` points), else a dot of its own.
-fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32)>, size: [f32; 2]) -> Vec<Dot> {
+fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member)>, size: [f32; 2]) -> Vec<Dot> {
     wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
     let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
     let cell = |p: [f32; 2]| ((p[0] / DOT_MERGE_PT).floor() as i64, (p[1] / DOT_MERGE_PT).floor() as i64);
     // Each cell's dots: a dot within `DOT_MERGE_PT` is in its own cell or one beside it.
     let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
     let mut dots: Vec<Dot> = Vec::new();
-    for (status, at, lines) in wanted {
+    for (status, at, lines, member) in wanted {
         let p = pt(at);
         let (cx, cy) = cell(p);
         let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
@@ -82,10 +91,13 @@ fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32)>, size: [f32; 2]) -> Vec<D
             })
         });
         match near {
-            Some(d) => (dots[d].files, dots[d].lines) = (dots[d].files + 1, dots[d].lines + lines),
+            Some(d) => {
+                (dots[d].files, dots[d].lines) = (dots[d].files + 1, dots[d].lines + lines);
+                dots[d].members.push(member);
+            }
             None => {
                 cells.entry((cx, cy)).or_default().push(dots.len());
-                dots.push(Dot { at, status, files: 1, lines });
+                dots.push(Dot { at, status, files: 1, lines, members: vec![member] });
             }
         }
     }
@@ -164,12 +176,17 @@ impl Tree {
                 loop {
                     path = path.rsplit_once('/')?.0;
                     if let Some(&i) = folders.get(path) {
-                        return Some((i, size(f)));
+                        return Some((i, size(f), f.path.clone()));
                     }
                 }
             })
             .collect();
         self
+    }
+
+    /// The path of the removed file a dot's `Member::Removed` names.
+    pub fn removed_path(&self, k: usize) -> Option<&str> {
+        self.removed.get(k).map(|(.., path)| path.as_str())
     }
 
     pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
@@ -199,7 +216,7 @@ impl Tree {
         // One matrix for every point: a change of thousands of files is projected each frame.
         let m = camera.matrix();
         let project = |p: [f32; 3]| camera.project_by(&m, p);
-        let mut wanted: Vec<(Status, [f32; 2], u32)> = Vec::new();
+        let mut wanted: Vec<(Status, [f32; 2], u32, Member)> = Vec::new();
         for (i, status) in scene.changes.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
             let Some(b) = scene.blocks.get(i) else { continue };
             let mut on = i;
@@ -225,15 +242,15 @@ impl Tree {
             }
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
-                wanted.push((status, [at.0, at.1], self.lines.get(i).copied().unwrap_or_default()));
+                wanted.push((status, [at.0, at.1], self.lines.get(i).copied().unwrap_or_default(), Member::File(i)));
             }
         }
         // A removed file: at its folder's middle on the ground, however near.
-        for &(i, lines) in &self.removed {
+        for (k, &(i, lines, _)) in self.removed.iter().enumerate() {
             let Some(b) = scene.blocks.get(i) else { continue };
             let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
-                wanted.push((Status::Removed, [at.0, at.1], lines));
+                wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k)));
             }
         }
         merge_dots(wanted, size)
@@ -613,7 +630,9 @@ mod tests {
         let folder = |id: &str| {
             layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id.trim_end_matches('/') == id))
         };
-        assert_eq!(tree.removed, [(folder("a/b1").unwrap_or_default(), 9), (folder("a").unwrap_or_default(), 9)]);
+        let at: Vec<(usize, u32)> = tree.removed.iter().map(|(i, lines, _)| (*i, *lines)).collect();
+        assert_eq!(at, [(folder("a/b1").unwrap_or_default(), 9), (folder("a").unwrap_or_default(), 9)]);
+        assert_eq!(tree.removed_path(1), Some("a/b9/x/old.rs"));
         let n = layout.blocks.len();
         for open in [false, true] {
             let mut scene = layout.scene(&View::default());
@@ -630,10 +649,11 @@ mod tests {
     fn dots_merge_by_distance() {
         let at = |x: f32, y: f32| [x / 100., y / 100.];
         let merged =
-            merge_dots(vec![(Status::Modified, at(8.1, 4.), 3), (Status::Added, at(7.9, 4.), 40)], [100., 100.]);
+            merge_dots(vec![(Status::Modified, at(8.1, 4.), 3, Member::File(1)), (Status::Added, at(7.9, 4.), 40, Member::File(2))], [100., 100.]);
         assert_eq!(merged.len(), 1);
         assert_eq!((merged[0].status, merged[0].files, merged[0].lines), (Status::Added, 2, 43));
-        let apart = merge_dots(vec![(Status::Added, at(0.1, 0.1), 1), (Status::Added, at(7.9, 7.9), 1)], [100., 100.]);
+        assert_eq!(merged[0].members, [Member::File(2), Member::File(1)], "strongest first");
+        let apart = merge_dots(vec![(Status::Added, at(0.1, 0.1), 1, Member::File(1)), (Status::Added, at(7.9, 7.9), 1, Member::File(2))], [100., 100.]);
         assert_eq!(apart.len(), 2);
     }
 }

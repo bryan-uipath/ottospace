@@ -2894,7 +2894,10 @@ impl Workspace {
                 at.and_then(|at| place.icons.iter().rev().position(|icon| icon.rect.contains(&at)))
             };
             let tile = |p: Option<Point<Pixels>>| p.and_then(|p| place.tiles.iter().rposition(|t| t.contains(p)));
-            let icon_changed = icon(place.pointer) != icon(pointer) || tile(place.pointer) != tile(pointer);
+            let dot = |p: Option<Point<Pixels>>| p.and_then(|p| dot_under(&place.change_dots, p));
+            let icon_changed = icon(place.pointer) != icon(pointer)
+                || tile(place.pointer) != tile(pointer)
+                || dot(place.pointer) != dot(pointer);
             let hovered = pointer.and_then(|at| drawn.under(floor, at, home.borrow().hints_at(floor)));
             if let Some(place) = drawn.places.get_mut(&floor) {
                 place.pointer = pointer;
@@ -3641,14 +3644,13 @@ fn paint(
         if !made.key.dots || made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
     for dot in dots {
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
-        change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
-        // By its lines changed, on a log scale: 1 line 3 pt, 40 about 6.5, a thousand 9.
-        let r = (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.);
+        let r = dot_radius(&dot);
         // The bigger, the more see-through: a large one never hides the city under it.
         let alpha = 0.95 - (r - 3.) / 6. * 0.45;
         let colour = Hsla::from(rgb(dot.status.colour()));
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
         crate::dial::disc(window, at, r, colour.opacity(alpha));
+        change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
@@ -3715,9 +3717,17 @@ fn paint(
         let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
         name_agent(icon.rect, title, bounds, window, cx, &shape);
     }
+    // A dot under the pointer names its files, over the box under it.
+    let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
+    if let Some((dot, at)) = over_dot.and_then(|k| change_dots.get(k)) {
+        let r = px(dot_radius(dot));
+        let rect = Bounds::from_corners(point(px(at[0]) - r, px(at[1]) - r), point(px(at[0]) + r, px(at[1]) + r));
+        name_agent(rect, &dot_names(made, dot), bounds, window, cx, &shape);
+    }
     // An icon under the pointer wins over the box under it.
-    let hovered =
-        hovered.filter(|_| hovered_agent.is_none() && !pointer.is_some_and(|p| tiles.iter().any(|t| t.contains(p))));
+    let hovered = hovered.filter(|_| {
+        hovered_agent.is_none() && over_dot.is_none() && !pointer.is_some_and(|p| tiles.iter().any(|t| t.contains(p)))
+    });
     // The hovered box's beam fades in, at once under Reduce Motion.
     let since = match (hovered, drawn.places.get(&floor).and_then(|place| place.fading)) {
         (Some(i), Some((was, since))) if was == i => Some((i, since)),
@@ -3996,6 +4006,36 @@ fn goto_lights(
 }
 
 /// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
+/// A change dot's radius (points), by its lines changed on a log scale: 1 line 3, 40 about
+/// 6.5, a thousand 9.
+fn dot_radius(dot: &lod::Dot) -> f32 {
+    (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.)
+}
+
+/// The dot (index into `dots`, window points) under `at`, the last drawn first; a little slack.
+fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> {
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    dots.iter().rposition(|(d, p)| (x - p[0]).powi(2) + (y - p[1]).powi(2) <= (dot_radius(d) + 3.).powi(2))
+}
+
+/// What a dot stands for: one file's path, else how many and their names, strongest first.
+fn dot_names(made: &Made, dot: &lod::Dot) -> String {
+    let name = |m: &lod::Member| match *m {
+        lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
+            .and_then(|p| made.plan.places.get(p))
+            .map(|p| p.id.trim_end_matches('/').to_string()),
+        lod::Member::Removed(k) => made.tree.removed_path(k).map(|p| format!("deleted {p}")),
+    };
+    let names: Vec<String> = dot.members.iter().filter_map(name).collect();
+    match &names[..] {
+        [one] => one.clone(),
+        _ => {
+            let short: Vec<&str> = names.iter().map(|n| n.rsplit('/').next().unwrap_or(n)).collect();
+            format!("{} files: {}", names.len(), short.join(", "))
+        }
+    }
+}
+
 fn name_agent(
     icon: Bounds<Pixels>,
     title: &str,
