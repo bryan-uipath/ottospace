@@ -195,7 +195,7 @@ const BINDS_TOO: &str = " in this workspace";
 /// A `task_brief` with no task to give.
 const NAME_A_TASK: &str = "name a task: {\"cmd\":\"task_brief\",\"id\":7}";
 /// A `task_brief` whose pass no live agent holds. Wrong or ended alike: which, it does not say.
-const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
+pub const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
 /// Why a client may not link a tab to a task, or unlink it.
 pub const TABS_USERS: &str = "only the user says which space a tab is of";
 pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one a step";

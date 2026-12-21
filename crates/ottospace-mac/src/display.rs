@@ -1,6 +1,8 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{CGPoint, CGRect};
 use ottospace_core::ax::Frame;
 
@@ -85,12 +87,26 @@ pub fn uuid(display: u32) -> Option<String> {
     Some(bytes.0.iter().map(|b| format!("{b:02X}")).collect())
 }
 
-/// The active displays, for the core: each one's UUID (empty when it has none), frame and scale.
+/// Each screen's frame and visible frame (below the menu bar, beside the Dock), in AX's space,
+/// the main screen first; none off the main thread, where AppKit cannot be asked.
+pub fn screens_visible() -> Vec<(Frame, Frame)> {
+    let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
+    let all = NSScreen::screens(mtm);
+    // AppKit counts from the main screen's bottom left; Accessibility from its top left.
+    let height = all.firstObject().map_or(0.0, |s| s.frame().size.height);
+    let flip = |r: CGRect| Frame::new(r.origin.x, height - r.origin.y - r.size.height, r.size.width, r.size.height);
+    all.iter().map(|s| (flip(s.frame()), flip(s.visibleFrame()))).collect()
+}
+
+/// The active displays, for the core: each one's UUID (empty when it has none), frame, scale and
+/// visible frame.
 pub fn list() -> Vec<ottospace_core::model::displays::Display> {
+    let screens = screens_visible();
     let display = |id: u32| {
         let b = bounds(id);
         let frame = Frame::new(b.origin.x, b.origin.y, b.size.width, b.size.height);
-        ottospace_core::model::displays::Display { uid: uuid(id).unwrap_or_default(), frame, scale: scale(id) as f32 }
+        let visible = screens.iter().find(|(f, _)| *f == frame).map(|(_, v)| *v);
+        ottospace_core::model::displays::Display { uid: uuid(id).unwrap_or_default(), frame, scale: scale(id) as f32, visible }
     };
     ids().into_iter().map(display).collect()
 }

@@ -26,6 +26,8 @@ pub const NO_WINDOW: &str = "no such window";
 pub const NO_DISPLAY: &str = "no such display";
 /// Why an agent may not undo the user's own arrangement.
 pub const USERS_UNDO: &str = "the last arrangement was the user's: only the user undoes it";
+/// Why a rect is refused: it needs a size.
+pub const BAD_RECT: &str = "a rect needs a width and height of 1 or more";
 
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
@@ -48,13 +50,15 @@ pub struct Window {
     pub front: bool,
 }
 
-/// Where on a display a window goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Where on a display's usable area (`Display::usable`) a window goes: a half, all of it, or a
+/// rect from its top left, clamped to it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Region {
     Left,
     Right,
     Full,
+    Rect(Frame),
 }
 
 /// A window to `frame`.
@@ -87,6 +91,8 @@ pub struct WindowView {
 pub struct DisplayView {
     pub index: usize,
     pub frame: Frame,
+    /// Where windows go: below the menu bar, beside the Dock.
+    pub visible: Frame,
     pub main: bool,
 }
 
@@ -152,6 +158,19 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
         Region::Left => Frame::new(display.x, display.y, half, display.h),
         Region::Right => Frame::new(display.x + half, display.y, display.w - half, display.h),
         Region::Full => display,
+        // Clamped: 3000 wide on a 1600 area is 1600 wide at its left; x 1500 of 800 wide, x 800.
+        Region::Rect(r) => {
+            let (w, h) = (r.w.min(display.w), r.h.min(display.h));
+            Frame::new(display.x + r.x.clamp(0., display.w - w), display.y + r.y.clamp(0., display.h - h), w, h)
+        }
+    }
+}
+
+/// Whether `region` is one a window can go to: a rect needs a size.
+fn sized(region: Region) -> bool {
+    match region {
+        Region::Rect(r) => [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 1. && r.h >= 1.,
+        _ => true,
     }
 }
 
@@ -213,6 +232,7 @@ impl Model {
         let view = |(index, d): (usize, &crate::model::displays::Display)| DisplayView {
             index,
             frame: d.frame,
+            visible: d.usable(),
             main: main == Some(index),
         };
         Ok(self.displays.iter().enumerate().map(view).collect())
@@ -229,7 +249,7 @@ impl Model {
     }
 
     /// The display under `frame`'s middle.
-    fn display_under(&self, frame: Frame) -> Option<usize> {
+    pub fn display_under(&self, frame: Frame) -> Option<usize> {
         let (x, y) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
         self.displays.iter().position(|d| {
             let f = d.frame;
@@ -244,6 +264,9 @@ impl Model {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
+            Action::WindowPlace { region, .. } | Action::AppOpen { region: Some(region), .. } if !sized(*region) => {
+                return Some(BAD_RECT);
+            }
             Action::WindowPlace { window, .. } => vec![*window],
             Action::WindowTile { windows, .. } => windows.clone(),
             // What an undo would move back.
@@ -335,15 +358,15 @@ impl Model {
         }
     }
 
-    /// The frame of the display a window goes to: `display`, else the one under the window's
-    /// middle, else the main window's, else the first.
+    /// The usable area of the display a window goes to: `display`, else the one under the
+    /// window's middle, else the main window's, else the first.
     fn display_of(&self, window: u32, display: Option<usize>) -> Option<Frame> {
         if let Some(at) = display {
-            return self.displays.get(at).map(|d| d.frame);
+            return self.displays.get(at).map(|d| d.usable());
         }
         let frame = self.desktop.windows.iter().find(|w| w.id == window)?.frame;
         let at = self.display_under(frame).or_else(|| self.main_display());
-        at.and_then(|at| self.displays.get(at)).or(self.displays.first()).map(|d| d.frame)
+        at.and_then(|at| self.displays.get(at)).or(self.displays.first()).map(|d| d.usable())
     }
 
     /// Moves each window to its frame, keeping where they were for Undo.
@@ -418,7 +441,12 @@ mod tests {
     /// Two displays side by side, and a Slack and a Zoom window on the first; Zoom in front.
     fn model() -> Model {
         let mut m = Model::default();
-        let display = |uid: &str, x| Display { uid: uid.into(), frame: Frame::new(x, 0., 1600., 1000.), scale: 2. };
+        let display = |uid: &str, x| Display {
+            uid: uid.into(),
+            frame: Frame::new(x, 0., 1600., 1000.),
+            scale: 2.,
+            visible: None,
+        };
         let displays = vec![display("a", 0.), display("b", 1600.)];
         m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
         let windows = vec![window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
@@ -486,6 +514,33 @@ mod tests {
         let effects = m.update(Action::LayoutUndo.sent_by(Origin::Socket));
         assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }] }]);
         assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::Socket)), []);
+    }
+
+    #[test]
+    fn a_rect_is_clamped_to_the_area_below_the_menu_bar() {
+        let mut m = model();
+        // The first display's menu bar, 25 high, and its Dock, 75.
+        let mut displays = m.displays().to_vec();
+        displays[0].visible = Some(Frame::new(0., 25., 1600., 900.));
+        m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
+        assert_eq!(m.displays_view().unwrap_or_default()[0].visible, Frame::new(0., 25., 1600., 900.));
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Left }.sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(0., 25., 800., 900.));
+        // From the area's top left; too wide or too far: inside it.
+        let rect = |x, y, w, h| Action::WindowPlace {
+            window: 1,
+            display: Some(0),
+            region: Region::Rect(Frame::new(x, y, w, h)),
+        };
+        m.update(rect(100., 50., 640., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(100., 75., 640., 480.));
+        m.update(rect(1500., -40., 3000., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(0., 25., 1600., 480.));
+        m.update(rect(1500., 800., 640., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(960., 445., 640., 480.));
+        for bad in [rect(0., 0., 0., 480.), rect(f64::NAN, 0., 640., 480.)] {
+            assert_eq!(m.refusal(&bad, Origin::Socket), Some(BAD_RECT));
+        }
     }
 
     #[test]

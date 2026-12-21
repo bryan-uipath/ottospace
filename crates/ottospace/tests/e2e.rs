@@ -21792,6 +21792,38 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
     }
 }
 
+/// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
+/// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
+/// `displays` says where ottospace's own window is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_places_a_window_in_the_visible_area_and_undoes_it() {
+    let otto = Otto::launch_with("desktop-place", &[DESKTOP_TOOLS]);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "visible": [0, 25, 1600, 900]});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    let window = |id: u32, front: bool| {
+        let frame = json!({"x": 100.0, "y": 100.0, "w": 600.0, "h": 400.0});
+        json!({"id": id, "pid": id * 10, "app": "com.example.notes", "name": "Notes", "frame": frame, "title": "", "front": front})
+    };
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, false), window(2, true)]}));
+    let displays = otto.call(json!({"cmd": "displays"}));
+    assert_eq!(displays["displays"][0]["visible"], json!({"x": 0.0, "y": 25.0, "w": 1600.0, "h": 900.0}), "{displays}");
+    assert!(displays["ottospace"]["frame"]["w"].as_f64().is_some_and(|w| w > 0.0), "{displays}");
+    let moved = |reply: &Value| reply["moves"][0]["frame"].clone();
+    let left = otto.call(json!({"cmd": "window_place", "window": 1, "region": "left"}));
+    assert_eq!(moved(&left), json!({"x": 0.0, "y": 25.0, "w": 800.0, "h": 900.0}), "{left}");
+    // Past the right edge and too tall: inside the area.
+    let rect = otto.call(json!({"cmd": "window_place", "window": 1, "rect": [1500, 0, 640, 5000]}));
+    assert_eq!(moved(&rect), json!({"x": 960.0, "y": 25.0, "w": 640.0, "h": 900.0}), "{rect}");
+    let undo = otto.call(json!({"cmd": "layout_undo"}));
+    assert_eq!(moved(&undo), json!({"x": 0.0, "y": 25.0, "w": 800.0, "h": 900.0}), "{undo}");
+    let front = otto.raw(&json!({"cmd": "window_place", "window": 2, "region": "full"}).to_string());
+    assert!(front["error"].as_str().is_some_and(|e| e.contains("the user is in")), "{front}");
+    let both =
+        otto.raw(&json!({"cmd": "window_place", "window": 1, "region": "left", "rect": [0, 0, 9, 9]}).to_string());
+    assert!(both["error"].as_str().is_some_and(|e| e.contains("not both")), "{both}");
+}
+
 /// `pane_snapshot`: a task's agent pictures a terminal of its own workspace, behind and not on show
 /// (from its rows, not the window): a PNG only the user reads. Another task's pane (an app's too), or
 /// no pass, is refused.

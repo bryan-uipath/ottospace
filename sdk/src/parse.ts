@@ -100,6 +100,7 @@ import type {
   DesktopWindow,
   WindowsReply,
   DisplaysReply,
+  MovesReply,
   WebConsoleReply,
   WebWaitReply,
   WebOpenReply,
@@ -4203,9 +4204,28 @@ export function displaysReply(value: unknown): DisplaysReply {
   const o = fields(value, "reply");
   const display = (value: unknown, at: string) => {
     const d = fields(value, at);
-    return { index: num(d.index, `${at}.index`), frame: frame(d.frame, `${at}.frame`), main: bool(d.main, `${at}.main`) };
+    return {
+      index: num(d.index, `${at}.index`),
+      frame: frame(d.frame, `${at}.frame`),
+      visible: frame(d.visible, `${at}.visible`),
+      main: bool(d.main, `${at}.main`),
+    };
   };
-  return { ok: true, displays: list(display)(o.displays, "displays") };
+  const own = o.ottospace === null ? null : fields(o.ottospace, "ottospace");
+  const ottospace = own && {
+    display: own.display === null ? null : num(own.display, "ottospace.display"),
+    frame: frame(own.frame, "ottospace.frame"),
+  };
+  return { ok: true, displays: list(display)(o.displays, "displays"), ottospace };
+}
+
+export function movesReply(value: unknown): MovesReply {
+  const o = fields(value, "reply");
+  const move = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return { window: num(m.window, `${at}.window`), frame: frame(m.frame, `${at}.frame`) };
+  };
+  return { ok: true, moves: list(move)(o.moves, "moves") };
 }
 
 export function webOpenReply(value: unknown): WebOpenReply {
