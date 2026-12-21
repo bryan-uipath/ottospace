@@ -2,7 +2,6 @@
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, rgb};
-use ottospace_core::features::Feature;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::Action;
 use ottospace_core::model::personas::{Kind, Persona};

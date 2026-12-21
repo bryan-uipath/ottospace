@@ -32346,7 +32346,6 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     let answer = r#"{"status":"Made-up fix done","next":"Review","needs_you":null,"artifacts":[]}"#;
     std::fs::write(&brief, format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n")).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
     env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
     let otto = launch_env("shelf", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));

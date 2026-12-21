@@ -388,10 +388,7 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
-        assert_eq!(
-            Features::from_settings(&set(&[("pane_tabs", false)])).0,
-            Vec::<Feature>::new()
-        );
+        assert_eq!(Features::from_settings(&set(&[("pane_tabs", false)])).0, Vec::<Feature>::new());
         assert_eq!(
             Features::all().with(Feature::PaneTabs, false),
             Features(vec![

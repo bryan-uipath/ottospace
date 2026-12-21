@@ -870,7 +870,7 @@ before/after or a diagram.
   before/after pair, else a demo, else a screenshot), the newest test verdict (failing leads), one
   HTML page and one snippet, only those still current; stale ones are counted. The reply to an
   attach says where it landed (`shown`, `held`, `hidden`, `stale`). The task's brief draws it
-  (`task_summaries`): open, its tiles (a pair's two pictures, a run's `✓ 812` or `✗ 3 of 812`, a
+  (`summarize.task_summaries`): open, its tiles (a pair's two pictures, a run's `✓ 812` or `✗ 3 of 812`, a
   page), the snippet and how many went stale; folded, a glyph each after its words (`◧ ✗3 ▤`). A
   click opens a piece beside: a picture or a log in a viewer, a page as a page. Checked again as a
   turn ends. In the transcript each `task_evidence` call is a proof row, never folded in a run of
