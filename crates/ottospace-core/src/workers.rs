@@ -41,7 +41,7 @@ pub enum Link {
     New { since: u64 },
 }
 
-/// A worker's state as its row says it: `online`, `busy`, `reconnecting`, `offline · 12m`.
+/// A worker's state as its row says it: `online`, `busy`, `connecting`, `reconnecting`, `offline · 12m`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Online,
@@ -68,6 +68,8 @@ pub struct Worker {
     pub runners: Vec<RunnerId>,
     /// The folders its policy grants, by alias: never a path (plan rule 2).
     pub aliases: Vec<String>,
+    /// How many folders its hello listed, a tag's name or not: none, and it can run nothing.
+    pub folders: usize,
     /// Its policy's revision: a job names the one it was chosen under.
     pub policy_rev: u64,
     pub vitals: Option<Vitals>,
@@ -386,6 +388,7 @@ mod tests {
             link: Link::Up,
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
+            folders: 1,
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,

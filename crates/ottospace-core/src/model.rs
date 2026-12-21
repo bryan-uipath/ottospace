@@ -17116,6 +17116,7 @@ mod tests {
             link: crate::workers::Link::Up,
             runners: Vec::new(),
             aliases: Vec::new(),
+            folders: 0,
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,

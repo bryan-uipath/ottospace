@@ -13,7 +13,7 @@ fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
 }
 
-/// `online`, `busy`, `reconnecting`, `offline · 3h`.
+/// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
 pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     match worker.state(now) {
         State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
@@ -35,7 +35,7 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     }
     let up = worker.link == ottospace_core::workers::Link::Up;
     // Up, but no folder shared: it can run nothing yet.
-    if up && worker.aliases.is_empty() {
+    if up && worker.folders == 0 {
         return format!("{os} · no folder shared yet: on {}, Add folder…", worker.name);
     }
     match worker.vitals.filter(|_| up) {
@@ -47,7 +47,7 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// Its state in a word, for the state: `online`, `busy`, `reconnecting`, `offline`.
+/// Its state in a word, for the state: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
 pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
     match worker.state(now) {
         State::Online => "online",

@@ -523,6 +523,7 @@ impl Gen<'_> {
             link,
             runners: vec![],
             aliases: vec![],
+            folders: 0,
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
