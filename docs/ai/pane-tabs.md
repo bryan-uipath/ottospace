@@ -1,8 +1,8 @@
 # Pane tabs and task panes (proposed)
 
 The hierarchy goes from **space → tabs → panes** (`spaces.md`) to **space → panes → tabs**, and a
-task's conversation moves from the drawer into a pane. Behind a flag, `pane_tabs`, until every
-stage is in.
+task's conversation moves from the drawer into a pane. Behind a flag, `pane_tabs`, until 7d2
+retired it.
 
 Replaces, once built: `spaces.md` ("The model", "Several tasks in one workspace" (`Space::front`),
 "The drawer's rail", "Collapse", "Kept between runs"); `task-conversation.md` ("Three zones": the
@@ -265,5 +265,8 @@ never an origin of its own.
        Decisions opens on its card alone; ⌘L splits the card's conversation beside it, which
        Decisions' end closes (the talk going on in its workspace). Every box is centred: a client's,
        ⌃G's editor in its frame; the fresh start opens no drawer.
-     - 7d2: the flag retired, its off branches deleted, the e2e tests on top-row tabs or the drawer moved.
+     - 7d2, as built: the flag retired (`RETIRED`), its off branches deleted, the e2e tests on top-row
+       tabs or the drawer moved onto pane tabs and conversation panes. The core's unit tests run with
+       it. The space keys (⌘⌃1–9, ⌘⌃] / ⌘⌃[) and the top row's + are gone; ⌘⌥] / ⌘⌥[ (the drawer's
+       rail, empty now) wait for 7d3.
      - 7d3: the drawer's and the top row's tabs' code, state fields, SDK and guide deleted.

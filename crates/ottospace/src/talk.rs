@@ -942,7 +942,7 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
-    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`): it is the
+    /// The top row's header shows `subject`'s checkout (`header_where`): it is the
     /// header's task (`header_task`).
     pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
         subject.task().is_some_and(|id| self.header_task() == Some(id)) && self.header_checkout().is_some()
@@ -1316,7 +1316,7 @@ impl Workspace {
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
-    /// keyboard. No width: drawn in its pane (`pane_tabs`), which gives the keyboard itself.
+    /// keyboard. No width: drawn in its pane, which gives the keyboard itself.
     pub(crate) fn render_talk(&self, width: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
@@ -1518,7 +1518,7 @@ impl Workspace {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
             }),
-            // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
+            // The other conversation panes' pages, each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
             // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
             "task_box_page": self.box_page_snapshot(),

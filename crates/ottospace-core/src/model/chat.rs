@@ -2175,6 +2175,8 @@ pub(in crate::model) mod tests {
         let said = |state, line: &str| Some((state, line.to_string()));
         assert_eq!(chip(&m), None, "open: no chip");
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         // Its turn over, its task under Needs you: the next word is the user's.
         assert_eq!(chip(&m), said(Pulse::NeedsYou, "Needs you"));
         assert_eq!(m.agent_chip().map(|chip| chip.task), Some(one.clone()));
@@ -2266,7 +2268,11 @@ pub(in crate::model) mod tests {
         let entries = |m: &Model, s: &Subject| -> Vec<Entry> {
             m.chat(s).map(|chat| chat.transcript.items().map(|i| i.entry.clone()).collect()).unwrap_or_default()
         };
-        assert_eq!(m.update(Action::TaskTalk { id }), []);
+        let effects = m.update(Action::TaskTalk { id });
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::AgentSend { .. })),
+            "{effects:?}"
+        );
         let user = |text: &str| Entry::User { text: Text::new(text), images: Vec::new() };
         assert_eq!(entries(&m, &one), [user("fix login"), Entry::Notice(Notice::Paused)]);
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.preview && !chat.transcript.live));
@@ -2330,66 +2336,21 @@ pub(in crate::model) mod tests {
         let said = |state, line: &str| Some((state, line.to_string()));
         m.update(Action::TaskTalk { id });
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         assert_eq!(chip(&m), said(Pulse::Ended, "Ended"), "not started");
         m.update(Action::TalkToggle);
         m.update(Action::TalkStart);
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 1 }.sent_by(Origin::System));
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         m.update(Action::TaskSetState { id, state: State::Triaged }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::Idle, "Idle"));
         m.update(Action::TaskSetState { id, state: State::Running }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::Running, "Working"));
         m.update(Action::TaskSetState { id, state: State::NeedsYou }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::NeedsYou, "Needs you"));
-    }
-
-    /// The transcript in the drawer's place: no chip, so the user's click on the selected space
-    /// only selects it, and leaves the transcript shown (⌘⇧R would collapse it).
-    #[test]
-    fn no_agent_chip_while_the_transcript_is_in_the_drawer() {
-        let mut m = two_live();
-        m.update(Action::TalkToggle);
-        let at = m.agent_chip().and_then(|chip| chip.space);
-        assert!(at.is_some());
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        m.update(Action::ListenFixture.sent_by(Origin::System));
-        let source = crate::listen::Source::Pane(m.focused.unwrap_or_default());
-        m.update(Action::ListenStart { source, mic: false, id: "t".into(), at: 1 });
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown());
-        assert_eq!(m.agent_chip(), None);
-        m.update(Action::SpaceClick { index: at.unwrap_or_default() });
-        assert!(m.listen_shown() && m.talk.as_ref().is_some_and(|talk| !talk.open));
-    }
-
-    /// A session looked at over Home: its chip names no place on the row (Home is off it), and
-    /// its click is the drawer's own key.
-    #[test]
-    fn a_session_over_home_has_a_chip_whose_click_opens_it() {
-        let mut m = Model::default();
-        let found = |id: &str| crate::sessions::Found {
-            runner: "claude".into(),
-            id: id.into(),
-            cwd: "/code/app".into(),
-            repo: "/code/app".into(),
-            started: Some(1),
-            last_activity: Some(5),
-            len: None,
-            active: false,
-            station: None,
-            label: None,
-            title: None,
-            model: None,
-            held: false,
-            subagents: 0,
-            sub_files: vec![],
-        };
-        m.update(Action::SetSessions { found: vec![found("s1"), found("s2")], day: 0 });
-        m.update(Action::SessionOpen { runner: "claude".into(), id: "s2".into() });
-        m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() });
-        assert_eq!(m.space(), &crate::model::spaces::Owner::Home);
-        let chip = m.agent_chip().expect("a chip on Home");
-        assert_eq!((chip.space, chip.click()), (None, Action::TalkToggle));
     }
 
     /// The user's click on the selected space (or the chip) opens its closed conversation, as
@@ -2400,6 +2361,8 @@ pub(in crate::model) mod tests {
         let open = |m: &Model| m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open, talk.keys));
         let (one, two) = (first(&m), second(&m));
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         let at = m.agent_chip().and_then(|chip| chip.space).unwrap();
         assert_eq!(m.shown_spaces()[at].of, crate::model::spaces::Owner::of(&one));
         for origin in [Origin::Socket, Origin::System] {
@@ -2416,15 +2379,13 @@ pub(in crate::model) mod tests {
         // Open already: a click changes nothing. It closes nothing.
         m.update(Action::SpaceClick { index: at });
         assert_eq!(format!("{m:?}"), format!("{key:?}"));
-        // Another space: selected, the drawer as it was; closed, it stays closed.
+        // Another space: selected, its conversation in its pane as left there, the keyboard not in it.
         let other = m.shown_spaces().iter().position(|space| space.of == crate::model::spaces::Owner::of(&two));
         m.update(Action::TalkToggle);
         m.update(Action::SpaceClick { index: other.unwrap() });
-        assert_eq!(open(&m), Some((two.clone(), false, false)));
+        assert_eq!(open(&m), Some((two.clone(), true, false)));
         // Under the user's keys in the chat a client's click on another space waits, as its select.
-        // The box its empty place opened put aside first.
-        m.update(Action::ComposeEscape);
-        m.update(Action::SpaceClick { index: other.unwrap() });
+        m.update(Action::TalkKeys { on: true });
         assert_eq!(open(&m), Some((two, true, true)));
         let theirs = Action::SpaceClick { index: at };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::model::spaces::CHAT_TYPING));
@@ -3884,9 +3845,11 @@ pub(in crate::model) mod tests {
         let task = m.tasks.list[0].id;
         assert_eq!(m.tasks.list[0].title, "plan my week ~/notes folder");
         let effects = started(&mut m, Action::TaskTalk { id: task });
-        let Some(Effect::StartAgent { start: crate::agents::Start::New(launch), .. }) = effects.first() else {
-            panic!("{effects:?}")
-        };
+        let launch = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let Some(launch) = launch else { panic!("{effects:?}") };
         assert_eq!(launch.title, "plan my week ~/notes folder");
         m.update(Action::AgentStarted { task: Subject::Task(task), session: None, at: 1 }.sent_by(Origin::System));
         let shown = m.chat(&Subject::Task(task)).and_then(|chat| chat.transcript.items().next().cloned());

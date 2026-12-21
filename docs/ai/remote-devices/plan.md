@@ -355,9 +355,8 @@ what those two sections hold. What follows holds for them, its icon and placemen
 
 The owner, 2026-12-07: "an additional 'tool' in the bottom right like a phone/mobile app to
 manage connectivity". One place for all of it, beside the transcript's tool, wherever that is,
-with a phone for its icon: with tabs in panes (`pane_tabs`, on by default) the left rail's foot,
-after the tools there (`Section::tool`: Skills, Calendar, Marks, Changes); with them off the
-drawer's rail at the window's right, in its foot under the divider, which is the bottom right.
+with a phone for its icon: the left rail's foot,
+after the tools there (`Section::tool`: Skills, Calendar, Marks, Changes).
 
 Behind a feature flag, `remote`, off by default. **The flag only hides; it never opens.** Flags
 are in `settings.json`, which an agent can write. So turning the flag off also writes "off" in

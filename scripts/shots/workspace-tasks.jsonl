@@ -1,5 +1,5 @@
-# Several tasks in one workspace: each ↵ in ⌘N joins it. The drawer's rail has an item a task
-# (the most urgent first, the front one lifted), the top row their badges stacked.
+# Several tasks in one workspace: each ↵ in ⌘N joins it. Each a conversation pane,
+# the top row their badges stacked.
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
@@ -18,9 +18,6 @@
 {"cmd":"task_set_state","id":1,"state":"needs_you"}
 {"settle":700}
 {"shot":"three-tasks"}
-{"click":"drawer-rail:1"}
-{"settle":500}
-{"shot":"the-first-in-front"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"u p d a t e space t h e space d o c s","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}

@@ -1030,7 +1030,10 @@ mod tests {
         for action in theirs {
             for origin in [Origin::Socket, Origin::System] {
                 assert!(action.takes_keyboard(), "{action:?}");
-                assert_eq!(m.refusal(&action, origin), Some(MENU_OPEN), "{action:?}");
+                // A timer's draft waits for the drawer first (`drawer_collapsed`).
+                let drawer = matches!(action, Action::OpenCompose { .. }) && origin == Origin::System;
+                let why = if drawer { crate::model::rail::DRAWER_USERS } else { MENU_OPEN };
+                assert_eq!(m.refusal(&action, origin), Some(why), "{action:?}");
                 let mut m = opened();
                 m.update(action.clone().sent_by(origin));
                 assert!(m.row_menu().is_some() && m.picker.is_none() && m.compose.is_none(), "{action:?}");
@@ -1143,12 +1146,11 @@ mod tests {
     fn a_tabs_menu_renames_or_closes_it() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::NewTab);
-        let first = m.tabs[m.active - 1].id;
+        let first = m.tabs[m.active].id;
         let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         m.update(Action::RowMenu { row: MenuOf::Tab(first), dots: DOTS, keys: true });
         assert_eq!(items(&m), [Item::Rename, Item::Close]);
-        assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active - 1) }));
+        assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active) }));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Tab { tab, .. }) if tab == first));
         m.update(Action::MarkCancel);

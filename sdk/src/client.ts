@@ -347,7 +347,7 @@ export class Client {
   newTab(): Promise<Snapshot> {
     return this.snapshot({ cmd: "new_tab" });
   }
-  /** With `pane_tabs`: a new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
+  /** A new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
   paneTabNew(): Promise<Snapshot> {
     return this.snapshot({ cmd: "pane_tab_new" });
   }

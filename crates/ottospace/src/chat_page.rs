@@ -467,7 +467,7 @@ impl Workspace {
     /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation),
     /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
     pub(crate) fn page_stops(&self) -> Value {
-        // The drawer's conversation may be shown in its pane (`pane_tabs`): that pane's.
+        // The drawer's conversation may be shown in its pane: that pane's.
         let talk = self.model.talk.as_ref().map(|talk| talk.task.clone());
         let shown = self
             .model
@@ -578,7 +578,7 @@ impl Workspace {
         }
     }
 
-    /// The conversation panes on show but the shown conversation's (`pane_tabs`), each drawn by a
+    /// The conversation panes on show but the shown conversation's, each drawn by a
     /// page of its own.
     fn chat_pages_kept(&self) -> Vec<(PaneId, Subject)> {
         if !self.chat_page_on() {
