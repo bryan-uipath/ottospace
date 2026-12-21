@@ -339,13 +339,13 @@ impl Caret {
     }
 }
 
-/// The line break the file uses: `\r\n` if its first line ends so, else `\n`.
 /// Line `line`'s byte at grapheme column `want`, or its end.
 fn at_column(buffer: &Buffer, line: usize, want: usize) -> usize {
     let text = buffer.line(line);
     buffer.line_start(line) + text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i)
 }
 
+/// The line break the file uses: `\r\n` if its first line ends so, else `\n`.
 pub fn line_ending(buffer: &Buffer) -> &'static str {
     if buffer.lines() > 1 && buffer.text()[..buffer.line_start(1)].ends_with("\r\n") { "\r\n" } else { "\n" }
 }

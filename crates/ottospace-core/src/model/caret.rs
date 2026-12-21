@@ -284,13 +284,8 @@ mod tests {
             "backspace",
             "cmd-z",
         ];
-        let mut state = 0x2545_f491_4f6c_dd1du64;
-        let mut below = |n: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % n as u64) as usize
-        };
+        let mut rng = crate::fuzz::Rng::new(0x2545_f491_4f6c_dd1d);
+        let mut below = |n: usize| rng.below(n);
         for seed in 0..150 {
             let lines = 1 + below(300);
             let body: String = (0..lines).map(|n| format!("{}{}\n", "é".repeat(below(30)), n)).collect();
@@ -323,6 +318,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn paging_onto_the_last_line_shows_the_room_under_it() {
+        // 100 lines, 40 on show, two spare rows: the view's end is 62.
+        let body: String = (0..100).map(|n| format!("l{n}\n")).collect::<String>().trim_end().to_string();
+        let (mut m, id) = opened(100);
+        text(&mut m, id, &body);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 62, page: 40 }.sent_by(Origin::System));
+        keys(&mut m, &["cmd-up"]);
+        for _ in 0..39 {
+            keys(&mut m, &["down"]);
+        }
+        keys(&mut m, &["pagedown", "ctrl-d"]);
+        let view = m.viewer(id).unwrap();
+        let line = m.viewer_buffer(id).unwrap().line_of(view.caret.as_ref().unwrap().head);
+        assert_eq!((line, view.top), (99, 62));
     }
 
     #[test]

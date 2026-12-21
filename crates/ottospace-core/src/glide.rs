@@ -156,6 +156,9 @@ impl Ride {
     /// Its trail at `now`: steps from the tail (strength 0) toward the head (to 1), in the view as
     /// the head is; none while the tail is within `TRAIL` of it, so none at rest.
     pub fn trail(&self, now: u64, view: [f32; 2], size: [f32; 2]) -> Vec<([f32; 2], f32)> {
+        if !self.moving(now) {
+            return Vec::new();
+        }
         let head = self.head(now, view, size);
         let tail = inside([self.tail_x.at(now), self.tail_y.at(now)], view, size);
         let (dx, dy) = (head[0] - tail[0], head[1] - tail[1]);
@@ -279,23 +282,11 @@ mod tests {
         assert_eq!(across(0., 40., 50.), 20.);
     }
 
-    /// A made-up sequence's numbers, seeded: the same every run.
-    struct Seeded(u64);
-
-    impl Seeded {
-        fn next(&mut self) -> f32 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (self.0 >> 40) as f32 / (1u64 << 24) as f32
-        }
-
-        fn within(&mut self, from: f32, to: f32) -> f32 {
-            from + (to - from) * self.next()
-        }
-    }
+    use crate::fuzz::Rng;
 
     #[test]
     fn converges_at_every_frame_rate() {
-        let mut gaps = Seeded(7);
+        let mut gaps = Rng::new(7);
         for omega in [CARET, SCROLL, TAIL] {
             for distance in [1., 36., 720., 108_000.].into_iter().flat_map(|d: f32| [d, -d]) {
                 let mut g = Glide::default();
@@ -307,7 +298,7 @@ mod tests {
                     while now < 1600 {
                         let at = g.at(now);
                         assert!(at.is_finite() && at == g.at(now), "omega {omega} distance {distance} at {now}");
-                        now += if step == 0 { 1 + (gaps.next() * 60.) as u64 } else { step };
+                        now += if step == 0 { 1 + gaps.within(0., 60.) as u64 } else { step };
                     }
                 }
                 assert_eq!((g.at(1600), g.moving(1600)), (distance, false), "omega {omega} distance {distance}");
@@ -412,6 +403,10 @@ mod tests {
         ride.aim([0., 0.], 1040, 36., view);
         assert!(ride.moving(1100));
         assert!(ride.trail(1800, view, size).is_empty() && !ride.moving(1800));
+        // At rest past the view's edge (scrolled away): no trail either.
+        ride.snap([900., 100.]);
+        assert!(ride.trail(1900, view, size).is_empty());
+        ride.snap([0., 0.]);
         // A character's step: no trail at all.
         ride.aim([7., 0.], 2000, 36., view);
         assert!((2000..2300).all(|now| ride.trail(now, view, size).is_empty()));
@@ -432,14 +427,14 @@ mod tests {
     #[test]
     fn arbitrary_glides_settle() {
         for seed in 0..200 {
-            let mut r = Seeded(seed);
+            let mut r = Rng::new(seed);
             let mut g = Glide::default();
             g.snap(0.);
             let mut now = 0;
             for _ in 0..20 {
-                now += (r.next() * 200.) as u64;
+                now += r.within(0., 200.) as u64;
                 let to = r.within(-5000., 5000.);
-                match r.next() < 0.1 {
+                match r.one_in(10) {
                     true => g.snap(to),
                     false => {
                         let reach = r.within(36., 2000.);
@@ -455,7 +450,7 @@ mod tests {
 
     #[test]
     fn across_is_idempotent() {
-        let mut r = Seeded(3);
+        let mut r = Rng::new(3);
         for _ in 0..5000 {
             let (left, width, at) = (r.within(0., 3000.), r.within(10., 2000.), r.within(0., 6000.));
             let to = across(left, width, at);
@@ -467,16 +462,16 @@ mod tests {
     #[test]
     fn trail_is_bounded() {
         for seed in 0..200 {
-            let mut r = Seeded(seed);
+            let mut r = Rng::new(seed);
             let view = [r.within(100., 1400.), r.within(100., 900.)];
             let size = [2., 18.];
             let mut ride = Ride::default();
             ride.snap([0., 0.]);
             let mut now = 0;
             for _ in 0..20 {
-                now += (r.next() * 300.) as u64;
+                now += r.within(0., 300.) as u64;
                 let to = [r.within(0., view[0] - size[0]), r.within(0., view[1] - size[1])];
-                match r.next() < 0.15 {
+                match r.below(100) < 15 {
                     true => ride.snap(to),
                     false => ride.aim(to, now, 36., view),
                 }

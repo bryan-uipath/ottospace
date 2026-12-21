@@ -135,6 +135,10 @@ pub struct FileView {
     motion: Rc<Motion>,
 }
 
+/// The window's text system, font and size its rows were last shaped with: the caret's line shaped
+/// as they are (tabs, fallback glyphs) before layout.
+type Shaper = (Arc<gpui::WindowTextSystem>, gpui::Font, Pixels);
+
 /// A viewer's motion (`editor`): its view's top and left edge eased to where the model put them
 /// (`glide`), and its caret riding over the view from where it showed to where it lands, a trail
 /// behind it; at once under Reduce Motion. Shared with what paints its rows.
@@ -167,7 +171,7 @@ struct Motion {
     area: Cell<[f32; 2]>,
     head: Cell<bool>,
     widest: Cell<f32>,
-    font: Cell<Option<Pixels>>,
+    shaper: RefCell<Option<Shaper>>,
     remeasure: Cell<bool>,
     /// The scroll the rows were laid out with this frame, down and sideways.
     shown_top: Cell<f32>,
@@ -890,6 +894,8 @@ impl Workspace {
             // No caret (`editor` off): no text left scrolled sideways.
             m.aimed.set(None);
             m.left.set(snapped(0.));
+            m.shown_left.set(0.);
+            m.keyed.set(false);
             return;
         };
         let aim = (caret.head, buffer.version());
@@ -913,12 +919,17 @@ impl Workspace {
             let line = buffer.line_of(caret.head);
             m.row.set(line as f32 * LINE);
             if !remeasure {
-                m.x.set(caret_x(buffer, line, caret.head, m.font.get(), cx));
+                m.x.set(caret_x(buffer, line, caret.head, m.shaper.borrow().as_ref(), cx));
             }
         }
         m.aimed.set(Some(aim));
         // Sideways: the caret kept in sight on every key (once laid out), not only a move.
         let mut left = m.left.get();
+        // An edit lands a sideways glide where it was going: typed text never slides.
+        if snap && left.moving(now) {
+            left.snap(left.to());
+            m.left.set(left);
+        }
         if width > 0. && (moved || keyed || wide || remeasure) {
             let goal = glide::across(left.to(), width, m.x.get());
             if goal != left.to() {
@@ -939,13 +950,16 @@ impl Workspace {
         // Over the view: from where it shows to where it lands; the wheel carries it at once.
         let to = [m.x.get() - left.to(), m.row.get() - m.top_to(&handle)];
         let mut ride = m.ride.get();
-        if to != ride.to() {
-            match !snap && (moved || keyed) {
+        if snap {
+            ride.snap(to);
+        } else if to != ride.to() {
+            // A key's move glides, as does a correction mid-way; the wheel carries it at once.
+            match moved || keyed || (remeasure && ride.moving(now)) {
                 true => ride.aim(to, now, NEAR, m.area.get()),
                 false => ride.snap(to),
             }
-            m.ride.set(ride);
         }
+        m.ride.set(ride);
     }
 
     /// Viewer `pane`'s save wrote its file, `written` its stamp: no change to read again. A later
@@ -1846,17 +1860,27 @@ fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
     }
 }
 
-/// Where byte `head` of `line` is drawn from its text's start: its characters' advances in the
-/// code font at `size` (the default's until painted), as far as a row draws (`MAX_DRAWN`). Before
-/// layout, so a snap shows at once; the row as painted corrects it (`remeasure`).
-fn caret_x(buffer: &Buffer, line: usize, head: usize, size: Option<Pixels>, cx: &gpui::App) -> f32 {
-    let text = buffer.line(line);
+/// Where byte `head` of `line` is drawn from its text's start, as far as a row draws
+/// (`MAX_DRAWN`): shaped as its rows last were (`shaper`), else by its characters' advances in the
+/// code font. Before layout, so a snap shows at once; the row as painted corrects it (`remeasure`).
+fn caret_x(buffer: &Buffer, line: usize, head: usize, shaper: Option<&Shaper>, cx: &gpui::App) -> f32 {
+    let text: String = buffer.line(line).chars().take(MAX_DRAWN).collect();
     let at = head.saturating_sub(buffer.line_start(line)).min(text.len());
+    if let Some((system, font, size)) = shaper {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        return f32::from(system.layout_line(&text, *size, &[run], None).x_for_index(at));
+    }
     let system = cx.text_system();
     let font = system.resolve_font(&gpui::font(crate::terminal::font_family()));
-    let size = size.unwrap_or(px(12.));
-    let advance = |c: char| system.advance(font, size, c).map_or(0., |a| f32::from(a.width));
-    text[..at].chars().take(MAX_DRAWN).map(advance).sum()
+    let advance = |c: char| system.advance(font, px(12.), c).map_or(0., |a| f32::from(a.width));
+    text[..at].chars().map(advance).sum()
 }
 
 /// The selection under row `at`'s text and its break as a nub past the line's end, where the text
@@ -1870,8 +1894,16 @@ fn lit_canvas(lit: Lit, layout: gpui::TextLayout, focused: bool, at: usize, m: R
         let Some(start) = x(0) else { return };
         let origin = point(row.left(), row.top() - px(at as f32 * LINE - m.shown_top.get()));
         m.origin.set(Some(origin));
+        // Narrowed or widened: one more frame follows the caret in the new width.
+        if m.area.get()[0] != f32::from(row.size.width) {
+            m.remeasure.set(true);
+        }
         m.area.set([f32::from(row.size.width), m.area.get()[1]]);
-        m.font.set(Some(window.text_style().font_size.to_pixels(window.rem_size())));
+        if lit.caret.is_some() || m.shaper.borrow().is_none() {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            m.shaper.replace(Some((window.text_system().clone(), style.font(), size)));
+        }
         let width = x(len).map_or(0., |end| f32::from(end - start));
         m.widest.set(m.widest.get().max(width + f32::from(start - row.left()) + m.shown_left.get()));
         if let Some(head) = lit.caret {
@@ -1892,9 +1924,13 @@ fn lit_canvas(lit: Lit, layout: gpui::TextLayout, focused: bool, at: usize, m: R
         };
         if let Some(range) = lit.selected.as_ref() {
             let (mut from, mut to) = (x(range.start), x(range.end));
+            // On the row the caret is drawn over (or its own): across only as far as it.
+            let under = top >= row.top() - px(0.5) && top < row.bottom() - px(0.5);
             match lit.caret {
                 Some(head) if head == range.end => to = Some(drawn),
                 Some(head) if head == range.start => from = Some(drawn),
+                _ if under && lit.forward => to = from.map(|from| drawn.max(from)),
+                _ if under => from = to.map(|to| drawn.min(to)),
                 _ => {}
             }
             if let (Some(from), Some(to)) = (from, to)
@@ -1904,7 +1940,8 @@ fn lit_canvas(lit: Lit, layout: gpui::TextLayout, focused: bool, at: usize, m: R
                 window.paint_quad(gpui::fill(lit, colour));
             }
         }
-        if let Some(end) = x(len).filter(|_| lit.broken && high < low) {
+        let under = top >= row.top() - px(0.5) && top < row.bottom() - px(0.5);
+        if let Some(end) = x(len).filter(|_| lit.broken && high < low && !(under && lit.forward)) {
             let nub = Bounds::from_corners(point(end, high), point(end + px(6.), low));
             window.paint_quad(gpui::fill(nub, colour));
         }

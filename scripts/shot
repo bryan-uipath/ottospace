@@ -1014,13 +1014,13 @@ def main():
         return 0
     if not args.scenarios:
         parser.error("name a scenario (--list lists them)")
+    if args.fps is not None and (not args.record or not 1 <= args.fps <= 120):
+        parser.error("--fps: with --record, 1 to 120")
     if args.record and not shutil.which("ffmpeg"):
         say("--record needs ffmpeg (brew install ffmpeg); pictures need nothing else")
         return 2
     if args.record and args.compare:
         parser.error("--record and --compare: one at a time")
-    if args.fps is not None and (not args.record or not 1 <= args.fps <= 120):
-        parser.error("--fps: with --record, 1 to 120")
     if args.fps:
         FPS = args.fps
     if screen_locked():

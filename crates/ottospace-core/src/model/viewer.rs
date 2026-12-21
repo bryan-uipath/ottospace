@@ -455,6 +455,11 @@ impl Model {
                     if line != doc.buffer.line_of(caret.head) {
                         view.caret = Some(caret.paged(&doc.buffer, line));
                     }
+                    // Paged onto the last line: the room under it on show too.
+                    let end = doc.buffer.lines() as u32 - 1;
+                    if let Some(top) = view.follow_to_end(line as u32, end) {
+                        effects.push(Effect::ViewerScroll { pane: id, top });
+                    }
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),
