@@ -6106,6 +6106,7 @@ impl Run {
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar();
         let transcript_was = m.transcript_left();
+        let drawer_listen_was = m.listen.shown;
         let paned_was = m.paned_talk();
         let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
         let tabs_were = m.tools_left();
@@ -6235,7 +6236,7 @@ impl Run {
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
                 open_was == m.on_left.is_some()
-                    || ((transcript_was || m.transcript_left()) && tabs_were != m.tools_left()),
+                    || (tabs_were != m.tools_left() && (transcript_was || (drawer_listen_was && m.transcript_left()))),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
         }
@@ -14769,17 +14770,7 @@ fn tabs_in_panes_turned_on_takes_the_transcript_beside_the_pinned_panes() {
         Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.into(),
         Action::TalkToggle.into(),
         Action::SidebarPin.into(),
-        set_features(&[
-            "pane_tabs",
-            "side_questions",
-            "remote",
-            "cookie_import",
-            "ask",
-            "history",
-            "native_editing",
-            "web_devtools",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
