@@ -185,9 +185,7 @@ impl Model {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
         if grant.level < Level::See {
-            return Err(format!(
-                "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
-            ));
+            return Err(off_at(pane));
         }
         if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
             return Err(Feature::WebDevtools.off().into());
@@ -222,6 +220,11 @@ impl Model {
             return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
+    }
+
+    /// `pane` is at See or more (`app_look`, a recording of a page); else why not.
+    pub(super) fn sees(&self, pane: PaneId) -> Result<(), String> {
+        (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
     /// Whether `caller` may read terminal pane `pane` (`capture`, `wait`): a task's agent (its pass)
@@ -412,4 +415,9 @@ impl Model {
             chat.transcript.app_used(Notice::AppUsed { what, app, pane, refused }, &label, failed, at);
         }
     }
+}
+
+/// Why a pane below See is not read, looked at or recorded.
+fn off_at(pane: PaneId) -> String {
+    format!("agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)")
 }

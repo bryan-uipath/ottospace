@@ -546,7 +546,7 @@ export class Client {
   async paneSnapshot(args: OptionalPaneArg = {}): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "pane_snapshot", ...args }));
   }
-  /** Records a terminal of the caller's task to an mp4 (`pane_record_start`), capped at `max_s`. A task's pass only. */
+  /** Records a terminal or web pane (See+) of the caller's task to an mp4 (`pane_record_start`), capped at `max_s`. A task's pass only. */
   async paneRecordStart(args: { pane?: number; max_s?: number } = {}): Promise<PaneRecordStartReply> {
     return paneRecordStartReply(await this.send({ cmd: "pane_record_start", ...args }));
   }

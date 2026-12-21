@@ -4133,7 +4133,12 @@ fn check_recordings(m: &Model) -> Result<(), String> {
             "task {} records {pane}, not its own",
             r.task
         );
-        ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Terminal)), "a recording of {pane}, no terminal");
+        let seen = m.agent.panes.get(pane).is_some_and(|g| g.level >= crate::agent_mode::Level::See);
+        let kind = m.pane(*pane).map(|p| &p.kind);
+        ensure!(
+            matches!(kind, Some(Kind::Terminal)) || matches!(kind, Some(Kind::Web { .. })) && seen,
+            "a recording of {pane}, neither a terminal nor a page at See"
+        );
         ensure!(tasks.insert(r.task), "task {} records two panes", r.task);
     }
     Ok(())

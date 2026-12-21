@@ -1,5 +1,6 @@
-//! A terminal's recording as an H.264 mp4 (`swift/listen/Sources/Record.swift`, AVAssetWriter):
-//! RGBA frames, each at its own time, the last held until `finish`. Nothing on screen is captured.
+//! A pane's recording as an H.264 mp4 (`swift/listen/Sources/Record.swift`, AVAssetWriter): RGBA
+//! frames (a terminal's rows) or a page's own pixel buffers, each at its own time, the last held
+//! until `finish`. Nothing on screen is captured.
 
 use std::ffi::{CString, c_void};
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::ptr::NonNull;
 unsafe extern "C" {
     fn ottospace_rec_open(path: *const std::ffi::c_char, width: isize, height: isize) -> *mut c_void;
     fn ottospace_rec_frame(handle: *mut c_void, rgba: *const u8, stride: isize, ms: i64) -> bool;
+    fn ottospace_rec_buffer(handle: *mut c_void, source: *mut c_void, ms: i64) -> bool;
     fn ottospace_rec_close(handle: *mut c_void, ms: i64) -> bool;
 }
 
@@ -53,6 +55,22 @@ impl Mp4 {
         Ok(())
     }
 
+    /// One frame from a pixel buffer (a page's paint: BGRA, any size), fitted into `size` letterboxed,
+    /// shown from `ms`.
+    ///
+    /// # Safety
+    /// `buffer` is a live `CVPixelBufferRef`, held for the call.
+    pub unsafe fn buffer(&mut self, buffer: NonNull<c_void>, ms: u64) -> Result<(), String> {
+        let handle = self.handle.ok_or("finished")?;
+        let ms_i = i64::try_from(ms).map_err(|_| "a time past any video's")?;
+        // SAFETY: the caller's live buffer; our open handle.
+        if !unsafe { ottospace_rec_buffer(handle.as_ptr(), buffer.as_ptr(), ms_i) } {
+            return Err("the frame could not be written".into());
+        }
+        self.last = self.last.max(ms);
+        Ok(())
+    }
+
     /// Holds the last frame until `ms` and closes the file: an error if it is not whole.
     pub fn finish(mut self, ms: u64) -> Result<(), String> {
         self.close(ms)
@@ -78,7 +96,7 @@ impl Drop for Mp4 {
 mod tests {
     use super::*;
 
-    /// Two frames a second apart, held to 1.5 s: a whole mp4 (an `ftyp` box first). An odd size is refused.
+    /// Two frames a second apart and a page's buffer, held to 1.5 s: a whole mp4 (an `ftyp` box first). An odd size is refused.
     #[test]
     fn frames_make_an_mp4() {
         let dir = std::env::temp_dir().join(format!("ottospace-mp4-{}", std::process::id()));
@@ -99,6 +117,39 @@ mod tests {
         mp4.frame(&red, 0).unwrap();
         mp4.frame(&blue, 1000).unwrap();
         assert!(mp4.frame(&red[..8], 1100).is_err(), "a frame of another size");
+        // A page's buffer of another size and shape: fitted in.
+        unsafe extern "C" {
+            fn CVPixelBufferCreate(
+                a: *const c_void,
+                w: usize,
+                h: usize,
+                f: u32,
+                o: *const c_void,
+                out: *mut *mut c_void,
+            ) -> i32;
+            fn CFRelease(cf: *const c_void);
+        }
+        let mut page = std::ptr::null_mut();
+        // SAFETY: a new BGRA buffer, released below.
+        assert_eq!(
+            unsafe {
+                CVPixelBufferCreate(
+                    std::ptr::null(),
+                    100,
+                    40,
+                    u32::from_be_bytes(*b"BGRA"),
+                    std::ptr::null(),
+                    &mut page,
+                )
+            },
+            0
+        );
+        let page = NonNull::new(page).expect("a buffer");
+        // SAFETY: live until the release.
+        unsafe {
+            mp4.buffer(page, 1200).unwrap();
+            CFRelease(page.as_ptr());
+        }
         mp4.finish(1500).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[4..8], b"ftyp", "an mp4");

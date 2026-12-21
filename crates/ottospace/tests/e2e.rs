@@ -17948,6 +17948,58 @@ fn a_tasks_web_console_reads_errors_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped): a task's `pane_record_start`
+/// films a web pane of its own workspace at See or more from the page's own paint, never the
+/// screen, also once its tab is out of view; its stop gives a whole mp4 with a frame for each change.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_recording_films_its_own_page_in_chromium() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bin) = web_bin() else { return };
+    // A made-up counter, a change every 100 ms.
+    let port = page_server(
+        "<h1 id=n>0</h1><script>let n = 0; setInterval(() => { document.getElementById('n').textContent = ++n }, 100);</script>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-record", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-record", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    // Once it paints, the recording starts; a client with no pass is refused.
+    let start = otto.wait_for("the page's first paint", |o| {
+        let reply = o.raw(&json!({"cmd": "pane_record_start", "pane": page, "pass": pass}).to_string());
+        (reply["ok"] == true).then_some(reply)
+    });
+    assert_eq!((&start["pane"], &start["task"]), (&json!(page), &json!(1)), "{start}");
+    let none = otto.raw(&json!({"cmd": "pane_record_start", "pane": page}).to_string());
+    assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
+    otto.control(&format!("record-stop:{page}"));
+    // Its tab out of view: the page paints on while recorded, so the counter's changes still come.
+    otto.call(json!({"cmd": "new_tab"}));
+    std::thread::sleep(Duration::from_millis(1500));
+    let stop = otto.call(json!({"cmd": "pane_record_stop", "pass": pass}));
+    assert_eq!((&stop["why"], &stop["captured"]["untrusted"]), (&json!("agent"), &json!(true)), "{stop}");
+    assert!(stop["captured"]["frames"].as_u64().is_some_and(|n| n >= 5), "a frame for each change: {stop}");
+    let path = Path::new(stop["captured"]["path"].as_str().expect("a path"));
+    assert_eq!(&std::fs::read(path).unwrap()[4..8], b"ftyp", "an mp4");
+    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle, with `web_devtools`: `web_wait` answers once a node shows (its subtree), or
 /// with `gone` once none does, reading the page again until then; past its time, an error.
 #[test]

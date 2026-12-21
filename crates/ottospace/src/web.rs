@@ -168,6 +168,10 @@ impl Pages {
         false
     }
 
+    pub(crate) fn latest(&self, _pane: PaneId) -> Option<(core_video::pixel_buffer::CVPixelBuffer, u64)> {
+        None
+    }
+
     pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
         false
     }
@@ -451,6 +455,11 @@ mod cef_pages {
         painted: Option<std::time::Instant>,
         /// Its paints so far, and whether it is the conversation's page (`chat_trace`).
         seq: u64,
+        /// `surface` is our copy (`Copier`), not Chromium's own, reused once its paint returns.
+        copied: bool,
+        /// The paints so far when its main frame last committed a web address (http, https): a
+        /// recording takes only paints after it, never a local file's left on show. None: not on one.
+        web_since: Option<u64>,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
         /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
@@ -948,11 +957,14 @@ mod cef_pages {
                 if popup && self.painter.frame.borrow().popup.is_none() {
                     return;
                 }
-                let buffer = Some(COPIER.with_borrow_mut(|copier| copier.copy(&wrapped)).unwrap_or(wrapped));
+                let copy = COPIER.with_borrow_mut(|copier| copier.copy(&wrapped));
+                let copied = copy.is_some();
+                let buffer = Some(copy.unwrap_or(wrapped));
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
+                        frame.copied = copied;
                         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
                     }
                     (true, Some(shown)) => shown.1 = buffer,
@@ -1196,7 +1208,12 @@ mod cef_pages {
                 if let (Some(frame), Some(url)) = (frame, url)
                     && frame.is_main() != 0
                 {
-                    self.painter.frame.borrow_mut().went = Some(url.to_string());
+                    let url = url.to_string();
+                    let mut painted = self.painter.frame.borrow_mut();
+                    let web = url.starts_with("https://") || url.starts_with("http://");
+                    painted.web_since = web.then_some(painted.seq);
+                    painted.went = Some(url);
+                    drop(painted);
                     super::PAINTED.ring();
                 }
             }
@@ -2362,6 +2379,16 @@ mod cef_pages {
             pages.get(&pane).is_some_and(|page| page.hidden)
         }
 
+        /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
+        /// paints so far: a recording takes a frame when they move. None while it is Chromium's own
+        /// (no copy: reused under the writer) or painted before a web address committed.
+        pub(crate) fn latest(&self, pane: PaneId) -> Option<(CVPixelBuffer, u64)> {
+            let Pages::Running(pages) = self else { return None };
+            let frame = pages.get(&pane)?.frame.borrow();
+            let web = frame.web_since.is_some_and(|since| frame.seq > since);
+            Some((frame.surface.clone().filter(|_| frame.copied && web)?, frame.seq))
+        }
+
         /// Whether the user's DevTools inspect pane `pane`'s page: they share its one DevTools session.
         pub(crate) fn inspected(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
@@ -3060,6 +3087,8 @@ mod cef_pages {
             scale: SCALE.get(),
             surface: None,
             seq: 0,
+            copied: false,
+            web_since: None,
             chat,
             train: 0,
             moving: false,
