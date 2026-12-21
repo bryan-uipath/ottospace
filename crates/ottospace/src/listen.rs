@@ -880,32 +880,31 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_sm()
             .child(if paused { dot(true) } else { pulse(self.listen_level()) })
-            // The app's name gives way; the time always shows.
+            // The app's name gives way, then the meter's label; the time always shows. Its own
+            // child here: inside the name's box it would overflow onto the meter (#1041).
+            .child(div().flex_1().min_w_0().truncate().child(format!(
+                "{}{}",
+                if paused { "" } else { "Transcribing " },
+                source.filter(|s| !s.is_empty()).unwrap_or_else(|| "pane".into())
+            )))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .gap_1()
-                    .child(div().min_w_0().truncate().child(format!(
-                        "{}{}",
-                        if paused { "" } else { "Transcribing " },
-                        source.filter(|s| !s.is_empty()).unwrap_or_else(|| "pane".into())
-                    )))
-                    .child(div().flex_none().child(format!("· {}", self.listen_clock()))),
+                    .flex_none()
+                    .child(format!("· {}", self.listen_clock()))
+                    .when(std::env::var_os("OTTOSPACE_E2E").is_some(), |d| d.child(self.controls.mark("listen-clock"))),
             )
             // What it hears now, for the eye alone: never in the state.
             .children(self.listen_hearing().map(|hearing| {
                 let colour = if hearing == Hearing::Silent { theme::SNEAK } else { theme::MUTED };
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1p5()
                     .text_xs()
                     .text_color(rgb(colour))
                     .child(bars(self.listen_level()))
-                    .child(hearing.label())
+                    .child(div().min_w_0().truncate().child(hearing.label()))
                     // Named by what it hears only in a test run: every mark is a sneak target, and
                     // sneak mode's state goes to every client.
                     .when(std::env::var_os("OTTOSPACE_E2E").is_some(), |d| {

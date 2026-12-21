@@ -25267,6 +25267,30 @@ impl Otto {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn in_a_narrow_sidebar_the_transcripts_time_stays_clear_of_the_meter() {
+    // Tabs in panes: the transcript over the left rail, as wide as the sidebar (260 pt).
+    let words = (0..40).map(|n| format!(r#"{{"after_ms":300,"from":"them","text":"made-up {n}","final":false}}"#));
+    let fixture_text = std::iter::once(r#"{"after_ms":100,"level":0.3}"#.to_string())
+        .chain(words)
+        .chain([r#"{"after_ms":600000,"from":"them","text":"never heard","final":true}"#.to_string()])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let fixture = support::temp(&format!("ottospace-e2e-listen-fixture-narrow-{}", std::process::id()));
+    std::fs::write(&fixture, fixture_text).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
+    let otto = Otto::launch_with("listen-narrow", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
+    otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
+    otto.listen_hearing("speech");
+    let (clock, meter) = (otto.listen_rect("listen-clock"), otto.listen_rect("listen-hearing:speech"));
+    let stop = otto.listen_rect("listen-stop:view");
+    // Left to right, apart: the time, the meter, Stop.
+    assert!(clock[0] + clock[2] <= meter[0] && meter[0] + meter[2] <= stop[0], "{clock:?} {meter:?} {stop:?}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_drawer_shows_it_hears_speech_then_sound_then_nothing_and_no_reply_says_so() {
     // Words for 6 s, so a slow first look still finds them; one level, then quiet.
     let words = (0..20).map(|n| format!(r#"{{"after_ms":300,"from":"them","text":"made-up {n}","final":false}}"#));
