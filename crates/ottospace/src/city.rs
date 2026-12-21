@@ -794,8 +794,10 @@ struct Place {
     cursor_beam: Option<[f32; 4]>,
     /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
     change_dots: Vec<(lod::Dot, [f32; 2])>,
-    /// The changed files' names the last paint drew on beams (`city_labels::pins`).
+    /// The changed files' names the last paint drew on beams (`city_labels::pins`), and whose
+    /// (each pin's strongest file): placed first in the next paint.
     pins: usize,
+    pin_keys: Vec<lod::Member>,
     /// Go-to's lit boxes (`city_goto`), their beams as drawn, and its highlighted one's.
     goto_lit: usize,
     goto_beams: Vec<[f32; 4]>,
@@ -3658,7 +3660,8 @@ fn paint(
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
         let r = dot_radius(&dot);
         // The bigger, the more see-through: a large one never hides the city under it.
-        let alpha = 0.95 - (r - 3.) / 6. * 0.45;
+        // And fading as its building comes near (`lod::DOT_FADE_PT`): the building takes over.
+        let alpha = (0.95 - (r - 3.) / 6. * 0.45) * dot.fade;
         let colour = Hsla::from(rgb(dot.status.colour()));
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
         crate::dial::disc(window, at, r, colour.opacity(alpha));
@@ -3667,7 +3670,9 @@ fn paint(
     // Each changed file's name on a beam from its place, the largest changes first, clear of the
     // names already drawn; where none fits, its dot alone (a hover names it).
     let mut pins = 0;
-    if pinned && !moved {
+    let mut named_pins = Vec::new();
+    // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
+    if pinned && !behind {
         // The review list's selected file first, its own name even among others; then the largest.
         let selected = cursor.and_then(|id| {
             let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))).map(lod::Member::File);
@@ -3675,8 +3680,11 @@ fn paint(
             file.or_else(|| removed().map(|(k, _)| lod::Member::Removed(k)))
         });
         let has = |d: &lod::Dot| selected.is_some_and(|m| d.members.contains(&m));
+        // Those named last paint keep their place in line: a name stays while it still fits.
+        let was: Vec<lod::Member> = drawn.places.get(&floor).map(|p| p.pin_keys.clone()).unwrap_or_default();
+        let kept = |d: &lod::Dot| d.members.first().is_some_and(|m| was.contains(m));
         let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
-        wanted.sort_by_key(|d| (!has(d), std::cmp::Reverse(d.lines)));
+        wanted.sort_by_key(|d| (!has(d), !kept(d), std::cmp::Reverse(d.lines)));
         let texts: Vec<String> = wanted.iter().map(|d| pin_name(made, d, selected.filter(|_| has(d)))).collect();
         let lines: Vec<gpui::ShapedLine> =
             texts.iter().map(|t| shape(t, Hsla::from(rgb(theme::TEXT)), theme::TEXT_2XS, window)).collect();
@@ -3700,6 +3708,7 @@ fn paint(
             let end = bounds.origin + point(px(r[0] + r[2] / 2.), px(r[1] + r[3]));
             paint_beam(window, foot, end, Hsla::from(rgb(d.status.colour())).opacity(0.6), 1., 0., false);
         }
+        named_pins = placed.iter().filter_map(|(d, ..)| d.members.first().copied()).collect();
         for (_, line, r) in placed {
             let label =
                 Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
@@ -3862,7 +3871,7 @@ fn paint(
         place.tiles = tiles;
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
-        (place.change_dots, place.pins) = (change_dots, pins);
+        (place.change_dots, place.pins, place.pin_keys) = (change_dots, pins, named_pins);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
