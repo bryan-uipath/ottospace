@@ -816,8 +816,8 @@ app or web pane as `app_look` gives it, at See or more. It replies
 a PNG at most 1600 pixels on its long side, readable by the user alone, gone once the pane leaves
 your workspace. Copy it elsewhere to keep it. Only a task's agent (its pass) takes one.
 `pane_record_start` films a terminal or web pane of your task's workspace to an mp4: a terminal
-from its rows as `pane_snapshot` draws them, a web pane (at See or more, while its page is on show)
-from the page's own paint, never the screen (a `<select>`'s open list is not in it); 15 frames a
+from its rows as `pane_snapshot` draws them, a web pane (at See or more, its page on show at the start; it
+paints on off screen while recorded) from the page's own paint, never the screen (a `<select>`'s open list is not in it); 15 frames a
 second at most, until `pane_record_stop`, the cap (`max_s`, default 60, at most 300), the user's ■
 on the pane's REC mark, or the pane leaving your workspace (a page: its level below See). One recording a task. Start replies `{"ok":true,"pane":3,"task":7,"until":..,"path":".."}`;
 stop replies when the file is written, `{"ok":true,"pane":3,"task":7,"why":"agent","captured":{"untrusted":true,

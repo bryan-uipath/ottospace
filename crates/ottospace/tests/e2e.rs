@@ -17950,7 +17950,7 @@ fn a_tasks_web_console_reads_errors_in_chromium() {
 
 /// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped): a task's `pane_record_start`
 /// films a web pane of its own workspace at See or more from the page's own paint, never the
-/// screen; its stop gives a whole mp4 with a frame for each change.
+/// screen, also once its tab is out of view; its stop gives a whole mp4 with a frame for each change.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_recording_films_its_own_page_in_chromium() {
@@ -17987,6 +17987,8 @@ fn a_tasks_recording_films_its_own_page_in_chromium() {
     let none = otto.raw(&json!({"cmd": "pane_record_start", "pane": page}).to_string());
     assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
     otto.control(&format!("record-stop:{page}"));
+    // Its tab out of view: the page paints on while recorded, so the counter's changes still come.
+    otto.call(json!({"cmd": "new_tab"}));
     std::thread::sleep(Duration::from_millis(1500));
     let stop = otto.call(json!({"cmd": "pane_record_stop", "pass": pass}));
     assert_eq!((&stop["why"], &stop["captured"]["untrusted"]), (&json!("agent"), &json!(true)), "{stop}");
