@@ -1,0 +1,22 @@
+# One code file in two viewers side by side (`editor` flag, on in its settings): typed in the
+# left, the right shows it at once, its title's dot too. For `--record`. Made-up code.
+{"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
+{"until":"state.viewers.1.most","exists":true}
+{"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
+{"until":"state.viewers.2.most","exists":true}
+{"cmd":"focus","pane":1}
+{"settle":400}
+{"record":"start"}
+{"cmd":"key","keys":"down down down down down down down down down cmd-right","as":"user"}
+{"settle":400}
+{"keys_typed":" //"}
+{"settle":250}
+{"keys_typed":" the"}
+{"settle":250}
+{"keys_typed":" spring"}
+{"settle":250}
+{"keys_typed":" tide"}
+{"settle":250}
+{"settle":400}
+{"record":"stop"}
+{"shot":"typed"}

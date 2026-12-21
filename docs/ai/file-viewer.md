@@ -90,14 +90,17 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
   (`Effect::ViewerScroll`). ⌘C is the user's (`clip::Verb::Copied`).
   State: `cursor` (head) and `selection` (`[anchor, head]`, only when not empty), byte offsets.
-- **Editing** (`editor`, row 3): `model/editing.rs` keeps a `Doc` per viewer pane (buffer, the
-  run being typed, the disk stamps). Text in: `ViewerInput` (typed, marked by an input method,
+- **Editing** (`editor`, row 3): `model/editing.rs` keeps a `Doc` per file, by its real path
+  (`ViewerText`'s `file`, the shell's `canonicalize`: a link and its target are one), shared by
+  every viewer pane on it (buffer, undo, the run being typed, the disk stamps, the conflict). Each
+  pane keeps its own caret, selection and view; an edit in one shifts the others' carets
+  (`Buffer::take_splices`, `Caret::shifted`). Text in: `ViewerInput` (typed, marked by an input method,
   pasted); keys: `caret::edit_key` (⌫ ⌦ by char, word or line, ↵ with the file's ending and the
   line's indent, ⇥ the file's indent, ⌘X, ⌘Z, ⇧⌘Z, ⌘S). All the user's alone (`USERS_ALONE`):
   agents never type into a person's unsaved buffer.
   - Undo steps: typing at the caret within `PAUSE_MS` (1 s) of the last letter joins one step, as
     do deletes in a row; a move, a click, a newline, a paste or a cut seals one.
-  - Save: `Effect::SaveFile { text, revision, expect }`. The shell (`editing::write_safely`)
+  - Save: `Effect::SaveFile { file, path, text, revision, expect }`. The shell (`editing::write_safely`)
     resolves the link, compares the file's stamp (mtime, length, inode) with `expect`, writes a
     temp file beside it with its mode, then `renamex_np(RENAME_SWAP)`: if the bytes it displaced
     are not the ones expected, they come back as `Saved::Displaced` (nothing of theirs is lost). A
@@ -107,8 +110,8 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     unsaved, never: `conflict` (`changed`, or `displaced` after a save that raced) and the foot.
     Keep mine saves against the new stamp; Take theirs replaces the text as one undo step; Show
     diff opens the diff view (file against `HEAD`), not a three-way merge.
-  - Unsaved (dirty, or a displaced write not yet answered): closing the pane, quitting, Done and
-    a workspace's × ask (one row each); a tab's close keeps it, focuses it and says why; a
+  - Unsaved (dirty, or a displaced write not yet answered): closing its last pane, quitting, Done
+    and a workspace's × ask (one row a file; closing one of two panes on it asks nothing); a tab's close keeps it, focuses it and says why; a
     client's close of it is refused (`CLOSES_ALONE`); `editor` turned off keeps it. ⌃G: a notice,
     no editor (two writers on one file).
   - A displaced write that is not text (binary, too large) is swapped back and comes back as

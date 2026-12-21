@@ -7,7 +7,7 @@ use std::ops::Range;
 use serde::{Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Splice};
 use crate::edit::{self, Motion};
 
 /// Where a key moves the caret.
@@ -207,6 +207,22 @@ impl Caret {
     /// Kept within `buffer` after it was read again: both ends cut to its text and snapped.
     pub fn within(&self, buffer: &Buffer) -> Caret {
         Caret { anchor: buffer.snap(self.anchor), head: buffer.snap(self.head), ..Caret::default() }
+    }
+
+    /// Another pane's caret after `splices` changed their shared `buffer`: an end before a change
+    /// stays, one after it moves with it, one inside a span replaced stays within what took its
+    /// place. Snapped to whole graphemes.
+    pub fn shifted(&self, splices: &[Splice], buffer: &Buffer) -> Caret {
+        let shift = |p: usize| {
+            let p = splices.iter().fold(p, |p, s| match p {
+                p if p <= s.at => p,
+                p if p >= s.at + s.removed => p + s.inserted - s.removed,
+                p => p.min(s.at + s.inserted),
+            });
+            buffer.snap(p)
+        };
+        let marked = self.marked.as_ref().map(|r| shift(r.start)..shift(r.end)).filter(|r| !r.is_empty());
+        Caret { anchor: shift(self.anchor), head: shift(self.head), marked, ..Caret::default() }
     }
 
     /// The whole text selected, the caret at its end.
@@ -544,5 +560,37 @@ mod tests {
         assert_eq!(go(&b, 12, &["up"]).head, 0);
         let c = Caret { anchor: 99, head: 11, ..Caret::default() }.within(&b);
         assert_eq!((c.anchor, c.head), (13, 10), "cut to the text, `\\r\\n` one cluster");
+    }
+
+    #[test]
+    fn another_panes_caret_shifts_with_an_edit_before_it_and_not_after() {
+        let mut b = Buffer::new("one two three\n");
+        let sel = |anchor, head| Caret { anchor, head, ..Caret::default() };
+        let other = sel(4, 7);
+        // Typed before it: it moves on; after it, or at its start, it stays.
+        b.replace(0..0, "ab");
+        let moved = other.shifted(&b.take_splices(), &b);
+        assert_eq!((moved.anchor, moved.head), (6, 9));
+        b.replace(14..14, "!");
+        assert_eq!(moved.shifted(&b.take_splices(), &b), moved);
+        b.replace(6..6, "x");
+        let at_start = sel(6, 6).shifted(&b.take_splices(), &b);
+        assert_eq!(at_start.head, 6, "an insert at it leaves it before");
+        // Overlapping: inside the span replaced, it stays within what took its place.
+        let mut b = Buffer::new("one two three\n");
+        b.replace(2..9, "X");
+        let over = sel(4, 11).shifted(&b.take_splices(), &b);
+        assert_eq!((over.anchor, over.head), (3, 5), "anchor inside: the replacement's end");
+        // A whole text replaced by one as long: the caret where it was. Snapped to a cluster.
+        let mut b = Buffer::new("abc\n");
+        b.replace(0..4, "e\u{301}fg\n");
+        assert_eq!(sel(2, 2).shifted(&b.take_splices(), &b).head, 0, "inside `é`: its start");
+        // Undo moves it back.
+        let mut b = Buffer::new("x y\n");
+        b.replace(0..0, "abc");
+        b.take_splices();
+        let c = sel(5, 5);
+        b.undo();
+        assert_eq!(c.shifted(&b.take_splices(), &b).head, 2);
     }
 }

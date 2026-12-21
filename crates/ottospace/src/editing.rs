@@ -170,36 +170,39 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
 }
 
 impl Workspace {
-    /// `Effect::SaveFile`: viewer `pane`'s `text` written on a thread; `ViewerSaved` once done.
-    pub(crate) fn save_file(&mut self, pane: PaneId, path: &str, text: Arc<str>, revision: u64, expect: caret::Stamp) {
+    /// `Effect::SaveFile`: file `file`'s `text` written to `path` on a thread; `ViewerSaved` once done.
+    pub(crate) fn save_file(&mut self, file: &str, path: &str, text: Arc<str>, revision: u64, expect: caret::Stamp) {
         let (send, saving) = channel();
         let path = path.to_string();
         std::thread::spawn(move || {
             let _ = send.send(write_safely(&path, &text, expect, || {}));
             ottospace_mac::wake::post();
         });
-        self.saves.push((pane, revision, saving));
+        self.saves.push((file.to_string(), revision, saving));
     }
 
     /// Each tick: the saves done, said to the core. One that found the file changed reads it again.
     pub(crate) fn sync_saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut done = Vec::new();
-        self.saves.retain(|(pane, revision, saving)| match saving.try_recv() {
+        self.saves.retain(|(file, revision, saving)| match saving.try_recv() {
             Ok(saved) => {
-                done.push((*pane, *revision, saved));
+                done.push((file.clone(), *revision, saved));
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
-        for (pane, revision, saved) in done {
-            match &saved {
-                // What it wrote is no change to read again.
-                Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
-                Saved::Changed { .. } => self.viewer_reread(pane),
-                Saved::Failed { .. } => {}
+        for (file, revision, saved) in done {
+            // Every pane on the file.
+            for pane in self.model.file_viewers(&file) {
+                match &saved {
+                    // What it wrote is no change to read again.
+                    Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
+                    Saved::Changed { .. } => self.viewer_reread(pane),
+                    Saved::Failed { .. } => {}
+                }
             }
-            self.dispatch(Action::ViewerSaved { pane, revision, saved }, Origin::System, window, cx);
+            self.dispatch(Action::ViewerSaved { file, revision, saved }, Origin::System, window, cx);
             cx.notify();
         }
     }

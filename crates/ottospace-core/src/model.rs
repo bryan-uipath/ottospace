@@ -2175,6 +2175,8 @@ pub enum Action {
     ViewerText {
         pane: PaneId,
         path: String,
+        /// Its real path, links followed: every pane on one file shares its text.
+        file: String,
         text: std::sync::Arc<str>,
         /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
         stamp: crate::caret::Stamp,
@@ -2185,10 +2187,10 @@ pub enum Action {
         input: crate::caret::Input,
         at: u64,
     },
-    /// What the shell's write of viewer `pane`'s text at `revision` did (`Effect::SaveFile`).
+    /// What the shell's write of file `file`'s text at `revision` did (`Effect::SaveFile`).
     /// The shell's alone.
     ViewerSaved {
-        pane: PaneId,
+        file: String,
         revision: u64,
         saved: crate::caret::Saved,
     },
@@ -5439,11 +5441,11 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
-    /// Write viewer `pane`'s `text` (at `revision`) to `path` (`editor`, the user's ⌘S): only if
-    /// the file is as `expect` says, safely (`docs/ai/editor/plan.md`, "Writing safely"); then
-    /// `ViewerSaved`.
+    /// Write file `file`'s `text` (at `revision`) to `path`, its viewer's (`editor`, the user's ⌘S):
+    /// only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`, "Writing safely");
+    /// then `ViewerSaved`.
     SaveFile {
-        pane: PaneId,
+        file: String,
         path: String,
         text: std::sync::Arc<str>,
         revision: u64,
@@ -6677,10 +6679,10 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each viewer's text the shell read and what editing it keeps, by pane (`editor`): never in
-    /// the state.
+    /// Each file's text the shell read and what editing it keeps, by its real path (`editor`,
+    /// `Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
-    pub(crate) buffers: std::collections::BTreeMap<PaneId, editing::Doc>,
+    pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -10681,9 +10683,9 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerText { pane, path, text, stamp } => self.viewer_text(pane, &path, &text, stamp),
+            Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
-            Action::ViewerSaved { pane, revision, saved } => self.viewer_saved(pane, revision, saved, effects),
+            Action::ViewerSaved { file, revision, saved } => self.viewer_saved(&file, revision, saved, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
@@ -17260,10 +17262,20 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
-            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into(), stamp: None },
+            Action::ViewerText {
+                pane: 1,
+                path: "/w/a.rs".into(),
+                file: "/w/a.rs".into(),
+                text: "x".into(),
+                stamp: None,
+            },
             Action::ViewerPoint { pane: 1, line: 0, column: 0, pointer: crate::caret::Pointer::Up },
             Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 },
-            Action::ViewerSaved { pane: 1, revision: 0, saved: crate::caret::Saved::Written { stamp: None } },
+            Action::ViewerSaved {
+                file: "/w/a.rs".into(),
+                revision: 0,
+                saved: crate::caret::Saved::Written { stamp: None },
+            },
             Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
