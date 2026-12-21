@@ -228,20 +228,36 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             Action::MachinesPair
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
-            | Action::MachineOpen { .. },
+            | Action::MachineOpen { .. }
+            | Action::MachinesReach { .. },
             Origin::User,
         ) => None,
         (
             Action::MachinesPair
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
-            | Action::MachineOpen { .. },
+            | Action::MachineOpen { .. }
+            | Action::MachinesReach { .. },
             _,
         ) => Some(PAIRS_ALONE),
         (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, Origin::System) => None,
         (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, _) => Some(LINKS_ALONE),
         _ => None,
     }
+}
+
+/// `interfaces` with `name` checked (added last) or unchecked; `None` if that changes nothing or
+/// `name` is no interface's (`en0`, `utun4`: letters and digits, at most 15).
+pub fn reach(interfaces: &[String], name: &str, on: bool) -> Option<Vec<String>> {
+    let named = !name.is_empty() && name.len() <= 15 && name.chars().all(|c| c.is_ascii_alphanumeric());
+    if !named || interfaces.iter().any(|i| i == name) == on {
+        return None;
+    }
+    let mut out: Vec<String> = interfaces.iter().filter(|i| *i != name).cloned().collect();
+    if on {
+        out.push(name.into());
+    }
+    Some(out)
 }
 
 /// What a task asks of a machine, and what points at one.

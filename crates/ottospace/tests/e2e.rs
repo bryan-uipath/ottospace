@@ -31692,6 +31692,50 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
 }
 
+/// Trusted networks: the user's check of an interface writes `workers.interfaces` (a port set by
+/// hand stays), and the pane says the address a worker types, with Copy. A client's click checks
+/// nothing. Made-up interfaces (`OTTOSPACE_INTERFACES`): a test run never reads the Mac's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_pane_checks_a_network_workers_reach_this_mac_on() {
+    let settings = json!({"features": {"workers": true}, "workers": {"port": 7999}});
+    let home = user_folder("machines-reach", &settings.to_string());
+    let nics = json!([{"name": "en0", "ip": "192.0.2.10", "kind": "Wi-Fi"}, {"name": "utun4", "ip": "100.100.1.2", "kind": "tailnet"}]);
+    let otto = Otto::launch_with(
+        "machines-reach",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_INTERFACES", &nics.to_string())],
+    );
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let m = otto.wait_for("the networks", |o| {
+        Some(o.drawn()["machines"].clone()).filter(|m| m["networks"].as_array().is_some_and(|n| n.len() == 2))
+    });
+    assert_eq!(m["networks"][0], json!({"name": "en0", "kind": "Wi-Fi", "up": true, "on": false}));
+    assert_eq!(m["reachable"], false, "none checked");
+    otto.click(at(otto.control("machines:net:en0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["networks"][0]["on"], false, "a client's click checks nothing");
+    otto.user_click(at(otto.control("machines:net:en0"), 0.5, 0.5));
+    let m = otto.drawn()["machines"].clone();
+    assert_eq!((&m["networks"][0]["on"], &m["reachable"]), (&json!(true), &json!(true)));
+    let written = otto.wait_for("settings.json written", |_| {
+        let text = std::fs::read_to_string(home.join("settings.json")).ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        (v["workers"]["interfaces"] == json!(["en0"])).then_some(v)
+    });
+    assert_eq!(written["workers"]["port"], 7999, "the port set by hand stays");
+    otto.user_click(at(otto.control("machines:copy"), 0.5, 0.5));
+    assert_eq!(
+        otto.wait_for("the copy", |o| Some(o.drawn()["copied"].clone()).filter(|c| !c.is_null())),
+        "192.0.2.10:7999"
+    );
+    otto.user_click(at(otto.control("machines:net:en0"), 0.5, 0.5));
+    otto.wait_for("unchecked", |_| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).ok()?).ok()?;
+        (v["workers"]["interfaces"] == json!([])).then_some(())
+    });
+    assert_eq!(otto.drawn()["machines"]["reachable"], false);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A child process killed when dropped: a failed assertion leaves no worker running.
 struct Killed(std::process::Child);
 

@@ -108,7 +108,7 @@ fn addresses(remote: &settings::Remote) -> Vec<SocketAddr> {
     addresses_on(remote.port(), &remote.interfaces)
 }
 
-/// Loopback and `interfaces`' IPv4 addresses on `port`: remote devices' listener's, and workers'.
+/// Loopback and `interfaces`' IPv4 addresses on `port`: remote devices' listener's.
 pub(crate) fn addresses_on(port: u16, interfaces: &[String]) -> Vec<SocketAddr> {
     let mut addrs = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)];
     for (name, ip) in interface_ips() {

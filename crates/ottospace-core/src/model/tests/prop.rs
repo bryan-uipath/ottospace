@@ -1924,6 +1924,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
+    |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| {
@@ -8566,8 +8567,18 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
+                    // Or the user's check of a network: the interfaces held, the port kept.
+                    let reach = || {
+                        let mut held = serde_json::json!({ "interfaces": m.workers_reach.interfaces });
+                        if let Some(port) = m.workers_reach.port {
+                            held["port"] = port.into();
+                        }
+                        held.to_string()
+                    };
+                    let checked =
+                        matches!(action, Action::MachinesReach { .. }) && key == "workers" && *value == reach();
                     ensure!(
-                        user && (same || picked),
+                        user && (same || picked || checked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }

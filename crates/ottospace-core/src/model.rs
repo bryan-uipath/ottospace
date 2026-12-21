@@ -1560,6 +1560,12 @@ pub enum Action {
     MachineOpen {
         worker: crate::workers::WorkerId,
     },
+    /// The user's check or uncheck of a network interface under Trusted networks: workers reach
+    /// this Mac on it (`workers.interfaces`, written to `settings.json`).
+    MachinesReach {
+        interface: String,
+        on: bool,
+    },
     /// The paired workers as the shell keeps them, read at start. The shell's alone.
     WorkersRestore {
         workers: Vec<crate::workers::Worker>,
@@ -4224,6 +4230,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
@@ -4546,6 +4553,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
@@ -6520,6 +6528,9 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// Where workers reach this Mac (`workers` in `settings.json`), as last read or checked.
+    #[serde(skip)]
+    pub workers_reach: crate::settings::Workers,
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
@@ -6984,6 +6995,7 @@ impl Default for Model {
             workers: Vec::new(),
             pairing: None,
             machines_open: Vec::new(),
+            workers_reach: Default::default(),
             acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
@@ -11372,6 +11384,7 @@ impl Model {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -15423,6 +15436,7 @@ impl Model {
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
+            self.workers_reach = started.workers.clone().unwrap_or_default();
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
@@ -15455,6 +15469,7 @@ impl Model {
         self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
+        self.workers_reach = settings.workers.clone().unwrap_or_default();
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -16843,6 +16858,7 @@ mod tests {
         Action::MachinesPairConfirm,
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
+        Action::MachinesReach { .. },
         Action::WorkersRestore { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
@@ -17511,6 +17527,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
+            Action::MachinesReach { interface: "en0".into(), on: true },
             Action::WorkersRestore { workers: vec![sample_worker()] },
             Action::ActStarted {
                 pane: 1,
@@ -18279,6 +18296,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachinesReach { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
@@ -28721,6 +28739,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachinesReach { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)

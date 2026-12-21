@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
@@ -114,6 +114,8 @@ pub(crate) struct Link {
     confirmed: Option<Instant>,
     /// The pane last redrawn for its clocks: a pairing's, a lease's.
     drawn: Option<Instant>,
+    /// The interfaces as last read for the pane, and when.
+    nics: Option<(Instant, Vec<Nic>)>,
 }
 
 impl Default for Link {
@@ -137,6 +139,7 @@ impl Default for Link {
             digits: None,
             confirmed: None,
             drawn: None,
+            nics: None,
         }
     }
 }
@@ -159,6 +162,86 @@ fn os_of(name: &str) -> Os {
         "windows" => Os::Windows,
         _ => Os::Linux,
     }
+}
+
+/// A network interface a worker may reach this Mac on: `en0` (Wi-Fi) at `192.168.1.20`. No `ip`:
+/// named in the settings, down now.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub(crate) struct Nic {
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) ip: Option<Ipv4Addr>,
+    /// Its hardware port (`Wi-Fi`, `Ethernet`), or `tailnet` for a tailnet's address.
+    #[serde(default)]
+    pub(crate) kind: Option<String>,
+}
+
+/// Each up interface with an IPv4 address another machine could dial, its first one: not loopback
+/// or link-local. A test run reads `OTTOSPACE_INTERFACES` (made-up JSON, `Nic`'s fields) instead,
+/// never the Mac's.
+fn read_nics() -> Vec<Nic> {
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        let json = std::env::var("OTTOSPACE_INTERFACES").ok();
+        return json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    }
+    let ports = hardware_ports();
+    let mut nics: Vec<Nic> = Vec::new();
+    for (name, ip) in crate::remote::interface_ips() {
+        if ip.is_loopback() || ip.is_link_local() || nics.iter().any(|n| n.name == name) {
+            continue;
+        }
+        // 100.64.0.0/10: Tailscale's addresses.
+        let tailnet = ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]);
+        let kind = if tailnet { Some("tailnet".into()) } else { ports.and_then(|p| p.get(&name).cloned()) };
+        nics.push(Nic { name, ip: Some(ip), kind });
+    }
+    nics
+}
+
+/// Each interface's hardware port (`en0` → `Wi-Fi`), from `networksetup -listallhardwareports`,
+/// read once off the UI thread: `None` until then.
+fn hardware_ports() -> Option<&'static HashMap<String, String>> {
+    static PORTS: OnceLock<HashMap<String, String>> = OnceLock::new();
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if !ASKED.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(|| {
+            let out = std::process::Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output();
+            let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            let _ = PORTS.set(hardware_ports_of(&text));
+        });
+    }
+    PORTS.get()
+}
+
+/// `Hardware Port: Wi-Fi` then `Device: en0`, as `networksetup` lists them.
+fn hardware_ports_of(text: &str) -> HashMap<String, String> {
+    let mut ports = HashMap::new();
+    let mut port = None;
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix("Hardware Port: ") {
+            port = Some(p.trim().to_string());
+        } else if let (Some(device), Some(p)) = (line.strip_prefix("Device: "), port.take()) {
+            ports.insert(device.trim().to_string(), p);
+        }
+    }
+    ports
+}
+
+/// The interfaces the pane lists: those up, then those checked but down.
+pub(crate) fn nics_listed(up: &[Nic], chosen: &[String]) -> Vec<Nic> {
+    let mut out = up.to_vec();
+    for name in chosen.iter().filter(|c| !up.iter().any(|n| &n.name == *c)) {
+        out.push(Nic { name: name.clone(), ip: None, kind: None });
+    }
+    out
+}
+
+/// Where workers reach this Mac: loopback (an SSH forward's), then each checked interface's address.
+fn reach_addrs(port: u16, chosen: &[String], nics: &[Nic]) -> Vec<SocketAddr> {
+    let mut addrs = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)];
+    let ips = nics.iter().filter(|n| chosen.contains(&n.name)).filter_map(|n| n.ip);
+    addrs.extend(ips.map(|ip| SocketAddr::new(IpAddr::V4(ip), port)));
+    addrs
 }
 
 /// This Mac's name, as the worker's screen shows it: its host name without `.local`.
@@ -254,6 +337,17 @@ impl Link {
         self.book.as_ref().is_some_and(|b| b.paired.iter().any(|p| !p.revoked))
     }
 
+    /// The interfaces as last read: the pane's, while it shows.
+    pub(crate) fn nics(&self) -> &[Nic] {
+        self.nics.as_ref().map_or(&[], |(_, nics)| nics)
+    }
+
+    /// The addresses a worker types (`192.168.1.20:7879`): each checked interface's that is up.
+    pub(crate) fn reach(&self, settings: &ottospace_core::settings::Workers) -> Vec<SocketAddr> {
+        let addrs = reach_addrs(settings.port(), &settings.interfaces, self.nics());
+        addrs.into_iter().filter(|a| !a.ip().is_loopback()).collect()
+    }
+
     /// Where it listens now, for the pane: `192.168.1.20:7879`, loopback last.
     pub(crate) fn addresses(&self) -> Vec<SocketAddr> {
         let mut addrs: Vec<SocketAddr> = self.listening.iter().map(|a| a.addr).collect();
@@ -338,6 +432,14 @@ impl Workspace {
         }
         // Its clocks count down in the pane: once a second while one runs and it shows.
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        // The interfaces it lists, read again while it shows: a new Wi-Fi address shows.
+        if shown && self.workers.nics.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY) {
+            let nics = read_nics();
+            if self.workers.nics() != nics.as_slice() {
+                cx.notify();
+            }
+            self.workers.nics = Some((Instant::now(), nics));
+        }
         let counting = matches!(
             self.model.pairing,
             Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
@@ -360,7 +462,7 @@ impl Workspace {
         let due = link.read.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY);
         if due {
             let settings = config::live().workers.clone().unwrap_or_default();
-            link.read = Some((Instant::now(), crate::remote::addresses_on(settings.port(), &settings.interfaces)));
+            link.read = Some((Instant::now(), reach_addrs(settings.port(), &settings.interfaces, &read_nics())));
         }
         let want = link.read.as_ref().map(|(_, addrs)| addrs.clone()).unwrap_or_default();
         link.listening.retain(|a| want.contains(&a.addr));
@@ -796,8 +898,9 @@ impl Workspace {
         true
     }
 
-    /// The Machines pane in the state: whether it listens, the pairing's step, each worker's `%` tag
-    /// name and state. Never an address, the code or the digits.
+    /// The Machines pane in the state: whether it listens, its networks (each interface's name,
+    /// kind, whether up and checked) and whether one checked is up (`reachable`), the pairing's
+    /// step, each worker's `%` tag name and state. Never an address, the code or the digits.
     pub(crate) fn machines_state(&self) -> serde_json::Value {
         use core_workers::Pairing;
         let pairing = self.model.pairing.as_ref().map(|p| match p {
@@ -831,8 +934,14 @@ impl Workspace {
                 })
             })
             .collect();
+        let chosen = &self.model.workers_reach.interfaces;
+        let networks: Vec<serde_json::Value> = (nics_listed(self.workers.nics(), chosen).iter())
+            .map(|n| serde_json::json!({"name": n.name, "kind": n.kind, "up": n.ip.is_some(), "on": chosen.contains(&n.name)}))
+            .collect();
         serde_json::json!({
             "listening": !self.workers.listening.is_empty(),
+            "networks": networks,
+            "reachable": !self.workers.reach(&self.model.workers_reach).is_empty(),
             "pairing": pairing,
             "typed": self.workers.code.len(),
             "workers": workers,
@@ -881,6 +990,19 @@ mod tests {
         assert!(key_due(false, refused, true));
         let old = Instant::now().checked_sub(KEY_RETRY);
         assert!(old.is_none() || key_due(false, old, false));
+    }
+
+    #[test]
+    fn workers_reach_loopback_and_each_checked_interface_that_is_up() {
+        let nic = |name: &str, ip: Option<[u8; 4]>| Nic { name: name.into(), ip: ip.map(Ipv4Addr::from), kind: None };
+        let up = [nic("en0", Some([192, 168, 1, 20])), nic("utun4", Some([100, 101, 1, 2]))];
+        let chosen = ["utun4".to_string(), "en5".to_string()];
+        let addrs: Vec<String> = reach_addrs(7879, &chosen, &up).iter().map(ToString::to_string).collect();
+        assert_eq!(addrs, ["127.0.0.1:7879", "100.101.1.2:7879"], "en5 is down: no address");
+        assert_eq!(nics_listed(&up, &chosen).last(), Some(&nic("en5", None)), "checked but down: listed");
+        let text = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: x\n\nHardware Port: Thunderbolt Bridge\nDevice: bridge0\n";
+        let ports = hardware_ports_of(text);
+        assert_eq!((ports["en0"].as_str(), ports["bridge0"].as_str(), ports.len()), ("Wi-Fi", "Thunderbolt Bridge", 2));
     }
 
     #[test]
