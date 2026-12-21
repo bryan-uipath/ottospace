@@ -410,13 +410,7 @@ mod tests {
         );
         assert_eq!(
             Features::from_settings(&set(&[("place_box", false), ("pane_tabs", false)])).0,
-            [
-                Feature::TaskNames,
-                Feature::TaskSummaries,
-                Feature::SuggestedReply,
-                Feature::History,
-                Feature::Curtain
-            ]
+            [Feature::TaskNames, Feature::TaskSummaries, Feature::SuggestedReply, Feature::History, Feature::Curtain]
         );
         assert_eq!(
             Features::all().with(Feature::PlaceBox, false),
