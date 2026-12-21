@@ -145,6 +145,7 @@ mod marks;
 mod mcp;
 mod menus;
 mod model_files;
+mod models_read;
 mod new_task;
 mod notices;
 mod overlays;
@@ -2883,6 +2884,7 @@ impl Workspace {
                     self.meeting_effect(effect)
                 }
                 Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
+                Effect::ReadModels { asked, runners } => self.read_models(*asked, runners, window, cx),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();
@@ -5337,14 +5339,16 @@ impl Workspace {
                 self.dispatch(Action::SetHiddenSessions { hidden }, Origin::System, window, cx);
             }
             // Told with it, once: the models (read only at start) and the default agent a task starts with.
-            let models = ottospace_core::agents::Models::with(config::get().settings.agent_models.as_ref());
+            let named = config::get().settings.agent_models.clone().unwrap_or_default();
             let agents = Action::SetAgents {
-                claude: models.claude,
-                codex: models.codex,
+                claude: named.claude,
+                codex: named.codex,
                 default: live.default_agent.clone(),
                 shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
             };
             self.dispatch(agents, Origin::System, window, cx);
+            // Then what each CLI offers now, in the background.
+            self.dispatch(Action::RecheckModels { told: false }, Origin::System, window, cx);
         }
         // Closed, only the sessions that tasks still follow are looked at, and only their files.
         let Some(poller) = &mut self.sessions else { return };

@@ -272,9 +272,10 @@ impl Model {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
-            Action::WindowPlace { region, .. } | Action::AppOpen { region: Some(region), .. } if !sized(*region) => {
+            Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
                 return Some(BAD_RECT);
             }
+            Action::AppOpen { region: Some(region), .. } if !sized(*region) => return Some(BAD_RECT),
             Action::WindowPlace { window, .. } => vec![*window],
             Action::WindowTile { windows, .. } if windows.is_empty() && origin != Origin::User => {
                 return Some(NO_WINDOWS);
@@ -334,7 +335,8 @@ impl Model {
                     self.desktop.grants.insert(app, level);
                 }
             }
-            Action::WindowPlace { window, display, region } => {
+            // The user's unsized rect is a step that does nothing (`desktop_refusal`).
+            Action::WindowPlace { window, display, region } if sized(region) => {
                 if let Some(at) = self.display_of(window, display) {
                     self.arrange(vec![(window, region_frame(at, region))], by_user, effects);
                 }

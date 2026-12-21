@@ -2566,10 +2566,15 @@ const MAKERS: &[Make] = &[
     |_| Action::RowMenuClose,
     |_| Action::WorkbookUndo,
     |g| Action::SetAgents {
-        claude: g.names(AGENTS, 2),
-        codex: Vec::new(),
+        claude: g.rng.coin().then(|| g.names(AGENTS, 2)),
+        codex: Some(Vec::new()),
         default: g.rng.coin().then(|| g.name(AGENTS)),
         shows: g.rng.pick(&[View::Native, View::Native, View::Terminal]),
+    },
+    |g| Action::RecheckModels { told: g.rng.coin() },
+    |g| Action::ModelsRead {
+        asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
+        models: vec![(RunnerId::Claude, g.names(AGENTS, 3)), (RunnerId::Codex, Vec::new())],
     },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
@@ -3830,6 +3835,14 @@ fn check_briefs(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Each runner's models are the settings', else its CLI's (never empty), else its own.
+fn check_models(m: &Model) -> Result<(), String> {
+    ensure!(m.models_found.values().all(|ids| !ids.is_empty()), "an empty list kept: {:?}", m.models_found);
+    let want = agents::Models::with(Some(&m.models_named), &m.models_found);
+    ensure!(m.models == want, "models {:?}, not {want:?}", m.models);
+    Ok(())
+}
+
 /// The selection history names the tab on show.
 fn check_selected(m: &Model) -> Result<(), String> {
     let main = m.tabs[m.active].id;
@@ -4229,6 +4242,7 @@ fn check(m: &Model) -> Result<(), String> {
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
+    check_models(m)?;
     check_decisions(m)?;
     check_focus(m)?;
     check_filed(m)?;
@@ -4924,6 +4938,8 @@ fn check(m: &Model) -> Result<(), String> {
             "mark" | "workbook" | "tab" => marks::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
             "note" => capture::MAX_NOTE,
+            // Whole: a window's title or a kept pattern (`slot_dialog_open`).
+            "slot" => usize::MAX,
             _ => MAX_FILTER,
         };
         let text = field.text();
@@ -8248,6 +8264,13 @@ impl Run {
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
+                // Asked by a recheck alone, of every runner.
+                Effect::ReadModels { asked, runners } => ensure!(
+                    matches!(action, Action::RecheckModels { .. })
+                        && runners.len() == RunnerId::ALL.len()
+                        && *asked == m.models_asked,
+                    "{origin:?}'s {action:?} read the models of {runners:?}"
+                ),
                 Effect::StopAgent { task } => {
                     // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
                     // alert speaks for it); or its `normal` clears an earlier run on its key.
@@ -8764,7 +8787,8 @@ impl Run {
                             ))
                             || answered
                             || cloned
-                            || asked,
+                            || asked
+                            || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -9598,6 +9622,7 @@ fn code(sent: &Envelope) -> String {
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
+        ("models", "RunnerId"),
         ("marks", "crate::explorer::Mark"),
         // A conversation's: `TaskStop { id: Task(1) }`.
         ("task", "Subject"),
@@ -10975,8 +11000,8 @@ fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::SetAgents {
-            claude: vec![],
-            codex: vec![],
+            claude: Some(vec![]),
+            codex: Some(vec![]),
             default: Some(">\u{feff}\0\u{7f}".into()),
             shows: View::Native,
         }
@@ -14642,8 +14667,8 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
         Action::TalkCycle { delta: 1 }.sent_by(Origin::User),
         Action::OpenCompose { text: "P9 x".into() }.sent_by(Origin::Socket),
         Action::SetAgents {
-            claude: vec!["claude".into()],
-            codex: vec![],
+            claude: Some(vec!["claude".into()]),
+            codex: Some(vec![]),
             default: Some("ap1p1".into()),
             shows: View::Terminal,
         }
@@ -15078,6 +15103,45 @@ fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
         Action::TalkToggle.sent_by(Origin::User),
         Action::SidebarPin.sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A slot's dialog by title, its window's title longer than a filter: the check held the field to
+/// one, but its words are the title whole, as a kept pattern is (seed 1426, after `ModelsRead`).
+#[test]
+fn a_slots_words_are_its_windows_title_whole() {
+    let title = "#123".repeat(60);
+    let look = serde_json::json!({"bundle": null, "name": "app", "running": true, "windows": [{"pid": 1, "window": 1,
+        "title": title, "identifier": null, "subrole": "AXDialog", "frame": {"x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0},
+        "sheet": false}], "displays": [{"x": 0.0, "y": 0.0, "w": 1920.0, "h": 1080.0}], "frontmost": null});
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_dialog_open(2, &look.to_string()).sent_by(Origin::User),
+        Action::SlotDialogSet { choice: crate::model::slots::Choice::By(crate::model::slots::By::Title) }
+            .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A user's place of a window in an unsized rect, while a mark waited: refused, yet the user's move
+/// had ended the wait (seed 1822, after `ModelsRead`). The user's own is a step that does nothing.
+#[test]
+fn a_users_unsized_place_is_a_step_that_does_nothing() {
+    replay(&[
+        Action::MarkPrefix.sent_by(Origin::User),
+        Action::WindowPlace {
+            window: 2,
+            display: Some(0),
+            region: Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 }),
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

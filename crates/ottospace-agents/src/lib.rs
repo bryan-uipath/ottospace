@@ -534,6 +534,22 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
+pub struct ModelsAsk {
+    pub argv: Argv,
+    pub lines: Vec<String>,
+    pub read: fn(&str) -> Option<Vec<String>>,
+}
+
+/// `ModelsAsk` for `runner`.
+pub fn models_ask(runner: RunnerId) -> ModelsAsk {
+    match runner {
+        RunnerId::Claude => claude::models_ask(),
+        RunnerId::Codex => codex::models_ask(),
+    }
+}
+
 /// A wire found by `structured` is driven as any other.
 impl<W: Wire + ?Sized> Wire for Box<W> {
     fn opening(&mut self) -> Vec<String> {
