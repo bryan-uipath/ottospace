@@ -31548,6 +31548,113 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
 }
 
+/// A child process killed when dropped: a failed assertion leaves no worker running.
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The worker binary, built once (`cargo test --workspace` builds it before CI's e2e step).
+fn worker_bin() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_worker).clone()
+}
+
+fn build_worker() -> PathBuf {
+    // Beside the app's binary: `<target>/debug/ottospace`, whatever the target dir.
+    let app = Path::new(env!("CARGO_BIN_EXE_ottospace"));
+    let target = app.parent().and_then(Path::parent).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let built = Command::new(cargo)
+        .args(["build", "--locked", "-p", "ottospace-worker", "--target-dir"])
+        .arg(target)
+        .status()
+        .unwrap();
+    assert!(built.success(), "the worker built");
+    app.with_file_name("ottospace-worker")
+}
+
+/// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
+/// types it in the Machines pane (dots only), both compare digits, the worker's user allows, then
+/// Pair here. Its run then dials and says hello: online. Remove revokes it. Never the code or the
+/// digits in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_removed() {
+    use std::process::Stdio;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
+    let home = user_folder("machines-pair", &settings.to_string());
+    let otto = Otto::launch_with("machines-pair", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let wdir = support::temp(&format!("ottospace-e2e-w-{}", std::process::id()));
+    std::fs::create_dir_all(&wdir).unwrap();
+    let worker = |args: &[&str]| {
+        let mut c = Command::new(worker_bin());
+        c.args(args).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &wdir);
+        c.env("OTTOSPACE_HOME", wdir.join("home")).env("OTTOSPACE_E2E", "1");
+        c
+    };
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    assert_eq!(otto.drawn()["machines"]["listening"], false, "nothing paired or pairing: closed");
+    otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    let addr = format!("127.0.0.1:{port}");
+    let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
+    let code = lines.find_map(|l| l.strip_prefix("Pairing code: ").map(str::to_string)).unwrap();
+    // A client's keys type nothing into the field; the user's do.
+    let spelled: Vec<String> = code.chars().map(|c| c.to_ascii_lowercase().to_string()).collect();
+    otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
+    assert_eq!(otto.drawn()["machines"]["typed"], 0);
+    otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
+    let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert!(
+        !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
+        "the code never in the state"
+    );
+    assert_eq!(otto.drawn()["machines"]["listening"], true);
+    otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
+    let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains(&digits), "the digits never in the state");
+    // No Pair before the worker's Allow; then the user's.
+    pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
+    otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
+    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    let r = otto.wait_for("paired", |o| {
+        let m = o.drawn()["machines"].clone();
+        (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
+    });
+    assert_eq!(r["workers"][0]["state"], "reconnecting", "paired; not dialed yet");
+    assert!(pair.0.wait().unwrap().success(), "the worker's pair ends paired");
+    // Its run dials with its pinned key and says hello: online.
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
+    otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
+    otto.wait_for("removed", |o| {
+        let m = o.drawn()["machines"].clone();
+        (m["workers"].as_array()?.is_empty() && m["listening"] == false).then_some(())
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        let out = worker(&["status"]).output().unwrap();
+        assert!(out.status.success(), "status ran: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        if !text.contains(&addr) || Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(!status.contains(&addr), "the worker forgot this Mac: {status}");
+    drop(run);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The History section (`history`): the listed repository's past sessions, Claude Code's and
 /// Codex's, newest first, read only while it is open; a click shows one read-only in the drawer.
 /// Never a title, model, path or word in the state.

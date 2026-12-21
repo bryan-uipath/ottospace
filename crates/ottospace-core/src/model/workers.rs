@@ -1,26 +1,47 @@
 //! The paired workers and each task's machine (`workers` flag; `crate::workers`).
 
-use super::{Action, Model};
+use super::{Action, Effect, Model};
 use crate::compose::Draft;
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
-use crate::workers::{self, Ask, Choice, Link, Said, Worker, WorkerId};
+use crate::workers::{self, Ask, Choice, Link, PairStep, Pairing, Said, Worker, WorkerId};
 
 impl Model {
     /// A worker's, or the user's, action on the list or a task's machine.
-    pub(super) fn worker_act(&mut self, action: Action) {
+    pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
-            // Its name must read as a `%` tag, and name it alone.
-            Action::WorkerPaired { worker } => {
-                let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
-                let tag = crate::compose::taggable('%', &worker.name) && worker.name.chars().count() <= MAX_TAG;
-                if !taken && tag {
-                    self.workers.push(worker);
+            Action::WorkerPaired { worker } => self.add_worker(worker),
+            Action::WorkersRestore { workers } => {
+                self.workers.clear();
+                workers.into_iter().for_each(|w| self.add_worker(w));
+            }
+            // The code field takes the keyboard: the section's, as list mode's.
+            Action::MachinesPair => {
+                self.end_pairing(effects);
+                self.pairing = Some(Pairing::Code { error: None });
+                if self.sidebar() == Some(crate::model::Section::Machines) {
+                    self.leave(effects);
+                    self.list = Some(0);
                 }
             }
+            Action::MachinesPairCancel => {
+                self.end_pairing(effects);
+                self.pairing = None;
+            }
+            Action::MachinesPairConfirm => match self.pairing.take() {
+                Some(Pairing::Compare { peer, allowed: true, .. }) => {
+                    self.pairing = Some(Pairing::Confirmed { peer });
+                    effects.push(Effect::WorkerPairConfirm);
+                }
+                other => self.pairing = other,
+            },
+            Action::MachinesPairing { pair } => self.pair_step(pair),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerRemove { worker } => {
+                if self.workers.iter().any(|w| w.id == worker) {
+                    effects.push(Effect::WorkerForget(worker));
+                }
                 self.workers.retain(|w| w.id != worker);
                 let unstarted: Vec<TaskId> = (self.tasks.list.iter())
                     .filter(|t| t.machine == Some(worker))
@@ -59,6 +80,45 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// Its name must read as a `%` tag, and name it alone.
+    fn add_worker(&mut self, worker: Worker) {
+        let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
+        let tag = crate::compose::taggable('%', &worker.name) && worker.name.chars().count() <= MAX_TAG;
+        if !taken && tag {
+            self.workers.push(worker);
+        }
+    }
+
+    /// A pairing whose handshake may be under way is told to end: its code burned.
+    pub(super) fn end_pairing(&mut self, effects: &mut Vec<Effect>) {
+        if matches!(self.pairing, Some(Pairing::Waiting { .. } | Pairing::Compare { .. } | Pairing::Confirmed { .. })) {
+            effects.push(Effect::WorkerPairCancel);
+        }
+    }
+
+    /// The shell's word on the pairing: each step only after the one before it.
+    fn pair_step(&mut self, step: PairStep) {
+        self.pairing = match (self.pairing.take(), step) {
+            (Some(Pairing::Code { .. }), PairStep::Waiting { closes }) => Some(Pairing::Waiting { closes }),
+            (Some(Pairing::Code { .. }), PairStep::Mistyped { why }) => Some(Pairing::Code { error: Some(why) }),
+            (Some(Pairing::Waiting { closes }), PairStep::Compare { peer }) => {
+                Some(Pairing::Compare { peer, allowed: false, closes })
+            }
+            (Some(Pairing::Compare { peer, closes, .. }), PairStep::Allowed) => {
+                Some(Pairing::Compare { peer, allowed: true, closes })
+            }
+            // Paired again (its user forgot this Mac): the new pairing's row replaces its old one.
+            (Some(Pairing::Confirmed { .. }), PairStep::Paired { worker }) => {
+                self.workers.retain(|w| w.id != worker.id);
+                self.add_worker(worker);
+                None
+            }
+            (Some(Pairing::Code { error }), PairStep::Failed { .. }) => Some(Pairing::Code { error }),
+            (Some(_), PairStep::Failed { why }) => Some(Pairing::Failed { why }),
+            (pairing, _) => pairing,
+        };
     }
 
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
@@ -182,6 +242,84 @@ mod tests {
         assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::Worker(WorkerId(9)))).is_empty());
         m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
         assert!(m.workers.is_empty());
+    }
+
+    fn peer() -> workers::Peer {
+        workers::Peer {
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            policy: vec!["Folders: app".into()],
+        }
+    }
+
+    /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
+    /// only, each control the user's, each step the shell's.
+    #[test]
+    fn a_pairing_goes_code_digits_allow_pair_in_order() {
+        let mut m = Model::default();
+        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
+        assert_eq!(m.pairing, None, "only the user pairs");
+        m.update(Action::MachinesPair.sent_by(Origin::User));
+        step(&mut m, PairStep::Mistyped { why: "a typo".into() });
+        assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
+        // No digits before the window is open, and no Pair before the worker's Allow.
+        step(&mut m, PairStep::Compare { peer: peer() });
+        assert!(matches!(m.pairing, Some(Pairing::Code { .. })));
+        step(&mut m, PairStep::Waiting { closes: 120_000 });
+        step(&mut m, PairStep::Compare { peer: peer() });
+        assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
+        step(&mut m, PairStep::Allowed);
+        assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
+        let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
+        assert_eq!(effects, [Effect::WorkerPairConfirm]);
+        // The worker joins only from the shell, only once confirmed.
+        assert!(
+            m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: atlas() } }.sent_by(Origin::User))
+                .is_empty()
+        );
+        step(&mut m, PairStep::Paired { worker: atlas() });
+        assert_eq!((m.pairing.clone(), m.workers.len()), (None, 1));
+        step(&mut m, PairStep::Paired { worker: Worker { id: WorkerId(2), name: "b".into(), ..atlas() } });
+        assert_eq!(m.workers.len(), 1, "no pairing under way: nothing joins");
+    }
+
+    #[test]
+    fn cancel_a_new_pairing_or_the_flag_off_ends_the_one_under_way() {
+        let mut m = Model::default();
+        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        m.update(Action::MachinesPair.sent_by(Origin::User));
+        assert!(
+            m.update(Action::MachinesPairCancel.sent_by(Origin::User)).is_empty(),
+            "no window yet: nothing to burn"
+        );
+        m.update(Action::MachinesPair.sent_by(Origin::User));
+        step(&mut m, PairStep::Waiting { closes: 1 });
+        assert_eq!(m.update(Action::MachinesPair.sent_by(Origin::User)), [Effect::WorkerPairCancel]);
+        assert_eq!(m.pairing, Some(Pairing::Code { error: None }));
+        step(&mut m, PairStep::Waiting { closes: 1 });
+        step(&mut m, PairStep::Failed { why: "the code ran out".into() });
+        assert_eq!(m.pairing, Some(Pairing::Failed { why: "the code ran out".into() }));
+        m.update(Action::MachinesPair.sent_by(Origin::User));
+        step(&mut m, PairStep::Waiting { closes: 1 });
+        let off = Features::all().with(Feature::Workers, false);
+        assert_eq!(m.update(Action::SetFeatures { features: off }.sent_by(Origin::System)), [Effect::WorkerPairCancel]);
+        assert_eq!(m.pairing, None);
+    }
+
+    #[test]
+    fn removing_a_worker_forgets_its_pin_and_restore_keeps_tags_apart() {
+        let mut m = paired();
+        assert_eq!(
+            m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)),
+            [Effect::WorkerForget(WorkerId(9))]
+        );
+        assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)).is_empty());
+        let twin = Worker { id: WorkerId(10), name: "ATLAS".into(), ..atlas() };
+        assert!(m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::User)).is_empty());
+        m.update(Action::WorkersRestore { workers: vec![atlas(), twin] }.sent_by(Origin::System));
+        assert_eq!(m.workers, [atlas()]);
     }
 
     #[test]

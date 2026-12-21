@@ -203,6 +203,7 @@ mod week_focus;
 mod whisper;
 mod words;
 mod workbook;
+mod workers;
 mod worktree;
 mod zoom;
 use control::{Call, MouseAction, PaneKind, Request};
@@ -1487,6 +1488,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
+    /// Remote workers' listener and links (`workers` flag).
+    workers: workers::Link,
     /// Lists the listed repositories' sessions while the History section is open.
     history: history::Reader,
     /// Reads the workspace checkout's `git status` for the Changes section.
@@ -2145,6 +2148,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
                         if ticks.every(60, 30) {
@@ -2422,6 +2426,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
+            workers: workers::Link::default(),
             history: history::Reader::new(),
             changes: changes::Reader::new(),
             pr_note: None,
@@ -3111,6 +3116,9 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
+                Effect::WorkerPairCancel => self.pair_cancel(),
+                Effect::WorkerForget(worker) => self.forget_worker(*worker),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -5946,6 +5954,7 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            "machines": self.machines_state(),
             // The History section (`history`): `on` while sessions are read, and each row's runner,
             // `last_activity`, `titled` and rect. Never a title, model or path.
             "history_bar": self.history_bar(),
@@ -6897,6 +6906,15 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
+        // The pairing code's field, while the Machines section shows it.
+        let plain = !(key.modifiers.platform || key.modifiers.control || key.modifiers.alt);
+        let paste = key.modifiers.platform && !key.modifiers.control && !key.modifiers.alt && key.key == "v";
+        let pair_key = if paste { Some("paste") } else { plain.then_some(key.key.as_str()) };
+        if let Some(pair_key) = pair_key
+            && self.pair_code_key(pair_key, key.key_char.as_deref(), window, cx)
+        {
+            return cx.stop_propagation();
+        }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
         // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).

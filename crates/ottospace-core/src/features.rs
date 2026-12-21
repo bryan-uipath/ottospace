@@ -222,7 +222,7 @@ impl Feature {
                 "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
             }
             Feature::Workers => {
-                "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online. Unfinished: no tasks sent yet (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::GhostCursor => {
                 "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"

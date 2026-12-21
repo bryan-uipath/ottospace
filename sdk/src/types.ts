@@ -1390,6 +1390,22 @@ export interface RoutineRow {
   row: Rect | null;
 }
 
+export interface Machines {
+  /** The worker listener is up: a worker is paired, or a pairing is under way. */
+  listening: boolean;
+  /** The pairing panel's step, or null with none open. */
+  pairing: "code" | "mistyped" | "waiting" | "compare" | "allowed" | "confirmed" | "failed" | null;
+  /** Characters typed in the code field: a count, never the code. */
+  typed: number;
+  workers: MachineRow[];
+}
+
+export interface MachineRow {
+  /** The worker's `%` tag name. */
+  name: string;
+  state: "online" | "busy" | "reconnecting" | "offline";
+}
+
 export interface SkillsBar {
   /** There is a home to read and the flag is on. */
   on: boolean;
@@ -3141,6 +3157,8 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  /** The Machines section (`workers` flag). Never the code or the digits. */
+  machines: Machines;
   history_bar: HistoryBar;
   /** Null while History's look shows no tallied session. */
   history_usage: HistoryUsage | null;
