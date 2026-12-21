@@ -257,7 +257,7 @@ impl Model {
                 self.finish.snoozed.push(Snooze { task: id, worked, mark, until });
                 self.set_aside(id, effects);
                 let back = match until {
-                    Some(_) => format!("back {}", crate::tasks::back(until, self.now)),
+                    Some(until) => format!("back {}", crate::tasks::back(until, self.now)),
                     None => "back when it needs you".into(),
                 };
                 effects.push(Effect::Told { text: format!("Snoozed · {title}: {back}") });

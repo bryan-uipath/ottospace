@@ -220,10 +220,8 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
-/// When a snoozed row is back: `until` its time (ms since 1970), `in 52m`; none: at its agent's
-/// next news (its turn ends, it asks, it exits).
-pub(crate) fn back(until: Option<u64>, now: u64) -> String {
-    let Some(until) = until else { return "on reply".into() };
+/// When a snoozed row is back: `until` its time (ms since 1970), `in 52m`.
+pub(crate) fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
@@ -232,7 +230,7 @@ pub(crate) fn back(until: Option<u64>, now: u64) -> String {
 /// its header, back at its agent's news).
 pub(crate) fn when(until: Option<u64>, now: u64) -> String {
     match until {
-        Some(_) => format!("back {}", back(until, now)),
+        Some(until) => format!("back {}", back(until, now)),
         None => "when it needs you".into(),
     }
 }
@@ -1481,12 +1479,11 @@ mod tests {
 
     #[test]
     fn back_says_when_a_snoozed_task_returns() {
-        let at = |until| back(Some(until), 0);
+        let at = |until| back(until, 0);
         assert_eq!(
             [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
             ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
         );
-        assert_eq!(back(None, 0), "on reply");
     }
 
     #[test]
