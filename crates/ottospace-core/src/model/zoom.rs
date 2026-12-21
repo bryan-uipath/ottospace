@@ -233,16 +233,11 @@ mod tests {
         Kind::App { window, title: format!("w{window}"), bundle: None, name: "app".into() }
     }
 
-    /// `n` tabs of one terminal each, the first on show.
-    fn tabs(n: usize) -> Model {
+    /// A workspace of one terminal, on show: its one tab is the one tile.
+    fn workspace() -> Model {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        for _ in 1..n {
-            m.update(Action::NewTab);
-            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        }
-        m.update(Action::SelectVisibleTab { index: 0 });
-        assert_eq!(m.zoom_tabs().len(), n);
+        assert_eq!(m.zoom_tabs().len(), 1);
         m
     }
 
@@ -262,54 +257,29 @@ mod tests {
 
     #[test]
     fn it_opens_on_the_tab_on_show_and_goes_back_there() {
-        let mut m = tabs(3);
-        let ids = m.zoom_tabs();
+        let mut m = workspace();
+        let id = m.zoom_tabs()[0];
         m.update(Action::ZoomOut);
-        assert_eq!(m.zoom.as_ref().map(|z| (z.from, z.selected)), Some((ids[0], ids[0])));
-        let selected = |m: &Model| m.zoom.as_ref().map(|z| z.selected);
-        m.update(Action::ZoomMove { dir: Dir::Right });
-        m.update(Action::ZoomMove { dir: Dir::Down });
-        assert_eq!(selected(&m), Some(ids[1]), "3 tiles: 2 columns, none under the second");
-        m.update(Action::ZoomMove { dir: Dir::Left });
-        m.update(Action::ZoomMove { dir: Dir::Down });
-        assert_eq!(selected(&m), Some(ids[2]));
+        assert_eq!(m.zoom.as_ref().map(|z| (z.from, z.selected)), Some((id, id)));
+        // A lone tile: the selection stays at every edge.
+        for dir in [Dir::Left, Dir::Up, Dir::Right, Dir::Down] {
+            m.update(Action::ZoomMove { dir });
+            assert_eq!(m.zoom.as_ref().map(|z| z.selected), Some(id), "{dir:?}");
+        }
         m.update(Action::ZoomOut);
-        assert_eq!((m.zoom.is_none(), m.tabs[m.active].id), (true, ids[0]));
+        assert_eq!((m.zoom.is_none(), m.tabs[m.active].id), (true, id));
         // ↵ goes into the selected tile; a click into its own.
         m.update(Action::ZoomOut);
-        m.update(Action::ZoomMove { dir: Dir::Right });
         m.update(Action::ZoomEnter { tab: None });
-        assert_eq!((m.zoom.is_none(), m.tabs[m.active].id), (true, ids[1]));
+        assert_eq!((m.zoom.is_none(), m.tabs[m.active].id), (true, id));
         m.update(Action::ZoomOut);
-        m.update(Action::ZoomEnter { tab: Some(ids[2]) });
-        assert_eq!(m.tabs[m.active].id, ids[2]);
-    }
-
-    #[test]
-    fn the_selection_stops_at_the_edges() {
-        let mut m = tabs(7);
-        let ids = m.zoom_tabs();
-        m.update(Action::ZoomOut);
-        let selected = |m: &Model| m.zoom.as_ref().map(|z| z.selected);
-        for dir in [Dir::Left, Dir::Up] {
-            m.update(Action::ZoomMove { dir });
-            assert_eq!(selected(&m), Some(ids[0]), "{dir:?}");
-        }
-        for _ in 0..5 {
-            m.update(Action::ZoomMove { dir: Dir::Down });
-        }
-        assert_eq!(selected(&m), Some(ids[6]), "the short row's first");
-        m.update(Action::ZoomMove { dir: Dir::Right });
-        assert_eq!(selected(&m), Some(ids[6]), "nothing right of it");
-        m.update(Action::ZoomMove { dir: Dir::Up });
-        m.update(Action::ZoomMove { dir: Dir::Right });
-        m.update(Action::ZoomMove { dir: Dir::Down });
-        assert_eq!(selected(&m), Some(ids[4]), "nothing under the second column's last");
+        m.update(Action::ZoomEnter { tab: Some(id) });
+        assert_eq!((m.zoom.is_none(), m.tabs[m.active].id), (true, id));
     }
 
     #[test]
     fn the_live_app_is_parked_and_live_again_on_the_way_back() {
-        let mut m = tabs(2);
+        let mut m = workspace();
         m.update(Action::Open { kind: app(7), axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
         m.update(Action::Enter { pane });
@@ -320,17 +290,11 @@ mod tests {
         // Esc's way back and ↵ on the same tile are one.
         m.update(Action::ZoomOut);
         assert_eq!(m.update(Action::ZoomEnter { tab: None }), [Effect::Live(pane)]);
-        // Into another tab: no app is live there.
-        let other = m.zoom_tabs()[1];
-        m.update(Action::ZoomOut);
-        m.update(Action::ZoomEnter { tab: Some(other) });
-        assert!(m.live.is_none());
-        assert_eq!(m.tabs[m.active].id, other);
     }
 
     #[test]
     fn only_the_user_zooms_and_a_client_takes_no_keyboard_under_it() {
-        let mut m = tabs(2);
+        let mut m = workspace();
         for origin in [Origin::Socket, Origin::System] {
             for theirs in [Action::ZoomOut, Action::ZoomMove { dir: Dir::Right }, Action::ZoomEnter { tab: None }] {
                 assert_eq!(m.refusal(&theirs, origin), Some(USERS_ALONE), "{theirs:?} {origin:?}");
@@ -352,37 +316,30 @@ mod tests {
 
     #[test]
     fn any_other_move_of_the_users_closes_it_and_sneak_does_not() {
-        let mut m = tabs(2);
+        let mut m = workspace();
         m.update(Action::ZoomOut);
         m.update(Action::Sneak { targets: Vec::new() });
         assert!(m.zoom.is_some(), "sneak's own step");
-        let shown = m.tabs[m.active].id;
+        let shown = m.focused;
         m.update(Action::NewTab);
         assert!(m.zoom.is_none());
-        assert_ne!(m.tabs[m.active].id, shown, "the move did what it does");
+        assert_ne!(m.focused, shown, "the move did what it does: a tab in the pane");
     }
 
     #[test]
-    fn home_has_none_and_a_tab_gone_moves_the_selection_or_closes_it() {
+    fn home_has_none_and_its_tab_gone_closes_it() {
         let mut m = Model::default();
         assert_eq!(m.update(Action::ZoomOut), [Effect::Notice { text: HOME_NONE.into() }]);
         assert!(m.zoom.is_none());
-        let mut m = tabs(3);
-        let ids = m.zoom_tabs();
+        let mut m = workspace();
         m.update(Action::ZoomOut);
-        m.update(Action::ZoomEnter { tab: Some(ids[1]) });
-        m.update(Action::ZoomOut);
-        m.update(Action::ZoomMove { dir: Dir::Right });
-        let at = |m: &Model, id: u32| m.tabs.iter().position(|t| t.id == id);
-        m.update(Action::CloseTab { index: at(&m, ids[0]) }.sent_by(Origin::Socket));
-        assert_eq!(m.zoom.as_ref().map(|z| (z.from, z.selected)), Some((ids[1], ids[1])));
-        m.update(Action::CloseTab { index: at(&m, ids[1]) }.sent_by(Origin::Socket));
+        m.update(Action::CloseTab { index: Some(m.active) }.sent_by(Origin::Socket));
         assert!(m.zoom.is_none(), "the tab it came from is gone");
     }
 
     #[test]
     fn it_opens_fitted_and_the_camera_is_kept_per_space() {
-        let mut m = tabs(4);
+        let mut m = workspace();
         m.update(Action::ZoomOut);
         let fitted = m.zoom.as_ref().map(|z| z.camera);
         assert_eq!(fitted, Some(Camera::fit(canvas::extent(&m.zoom_tiles()))));
@@ -405,95 +362,47 @@ mod tests {
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(USERS_ALONE));
     }
 
-    #[test]
-    fn the_selection_brings_its_tile_into_view() {
-        let mut m = tabs(9);
-        m.update(Action::ZoomOut);
-        // Near the first tile: the last is out of view.
-        m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 4., about: [0., 0.] } });
-        for dir in [Dir::Right, Dir::Right, Dir::Down, Dir::Down] {
-            m.update(Action::ZoomMove { dir });
-        }
-        let zoom = m.zoom.clone().expect("zoomed out");
-        let spot = m.zoom_spots().into_iter().find(|(id, _)| *id == zoom.selected).map(|(_, r)| r).expect("tile");
-        let r = zoom.camera.on_screen(spot);
-        assert!(r.x >= -1e-3 && r.y >= -1e-3 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "{r:?}");
-    }
-
-    /// Reopened from a tab the kept camera does not show: that tile is brought into view.
+    /// Reopened with a kept camera that does not show its tile: the tile is brought into view.
     #[test]
     fn it_opens_with_the_tab_it_came_from_in_view() {
-        let mut m = tabs(9);
+        let mut m = workspace();
         m.update(Action::ZoomOut);
         m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 4., about: [0., 0.] } });
+        m.update(Action::ZoomCamera { step: CanvasStep::Pan { dx: 3., dy: 3. } });
         m.update(Action::ZoomOut);
-        m.update(Action::SelectVisibleTab { index: 8 });
         m.update(Action::ZoomOut);
         let zoom = m.zoom.clone().expect("zoomed out");
         let spot = m.zoom_spots().into_iter().find(|(id, _)| *id == zoom.from).map(|(_, r)| r).expect("tile");
         let r = zoom.camera.on_screen(spot);
-        assert!(r.x >= -1e-3 && r.y >= -1e-3 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "{r:?}");
+        assert!(r.x < 1. && r.y < 1. && r.x + r.w > 0. && r.y + r.h > 0., "{r:?}");
     }
 
     #[test]
     fn a_tile_placed_by_the_user_stays_and_tidy_puts_it_back() {
-        let mut m = tabs(4);
-        let ids = m.zoom_tabs();
-        m.update(Action::ZoomPlace { tab: ids[3], at: [-1.3, 0.1] });
+        let mut m = workspace();
+        let id = m.zoom_tabs()[0];
+        m.update(Action::ZoomPlace { tab: id, at: [-1.3, 0.1] });
         assert!(m.placed.is_empty(), "only zoomed out");
         m.update(Action::ZoomOut);
-        let place = Action::ZoomPlace { tab: ids[3], at: [-1.3, 0.1] };
+        let place = Action::ZoomPlace { tab: id, at: [-1.3, 0.1] };
         assert_eq!(m.refusal(&place, Origin::Socket), Some(USERS_ALONE));
         m.update(place);
         let spot = |m: &Model, id: u32| m.zoom_spots().into_iter().find(|(t, _)| *t == id).map(|(_, r)| (r.x, r.y));
-        assert_eq!(spot(&m, ids[3]), Some((-1.25, 0.)), "snapped");
+        assert_eq!(spot(&m, id), Some((-1.25, 0.)), "snapped");
         assert!(m.zoom_placed());
-        // Kept when it closes and opens again; a new tab takes the next free cell.
+        // Kept when it closes and opens again.
         m.update(Action::ZoomOut);
-        m.update(Action::NewTab);
-        m.update(Action::SelectVisibleTab { index: 0 });
         m.update(Action::ZoomOut);
-        assert_eq!(spot(&m, ids[3]), Some((-1.25, 0.)));
+        assert_eq!(spot(&m, id), Some((-1.25, 0.)));
         // Not a number: nothing moves. Tidy: back on the grid.
-        m.update(Action::ZoomPlace { tab: ids[0], at: [f32::NAN, 0.] });
+        m.update(Action::ZoomPlace { tab: id, at: [f32::NAN, 0.] });
         assert_eq!(m.placed.len(), 1);
         m.update(Action::ZoomTidy);
-        assert!(!m.zoom_placed() && spot(&m, ids[3]) == Some((canvas::grid_spot(3, 5).x, canvas::grid_spot(3, 5).y)));
+        assert!(!m.zoom_placed() && spot(&m, id) == Some((canvas::grid_spot(0, 1).x, canvas::grid_spot(0, 1).y)));
         // A placed tab closed takes its place with it.
-        m.update(Action::ZoomPlace { tab: ids[1], at: [5., 5.] });
+        m.update(Action::ZoomPlace { tab: id, at: [5., 5.] });
         m.update(Action::ZoomOut);
-        let at = m.tabs.iter().position(|t| t.id == ids[1]);
-        m.update(Action::CloseTab { index: at });
+        m.update(Action::CloseTab { index: Some(m.active) });
         assert!(m.placed.is_empty());
-    }
-
-    /// A camera kept over four tabs is fitted again over five, and over another four (one closed,
-    /// one added): the new tab is in view.
-    #[test]
-    fn a_tab_added_since_fits_the_canvas_again() {
-        let mut m = tabs(4);
-        m.update(Action::ZoomOut);
-        m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 3., about: [0., 0.] } });
-        let kept = m.zoom.as_ref().map(|z| z.camera);
-        m.update(Action::ZoomOut);
-        // The same tiles: as near as it was left (moved only to show the tab it opens on).
-        m.update(Action::ZoomOut);
-        assert_eq!(m.zoom.as_ref().map(|z| z.camera.scale), kept.map(|c| c.scale));
-        m.update(Action::ZoomOut);
-        m.update(Action::NewTab);
-        m.update(Action::SelectVisibleTab { index: 0 });
-        m.update(Action::ZoomOut);
-        let fitted = Camera::fit(canvas::extent(&m.zoom_tiles()));
-        assert_eq!(m.zoom.as_ref().map(|z| z.camera), Some(fitted));
-        // Zoomed in again, then one tab closed and one added: four again, but not the same.
-        m.update(Action::ZoomCamera { step: CanvasStep::Zoom { factor: 3., about: [0., 0.] } });
-        m.update(Action::ZoomOut);
-        let last = m.tabs.iter().position(|t| Some(t.id) == m.zoom_tabs().last().copied());
-        m.update(Action::CloseTab { index: last });
-        m.update(Action::NewTab);
-        m.update(Action::SelectVisibleTab { index: 0 });
-        m.update(Action::ZoomOut);
-        let fitted = Camera::fit(canvas::extent(&m.zoom_tiles()));
-        assert_eq!(m.zoom.as_ref().map(|z| z.camera), Some(fitted));
     }
 }

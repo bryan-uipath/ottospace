@@ -68,6 +68,8 @@ pub struct Worker {
     /// Its policy's revision: a job names the one it was chosen under.
     pub policy_rev: u64,
     pub vitals: Option<Vitals>,
+    /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
+    pub offline_limit: u64,
 }
 
 impl Worker {
@@ -79,12 +81,120 @@ impl Worker {
             Link::Lost { since } => State::Offline { since },
         }
     }
+
+    /// Its link lost with jobs running at its last word: ms until it stops them (0: stopped).
+    /// None: no lease runs (up, idle, or the limit not said).
+    pub fn lease_left(&self, now: u64) -> Option<u64> {
+        let Link::Lost { since } = self.link else { return None };
+        let busy = self.vitals.is_some_and(|v| v.jobs > 0);
+        (busy && self.offline_limit > 0).then(|| since.saturating_add(self.offline_limit).saturating_sub(now))
+    }
+}
+
+/// A worker in a pairing, as it said itself: its name made a `%` tag (`tag_name`), its OS, and what
+/// it will allow, a line each, for the user to read beside the digits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub name: String,
+    pub os: Os,
+    pub arch: String,
+    pub policy: Vec<String>,
+}
+
+/// The Machines pane's pairing (`docs/ai/remote-workers/plan.md` §3), as the user follows it. The
+/// code is the shell's alone: never here, nor in the state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pairing {
+    /// The code field is open. `error`: why the last code was not taken.
+    Code {
+        error: Option<String>,
+    },
+    /// The window is open until `closes` (ms): waiting for the worker's handshake.
+    Waiting {
+        closes: u64,
+    },
+    /// The worker proved the code: compare the digits (the shell's alone). `allowed`: its user
+    /// pressed Allow.
+    Compare {
+        peer: Peer,
+        allowed: bool,
+        closes: u64,
+    },
+    /// The user pressed Pair: the pins are being written.
+    Confirmed {
+        peer: Peer,
+    },
+    Failed {
+        why: String,
+    },
+}
+
+/// The shell's word on the pairing under way.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PairStep {
+    /// The code parsed and the window opened.
+    Waiting {
+        closes: u64,
+    },
+    /// The code was not taken (a typo): the field stays.
+    Mistyped {
+        why: String,
+    },
+    Compare {
+        peer: Peer,
+    },
+    Allowed,
+    /// Both pins written: the worker joins the list.
+    Paired {
+        worker: Worker,
+    },
+    Failed {
+        why: String,
+    },
+}
+
+/// `name` as a `%` tag can name it: lower case, a run of anything else one `-`, a letter first,
+/// at most 32 characters. `DESKTOP-4F2K9` is `desktop-4f2k9`, `Bryan's PC` `bryan-s-pc`; none
+/// left, `worker`.
+pub fn tag_name(name: &str) -> String {
+    let mut tag = String::new();
+    // A Mac's host name, `atlas.local`: `atlas`, as the Mac calls itself.
+    let local = name.len() > 6
+        && name.is_char_boundary(name.len() - 6)
+        && name[name.len() - 6..].eq_ignore_ascii_case(".local");
+    let name = if local { &name[..name.len() - 6] } else { name };
+    for c in name.chars().flat_map(char::to_lowercase) {
+        match c.is_ascii_alphanumeric() {
+            true => tag.push(c),
+            false if !tag.is_empty() && !tag.ends_with('-') => tag.push('-'),
+            false => {}
+        }
+    }
+    let tag: String = tag.trim_start_matches(|c: char| !c.is_ascii_alphabetic()).chars().take(32).collect();
+    match tag.trim_end_matches('-') {
+        "" => "worker".into(),
+        tag => tag.into(),
+    }
+}
+
+/// `tag` not yet taken among `taken`, whatever the case: else `tag-2`, `tag-3`, …
+pub fn unique_name(tag: &str, taken: &[&str]) -> String {
+    let free = |name: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(name));
+    (1..).map(|n| if n == 1 { tag.to_string() } else { format!("{tag}-{n}") }).find(|n| free(n)).unwrap_or_default()
 }
 
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    Hello { os: Os, arch: String, runners: Vec<RunnerId>, aliases: Vec<String>, policy_rev: u64 },
+    /// `offline_limit`: its jobs' lease (ms) with the main gone; 0, not said.
+    Hello {
+        os: Os,
+        arch: String,
+        runners: Vec<RunnerId>,
+        aliases: Vec<String>,
+        policy_rev: u64,
+        offline_limit: u64,
+    },
     Vitals(Vitals),
 }
 
@@ -96,6 +206,10 @@ pub const WORKERS_ALONE: &str = "only a worker says its status";
 pub const USERS_ALONE: &str = "only the user pairs, removes or assigns a worker";
 /// Why a lost link from anyone but ottospace is refused.
 pub const SHELLS_ALONE: &str = "only ottospace says a worker's link dropped";
+/// Why the Machines pane's pairing controls from anyone but the user are refused.
+pub const PAIRS_ALONE: &str = "only the user pairs a worker";
+/// Why a pairing's progress or the paired list from anyone but ottospace is refused.
+pub const LINKS_ALONE: &str = "only ottospace says how a pairing goes";
 
 /// A worker sends only its own status; nobody else sends it. Pairing, removal and assignment
 /// are the user's; a lost link the shell's.
@@ -110,6 +224,22 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         }
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
+        (
+            Action::MachinesPair
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. },
+            Origin::User,
+        ) => None,
+        (
+            Action::MachinesPair
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. },
+            _,
+        ) => Some(PAIRS_ALONE),
+        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, Origin::System) => None,
+        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, _) => Some(LINKS_ALONE),
         _ => None,
     }
 }
@@ -212,7 +342,8 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
     here(None)
 }
 
-fn os_name(os: Os) -> &'static str {
+/// `macOS`, `Windows`, `Linux`.
+pub fn os_name(os: Os) -> &'static str {
     match os {
         Os::Mac => "macOS",
         Os::Windows => "Windows",
@@ -235,6 +366,7 @@ mod tests {
             aliases: vec!["app".into()],
             policy_rev: 1,
             vitals: None,
+            offline_limit: 0,
         }
     }
 
@@ -320,6 +452,20 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_made_a_tag_and_kept_apart() {
+        assert_eq!(tag_name("DESKTOP-4F2K9"), "desktop-4f2k9");
+        assert_eq!(tag_name("Bryan's PC"), "bryan-s-pc");
+        assert_eq!((tag_name("atlas.local"), tag_name(".local")), ("atlas".into(), "local".into()));
+        assert_eq!((tag_name("42box"), tag_name("--"), tag_name("Zoë")), ("box".into(), "worker".into(), "zo".into()));
+        assert_eq!(tag_name(&"a".repeat(40)).len(), 32);
+        assert_eq!(unique_name("atlas", &["Atlas", "atlas-2"]), "atlas-3");
+        assert_eq!(unique_name("atlas", &["mini"]), "atlas");
+        for name in ["DESKTOP-4F2K9", "Bryan's PC", "--", "a.b.c"] {
+            assert!(crate::compose::taggable('%', &tag_name(name)), "{name}");
+        }
+    }
+
+    #[test]
     fn a_worker_says_only_its_own_status_and_only_the_user_pairs_removes_or_assigns() {
         let w = WorkerId(7);
         let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, on_battery: false, jobs: 0, at: 0 });
@@ -333,5 +479,9 @@ mod tests {
         assert_eq!((refusal(&assign, Origin::User), refusal(&assign, Origin::Socket)), (None, Some(USERS_ALONE)));
         let lost = Action::WorkerLost { worker: w, at: 0 };
         assert_eq!((refusal(&lost, Origin::System), refusal(&lost, Origin::User)), (None, Some(SHELLS_ALONE)));
+        let pair = Action::MachinesPairConfirm;
+        assert_eq!((refusal(&pair, Origin::User), refusal(&pair, Origin::Socket)), (None, Some(PAIRS_ALONE)));
+        let step = Action::MachinesPairing { pair: PairStep::Allowed };
+        assert_eq!((refusal(&step, Origin::System), refusal(&step, Origin::User)), (None, Some(LINKS_ALONE)));
     }
 }

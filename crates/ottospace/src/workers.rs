@@ -1,0 +1,951 @@
+//! Shell half of remote workers (`workers` flag; `docs/ai/remote-workers/plan.md` §2 to §4): this
+//! Mac's listener, each worker's connection, pairing with the code the user typed, and reconnects
+//! from pinned keys. The link's rules are `ottospace-link`'s; what a worker says goes to the core
+//! as `Origin::Worker`. Open only while the flag is on and a worker is paired or pairing.
+
+use std::collections::HashMap;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Window};
+use ottospace_core::features::Feature;
+use ottospace_core::runner::RunnerId;
+use ottospace_core::workers::{
+    self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
+};
+use ottospace_core::{Action, Origin};
+use ottospace_link::code::PairingCode;
+use ottospace_link::frame::Decoder;
+use ottospace_link::limits::{ConnId, Gate, Limits};
+use ottospace_link::msg::{ToMain, ToWorker, WorkerHello};
+use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Step, WINDOW_MS};
+use ottospace_link::reconnect::{Accept, Greeted, Greeting, Reconciled};
+use ottospace_link::{Key, Keypair, Session};
+
+use crate::{Workspace, config, now_ms};
+
+pub(crate) mod job;
+pub(crate) mod keys;
+
+use keys::{Book, Paired};
+
+/// `XXpsk3`'s first message, in bytes.
+const PAIR_MSG1: usize = 48;
+/// The threads' news waiting for the UI thread: past it, readers and accepts wait (the kernel's
+/// backlog then refuses), so a flood holds no more sockets or bytes than this.
+const NEWS: usize = 256;
+/// After the user's Pair, how long the worker has to finish.
+const COMMIT_WAIT: Duration = Duration::from_secs(30);
+/// How often the interfaces' addresses are read again.
+const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
+/// How often each worker's jobs' lease is renewed: well inside the shortest offline limit (1 s).
+const RENEW_EVERY: Duration = Duration::from_millis(250);
+/// A refused key is asked for again this long after, or at the user's Pair.
+const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// What the threads tell the link.
+enum In {
+    Accepted(TcpStream, SocketAddr),
+    Bytes(ConnId, Vec<u8>),
+    Closed(ConnId),
+}
+
+/// One listening address's thread, stopped when dropped.
+struct Acceptor {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Acceptor {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+enum State {
+    /// No frame yet: the first says whether it pairs (`XXpsk3`) or reconnects (`IK`).
+    New,
+    /// `frames`: read so far; the handshake has passed after the second. `name`: the tag the
+    /// worker will have, once it has said its own; `key`: its pin's, once written.
+    Pairing {
+        pairing: Box<MainPairing>,
+        frames: u32,
+        name: Option<(String, WorkerHello)>,
+        key: Option<Key>,
+    },
+    Greeting(Box<Greeting>),
+    Up {
+        key: Key,
+        worker: WorkerId,
+        session: Box<Session>,
+    },
+}
+
+struct Conn {
+    stream: TcpStream,
+    out: Sender<Vec<u8>>,
+    decoder: Decoder,
+    state: State,
+}
+
+/// The link while the flag is on.
+pub(crate) struct Link {
+    tx: SyncSender<In>,
+    rx: Receiver<In>,
+    listening: Vec<Acceptor>,
+    /// The addresses wanted, and when they were read.
+    read: Option<(Instant, Vec<SocketAddr>)>,
+    conns: HashMap<ConnId, Conn>,
+    next: ConnId,
+    gate: Gate,
+    /// This Mac's key, loaded at start or on the user's Pair, never on a peer's connection.
+    keys: Option<Keypair>,
+    /// When loading it last failed: tried again on the user's Pair, or after `KEY_RETRY`.
+    key_failed: Option<Instant>,
+    book: Option<Book>,
+    /// The window the user's code opened, and the connection holding it once one does.
+    window: Option<PairingWindow>,
+    held: Option<ConnId>,
+    /// The code as typed, and the digits to compare: the shell's alone, never the model's or the state's.
+    pub(crate) code: String,
+    pub(crate) digits: Option<String>,
+    /// When the user pressed Pair: the worker finishes within `COMMIT_WAIT`.
+    confirmed: Option<Instant>,
+    /// The pane last redrawn for its clocks: a pairing's, a lease's.
+    drawn: Option<Instant>,
+    /// The tasks running on workers.
+    pub(crate) jobs: job::Jobs,
+    renewed: Option<Instant>,
+}
+
+impl Default for Link {
+    fn default() -> Self {
+        let (tx, rx) = sync_channel(NEWS);
+        Self {
+            tx,
+            rx,
+            listening: Vec::new(),
+            read: None,
+            conns: HashMap::new(),
+            next: 0,
+            // A pinned worker's hello may list 64 aliases: more than a stranger's 4 KiB.
+            gate: Gate::new(Limits { handshake_bytes: 64 * 1024, ..Limits::default() }),
+            keys: None,
+            key_failed: None,
+            book: None,
+            window: None,
+            held: None,
+            code: String::new(),
+            digits: None,
+            confirmed: None,
+            drawn: None,
+            jobs: job::Jobs::default(),
+            renewed: None,
+        }
+    }
+}
+
+/// Whether to load this Mac's key now: not loaded, and the user asked or the last refusal is old.
+fn key_due(loaded: bool, failed: Option<Instant>, asked: bool) -> bool {
+    !loaded && (asked || failed.is_none_or(|at| at.elapsed() >= KEY_RETRY))
+}
+
+/// A worker's id: its key's first bytes, below 2^53 (the SDK's number).
+pub(crate) fn worker_id(key: &Key) -> WorkerId {
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&key[..8]);
+    WorkerId(u64::from_le_bytes(first) & ((1 << 53) - 1))
+}
+
+fn os_of(name: &str) -> Os {
+    match name {
+        "macos" => Os::Mac,
+        "windows" => Os::Windows,
+        _ => Os::Linux,
+    }
+}
+
+/// This Mac's name, as the worker's screen shows it: its host name without `.local`.
+fn this_mac() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `len` bytes into `buf`.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+    let name = ok.then(|| std::ffi::CStr::from_bytes_until_nul(&buf).ok()).flatten();
+    let name = name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = name.trim_end_matches(".local");
+    if name.is_empty() { "this Mac".into() } else { name.into() }
+}
+
+fn listen(addr: SocketAddr, tx: SyncSender<In>) -> std::io::Result<Acceptor> {
+    let listener = TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    // macOS hands the listener's non-blocking mode on: the reader thread blocks.
+                    if stream.set_nonblocking(false).is_err() {
+                        continue;
+                    }
+                    if tx.send(In::Accepted(stream, peer)).is_err() {
+                        return;
+                    }
+                    ottospace_mac::wake::post();
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        }
+    });
+    Ok(Acceptor { addr, stop })
+}
+
+/// A reader thread, whose bytes come to the link, and a writer thread fed by the returned sender.
+fn spawn_conn(id: ConnId, stream: &TcpStream, tx: SyncSender<In>) -> std::io::Result<Sender<Vec<u8>>> {
+    let (mut reader, mut writer) = (stream.try_clone()?, stream.try_clone()?);
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 65_536];
+        loop {
+            let read = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => In::Closed(id),
+                Ok(n) => In::Bytes(id, buf[..n].to_vec()),
+            };
+            let closed = matches!(read, In::Closed(_));
+            if tx.send(read).is_err() || closed {
+                ottospace_mac::wake::post();
+                return;
+            }
+            ottospace_mac::wake::post();
+        }
+    });
+    let (out, sends) = channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        for bytes in sends {
+            if writer.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        // Its sender dropped (`Link::close_sent`): what was queued is written, then it closes.
+        let _ = writer.shutdown(Shutdown::Both);
+    });
+    Ok(out)
+}
+
+impl Link {
+    /// This Mac's key, loaded when due (`key_due`). A failure (the Keychain's prompt denied) is said.
+    fn load_keys(&mut self, home: &std::path::Path, asked: bool) -> Result<(), String> {
+        if !key_due(self.keys.is_some(), self.key_failed, asked) {
+            return match self.keys {
+                Some(_) => Ok(()),
+                None => Err("not loaded".into()),
+            };
+        }
+        let loaded = keys::load(home);
+        self.key_failed = loaded.is_err().then(Instant::now);
+        self.keys = loaded.as_ref().ok().cloned();
+        loaded.map(drop)
+    }
+
+    /// Whether anything needs the port: a worker paired, or a pairing. A removed one is told when
+    /// it next reaches an open port. Without this Mac's key it stays closed.
+    fn wanted(&self) -> bool {
+        self.keys.is_some() && (self.window.is_some() || self.paired())
+    }
+
+    fn paired(&self) -> bool {
+        self.book.as_ref().is_some_and(|b| b.paired.iter().any(|p| !p.revoked))
+    }
+
+    /// Where it listens now, for the pane: `192.168.1.20:7879`, loopback last.
+    pub(crate) fn addresses(&self) -> Vec<SocketAddr> {
+        let mut addrs: Vec<SocketAddr> = self.listening.iter().map(|a| a.addr).collect();
+        addrs.sort_by_key(|a| a.ip().is_loopback());
+        addrs
+    }
+
+    fn send(&self, conn: ConnId, bytes: Vec<u8>) {
+        if let Some(c) = self.conns.get(&conn).filter(|_| !bytes.is_empty()) {
+            let _ = c.out.send(bytes);
+        }
+    }
+
+    /// Closed once what was sent to it is written: a `Revoke` reaches the worker first.
+    fn close_sent(&mut self, conn: ConnId) {
+        self.conns.remove(&conn);
+    }
+
+    fn close(&mut self, conn: ConnId) -> Option<Conn> {
+        let gone = self.conns.remove(&conn)?;
+        let _ = gone.stream.shutdown(Shutdown::Both);
+        Some(gone)
+    }
+}
+
+impl Workspace {
+    /// Each frame: the listener kept to the flag and the settings, the threads' news handled, the
+    /// pairing's time checked.
+    pub(crate) fn tick_workers(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let on = self.model.features.on(Feature::Workers);
+        let Some(home) = config::get().home.clone().filter(|_| on) else {
+            if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
+                let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
+                ids.into_iter().for_each(|id| drop(self.workers.close(id)));
+                (self.workers.listening, self.workers.read, self.workers.window) = (Vec::new(), None, None);
+            }
+            return;
+        };
+        if self.workers.book.is_none() {
+            let mut book = Book::read(&home);
+            let now = now_ms();
+            // A pairing cut off before its last word, ten minutes gone: pair again.
+            if book.paired.iter().any(|p| p.pin.lapsed(now)) {
+                book.paired.retain(|p| !p.pin.lapsed(now));
+                let _ = book.save();
+            }
+            let workers = book.paired.iter().filter(|p| !p.revoked).map(|p| restored(p, now)).collect();
+            self.workers.book = Some(book);
+            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+        }
+        // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
+        if self.workers.paired() {
+            let _ = self.workers.load_keys(&home, false);
+        }
+        self.keep_listening();
+        let news: Vec<In> = self.workers.rx.try_iter().collect();
+        for news in news {
+            match news {
+                In::Accepted(stream, peer) => self.accepted(stream, peer),
+                In::Bytes(conn, bytes) => self.bytes(conn, &bytes, window, cx),
+                In::Closed(conn) => self.closed(conn, window, cx),
+            }
+        }
+        self.flush_jobs();
+        let now = now_ms();
+        for conn in self.workers.gate.expired(now) {
+            self.workers.close(conn);
+        }
+        // The window ran out before both confirms: the code is spent.
+        let confirmed = matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. }));
+        if let Some(w) = &self.workers.window
+            && w.is_spent(now)
+            && !confirmed
+        {
+            self.pair_end(Some("The code ran out: pair again."), window, cx);
+        }
+        if confirmed && self.workers.confirmed.is_some_and(|at| at.elapsed() >= COMMIT_WAIT) {
+            self.pair_end(Some("The worker did not finish pairing: pair again."), window, cx);
+        }
+        // The field closed: what was typed goes.
+        if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
+            self.workers.code.clear();
+        }
+        // Its clocks count down in the pane: once a second while one runs and it shows.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        let counting = matches!(
+            self.model.pairing,
+            Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
+        );
+        let clocks = counting || self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
+        if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            self.workers.drawn = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    /// The listener on the wanted addresses: started, moved or stopped.
+    fn keep_listening(&mut self) {
+        let link = &mut self.workers;
+        if !link.wanted() {
+            link.listening.clear();
+            link.read = None;
+            return;
+        }
+        let due = link.read.as_ref().is_none_or(|(at, _)| at.elapsed() >= ADDRESSES_EVERY);
+        if due {
+            let settings = config::live().workers.clone().unwrap_or_default();
+            link.read = Some((Instant::now(), crate::remote::addresses_on(settings.port(), &settings.interfaces)));
+        }
+        let want = link.read.as_ref().map(|(_, addrs)| addrs.clone()).unwrap_or_default();
+        link.listening.retain(|a| want.contains(&a.addr));
+        for addr in want {
+            if !link.listening.iter().any(|a| a.addr == addr)
+                && let Ok(acceptor) = listen(addr, link.tx.clone())
+            {
+                link.listening.push(acceptor);
+            }
+        }
+    }
+
+    fn accepted(&mut self, stream: TcpStream, peer: SocketAddr) {
+        let link = &mut self.workers;
+        let id = link.next;
+        link.next += 1;
+        // A peer with this Mac's own address on another interface, or beyond the limits: dropped.
+        if link.gate.admit(id, peer.ip(), now_ms()).is_err() {
+            return drop(stream.shutdown(Shutdown::Both));
+        }
+        let _ = stream.set_nodelay(true);
+        match spawn_conn(id, &stream, link.tx.clone()) {
+            Ok(out) => {
+                drop(link.conns.insert(id, Conn { stream, out, decoder: Decoder::default(), state: State::New }))
+            }
+            Err(_) => link.gate.failed(id, now_ms()),
+        }
+    }
+
+    fn bytes(&mut self, conn: ConnId, bytes: &[u8], window: &Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let Some(up) = self.workers.conns.get(&conn).map(|c| matches!(c.state, State::Up { .. })) else { return };
+        // Pairing past its handshake waits on the users: no longer the gate's.
+        let held = self.workers.held == Some(conn);
+        if !up && !held && self.workers.gate.read(conn, bytes.len(), now).is_err() {
+            self.workers.close(conn);
+            return;
+        }
+        let Some(c) = self.workers.conns.get_mut(&conn) else { return };
+        let frames = match c.decoder.push(bytes) {
+            Ok(frames) => frames,
+            Err(_) => return self.failed(conn, window, cx),
+        };
+        for frame in frames {
+            if !self.workers.conns.contains_key(&conn) {
+                return;
+            }
+            self.frame(conn, &frame, window, cx);
+        }
+    }
+
+    /// One frame of `conn`, by where it stands.
+    fn frame(&mut self, conn: ConnId, frame: &[u8], window: &Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let Some(c) = self.workers.conns.get_mut(&conn) else { return };
+        match std::mem::replace(&mut c.state, State::New) {
+            State::New => {
+                // The listener is closed without a key; the key is never loaded here.
+                let (Some(keys), Some(ephemeral), Some(nonce)) =
+                    (self.workers.keys.clone(), keys::random(), keys::random())
+                else {
+                    return self.failed(conn, window, cx);
+                };
+                // `XXpsk3`'s first message: its ephemeral key and an empty payload's tag (a PSK
+                // handshake keys from `e` on), 48 bytes. `IK`'s also carries its static key: 96.
+                if frame.len() == PAIR_MSG1 {
+                    let open =
+                        self.workers.window.as_ref().is_some_and(|w| w.is_open(now) && self.workers.held.is_none());
+                    let accepted = (self.workers.window.as_ref())
+                        .filter(|_| open)
+                        .map(|w| w.accept(conn, &keys, ephemeral, nonce, &this_mac(), now));
+                    let Some(Ok(pairing)) = accepted else {
+                        // No window yet: the worker tries again, unpenalized, its source's back-off kept.
+                        self.workers.gate.release(conn);
+                        return drop(self.workers.close(conn));
+                    };
+                    let pairing = Box::new(pairing);
+                    self.set_state(conn, State::Pairing { pairing, frames: 0, name: None, key: None });
+                    return self.frame(conn, frame, window, cx);
+                }
+                let book = self.workers.book.as_ref();
+                let read = Accept::new(&keys, ephemeral)
+                    .and_then(|accept| accept.read(frame, now, |k| book.and_then(|b| b.pin(k))));
+                match read {
+                    Ok((greeting, msg2)) => {
+                        self.set_state(conn, State::Greeting(Box::new(greeting)));
+                        self.workers.send(conn, msg2);
+                    }
+                    Err(_) => self.failed(conn, window, cx),
+                }
+            }
+            State::Pairing { mut pairing, frames, name, key } => {
+                let Some(w) = self.workers.window.as_mut() else { return self.failed(conn, window, cx) };
+                match pairing.read(w, frame, now) {
+                    Ok(step) => {
+                        if frames == 1 {
+                            // Message 3 passed: this candidate holds the code.
+                            self.workers.gate.passed(conn);
+                            self.workers.held = Some(conn);
+                        }
+                        self.set_state(conn, State::Pairing { pairing, frames: frames + 1, name, key });
+                        self.pair_steps(conn, step, window, cx);
+                    }
+                    Err(e) if self.workers.held == Some(conn) => self.pair_end(Some(&pair_failure(e)), window, cx),
+                    Err(_) => self.failed(conn, window, cx),
+                }
+            }
+            State::Greeting(greeting) => {
+                let book = self.workers.book.as_ref();
+                match greeting.read(frame, now, |k| book.and_then(|b| b.pin(k))) {
+                    Ok(Greeted::More(g)) => self.set_state(conn, State::Greeting(Box::new(g))),
+                    Ok(Greeted::Done { hello, reconciled, send, session }) => {
+                        self.workers.gate.passed(conn);
+                        self.workers.send(conn, send);
+                        // Another pairing, or a pin that lapsed: the worker forgets it; Remove here.
+                        let Some(mut session) = session else { return self.workers.close_sent(conn) };
+                        let key = session.remote();
+                        let revoked = self.workers.book.as_ref().and_then(|b| b.find(&key)).is_none_or(|p| p.revoked);
+                        if revoked {
+                            if let Ok(bytes) = session.seal(&ToWorker::Revoke) {
+                                self.workers.send(conn, bytes);
+                            }
+                            if let Some(book) = self.workers.book.as_mut() {
+                                book.remove(&key);
+                                let _ = book.save();
+                            }
+                            return self.workers.close_sent(conn);
+                        }
+                        if let Some(book) = self.workers.book.as_mut().filter(|_| reconciled == Reconciled::Activate) {
+                            book.activate(&key);
+                            let _ = book.save();
+                        }
+                        let worker = worker_id(&key);
+                        // A pairing cut off after both pins: its worker joins the list now.
+                        if !self.model.workers.iter().any(|w| w.id == worker)
+                            && let Some(p) = self.workers.book.as_ref().and_then(|b| b.find(&key))
+                        {
+                            let mut workers = self.model.workers.clone();
+                            workers.push(restored(p, now));
+                            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+                        }
+                        // One connection a worker: an older one is gone.
+                        let older: Vec<ConnId> = (self.workers.conns.iter())
+                            .filter(|(id, c)| **id != conn && matches!(c.state, State::Up { key: k, .. } if k == key))
+                            .map(|(id, _)| *id)
+                            .collect();
+                        older.into_iter().for_each(|id| drop(self.workers.close(id)));
+                        self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
+                        let rev = hello.policy_rev;
+                        let said = Said::Hello {
+                            os: os_of(&hello.os),
+                            arch: hello.arch,
+                            runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
+                            aliases: hello.aliases,
+                            policy_rev: hello.policy_rev,
+                            offline_limit: hello.offline_limit,
+                        };
+                        self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
+                        // Its jobs: an unanswered `Start` again; answers bound to its policy now.
+                        self.workers.jobs.hello(worker, rev);
+                        let out = self.workers.jobs.outgoing(worker, true);
+                        self.send_to(worker, out);
+                    }
+                    Err(_) => self.failed(conn, window, cx),
+                }
+            }
+            State::Up { key, worker, mut session } => {
+                let msg = session.open::<ToMain>(frame);
+                self.set_state(conn, State::Up { key, worker, session });
+                match msg {
+                    Ok(None) => {}
+                    Ok(Some(msg)) => self.worker_message(worker, msg, window, cx),
+                    Err(_) => {
+                        self.workers.close(conn);
+                        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the conversations asked of their workers, sent to those whose link is up; and,
+    /// every `RENEW_EVERY`, each worker's jobs' lease renewed.
+    fn flush_jobs(&mut self) {
+        self.workers.jobs.take_asked();
+        let up: Vec<WorkerId> = (self.workers.conns.values())
+            .filter_map(|c| match c.state {
+                State::Up { worker, .. } => Some(worker),
+                _ => None,
+            })
+            .collect();
+        let renew = self.workers.renewed.is_none_or(|at| at.elapsed() >= RENEW_EVERY);
+        if renew {
+            self.workers.renewed = Some(Instant::now());
+        }
+        for worker in up {
+            let mut out = self.workers.jobs.outgoing(worker, false);
+            let jobs = self.workers.jobs.of(worker);
+            if renew && !jobs.is_empty() {
+                out.push(ToWorker::Renew { jobs });
+            }
+            self.send_to(worker, out);
+        }
+    }
+
+    /// Sealed and sent to `worker`, if its link is up.
+    fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
+        let up = self
+            .workers
+            .conns
+            .iter_mut()
+            .find(|(_, c)| matches!(&c.state, State::Up { worker: w, .. } if *w == worker));
+        let Some((id, Conn { state: State::Up { session, .. }, .. })) = up else { return };
+        let id = *id;
+        let sealed: Vec<Vec<u8>> = msgs.iter().filter_map(|m| session.seal(m).ok()).collect();
+        sealed.into_iter().for_each(|bytes| self.workers.send(id, bytes));
+    }
+
+    fn set_state(&mut self, conn: ConnId, state: State) {
+        if let Some(c) = self.workers.conns.get_mut(&conn) {
+            c.state = state;
+        }
+    }
+
+    /// A worker's message after its `Hello`: its load now. Jobs' messages come with sending tasks.
+    fn worker_message(&mut self, worker: WorkerId, msg: ToMain, window: &Window, cx: &mut Context<Self>) {
+        if !matches!(msg, ToMain::Vitals(_)) {
+            let back = self.workers.jobs.heard(worker, msg);
+            return self.send_to(worker, back);
+        }
+        if let ToMain::Vitals(v) = msg {
+            let vitals = Vitals {
+                cpu: v.cpu.min(100),
+                memory: v.memory.min(100),
+                on_battery: v.on_battery,
+                jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
+                at: now_ms(),
+            };
+            self.dispatch(
+                Action::WorkerSaid { worker, said: Said::Vitals(vitals) },
+                Origin::Worker(worker),
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// The pairing's steps: what to send, what the pane shows, the pin to write.
+    fn pair_steps(&mut self, conn: ConnId, step: Step, window: &Window, cx: &mut Context<Self>) {
+        let mut steps = vec![step];
+        while let Some(step) = steps.pop() {
+            self.workers.send(conn, step.send);
+            match step.notice {
+                Some(Notice::Worker { digits, hello }) => {
+                    let mut taken: Vec<&str> = self.model.workers.iter().map(|w| w.name.as_str()).collect();
+                    let book = self.workers.book.as_ref();
+                    let kept = book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
+                    taken.extend(kept.map(|p| p.name.as_str()));
+                    self.workers.digits = Some(digits);
+                    let name = core_workers::unique_name(&core_workers::tag_name(&hello.name), &taken);
+                    let peer = Peer {
+                        name: name.clone(),
+                        os: os_of(&hello.os),
+                        arch: hello.arch.clone(),
+                        policy: hello.policy.clone(),
+                    };
+                    if let Some(Conn { state: State::Pairing { name: kept, .. }, .. }) =
+                        self.workers.conns.get_mut(&conn)
+                    {
+                        *kept = Some((name, hello));
+                    }
+                    self.dispatch(
+                        Action::MachinesPairing { pair: PairStep::Compare { peer } },
+                        Origin::System,
+                        window,
+                        cx,
+                    );
+                }
+                Some(Notice::Allowed) => {
+                    self.dispatch(Action::MachinesPairing { pair: PairStep::Allowed }, Origin::System, window, cx);
+                }
+                Some(Notice::Commit(pin)) => {
+                    let Some(Conn { state: State::Pairing { name: Some((name, hello)), key, .. }, .. }) =
+                        self.workers.conns.get_mut(&conn)
+                    else {
+                        return self.pair_end(Some("The worker said nothing of itself."), window, cx);
+                    };
+                    *key = Some(pin.peer);
+                    // Paired again (its user forgot this Mac): it keeps its name, so its `%` tag.
+                    let old = self.workers.book.as_ref().and_then(|b| b.find(&pin.peer)).filter(|p| !p.revoked);
+                    let name = old.map_or_else(|| name.clone(), |p| p.name.clone());
+                    let paired = Paired { name, os: hello.os.clone(), arch: hello.arch.clone(), pin, revoked: false };
+                    let Some(book) = self.workers.book.as_mut() else { return };
+                    let before = book.paired.clone();
+                    book.remove(&paired.pin.peer);
+                    book.paired.push(paired);
+                    if book.save().is_err() {
+                        book.paired = before;
+                        return self.pair_end(Some("This Mac could not keep the worker's key."), window, cx);
+                    }
+                    let (Some(w), Some(Conn { state: State::Pairing { pairing, .. }, .. })) =
+                        (self.workers.window.as_mut(), self.workers.conns.get_mut(&conn))
+                    else {
+                        return;
+                    };
+                    match pairing.committed(w) {
+                        Ok(next) => steps.push(next),
+                        Err(e) => return self.pair_end(Some(&pair_failure(e)), window, cx),
+                    }
+                }
+                Some(Notice::Paired) => {
+                    let Some(Conn { state: State::Pairing { key: Some(key), .. }, .. }) = self.workers.conns.get(&conn)
+                    else {
+                        return;
+                    };
+                    let key = *key;
+                    if let Some(book) = self.workers.book.as_mut() {
+                        book.activate(&key);
+                        let _ = book.save();
+                    }
+                    let worker = self.workers.book.as_ref().and_then(|b| b.find(&key)).map(|p| restored(p, now_ms()));
+                    (self.workers.window, self.workers.held) = (None, None);
+                    (self.workers.digits, self.workers.confirmed) = (None, None);
+                    if let Some(worker) = worker {
+                        let step = PairStep::Paired { worker };
+                        self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+                    }
+                }
+                Some(Notice::Main { .. }) | None => {}
+            }
+        }
+    }
+
+    /// The user's Enter in the code field: the code parsed, the window opened.
+    pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let code = std::mem::take(&mut self.workers.code);
+        // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
+        let home = config::get().home.clone();
+        if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
+            let step = PairStep::Failed { why: format!("This Mac's key: {e}") };
+            return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
+        }
+        let step = match PairingCode::parse(&code) {
+            Ok(code) => {
+                let now = now_ms();
+                (self.workers.window, self.workers.held) = (Some(PairingWindow::open(&code, now)), None);
+                PairStep::Waiting { closes: now + WINDOW_MS }
+            }
+            Err(_) => PairStep::Mistyped { why: "That is not the code: check each character.".into() },
+        };
+        self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+    }
+
+    /// `Effect::WorkerPairConfirm`: the user's Pair, sent.
+    pub(crate) fn pair_confirm(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(conn) = self.workers.held else { return };
+        let (Some(w), Some(Conn { state: State::Pairing { pairing, .. }, .. })) =
+            (self.workers.window.as_mut(), self.workers.conns.get_mut(&conn))
+        else {
+            return self.pair_end(Some("The worker is gone."), window, cx);
+        };
+        match pairing.pair(w, now_ms()) {
+            Ok(step) => {
+                self.workers.confirmed = Some(Instant::now());
+                self.pair_steps(conn, step, window, cx)
+            }
+            Err(e) => self.pair_end(Some(&pair_failure(e)), window, cx),
+        }
+    }
+
+    /// `Effect::WorkerPairCancel`: rejected, the code burned, the candidate's connection closed.
+    pub(crate) fn pair_cancel(&mut self) {
+        if let Some(conn) = self.workers.held.take()
+            && let (Some(w), Some(Conn { state: State::Pairing { pairing, .. }, .. })) =
+                (self.workers.window.as_mut(), self.workers.conns.get_mut(&conn))
+        {
+            let bytes = pairing.reject(w);
+            self.workers.send(conn, bytes);
+            self.workers.close_sent(conn);
+        }
+        if let Some(w) = self.workers.window.as_mut() {
+            w.close();
+        }
+        self.workers.window = None;
+        self.workers.code.clear();
+        (self.workers.digits, self.workers.confirmed) = (None, None);
+    }
+
+    /// The pairing ended without the user: the pane says why.
+    fn pair_end(&mut self, why: Option<&str>, window: &Window, cx: &mut Context<Self>) {
+        self.pair_cancel();
+        if let Some(why) = why {
+            let step = PairStep::Failed { why: why.into() };
+            self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+        }
+    }
+
+    /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
+    pub(crate) fn forget_worker(&mut self, worker: WorkerId) {
+        self.workers.jobs.forget(worker);
+        let Some(book) = self.workers.book.as_mut() else { return };
+        let Some(key) = book.paired.iter().find(|p| worker_id(&p.pin.peer) == worker).map(|p| p.pin.peer) else {
+            return;
+        };
+        book.paired.iter_mut().filter(|p| p.pin.peer == key).for_each(|p| p.revoked = true);
+        let up = self.workers.conns.iter_mut().find(|(_, c)| matches!(&c.state, State::Up { key: k, .. } if *k == key));
+        let told = match up {
+            Some((id, Conn { state: State::Up { session, .. }, .. })) => {
+                Some((*id, session.seal(&ToWorker::Revoke).ok()))
+            }
+            _ => None,
+        };
+        if let Some((id, revoke)) = told {
+            if let Some(bytes) = revoke {
+                self.workers.send(id, bytes);
+                if let Some(b) = self.workers.book.as_mut() {
+                    b.remove(&key);
+                }
+            }
+            self.workers.close_sent(id);
+        }
+        if let Some(book) = &self.workers.book {
+            let _ = book.save();
+        }
+    }
+
+    /// A connection that broke a rule or a handshake: closed, its source backed off.
+    fn failed(&mut self, conn: ConnId, window: &Window, cx: &mut Context<Self>) {
+        self.workers.gate.failed(conn, now_ms());
+        self.closed(conn, window, cx);
+    }
+
+    fn closed(&mut self, conn: ConnId, window: &Window, cx: &mut Context<Self>) {
+        let Some(gone) = self.workers.close(conn) else { return };
+        match gone.state {
+            State::Up { worker, .. } => {
+                self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+            }
+            State::Pairing { .. } if self.workers.held == Some(conn) => {
+                self.workers.held = None;
+                let paired = matches!(self.model.pairing, None | Some(core_workers::Pairing::Failed { .. }));
+                if !paired {
+                    self.pair_end(Some("The worker left the pairing."), window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The code field's keys (the user's alone, while the Machines section has the keyboard):
+    /// Crockford characters, ⌫, ↵ to pair, Esc to cancel, ⌘V its pasted text. True: taken.
+    pub(crate) fn pair_code_key(
+        &mut self,
+        key: &str,
+        ch: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
+        // The keyboard is the section's (list mode), not a pane's: a terminal's keys stay its own.
+        if !typing || self.input != Origin::User || !shown || self.model.list.is_none() {
+            return false;
+        }
+        let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
+        let ch = pasted.as_deref().or(ch);
+        match key {
+            "enter" => self.pair_code_enter(window, cx),
+            "escape" => drop(self.dispatch(Action::MachinesPairCancel, Origin::User, window, cx)),
+            "backspace" => drop(self.workers.code.pop()),
+            _ => {
+                let typed = ch.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric());
+                // 21 characters and a check one, at most: what is past it is a mistake anyway.
+                for c in typed.take(26usize.saturating_sub(self.workers.code.len())) {
+                    self.workers.code.push(c.to_ascii_uppercase());
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// The Machines pane in the state: whether it listens, the pairing's step, each worker's `%` tag
+    /// name and state. Never an address, the code or the digits.
+    pub(crate) fn machines_state(&self) -> serde_json::Value {
+        use core_workers::Pairing;
+        let pairing = self.model.pairing.as_ref().map(|p| match p {
+            Pairing::Code { error } => {
+                if error.is_some() {
+                    "mistyped"
+                } else {
+                    "code"
+                }
+            }
+            Pairing::Waiting { .. } => "waiting",
+            Pairing::Compare { allowed: false, .. } => "compare",
+            Pairing::Compare { allowed: true, .. } => "allowed",
+            Pairing::Confirmed { .. } => "confirmed",
+            Pairing::Failed { .. } => "failed",
+        });
+        let now = now_ms();
+        let workers: Vec<serde_json::Value> = (self.model.workers.iter())
+            .map(|w| {
+                let tasks = self.model.worker_tasks(w.id).len();
+                // Its load while up only: the last reading is stale once its link is lost.
+                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                serde_json::json!({
+                    "name": w.name,
+                    "state": crate::machines::state_word(w, now),
+                    "cpu": up.map(|v| v.cpu),
+                    "memory": up.map(|v| v.memory),
+                    "lease_left": w.lease_left(now),
+                    "open": self.model.machines_open.contains(&w.id),
+                    "tasks": tasks,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "listening": !self.workers.listening.is_empty(),
+            "pairing": pairing,
+            "typed": self.workers.code.len(),
+            "workers": workers,
+        })
+    }
+}
+
+/// A kept worker as the core lists it: its link not up yet.
+fn restored(p: &Paired, now: u64) -> Worker {
+    Worker {
+        id: worker_id(&p.pin.peer),
+        name: p.name.clone(),
+        os: os_of(&p.os),
+        arch: p.arch.clone(),
+        link: WorkerLink::Lost { since: now },
+        runners: Vec::new(),
+        aliases: Vec::new(),
+        policy_rev: 0,
+        vitals: None,
+        offline_limit: 0,
+    }
+}
+
+/// What the pane says of a pairing that failed.
+fn pair_failure(e: ottospace_link::Error) -> String {
+    use ottospace_link::Error;
+    match e {
+        Error::Rejected => "The worker's user rejected it.".into(),
+        Error::Expired => "The code ran out: pair again.".into(),
+        Error::Noise => "The worker's code is not the one typed here.".into(),
+        Error::HashMismatch => "The two sides saw different handshakes: pair again.".into(),
+        _ => "The pairing failed: pair again.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_is_loaded_once_and_a_refusal_waits_for_the_user_or_the_retry() {
+        assert!(key_due(false, None, false));
+        assert!(!key_due(true, None, true));
+        let refused = Some(Instant::now());
+        assert!(!key_due(false, refused, false));
+        assert!(key_due(false, refused, true));
+        let old = Instant::now().checked_sub(KEY_RETRY);
+        assert!(old.is_none() || key_due(false, old, false));
+    }
+
+    #[test]
+    fn without_this_macs_key_the_port_stays_closed() {
+        let code = PairingCode::from_random([1; 13]);
+        let mut link = Link { window: Some(PairingWindow::open(&code, 0)), ..Link::default() };
+        assert!(link.window.is_some());
+        assert!(!link.wanted());
+        link.keys = Some(Keypair::from_private([7; 32]));
+        assert!(link.wanted());
+    }
+}

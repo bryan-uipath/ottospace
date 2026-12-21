@@ -1,6 +1,6 @@
 # Two tasks of long titles in a workspace whose checkout has a pull request, in CI's narrow window:
 # the title gives way; the repository, the pull request and `2 tasks ▾` stay whole. Its menu caps each title.
-{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_E2E_WINDOW":"1024x674"}}
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_E2E_WINDOW":"1024x674"}}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
 {"click":"repo:{ROOT}/repos/canvas-app-3"}

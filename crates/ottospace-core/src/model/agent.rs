@@ -69,6 +69,24 @@ impl Model {
         self.profile_rule(name).2.min(cap)
     }
 
+    /// The reach each step of `pane`'s page is checked against (`ax_web::hop`) while a task holds it
+    /// (a grant, or its own `web_open`): its profile's. None: the user's alone, never checked.
+    pub fn web_guard(&self, pane: PaneId) -> Option<agent_mode::WebReach> {
+        let held = self.agent.level(pane) != Level::Off || self.agent.opened.contains_key(&pane);
+        let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
+        (held && web).then(|| self.web_reach(self.profile_of(pane).as_deref().unwrap_or(agent_mode::DEFAULT_PROFILE)))
+    }
+
+    /// Whether `pane`'s page's requests are recorded (`web_network`): a web page with the
+    /// `web_devtools` flag, granted above Off (a `web_open` pane the user set Off is not), showing
+    /// no file the user opened (`FILES_USERS`).
+    pub fn web_records(&self, pane: PaneId) -> bool {
+        self.features.on(Feature::WebDevtools)
+            && self.agent.level(pane) != Level::Off
+            && matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }))
+            && !self.shows_no_web_page(pane)
+    }
+
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
     /// panes; none at `off`, whose name is the user's alone.
     fn profile_views(&self) -> Vec<agent_mode::ProfileView> {
@@ -187,7 +205,7 @@ impl Model {
         if grant.level < Level::See {
             return Err(off_at(pane));
         }
-        if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
+        if matches!(what, AppUse::Console | AppUse::Wait | AppUse::Network) && !self.features.on(Feature::WebDevtools) {
             return Err(Feature::WebDevtools.off().into());
         }
         // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.

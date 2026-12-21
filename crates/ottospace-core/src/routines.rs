@@ -1660,7 +1660,9 @@ mod tests {
             owner: None,
             tab: false,
         });
-        let viewer = m.focused;
+        // Its conversation keeps the keyboard: the viewer opens beside it.
+        let viewer =
+            m.panes.iter().find(|pane| matches!(pane.kind, crate::model::Kind::File { .. })).map(|pane| pane.id);
         m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
         assert_ne!(m.focused, viewer);
         assert!(!m.update(ask.clone()).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
@@ -1872,6 +1874,39 @@ mod tests {
         assert_eq!((m.focused, m.list), (pane, None));
         // Only the user's ▤ opens one.
         assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn a_report_opens_in_its_runs_own_workspace_which_closes_with_its_last_pane() {
+        use crate::model::spaces::Owner;
+        use crate::model::web::Page;
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let before = m.space().clone();
+        let run = m.tasks.add("made-up-ci".into(), 3, State::NeedsYou);
+        m.tasks.set_routine(run, "made-up-ci");
+        m.update(Action::RoutineVerdict { task: run, text: None, report: Some(Report::Html) }.sent_by(Origin::System));
+        m.tasks.set_state(run, State::Done);
+        // ▤: the report asked of the shell; the workspace on show stays until a pane will open.
+        let ask = Action::RoutineReport { name: "made-up-ci".into() };
+        assert!(m.update(ask.clone()).contains(&Effect::OpenReport { task: run, report: Report::Html }));
+        assert_eq!(m.space(), &before);
+        // The shell, drawing pages: the run's workspace, made and selected, its page there.
+        m.update(Action::SpaceOpen { space: Owner::Task { id: run } });
+        assert_eq!(m.space(), &Owner::Task { id: run });
+        m.update(Action::PageOpen { page: Page::Report { task: run } });
+        let pane = m.page_pane(&Page::Report { task: run });
+        assert!(pane.is_some_and(|id| m.tab_of(id) == m.tabs.get(m.active).map(|t| t.id)));
+        // ▤ again from elsewhere: that page, no second workspace.
+        m.update(Action::SpaceOpen { space: before.clone() });
+        assert!(!m.update(ask).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
+        assert_eq!((m.space(), m.focused), (&Owner::Task { id: run }, pane));
+        // Its last pane closed by the user: the workspace goes.
+        m.update(Action::Close { pane: None });
+        assert!(!m.spaces.iter().any(|space| space.of == Owner::Task { id: run }));
     }
 
     #[test]

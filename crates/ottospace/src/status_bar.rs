@@ -238,7 +238,7 @@ impl Workspace {
         let agents = self.drawer.agents.iter().filter(|(_, agent)| !agent.terminal.exited());
         let agents = agents.map(|(of, agent)| (Holder::Agent(of.clone()), agent.terminal.pid()));
         let natives = self.drawer.native.iter().filter(|(_, native)| !native.reaped());
-        let natives = natives.map(|(of, native)| (Holder::Agent(of.clone()), native.pid()));
+        let natives = natives.filter_map(|(of, native)| Some((Holder::Agent(of.clone()), native.pid()?)));
         let roots = self.model.holder_spaces(panes.chain(agents).chain(natives).collect());
         if let Ok(mut held) = reader.roots.lock() {
             *held = roots;

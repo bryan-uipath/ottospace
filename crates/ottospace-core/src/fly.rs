@@ -10,7 +10,7 @@ pub const FADE_MS: f32 = 150.;
 /// The box's corner radius at rest, in points.
 pub const RADIUS: f32 = 10.;
 
-/// The grow into a new task's pane (`pane_tabs`): quicker, as the pane is where the eye already is.
+/// The grow into a new task's pane: quicker, as the pane is where the eye already is.
 pub const FILL_MS: f32 = 200.;
 /// How long the landed ghost waits at most for the pane's page to paint before fading (a page stuck).
 pub const FILL_WAIT_MS: f32 = 1000.;
@@ -47,7 +47,7 @@ pub fn frame(t: f32, grow: bool, calm: bool) -> Option<Frame> {
     Some(Frame { at, alpha, dim, radius: RADIUS * (1. - at) })
 }
 
-/// The ghost `t` ms after a new task's box left, growing into its conversation's pane (`pane_tabs`):
+/// The ghost `t` ms after a new task's box left, growing into its conversation's pane:
 /// it lands by 80%, fading into the pane drawn under it from 50%, or, once landed, from when the
 /// pane's page painted (`shown`, ms; None: not yet), `FILL_WAIT_MS` at most: never the native
 /// conversation, then the page snapping in. None once over, and under Reduce Motion.

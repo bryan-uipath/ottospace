@@ -381,7 +381,8 @@ def session(args, result):
                 click(inst, *inst.control("talk:talk-close", [0.5, 0.5]))
                 time.sleep(0.5)
                 mark(trace, "x_open")
-                click(inst, *inst.control("drawer-rail:1", [0.5, 0.5]))
+                # Its empty place offers it back.
+                click(inst, *inst.control("home:conversation", [0.5, 0.5]))
                 time.sleep(0.7)
         if args.idle_s:
             # At rest, the drawer open on the page: frames drawn, paints and begin frames sent.

@@ -52,6 +52,10 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
                        display's refresh sets a floor the app cannot go under (a frame: 16.7 ms at
                        60 Hz, 13.3 at 75, 8.3 at 120); the app's share must stay under one 120 Hz frame.
 
+  editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer (`editor`) at CI's window:
+                       each key's request to its reply, which waits for the frame that draws it (ms),
+                       p50 / p95 / max. Reported, no threshold.
+
 Startups: median and p90 of --runs launches (cold: --cold-runs). With --compare, both sides
 run alternately, so drift of the machine falls on both; the deltas are printed and the exit
 status is 1 when one passes a threshold (THRESHOLDS below), 2 when the bench itself failed.
@@ -310,7 +314,8 @@ def long_run(binary):
         inst.ok({"cmd": "type", "pane": panes[0], "text": loop})
         time.sleep(1)
         out["cpu_stream_pct"] = cpu_over(inst, STREAM_S)["cpu_pct"]
-        # The same, its pane in a tab not on show: nothing on screen changes, so no frame need draw.
+        # The same, its pane behind a new tab of its own: nothing on screen changes, so no frame need draw.
+        inst.ok({"cmd": "focus", "pane": panes[0]})
         inst.ok({"cmd": "new_tab"})
         time.sleep(1)
         hidden = cpu_over(inst, STREAM_S)
@@ -528,6 +533,29 @@ def typing(binary, full, busy):
         inst.close()
 
 
+def editor_typing(binary, scratch):
+    """Keys typed into a 2 MB Rust file in an editable viewer: each key's request to the reply after
+    the frame that drew it (ms). None: a build with no editor."""
+    path = os.path.join(scratch, "typed.rs")
+    with open(path, "w") as f:
+        f.write("".join(f"fn sow_{n}() -> u32 {{\n    let seed = \"kale\";\n    {n}\n}}\n\n" for n in range(40_000))[:2_000_000])
+    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674", "OTTOSPACE_FEATURES": "editor"})
+    try:
+        inst.ok({"cmd": "open_file", "path": path})
+        if not inst.wait("the file read", lambda: shot.path_get(inst.state(), "state.viewers.1.cursor") is not None,
+                         timeout=60, fail=False):
+            return None
+        inst.ok({"cmd": "key", "keys": "down " * 40 + "cmd-right", "as": "user"})
+        took = []
+        for c in ("let x = 1; " * 10)[:100]:
+            start = time.monotonic()
+            inst.ok({"cmd": "key", "keys": "space" if c == " " else c, "as": "user"})
+            took.append((time.monotonic() - start) * 1000)
+        return {"p50": stat(took, 50), "p95": stat(took, 95), "max": max(took)}
+    finally:
+        inst.close()
+
+
 def stats(values):
     values = sorted(values)
     p90 = values[min(len(values) - 1, max(0, -(-len(values) * 9 // 10) - 1))]  # nearest rank
@@ -633,6 +661,8 @@ def bench(sides, args, scratch):
                 done.append(city_spin(sides[name], scratch, *size))
     say("typing ...")
     typed = {name: {kind: typing(sides[name], full, busy) for kind, full, busy in TYPING} for name in names}
+    say("editor typing ...")
+    edited = {name: editor_typing(sides[name], scratch) for name in names}
     result = {}
     for name in names:
         say(f"memory and CPU, {name} ({IDLE_S + STREAM_S + 20} s) ...")
@@ -653,6 +683,10 @@ def bench(sides, args, scratch):
                 result[name][f"{pre}_app_p99_ms"] = t["app"]["p99"]
         if spun.get(9500):
             result[name]["spin_live_9500_repeats"] = result[name]["spin"][9500]["repeats"]
+        if edited[name]:
+            result[name]["editor_typing_p50_ms"] = round(edited[name]["p50"], 1)
+            result[name]["editor_typing_p95_ms"] = round(edited[name]["p95"], 1)
+            result[name]["editor_typing_max_ms"] = round(edited[name]["max"], 1)
         result[name]["release"] = args.release
     return result, sorted(held)
 
@@ -686,6 +720,9 @@ ROWS = [
     ("typing_busy_app_p99_ms", "    the app's own share, p99 (ms)"),
     ("typing_full_total_p99_ms", "  a full-screen program: key to painted, p99 (ms)"),
     ("typing_full_app_p99_ms", "    the app's own share, p99 (ms)"),
+    ("editor_typing_p50_ms", "typing in a 2 MB Rust file: key to drawn, p50 (ms)"),
+    ("editor_typing_p95_ms", "  p95 (ms)"),
+    ("editor_typing_max_ms", "  max (ms)"),
 ]
 
 

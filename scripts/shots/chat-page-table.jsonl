@@ -1,4 +1,4 @@
-# A table streaming into the conversation pane (`pane_tabs`, `web_conversation`; the web bundle:
+# A table streaming into the conversation pane (`web_conversation`; the web bundle:
 # `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): its half-typed last row waits for its
 # end, so the rows above keep their columns. The stand-in `claude` replays chat-page-table/fixtures.
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}

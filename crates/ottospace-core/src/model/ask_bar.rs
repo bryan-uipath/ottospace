@@ -70,6 +70,12 @@ pub struct AskBar {
     /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
     /// `ARM_MS` on, and it is dropped `PROPOSAL_MS` on.
     pub(crate) shown: Option<u64>,
+    /// The ask its proposal or outcome answers (`Asked::id`): the slip's Send and Drop name it.
+    pub(crate) id: u64,
+    /// What it carried out, and whose words: the slip's Will do line.
+    pub(crate) decided: Option<(Decision, By)>,
+    /// How long the dispatcher took, in ms.
+    pub(crate) took: Option<u64>,
 }
 
 impl AskBar {
@@ -296,6 +302,7 @@ impl Model {
             | Action::AskBarSubmit { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
@@ -323,6 +330,7 @@ impl Model {
             Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
             Action::AskBarKey { enter, chord } => self.ask_bar_key(enter, chord, effects),
+            Action::AskBarAnswer { ask, send } => self.ask_bar_answer(ask, send, effects),
             Action::AskTaskAnswer { task, send } => self.ask_task_answer(task, send, effects),
             Action::AskPreFold { ask } => {
                 let open = self.dispatches.iter().find(|d| d.id == ask).map(|d| self.pre_open(d));
@@ -351,9 +359,12 @@ impl Model {
         let proposal = self.ask_bar.as_mut().and_then(|bar| bar.proposal.take());
         if let Some(decision) = proposal {
             // Checked again: the model may have moved since it was proposed.
-            let said = self.ask_bar_carry(self.remote_say_check(decision, USER), None, effects);
-            let heard = self.ask_bar.as_mut().and_then(|bar| bar.heard.take());
-            self.ask_bar = Some(AskBar { said: Some(said), heard, ..AskBar::default() });
+            let checked = self.remote_say_check(decision, USER);
+            let decided = Some((checked.clone(), By::Sent));
+            let said = self.ask_bar_carry(checked, None, effects);
+            let (heard, id, took) =
+                self.ask_bar.as_mut().map_or((None, 0, None), |bar| (bar.heard.take(), bar.id, bar.took));
+            self.ask_bar = Some(AskBar { said: Some(said), heard, id, decided, took, ..AskBar::default() });
         }
     }
 
@@ -426,6 +437,22 @@ impl Model {
                 self.ask_bar_park(effects);
                 self.ask_bar = None;
             }
+        }
+    }
+
+    /// Send or Drop clicked on the card's proposal of ask `ask`: only while it still shows that one
+    /// (not listening again, no curtain over it), and Send only once armed (`ARM_MS`), as ↵: a click
+    /// on its way as it appeared sends nothing.
+    fn ask_bar_answer(&mut self, ask: u64, send: bool, effects: &mut Vec<Effect>) {
+        let shows = self.curtain.is_none() && self.ask_listening().is_none();
+        let Some(bar) = self.ask_bar.as_ref().filter(|bar| shows && bar.proposal.is_some() && bar.id == ask) else {
+            return;
+        };
+        let armed = bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
+        match send {
+            true if armed => self.ask_bar_confirm(effects),
+            true => {}
+            false => self.ask_bar = None,
         }
     }
 
@@ -502,17 +529,21 @@ impl Model {
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take_if(|asked| asked.id == id)) else {
             return;
         };
-        let (said, proposal) = match answer {
-            Err(why) => (Some(format!("The dispatcher: {why}")), None),
+        let (said, proposal, decided) = match answer {
+            Err(why) => (Some(format!("The dispatcher: {why}")), None, None),
             Ok(answer) => match self.remote_say_decide(&answer, &asked.words, &asked.context, USER) {
-                (decision, true) => (Some(self.ask_bar_carry(decision, None, effects)), None),
                 (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
-                    (None, Some(decision))
+                    (None, Some(decision), None)
                 }
-                (decision, false) => (Some(self.ask_bar_carry(decision, None, effects)), None),
+                (decision, _) => {
+                    let decided = Some((decision.clone(), By::Yours));
+                    (Some(self.ask_bar_carry(decision, None, effects)), None, decided)
+                }
             },
         };
-        self.ask_bar = Some(AskBar { said, proposal, heard: Some(asked.words), ..AskBar::default() });
+        let took = Some(self.now.saturating_sub(asked.since));
+        let heard = Some(asked.words);
+        self.ask_bar = Some(AskBar { said, proposal, heard, id: asked.id, decided, took, ..AskBar::default() });
     }
 
     /// Carries out a checked `decision` as the user's: what the panel says of it. `ask`: the task
@@ -873,6 +904,75 @@ impl Model {
         })
     }
 
+    /// Ask's card as the page draws it (`chat_page::AskSlip`), by its step (`ask_step`): the words
+    /// heard, what was done here, what it will do or holds, each tagged by `Trust`, its outcome.
+    pub fn ask_slip(&self) -> Option<crate::chat_page::AskSlip> {
+        use crate::chat_page::{AskSlip, DispatchLine};
+        let bar = self.ask_bar.as_ref()?;
+        let took = bar.took.map(|ms| format!("{:.1} s", ms as f64 / 1_000.)).unwrap_or_default();
+        let slip = |step, status: &str, heard: Option<&str>| AskSlip {
+            id: bar.id,
+            step,
+            status: status.into(),
+            time: took.clone(),
+            heard: heard.unwrap_or_default().into(),
+            guess: String::new(),
+            here: None,
+            wills: Vec::new(),
+            held: None,
+            outcome: None,
+            line: None,
+        };
+        Some(match self.ask_step()? {
+            Step::Listening => {
+                let on = self.dictation.as_ref()?;
+                let status = if on.press == Press::Closing { "Finishing" } else { "Listening" };
+                let mut s = slip("listening", status, Some(on.settled()));
+                (s.guess, s.time) = (on.volatile().into(), String::new());
+                s
+            }
+            Step::Asking { words, secs, said } => {
+                let mut s = slip("asking", "Asking", Some(words));
+                s.time = if secs > 0 { format!("{secs} s") } else { String::new() };
+                s.line = Some(said.unwrap_or("Asking the dispatcher…").into());
+                s
+            }
+            Step::Proposal { words, decision } => {
+                let mut s = slip("held", "Needs you", words);
+                s.wills = self.will_line(decision, true, None).into_iter().collect();
+                s.held = Some(self.remote_say_shown(decision, USER).text);
+                s
+            }
+            Step::Outcome { words, said, here: true } => {
+                let mut s = slip("done", "Done here", words);
+                s.here = Some(DispatchLine {
+                    icon: "editor",
+                    words: said.into(),
+                    code: "matched here · no model".into(),
+                    trust: Some(Trust::Arrange),
+                    state: "ok",
+                });
+                s
+            }
+            Step::Outcome { words, said, here: false } => {
+                let decided = bar.decided.as_ref();
+                // Done, with its seal, only for what was carried out: a filing still on its way, an
+                // answer or a question back is not.
+                let (step, status) = match decided.map(|(d, _)| d) {
+                    None | Some(Decision::Nothing { .. }) => ("failed", "Not done"),
+                    Some(Decision::NewTask { .. }) => ("sent", "Filing"),
+                    Some(Decision::Reply { .. }) => ("answer", "Answer"),
+                    Some(Decision::Ask { .. }) => ("answer", "Asks you"),
+                    Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
+                };
+                let mut s = slip(step, status, words);
+                s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
+                s.outcome = Some(said.into());
+                s
+            }
+        })
+    }
+
     /// The moved asks already ended, before an action: only those can have been shown ended.
     pub(super) fn asks_ended(&self) -> Vec<u64> {
         self.dispatches.iter().filter(|d| d.outcome.is_some()).map(|d| d.id).collect()
@@ -1038,7 +1138,8 @@ mod tests {
 
     fn model() -> Model {
         let mut m = Model::default();
-        let displays = vec![Display { uid: "a".into(), frame: Frame::new(0., 0., 1600., 1000.), scale: 2. }];
+        let displays =
+            vec![Display { uid: "a".into(), frame: Frame::new(0., 0., 1600., 1000.), scale: 2., visible: None }];
         m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
         let window = |id: u32, name: &str, front| Window {
             id,
@@ -1436,6 +1537,96 @@ mod tests {
         assert_eq!(m.ask_step(), None);
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert_eq!(m.ask_step(), None);
+    }
+
+    #[test]
+    fn the_slip_shows_each_step_its_trust_the_held_words_and_the_outcome() {
+        let mut m = listening("tell the rebase");
+        let heard = Action::DictateHeard { id: "d1".into(), settled: String::new(), volatile: "to h".into() };
+        m.update(heard.sent_by(Origin::System));
+        tick(&mut m, 10_000);
+        let slip = m.ask_slip().unwrap();
+        assert_eq!((slip.step, slip.status.as_str()), ("listening", "Listening"));
+        assert_eq!((slip.heard.as_str(), slip.guess.as_str()), ("tell the rebase", "to h"));
+        key(&mut m, true);
+        mic_closed(&mut m);
+        tick(&mut m, 12_500);
+        let slip = m.ask_slip().unwrap();
+        assert_eq!(
+            (slip.step, slip.time.as_str(), slip.line.as_deref()),
+            ("asking", "2 s", Some("Asking the dispatcher…"))
+        );
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let slip = m.ask_slip().unwrap();
+        assert_eq!((slip.step, slip.id, slip.held.as_deref()), ("held", 1, Some("hurry up")));
+        assert_eq!(slip.time, "2.5 s");
+        let will = &slip.wills[0];
+        assert_eq!((will.trust, will.state, will.words.as_str()), (Some(Trust::Held), "held", "Message Rebase it"));
+        // Sent by the user's ↵: the dispatcher's words, now Send, and the outcome.
+        tick(&mut m, 13_000);
+        tick(&mut m, 13_000 + ARM_MS);
+        key(&mut m, true);
+        let slip = m.ask_slip().unwrap();
+        assert_eq!(
+            (slip.step, slip.status.as_str(), slip.outcome.as_deref()),
+            ("done", "Done", Some("Sent to Rebase it"))
+        );
+        let will = &slip.wills[0];
+        assert_eq!((will.trust, will.code.as_str()), (Some(Trust::Send), "the dispatcher's words · you sent them"));
+        assert_eq!(slip.held, None);
+        // A local match: done here, no dispatcher, no outcome's seal.
+        submit(&mut m, "tile slack and zoom");
+        let slip = m.ask_slip().unwrap();
+        assert_eq!((slip.step, slip.status.as_str(), slip.outcome), ("done", "Done here", None));
+        assert_eq!(
+            slip.here.map(|here| (here.words, here.trust)),
+            Some(("Tiled Slack and Zoom".into(), Some(Trust::Arrange)))
+        );
+        // The dispatcher failed: not done.
+        submit(&mut m, "what now");
+        m.update(Action::AskBarRouted { id: 2, answer: Err("timed out".into()) }.sent_by(Origin::System));
+        let slip = m.ask_slip().unwrap();
+        assert_eq!((slip.step, slip.outcome.as_deref()), ("failed", Some("The dispatcher: timed out")));
+        // A filing on its way, an answer or a question back: not done, no seal.
+        submit(&mut m, "fix the flaky test");
+        routed(&mut m, 3, r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#);
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Filing".into())));
+        submit(&mut m, "what waits");
+        routed(&mut m, 4, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#);
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("answer", "Answer".into())));
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        assert_eq!(m.ask_slip(), None);
+    }
+
+    #[test]
+    fn a_slips_send_or_drop_answers_only_the_proposal_it_drew_once_armed() {
+        let answer = |m: &mut Model, ask, send| m.update(Action::AskBarAnswer { ask, send }.sent_by(Origin::User));
+        let mut m = with_task();
+        tick(&mut m, 1_000);
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        tick(&mut m, 1_100);
+        // A click on its way as it appeared sends nothing; nor one of another ask's.
+        assert_eq!(answer(&mut m, 1, true), []);
+        tick(&mut m, 1_100 + ARM_MS);
+        assert_eq!(answer(&mut m, 2, true), []);
+        assert_eq!(answer(&mut m, 2, false), []);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        // Only the user's.
+        let refused = m.update(Action::AskBarAnswer { ask: 1, send: true }.sent_by(Origin::Socket));
+        assert!(refused.iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        // Under the curtain: nothing.
+        m.update(Action::CurtainDraw { now: 1_700, seed: 7 }.sent_by(Origin::User));
+        assert_eq!(answer(&mut m, 1, true), []);
+        m.curtain = None;
+        assert!(!answer(&mut m, 1, true).is_empty(), "sent");
+        assert_eq!(said(&m), Some("Sent to Rebase it"));
+        // Drop: closed, nothing sent.
+        submit(&mut m, "tell the rebase to stop");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
+        answer(&mut m, 2, false);
+        assert_eq!(m.ask_bar, None);
     }
 
     #[test]

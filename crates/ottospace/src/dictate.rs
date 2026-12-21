@@ -518,36 +518,36 @@ impl Workspace {
     /// The real mic's time and level: the meter is what says it hears you. Bars, never moving on
     /// their own.
     pub(crate) fn dictate_ears_view(&self) -> Option<Div> {
+        let (time, level) = self.dictate_meter()?;
+        let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(time);
+        Some(div().flex_none().flex().items_center().gap_2().child(time).child(crate::listen::bars(level)))
+    }
+
+    /// The real mic's time (`0:03`) and level (0 to 1), as its meter shows them.
+    pub(crate) fn dictate_meter(&self) -> Option<(String, f32)> {
         let ears = self.dictate_ears.as_ref()?;
         let now = Instant::now();
         let secs = now.saturating_duration_since(ears.since).as_secs();
-        let time =
-            div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{}:{:02}", secs / 60, secs % 60));
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(time)
-                .child(crate::listen::bars(ears.meter.shown(now))),
-        )
+        Some((format!("{}:{:02}", secs / 60, secs % 60), ears.meter.shown(now)))
     }
 
     /// ● Listening (Finishing), the meter, and the words heard, unsure ones dim and italic, the
     /// latest in view: the strip's and Ask's panel's.
+    /// A cold model loading for `on`: the meter moves, the words come once it is in.
+    pub(crate) fn dictate_loading(&self, on: &On) -> Option<&'static str> {
+        match &self.dictate_sound {
+            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
+            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
         let state = if closing { "Finishing" } else { "Listening" };
-        // A cold model loading: the meter moves, the words come once it is in.
-        let loading = match &self.dictate_sound {
-            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
-            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
-            _ => None,
-        };
-        let label = label.child(match loading {
+        let label = label.child(match self.dictate_loading(on) {
             Some(model) => format!("{state} · loading {model}"),
             None => state.to_string(),
         });

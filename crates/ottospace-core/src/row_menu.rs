@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), a task's row (Rename, its priority), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename, its priority), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -27,9 +27,6 @@ pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
-    /// The transcript on: its streams stop, or start again.
-    Pause,
-    Resume,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
@@ -132,8 +129,6 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
-            Item::Pause => "pause",
-            Item::Resume => "resume",
             Item::DeleteWorktree => "delete_worktree",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
@@ -182,8 +177,6 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
-            Item::Pause => "Pause",
-            Item::Resume => "Resume",
             Item::DeleteWorktree => "Delete worktree…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
@@ -232,13 +225,11 @@ impl Item {
 /// How much of a pull request's title its menu row draws.
 const MENU_TITLE: usize = 48;
 
-/// Whose menu it is: a row of the bar's, a workspace's item on the top row, or the drawer's
-/// transcript header's.
+/// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuOf {
     Row(ListRow),
     Space(WorkbookId),
-    Transcript,
     /// The Repos section's +.
     ReposAdd,
     /// An app pane's or a slot's ⋯ (`slots` on).
@@ -399,12 +390,6 @@ impl Model {
                 Some((_, false)) => &[Item::CopyPath, Item::Reveal],
                 None => &[],
             },
-            // One decision with the palette's and the menu bar's (`listen_pause_action`).
-            MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen_shown()) {
-                Some(Action::ListenPause { .. }) => &[Item::Pause],
-                Some(Action::ListenResume { .. }) => &[Item::Resume],
-                _ => &[],
-            },
         };
         items.to_vec()
     }
@@ -521,7 +506,7 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
+            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -609,8 +594,6 @@ impl Model {
         let item = items.get(index.or(menu.selected)?)?;
         let at = self.now;
         let workbook = match (&menu.row, item) {
-            (_, Item::Pause) => return Some(Action::ListenPause { at }),
-            (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
@@ -753,9 +736,7 @@ impl Model {
             Action::TaskRename { id } => self.task_rename_edit(id),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
-            action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
-                self.listen_act(action, effects)
-            }
+            action @ Action::ListenShow { .. } => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
@@ -1049,7 +1030,10 @@ mod tests {
         for action in theirs {
             for origin in [Origin::Socket, Origin::System] {
                 assert!(action.takes_keyboard(), "{action:?}");
-                assert_eq!(m.refusal(&action, origin), Some(MENU_OPEN), "{action:?}");
+                // A timer's draft waits for the drawer first (`drawer_collapsed`).
+                let drawer = matches!(action, Action::OpenCompose { .. }) && origin == Origin::System;
+                let why = if drawer { crate::model::rail::DRAWER_USERS } else { MENU_OPEN };
+                assert_eq!(m.refusal(&action, origin), Some(why), "{action:?}");
                 let mut m = opened();
                 m.update(action.clone().sent_by(origin));
                 assert!(m.row_menu().is_some() && m.picker.is_none() && m.compose.is_none(), "{action:?}");
@@ -1162,12 +1146,11 @@ mod tests {
     fn a_tabs_menu_renames_or_closes_it() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::NewTab);
-        let first = m.tabs[m.active - 1].id;
+        let first = m.tabs[m.active].id;
         let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         m.update(Action::RowMenu { row: MenuOf::Tab(first), dots: DOTS, keys: true });
         assert_eq!(items(&m), [Item::Rename, Item::Close]);
-        assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active - 1) }));
+        assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active) }));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Tab { tab, .. }) if tab == first));
         m.update(Action::MarkCancel);

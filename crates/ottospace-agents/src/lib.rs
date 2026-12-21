@@ -52,6 +52,11 @@ impl Untrusted {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// A worker's text as its link carried it (`ottospace-link`), at most `max` bytes.
+    pub fn carried(text: &str, max: usize) -> Self {
+        Self::new(text, max)
+    }
 }
 
 impl fmt::Debug for Untrusted {
@@ -90,6 +95,16 @@ impl Ticket {
     pub fn full(&self) -> &Untrusted {
         &self.full
     }
+
+    /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.
+    pub fn relayed(id: u64) -> Self {
+        Self::new(Value::from(id), TicketKind::Relayed)
+    }
+
+    /// A relayed request's number.
+    pub fn relayed_id(&self) -> Option<u64> {
+        matches!(self.kind, TicketKind::Relayed).then(|| self.id.as_u64()).flatten()
+    }
 }
 
 #[derive(Clone)]
@@ -103,6 +118,8 @@ enum TicketKind {
     CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
+    /// A worker's request (remote workers): its answer goes back over the link.
+    Relayed,
 }
 
 impl PartialEq for Ticket {
@@ -529,6 +546,22 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
+pub struct ModelsAsk {
+    pub argv: Argv,
+    pub lines: Vec<String>,
+    pub read: fn(&str) -> Option<Vec<String>>,
+}
+
+/// `ModelsAsk` for `runner`.
+pub fn models_ask(runner: RunnerId) -> ModelsAsk {
+    match runner {
+        RunnerId::Claude => claude::models_ask(),
+        RunnerId::Codex => codex::models_ask(),
+    }
+}
+
 /// A wire found by `structured` is driven as any other.
 impl<W: Wire + ?Sized> Wire for Box<W> {
     fn opening(&mut self) -> Vec<String> {
@@ -557,6 +590,49 @@ fn excerpt(full: &str) -> (Untrusted, bool) {
     }
 }
 
+/// A worker's request as a card (`Ticket::relayed`): `full`, all it asks, shown in part as a
+/// local request is. Longer than `MAX_APPROVABLE`, or not drawn as it came (an escape, a hidden
+/// mark: the worker escapes what it sends): `AutoDenied`, the caller then denies it.
+pub fn relayed(
+    id: u64,
+    tool: String,
+    label: String,
+    full: &str,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let reason = match full {
+        _ if full.len() > MAX_APPROVABLE => TOO_LONG,
+        _ if ottospace_core::transcript::clean(full) != full => UNDRAWN,
+        _ => {
+            return permission(
+                Ticket::relayed(id),
+                (tool, Station::Other, label),
+                full,
+                Untrusted::default(),
+                questions,
+            );
+        }
+    };
+    let (detail, _) = excerpt(Untrusted::new(full, MAX_APPROVABLE).text());
+    Event::AutoDenied { tool, label, reason, detail }
+}
+
+/// Why a relayed request is denied when its card would not show it as it came.
+const UNDRAWN: &str = "not shown as it came";
+
+/// `Permission` for `full`, all it asks: its excerpt shown, the whole of it on the ticket.
+fn permission(
+    mut ticket: Ticket,
+    (tool, station, label): (String, Station, String),
+    full: &str,
+    claim: Untrusted,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let (detail, cut) = excerpt(full);
+    ticket.full = Untrusted(full.to_string());
+    Event::Permission { ticket, tool, station, label, detail, len: full.len(), cut, claim, questions }
+}
+
 /// A permission request, from the payload it asks to approve (built only by `Payload::field`,
 /// so every value is escaped) and the model's claim about it.
 struct Ask<'a> {
@@ -570,17 +646,12 @@ struct Ask<'a> {
 impl Ask<'_> {
     /// `Permission`, or `AutoDenied` when the payload is longer than `MAX_APPROVABLE`: the
     /// caller then denies it.
-    fn event(self, mut ticket: Ticket) -> Event {
+    fn event(self, ticket: Ticket) -> Event {
         if self.payload.len() > MAX_APPROVABLE {
             return self.denied(TOO_LONG);
         }
-        let full = self.payload.text();
-        let (detail, cut) = excerpt(full);
-        let len = full.len();
-        ticket.full = Untrusted(full.to_string());
         let claim = Untrusted::new(&ottospace_core::escape::escaped(self.claim), MAX_DETAIL);
-        let (tool, label, station) = (self.tool, self.label, self.station);
-        Event::Permission { ticket, tool, station, label, detail, len, cut, claim, questions: Vec::new() }
+        permission(ticket, (self.tool, self.station, self.label), self.payload.text(), claim, Vec::new())
     }
 
     /// The request, denied without asking for `reason`; what it asked is still shown.
@@ -603,7 +674,11 @@ fn kind_of(text: Option<&str>) -> String {
 
 /// A model id as a label: a name in the core's sense (no option-like or credential-like text).
 fn model_of(value: &Value) -> Option<String> {
-    let id = value.as_str()?;
+    model_name(value.as_str()?)
+}
+
+/// `model_of` for a model id as text: a worker's, as its link carried it.
+pub fn model_name(id: &str) -> Option<String> {
     // `[1m]` marks a 1M-token window, as in `ottospace-sessions`: `claude-opus-5-5[1m]`.
     let bare = id.strip_suffix("[1m]").unwrap_or(id);
     // Not credential-shaped (`ghs_…`): a name goes to the state.

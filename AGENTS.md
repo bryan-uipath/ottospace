@@ -229,8 +229,9 @@ Design note: `docs/ai/attention/plan.md`.
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
     stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
     `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; a test run draws it in the
-    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; `slip`: the web
+    build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
+    never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
@@ -296,6 +297,9 @@ Design note: `docs/ai/attention/plan.md`.
     fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
   - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
     dim already in it, `bg`, `bold`, `italic`, `strike`, `underline` `{curly, color}`). Null outside a test run.
+  - State field `viewers[n].styled`: each coloured run of a viewer's lines on show (`row`, bytes
+    `from` and `to` in it, never its text; `token`: `keyword`, `string`, `function` and the rest).
+    Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
@@ -354,7 +358,10 @@ Design note: `docs/ai/attention/plan.md`.
     picture's colours had), `kinds` (how many buildings drawn each kind's roof cap, `code`,
     `test`, `docs`, `config`, `data`; never a path), `changes` (the changes layer: `listed`
     and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
-    `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
+    `removed`; `glows`, closed boxes glowing for a change (`change_dots` off); `dots`, with it on, a dot for each
+    changed file too small to see or in a closed folder, at its own place, close ones merged (`kind`,
+    `at`, `files`); `pins`, with it on, how many changed files' names stand on beams from their places (no
+    other file is named); `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it is over a building: its beam and glowing roof in the picture), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
@@ -430,7 +437,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`docs/ai/ui.md`), for `scripts/shot ui-gallery`; `"page":"dialogs"` or `"examples"`: the
     dialogs' parts, or a question and a form whole (`ui-dialogs`). Outside a test run no client covers the
     user's workspace.
-  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale"}]`, `"main"`: a uid, default
+  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale", "visible"}]`, `visible` optional: below a made-up menu bar and Dock, `"main"`: a uid, default
     the first): made-up displays in place of the real ones from then on, sent to the core as the
     display watcher would (`Action::SetDisplays`). Leaving one out unplugs it, putting it back
     plugs it in again (`model/displays.rs`). Outside a test run only ottospace reads the displays.
@@ -455,6 +462,10 @@ Design note: `docs/ai/attention/plan.md`.
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
+- `OTTOSPACE_MODELS=<program>` (read only under `OTTOSPACE_E2E`) stands for each runner's CLI asked
+  which models it offers (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
+  and its request lines on stdin, it prints the CLI's answer line. A test run that names none asks
+  none: never the user's `claude` or `codex`, and the built-in lists stay.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   names tasks (`summarize.task_names`): given `<title>…</title>` on its stdin, it prints the name; given
   `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:
@@ -584,9 +595,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
   `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
-  fake `claude` is `ottospace-worker-fake`) and its window; then the window, beside a live worker,
-  launched and pictured (the artifact `worker-window`). Never on pull requests; not in "main is red"
-  yet.
+  fake `claude` is `ottospace-worker-fake`) and its window, their clippy (`-D unused`); then the
+  window, beside a live worker, launched and pictured (the artifact `worker-window`); then both in
+  release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
+  `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
+  Never on pull requests; not in "main is red" yet.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.

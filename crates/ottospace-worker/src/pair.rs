@@ -29,7 +29,8 @@ pub(crate) fn pair(home: &Home, addr: &str) -> Result<(), String> {
     }
     let _ = std::io::stdout().flush();
     let hello = WorkerHello {
-        name: hostname(),
+        // A test run's made-up name: never the machine's in a picture.
+        name: if Home::test_run() { "atlas".into() } else { hostname() },
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         policy: policy.lines(),

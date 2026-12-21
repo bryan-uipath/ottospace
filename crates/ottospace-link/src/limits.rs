@@ -118,6 +118,12 @@ impl Gate {
         }
     }
 
+    /// No longer counted, neither passed nor failed: its source's back-off stays as it was. A
+    /// pairing's first message with no window open, say: the worker tries again, unpenalized.
+    pub fn release(&mut self, conn: ConnId) {
+        self.pending.remove(&conn);
+    }
+
     /// The handshake failed (or the peer left): its source backs off.
     pub fn failed(&mut self, conn: ConnId, now: u64) {
         let Some(p) = self.pending.remove(&conn) else { return };
@@ -181,6 +187,20 @@ mod tests {
         assert_eq!(g.admit(8, B, 0), Err(Refusal::Busy));
         g.passed(0);
         assert_eq!(g.admit(8, B, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_release_keeps_the_sources_back_off() {
+        let mut g = Gate::new(Limits::default());
+        g.admit(1, A, 0).unwrap();
+        g.failed(1, 0);
+        g.admit(2, A, 2_000).unwrap();
+        g.release(2);
+        assert_eq!(g.admit(3, B, 2_000), Ok(()));
+        g.failed(3, 2_000);
+        g.admit(4, A, 2_000).unwrap();
+        g.failed(4, 2_000);
+        assert_eq!(g.admit(5, A, 5_999), Err(Refusal::BackOff), "doubled: the release reset nothing");
     }
 
     #[test]
