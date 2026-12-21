@@ -1,4 +1,4 @@
-//! The Agents section (`agents` flag): each persona, what it runs and the tasks it works
+//! The Agents section: each persona, what it runs and the tasks it works
 //! (`docs/ai/agents.md`, step 4). The worker is the default agent; the dispatcher runs what the user
 //! asks of ottospace (`Model::dispatcher`); the briefer its unattended jobs (`Model::briefer`);
 //! then each saved agent, by name.
@@ -345,7 +345,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::agents::Saved;
-    use crate::features::Feature;
     use crate::model::{Action, Origin, Section};
     use crate::tasks::{Assign, State};
 
@@ -524,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_is_behind_its_flag_before_routines_and_its_rows_are_agents_then_their_tasks() {
+    fn the_section_is_before_routines_and_its_rows_are_agents_then_their_tasks() {
         let mut m = Model::default();
         add(&mut m, "untagged", None);
         assert!(m.sections().contains(&Section::Agents));
@@ -540,11 +539,6 @@ mod tests {
         m.update(Action::TaskDismiss { id: 1 });
         m.update(Action::ListUndo);
         assert!(m.personas()[0].tasks.contains(&1));
-
-        // The flag off: no cell, no section.
-        let off = crate::features::Features::all().with(Feature::Agents, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert!(!m.sections().contains(&Section::Agents) && m.sidebar().is_none());
     }
 
     #[test]

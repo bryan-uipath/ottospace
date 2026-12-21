@@ -222,7 +222,6 @@ export type Feature =
   | "suggested_reply"
   | "side_questions"
   | "whisper"
-  | "agents"
   | "later"
   | "cookie_import"
   | "history"
@@ -1435,8 +1434,6 @@ export interface HistoryRow {
 }
 
 export interface AgentsBar {
-  /** The `agents` flag is on. */
-  on: boolean;
   /** The worker, the briefer, then each saved agent. */
   rows: AgentRow[];
 }

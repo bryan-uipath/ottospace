@@ -1,5 +1,4 @@
-# An agent's ⋯ (`agents` flag): its colours, its own checked; each agent's colour beside its name.
-{"env":{"OTTOSPACE_FEATURES":"agents"}}
+# An agent's ⋯: its colours, its own checked; each agent's colour beside its name.
 {"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
 {"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n"}
 {"cmd":"split","kind":"empty"}

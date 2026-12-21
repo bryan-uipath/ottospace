@@ -7192,7 +7192,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
 }
 
 /// The Agents section lists the worker, the dispatcher, the briefer and each saved agent, with what each runs
-/// and its tasks; the user's click on a task's row opens its conversation. Behind its flag.
+/// and its tasks; the user's click on a task's row opens its conversation.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
@@ -7202,7 +7202,7 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
     std::fs::write(home.join("agents/dispatcher.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
     let home_s = home.to_str().unwrap();
-    let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "agents")]);
+    let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s)]);
     otto.call(json!({"cmd": "task_new", "line": "made-up review @bob"}));
     otto.call(json!({"cmd": "task_new", "line": "made-up fix"}));
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
@@ -7262,13 +7262,6 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let reply = otto.user_click(at(rect(&rows[3]["task_rows"][0]), 0.5, 0.5));
     assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);
     drop(otto);
-
-    // The flag off: no section.
-    let otto = Otto::launch_with("agents-section-off", &[("OTTOSPACE_HOME", home_s)]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "agents"}).to_string());
-    assert!(reply.to_string().contains("feature off: agents"), "{reply}");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["agents_bar"], json!({"on": false, "rows": []}));
-    drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -7294,7 +7287,6 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "agents"),
     ];
     let otto = Otto::launch_with("agents-draft", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -8911,28 +8903,30 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["features"], json!([]));
     // Its requests answer why; a section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
-    assert_eq!(otto.raw(&section("agents").to_string())["error"], "feature off: agents");
     assert_eq!(otto.raw(r#"{"cmd":"pane_tab_new"}"#)["error"], "feature off: pane_tabs");
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
     // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"], "{labels:?}");
+    assert_eq!(
+        rails,
+        ["rail:agents", "rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"],
+        "{labels:?}"
+    );
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     // Esc in the section's list closes it: the keyboard is the pane's again.
     otto.user_key("escape");
 
-    // Features… in the palette turns agents on: the settings say so, and its section opens.
+    // Features… in the palette turns side_questions on: the settings say so.
     otto.user_key("cmd-shift-p f e a t u r e s enter");
-    let listed = otto.user_key("w o r k e r");
+    let listed = otto.user_key("b t w");
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
-    assert_eq!((&first["name"], &first["on"]), (&json!("Agents"), &json!(false)), "{listed}");
+    assert_eq!((&first["name"], &first["on"]), (&json!("Side questions (btw)"), &json!(false)), "{listed}");
     let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["agents"]));
+    assert_eq!(on["state"]["features"], json!(["side_questions"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(settings["features"], json!({"agents": true}));
-    assert_eq!(otto.call(section("agents"))["state"]["sidebar"], "agents");
+    assert_eq!(settings["features"], json!({"side_questions": true}));
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -13520,8 +13514,8 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
-/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos and Tasks
-/// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
+/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos, Tasks and
+/// Agents keep their cells. The user's click lists the tools beside it, a line each, and one opens its
 /// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -13542,7 +13536,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
         otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:agents", "rail:more"], "{rails:?}");
 
     // The user's click: the tools beside the …, its foot on the …'s.
     let user_click = |p: [f64; 2]| {
@@ -13591,11 +13585,12 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     );
     otto.user_key("escape");
 
-    // The keys: Repos, Tasks, then the … once, and round again.
+    // The keys: Repos, Tasks, Agents, then the … once, and round again.
     otto.user_key("cmd-alt-left");
     let focus = |keys: &str| otto.user_key(keys)["focus"].clone();
     assert_eq!(focus("cmd-alt-left"), json!({"rail": "repos"}));
-    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
+    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!({"rail": "agents"})));
+    assert_eq!(focus("down"), json!("rail_more"));
     assert_eq!(focus("down"), json!({"rail": "repos"}));
     assert_eq!(focus("up"), json!("rail_more"));
     // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.

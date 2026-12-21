@@ -743,9 +743,9 @@ impl Section {
     /// The flag the section is behind, if any.
     pub fn feature(self) -> Option<Feature> {
         match self {
-            Section::Agents => Some(Feature::Agents),
             Section::History => Some(Feature::History),
-            Section::Projects
+            Section::Agents
+            | Section::Projects
             | Section::Marks
             | Section::Tasks
             | Section::Repos
@@ -4424,10 +4424,6 @@ impl Action {
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
-            Action::ToggleSection { section: Section::Agents }
-            | Action::AgentDraft { .. }
-            | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. } => Some(Feature::History),
@@ -4442,7 +4438,10 @@ impl Action {
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
-            Action::WindowGone { .. }
+            Action::AgentDraft { .. }
+            | Action::AgentOpen { .. }
+            | Action::AgentFold { .. }
+            | Action::WindowGone { .. }
             | Action::WindowOffered { .. }
             | Action::OfferAccept { .. }
             | Action::OfferDismiss { .. }
@@ -4488,7 +4487,8 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection {
                 section:
-                    Section::Projects
+                    Section::Agents
+                    | Section::Projects
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
