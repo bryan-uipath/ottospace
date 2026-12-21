@@ -806,6 +806,7 @@ mod tests {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         m.update(open);
         let id = m.focused.unwrap_or_default();
@@ -947,6 +948,7 @@ mod tests {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             });
             let id = m.focused.unwrap_or_default();
             let read = Read::Shown { lines: 1 };
