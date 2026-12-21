@@ -3673,7 +3673,11 @@ impl Workspace {
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
-            _ if !chat.transcript.live && self.model.shown_draft_chat().is_some() => ("Resume…", ""),
+            _ if !chat.transcript.live
+                && self.model.shown_draft_chat().is_some_and(|shown| shown.subject == chat.subject) =>
+            {
+                ("Resume…", "")
+            }
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };

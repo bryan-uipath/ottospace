@@ -819,13 +819,16 @@ impl Workspace {
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
-    /// parts, decided as it decides them; the queue and the brief, the core's.
-    fn chat_page_foot(&self, subject: &Subject) -> Option<chat_page::Foot> {
+    /// parts, decided as it decides them; the queue and the brief, the core's. A kept pane's
+    /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
+    fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
-        if !self.chat_page_foots(subject) {
-            return None;
-        }
-        let chat = self.model.chat(subject)?;
+        let talk = host == ChatHost::Talk;
+        let chat = if talk {
+            self.model.chat(subject).filter(|_| self.chat_page_foots(subject))?
+        } else {
+            self.page_transcript(subject)?.1?
+        };
         let t = &chat.transcript;
         let (mut placeholder, mut hint, ghost) = self.composer_words(subject, chat);
         // The Deny's words are the card's: the composer says nothing of them.
@@ -833,10 +836,10 @@ impl Workspace {
             (placeholder, hint) = ("".into(), "");
         }
         let editing = self.model.edits(subject).then(|| self.editing_words());
-        let open = t.live || self.model.shown_draft_chat().is_some();
+        let open = t.live || (talk && self.model.shown_draft_chat().is_some());
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
-        let draft =
-            (open && editing.is_none()).then(|| self.page_draft(&chat.draft, !chat.deny && !chat.answers_other()));
+        let keyed = talk && !chat.deny && !chat.answers_other();
+        let draft = (open && editing.is_none()).then(|| self.page_draft(&chat.draft, keyed));
         let task = subject.task();
         let chips = match task.and_then(|id| self.model.suggestion(id)) {
             Some(Suggestion::Choices(choices, lit)) => choices
@@ -864,7 +867,7 @@ impl Workspace {
         let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
         // As the native composer's button (`start_button`): Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
-            (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) => {
+            (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
                 Some(crate::talk::start_words(resumes).0)
             }
             _ => None,
@@ -884,7 +887,7 @@ impl Workspace {
             switch: !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
-            mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
             comment: self.composer_comments(subject),
             comments: chat
                 .images
@@ -913,13 +916,13 @@ impl Workspace {
     }
 
     /// The permission card the page draws over `subject`'s composer: only with its composer.
-    fn chat_page_card(&self, subject: &Subject, foot: bool) -> Option<chat_page::CardView> {
+    fn chat_page_card(&self, subject: &Subject, foot: bool, talk: bool) -> Option<chat_page::CardView> {
         let chat = self.model.chat(subject).filter(|_| foot)?;
         let front = chat.transcript.cards.front()?;
         // The whole request only once shown whole: a cut one's preview needs none.
         let ticket = front.ticket;
         let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
-        let note = chat.deny.then(|| self.page_draft(&chat.note, true));
+        let note = chat.deny.then(|| self.page_draft(&chat.note, talk));
         chat_page::card(
             chat,
             full.as_deref(),
@@ -982,25 +985,26 @@ impl Workspace {
         // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
         let quiet =
             host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
-        let foot = self.chat_page_foot(subject);
+        let foot = self.chat_page_foot(host, subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
-        let card = self.chat_page_card(subject, foot.is_some());
+        let talk = host == ChatHost::Talk;
+        let card = self.chat_page_card(subject, foot.is_some(), talk);
         let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
         let ask = self
             .model
             .chat(subject)
             .filter(|_| foot.is_some())
-            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)))
+            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed && talk)))
             .map(|ask| chat_page::AskView {
                 proof: subject.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
                 ..ask
             });
         let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
-        let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.

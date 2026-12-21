@@ -20002,7 +20002,7 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
         }
     };
     let page = otto.wait_for("the first pane's page", drawn(first, 1));
-    assert!(page["foot"].is_null(), "read only: no composer: {page}");
+    assert!(page["foot"]["draft"] != true, "ended: nothing to write: {page}");
     let shown = otto.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     assert!(shown["ready"] == true && shown["rows"]["says"] == 2, "the shown one's page: {shown}");
     // The user's click on the first: shown now, the second kept, each page with its conversation.
@@ -20025,6 +20025,51 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A live conversation kept beside another (`pane_tabs`, task 495): focus moving to the other pane
+/// leaves its composer drawn, the draft in it, not gone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let fixtures = vec![("turn1.jsonl", format!("{init}\n{}", said("Planned.")))];
+    let (otto, root, _) = web_chat("page-kept-foot", &bin, &fixtures, "pane_tabs", &[]);
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    page_field(&otto);
+    otto.user_key("d r a f t");
+    // A made-up ended session, opened in a pane beside it: focus leaves the task's.
+    let repo = root.join("repos/app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444443";
+    let dir = root.join("sessions/claude/projects").join(ottospace_sessions::claude::slug(&repo));
+    std::fs::create_dir_all(&dir).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    let reply = json!({"type": "assistant", "message": {"id": "msg_0", "model": "claude-opus-5-5",
+        "content": [{"type": "text", "text": "made-up reply"}]},
+        "timestamp": "2026-11-13T09:00:05.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(dir.join(format!("{id}.jsonl")), format!("{user}\n{reply}\n")).unwrap();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = format!("session:claude:{id}");
+    let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
+    otto.user_click(at(at_row, 0.3, 0.3));
+    // The task's page, kept: its composer still drawn, with the draft.
+    let page = otto.wait_for("the task's kept page", |o| {
+        let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
+        let page = kept.as_array()?.iter().find(|p| p["pane"] == task_pane)?.clone();
+        (page["ready"] == true && !page["foot"].is_null()).then_some(page)
+    });
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!(chat["draft_chars"], "draft".len(), "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A conversation in Terminal view kept beside another (`pane_tabs`): a page of its own, its
