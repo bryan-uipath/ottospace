@@ -37,6 +37,14 @@ final class Recorder {
         (self.writer, self.input, self.adaptor, self.width, self.height) = (writer, input, adaptor, width, height)
     }
 
+    /// A buffer of the video's size, from the writer's pool.
+    func fresh() -> CVPixelBuffer? {
+        guard let pool = adaptor.pixelBufferPool else { return nil }
+        var made: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess else { return nil }
+        return made
+    }
+
     /// `buffer` shown from `ms`; a time not after the last is dropped.
     func append(_ buffer: CVPixelBuffer, _ ms: Int64) -> Bool {
         let time = CMTime(value: ms, timescale: 1000)
@@ -67,9 +75,7 @@ public func ottospace_rec_frame(
     _ handle: UnsafeMutableRawPointer, _ rgba: UnsafePointer<UInt8>, _ stride: Int, _ ms: Int64
 ) -> Bool {
     let recorder = Unmanaged<Recorder>.fromOpaque(handle).takeUnretainedValue()
-    guard let pool = recorder.adaptor.pixelBufferPool else { return false }
-    var made: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made else { return false }
+    guard let buffer = recorder.fresh() else { return false }
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
     guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return false }
@@ -102,9 +108,7 @@ public func ottospace_rec_buffer(_ handle: UnsafeMutableRawPointer, _ source: Un
         VTSessionSetProperty(session, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Letterbox)
         recorder.transfer = session
     }
-    guard let session = recorder.transfer, let pool = recorder.adaptor.pixelBufferPool else { return false }
-    var made: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made else { return false }
+    guard let session = recorder.transfer, let buffer = recorder.fresh() else { return false }
     guard VTPixelTransferSessionTransferImage(session, from: from, to: buffer) == noErr else { return false }
     return recorder.append(buffer, ms)
 }

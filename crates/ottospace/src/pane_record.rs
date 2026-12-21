@@ -63,9 +63,10 @@ enum Job {
     Finish(u64, Sender<Result<u64, String>>),
 }
 
-/// A page's paint handed to the writer: a pool buffer of ours, no longer written once handed out.
+/// A page's paint handed to the writer: our copy (`web::Pages::latest` gives no other), written by
+/// no one once made.
 struct PageFrame(core_video::pixel_buffer::CVPixelBuffer);
-// SAFETY: a CoreVideo buffer is retained and released from any thread; nothing writes it after its paint.
+// SAFETY: a CoreVideo buffer is retained and released from any thread; nothing writes our copy after its paint.
 unsafe impl Send for PageFrame {}
 
 /// The frames' sizes: the grid's in points, a cell's, pixels a point, and the canvas in pixels.
@@ -97,8 +98,10 @@ impl Workspace {
         }
         // A page not on show paints nothing: its video would hold one frame.
         if self.model.pane(pane).is_some_and(|p| matches!(p.kind, ottospace_core::Kind::Web { .. })) {
-            match (self.web.hidden(pane), self.web.latest(pane)) {
-                (false, Some(_)) => {}
+            // On show by the model too: a tab switched in this batch is not yet hidden to Chromium.
+            let shown = self.model.shown_panes().contains(&pane);
+            match (shown && !self.web.hidden(pane), self.web.latest(pane)) {
+                (true, Some(_)) => {}
                 _ => {
                     return control::error(
                         "the page is not on show, or has painted nothing yet: no frames until it is",

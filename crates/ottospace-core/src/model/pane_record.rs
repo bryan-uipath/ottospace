@@ -5,7 +5,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Effect, Kind, Model, PaneId};
-use crate::agent_mode::Level;
 use crate::tasks::{Caller, TaskId};
 
 /// A recording's cap when the agent names none, and the most it may name.
@@ -70,11 +69,7 @@ impl Model {
         match self.pane(pane).map(|p| &p.kind) {
             Some(Kind::Terminal) => Ok(()),
             Some(Kind::Web { .. }) => {
-                if self.agent.panes.get(&pane).is_none_or(|grant| grant.level < Level::See) {
-                    return Err(format!(
-                        "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
-                    ));
-                }
+                self.sees(pane)?;
                 if self.shows_no_web_page(pane) {
                     return Err(format!("pane {pane} {}", super::web::FILES_USERS));
                 }
