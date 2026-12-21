@@ -21,17 +21,23 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// Its load while up (`CPU 12% · memory 40%`), else how long its jobs go on without this Mac.
-fn vitals_line(worker: &Worker, now: u64) -> Option<String> {
+/// Its OS, then its load while up (`Windows x86_64 · CPU 12% · memory 40%`), or how long its jobs
+/// go on without this Mac.
+fn detail_line(worker: &Worker, now: u64) -> String {
+    let os = format!("{} {}", os_name(worker.os), worker.arch);
     if let Some(left) = worker.lease_left(now) {
-        return Some(match left {
-            0 => "Its jobs stopped: this Mac was gone past its offline limit.".into(),
-            ms => format!("Its jobs stop in {} unless this Mac is back.", self::left(now + ms, now)),
-        });
+        return match left {
+            0 => format!("{os} · its jobs stopped: this Mac was gone past its offline limit"),
+            ms => format!("{os} · its jobs stop in {} unless this Mac is back", self::left(now + ms, now)),
+        };
     }
-    let v = worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up)?;
-    let battery = if v.on_battery { " · on battery" } else { "" };
-    Some(format!("CPU {}% · memory {}%{battery}", v.cpu, v.memory))
+    match worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up) {
+        Some(v) => {
+            let battery = if v.on_battery { " · on battery" } else { "" };
+            format!("{os} · CPU {}% · memory {}%{battery}", v.cpu, v.memory)
+        }
+        None => os,
+    }
 }
 
 /// Its state in a word, for the state: `online`, `busy`, `reconnecting`, `offline`.
@@ -174,13 +180,13 @@ impl Workspace {
             let row = sidebar_row(("machine", at), false)
                 .child(self.controls.mark(format!("machine:{at}")))
                 .child(cut_text(worker.name.clone()).flex_1())
-                .child(row_meta(format!("{} · {}", os_name(worker.os), state_text(worker, now))))
+                .child(row_meta(state_text(worker, now)))
                 .child(remove)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
             rows.push(row.into_any_element());
-            rows.extend(vitals_line(worker, now).map(hint));
+            rows.push(hint(detail_line(worker, now)));
             if self.model.machines_open.contains(&id) {
                 let tasks = self.model.worker_tasks(id);
                 if tasks.is_empty() {
