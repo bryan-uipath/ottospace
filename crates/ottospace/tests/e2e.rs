@@ -26064,6 +26064,71 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     });
 }
 
+/// The editor's motion (`editor`): a key moves the caret and the view at once in the model; the
+/// caret glides and the view eases there (`counts.editor_frames`), none once at rest, and none at
+/// all under Reduce Motion. `caret_rect` is where it lands. A long line's end scrolls the text
+/// sideways to the caret, and its start back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
+    let dir = support::temp(&format!("ottospace-e2e-viewer-glide-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let long = format!("let made_up = \"{}\";", "tide ".repeat(120));
+    let text: String = ["// made-up".to_string(), long.clone()]
+        .into_iter()
+        .chain((2..200).map(|n| format!("let x{n} = {n};")))
+        .map(|line| line + "\n")
+        .collect();
+    std::fs::write(&file, &text).unwrap();
+    for calm in [false, true] {
+        let mut env = vec![("OTTOSPACE_FEATURES", "editor")];
+        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+        let otto = Otto::launch_with(if calm { "viewer-glide-calm" } else { "viewer-glide" }, &env);
+        otto.call(json!({"cmd": "split"}));
+        otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+        viewer_read(&otto, 2, 200);
+        let drawn = otto.wait_for("the caret drawn", |o| {
+            let drawn = o.drawn();
+            drawn["viewers"]["2"]["caret_rect"].is_array().then_some(drawn)
+        });
+        let lines = rect(&drawn["viewers"]["2"]["lines_rect"]);
+        let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0);
+        // At rest: two looks 300 ms apart count the same frames.
+        let rest = |o: &Otto| {
+            o.wait_for("the motion at rest", |o| {
+                let before = frames(o);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                (frames(o) == before).then_some(before)
+            })
+        };
+        let start = rest(&otto);
+        // ↓ and ⌘→ on the long line: the model's place at once; the caret lands inside the lines.
+        let reply = otto.user_key("down cmd-right");
+        assert_eq!(view(&reply, 2)["cursor"], 11 + long.len(), "calm {calm}");
+        let landed = rect(&reply["viewers"]["2"]["caret_rect"]);
+        assert!(landed[0] > lines[0] && landed[0] < lines[0] + lines[2], "{landed:?} in {lines:?}, calm {calm}");
+        let moved = rest(&otto);
+        match calm {
+            false => assert!(moved > start, "no frame glided: {start} -> {moved}"),
+            true => assert_eq!(moved, 0, "frames under Reduce Motion"),
+        }
+        // Its start: the text back, the caret at the left edge of the lines.
+        let reply = otto.user_key("cmd-left");
+        let landed = rect(&reply["viewers"]["2"]["caret_rect"]);
+        assert!(landed[0] < lines[0] + 120., "{landed:?}, calm {calm}");
+        // ⌘↓: the model's view at its end at once, its frames then easing there.
+        let reply = otto.user_key("cmd-down");
+        let v = view(&reply, 2);
+        assert_eq!((&v["cursor"], &v["top"]), (&json!(text.len()), &v["most"]), "calm {calm}");
+        let end = rest(&otto);
+        match calm {
+            false => assert!(end > moved, "the jump eased no frame"),
+            true => assert_eq!(end, 0, "frames under Reduce Motion"),
+        }
+    }
+}
+
 /// One file in two viewers (`editor`), one through a link: typed in one, the other's text and dot
 /// follow at once, its caret shifted; saved from the other, both clean. Closing one of them asks
 /// nothing; the last asks.

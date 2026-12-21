@@ -92,7 +92,7 @@ read and posted, with back-and-forth navigation.
 | 2 | `feat(viewer)`: cursor and selection, read-only: click, drag, shift-arrows, ⌘C, ⌘A | state `cursor`/`selection`; shot |
 | 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
 | 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
-| 5 | `feat(editor)`: glide, smooth scroll, flashes | recording; `editor_frames` at rest and Reduce Motion |
+| 5 | `feat(editor)`: glide, smooth scroll, sideways follow (flashes move to 7, with the operators that make them) | recording; `editor_frames` at rest and Reduce Motion |
 | 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts | keys `as: user`; mode in state; shot |
 | 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
@@ -109,5 +109,6 @@ Neovim backend, a separate review inbox.
 
 ## Unmeasured
 
-Glide timings (55–160 ms), per-key cost through `Model::update`, `String`/line-array cost on
+Glide feel: PR 5 chose a damped spring (the owner's ask): caret ω 60, scroll ω 45 rad/s, critical
+up to two lines, ζ 0.72 from a page (about 3% overshoot); the owner to judge from its recording. Per-key cost through `Model::update`, `String`/line-array cost on
 large files. PRs 3–5 measure them.

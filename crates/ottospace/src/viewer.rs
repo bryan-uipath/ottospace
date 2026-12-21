@@ -24,6 +24,7 @@ use ottospace_core::buffer::Buffer;
 use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
 use ottospace_core::features::Feature;
+use ottospace_core::glide::{self, Glide};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -39,6 +40,8 @@ use crate::viewer_picture::{self, Picture};
 
 /// One line of code or text, and one step of a markdown view (`Viewer::top`), in points.
 pub const LINE: f32 = 18.;
+/// Moves up to this far, in points, spring without a bounce (`glide::damping`).
+const NEAR: f32 = 2. * LINE;
 /// The most characters of a line drawn; the file keeps the rest.
 pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
@@ -125,8 +128,58 @@ pub struct FileView {
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
-    /// Where its caret was last painted: the input method's candidate window goes under it.
+    /// Where its caret lands, as last painted: the input method's candidate window goes under it.
     pub(crate) caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    motion: Rc<Motion>,
+}
+
+/// A viewer's motion (`editor`): its view's top and left edge and its caret, eased to where the
+/// model put them (`glide`), at once under Reduce Motion. Shared with what paints its rows.
+#[derive(Default)]
+struct Motion {
+    /// The list's offset, in points; `set`, what the glide last set it to while it drives it:
+    /// another offset is the wheel's, and the glide gives way.
+    top: Cell<Glide>,
+    set: Cell<Option<f32>>,
+    /// How far its text is scrolled sideways, in points.
+    left: Cell<Glide>,
+    /// The caret: its row's top and its x from the text's start, in points; its last row's top.
+    row: Cell<Glide>,
+    x: Cell<Glide>,
+    bottom: Cell<f32>,
+    /// The caret's byte and the text's version it was aimed at; whether that aim snaps (an edit, a
+    /// drag), and whether its x was taken from its row as drawn since.
+    aimed: Cell<Option<(usize, u64)>>,
+    snap: Cell<bool>,
+    measured: Cell<bool>,
+    /// The pointer drags the caret: it follows at once.
+    dragging: Cell<bool>,
+    /// This frame's clock, and no motion (Reduce Motion, `editor` off).
+    now: Cell<u64>,
+    still: Cell<bool>,
+    /// As its rows were painted this frame: where row 0's text starts, a row's text area, the
+    /// caret's row painted, the widest text (the wheel's reach sideways).
+    origin: Cell<Option<Point<Pixels>>>,
+    area: Cell<Option<Bounds<Pixels>>>,
+    head: Cell<bool>,
+    widest: Cell<f32>,
+    /// A snap sideways while painting: one more frame draws it.
+    redraw: Cell<bool>,
+}
+
+impl Motion {
+    /// The list's offset the model is told: where an eased scroll ends.
+    fn top_to(&self, handle: &ScrollHandle) -> f32 {
+        match self.set.get() {
+            Some(_) => self.top.get().to(),
+            None => -f32::from(handle.offset().y),
+        }
+    }
+
+    fn moving(&self, now: u64) -> bool {
+        let top = self.set.get().is_some() && self.top.get().moving(now);
+        top || [&self.left, &self.row, &self.x].iter().any(|glide| glide.get().moving(now))
+    }
 }
 
 impl FileView {
@@ -157,6 +210,7 @@ impl FileView {
             live: None,
             styled: RefCell::default(),
             caret_at: Rc::default(),
+            motion: Rc::default(),
         };
         view.read(shows);
         view
@@ -657,13 +711,16 @@ impl Workspace {
             }
             if view.place {
                 view.place = false;
-                handle.set_offset(point(px(0.), -px((core.top as f32 * LINE).min(max))));
+                let to = (core.top as f32 * LINE).min(max);
+                handle.set_offset(point(px(0.), -px(to)));
+                view.motion.top.set(snapped(to));
+                view.motion.set.set(None);
                 view.told = None;
                 cx.notify();
             }
             let (most, page) = ((max / LINE).ceil() as u32, (height / LINE).floor() as u32);
-            // At the end is at `most`, though the last step is less than a line.
-            let offset = -f32::from(handle.offset().y);
+            // At the end is at `most`, though the last step is less than a line. Easing: where it ends.
+            let offset = view.motion.top_to(&handle);
             let top = if offset >= max - 1. && max > 0. { most } else { (offset / LINE).round().max(0.) as u32 };
             let now = [top.min(most), most, page];
             if view.told != Some(now) {
@@ -753,15 +810,87 @@ impl Workspace {
         true
     }
 
-    /// The core moved a view (a key): there it goes.
+    /// The core moved a view (a key): there it eases (`editor`), from where it is drawn; at once
+    /// under Reduce Motion, and for an edit's follow (typing snaps).
     pub(crate) fn viewer_scroll(&mut self, pane: PaneId, top: u32, cx: &mut Context<Self>) {
+        let edited = self.model.viewer_buffer(pane).map(Buffer::version);
+        let still = self.viewer_still();
         if let Some(view) = self.viewers.get_mut(&pane) {
-            let handle = view.handle();
-            let max = f32::from(handle.max_offset().height);
-            handle.set_offset(point(px(0.), -px((top as f32 * LINE).min(max.max(0.)))));
+            let (handle, m) = (view.handle(), &view.motion);
+            let (max, height) = (f32::from(handle.max_offset().height), f32::from(handle.bounds().size.height));
+            let to = (top as f32 * LINE).min(max.max(0.));
+            let drawn = -f32::from(handle.offset().y);
+            let edited = m.aimed.get().is_some_and(|(_, version)| Some(version) != edited);
+            if still || edited || height <= 0. {
+                handle.set_offset(point(px(0.), -px(to)));
+                m.top.set(snapped(to));
+                m.set.set(None);
+            } else {
+                // From where it is drawn; the wheel's place if the wheel moved it since.
+                let mut glide = m.top.get();
+                if m.set.get() != Some(drawn) {
+                    glide.snap(drawn);
+                }
+                let zeta = glide::damping((to - drawn).abs(), NEAR, height);
+                glide.aim(to, crate::loop_ms(), height, glide::SCROLL, zeta);
+                m.top.set(glide);
+                m.set.set(Some(drawn));
+            }
             view.told = None;
             cx.notify();
         }
+    }
+
+    /// No motion: Reduce Motion, or `editor` off.
+    fn viewer_still(&self) -> bool {
+        crate::dial::calm() || !self.model.features.on(Feature::Editor)
+    }
+
+    /// This frame's motion of viewer `id`: its scroll eased (or given way to the wheel), its caret
+    /// aimed at the model's place: a move glides, an edit or a drag snaps.
+    fn viewer_motion(&self, id: PaneId, view: &FileView) {
+        let (m, handle, now) = (&view.motion, view.handle(), crate::loop_ms());
+        m.now.set(now);
+        m.still.set(self.viewer_still());
+        m.origin.set(None);
+        m.area.set(None);
+        m.head.set(false);
+        m.widest.set(0.);
+        if let Some(set) = m.set.get() {
+            let offset = handle.offset();
+            if -f32::from(offset.y) != set {
+                m.top.set(snapped(-f32::from(offset.y)));
+                m.set.set(None);
+            } else {
+                // A bounce never past either end.
+                let (top, max) = (m.top.get(), f32::from(handle.max_offset().height).max(0.));
+                let y = top.at(now).clamp(0., max);
+                handle.set_offset(point(offset.x, -px(y)));
+                m.set.set(top.moving(now).then_some(y));
+            }
+        }
+        let caret = self.model.viewer(id).and_then(|view| view.caret.as_ref());
+        let (Some(caret), Some(buffer)) = (caret, self.model.viewer_buffer(id)) else {
+            m.aimed.set(None);
+            return;
+        };
+        m.bottom.set(buffer.lines().saturating_sub(1) as f32 * LINE);
+        let aim = (caret.head, buffer.version());
+        if m.aimed.get() == Some(aim) {
+            return;
+        }
+        let snap = m.still.get() || m.dragging.get() || m.aimed.get().is_none_or(|(_, version)| version != aim.1);
+        m.aimed.set(Some(aim));
+        m.snap.set(snap);
+        m.measured.set(false);
+        m.dragging.set(m.dragging.get() && view.pressed);
+        let (row, mut glide) = (buffer.line_of(caret.head) as f32 * LINE, m.row.get());
+        let page = f32::from(handle.bounds().size.height).max(LINE);
+        match snap {
+            true => glide.snap(row),
+            false => glide.aim(row, now, page, glide::CARET, glide::damping((row - glide.at(now)).abs(), NEAR, page)),
+        }
+        m.row.set(glide);
     }
 
     /// Viewer `pane`'s save wrote its file, `written` its stamp: no change to read again. A later
@@ -850,6 +979,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        // A drag's moves snap, up to the aim after it is let go.
+        if pointer != Pointer::Up {
+            view.motion.dragging.set(pointer == Pointer::Drag);
+        }
         match pointer {
             Pointer::Down { .. } => view.pressed = true,
             _ if !view.pressed => return,
@@ -937,6 +1070,9 @@ impl Workspace {
                 .into_any_element()
         };
         let view = self.viewers.get(&id);
+        if let Some(view) = view {
+            self.viewer_motion(id, view);
+        }
         let shown = match read {
             Read::Reading => return self.viewer_loading(view),
             Read::Missing => return said("File not found".into()),
@@ -1012,7 +1148,8 @@ impl Workspace {
                 let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
                 // The gutter's + on the caret's line: a comment there.
                 let plus = caret.is_some();
-                let caret_at = view.map(|view| view.caret_at.clone()).unwrap_or_default();
+                let motion = view.map(|view| view.motion.clone()).unwrap_or_default();
+                let left = motion.left.get().at(motion.now.get()).max(0.);
                 let digits = rows.max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -1065,11 +1202,13 @@ impl Workspace {
                                     .map(|(c, b)| (lit_row(b, c, at), Rc::<str>::from(line.as_str())));
                                 let text = source_line(line, runs);
                                 let layout = text.layout().clone();
+                                let painted = (lit.as_ref())
+                                    .map(|(lit, _)| lit_canvas(lit.clone(), layout.clone(), focused, at, motion.clone()));
                                 let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                                 div()
                                     .h(px(LINE))
-                                    // The pane's width at least: a mark's tint spans the row, not its text.
-                                    .min_w(gpui::relative(1.))
+                                    // The pane's width: a mark's tint spans the row; its text scrolls within.
+                                    .w_full()
                                     .relative()
                                     .when(on, |row| {
                                         // A tint and a bar at its left edge, in mark mode's colour.
@@ -1082,18 +1221,9 @@ impl Workspace {
                                         |row, noted| row.child(crate::shown_mark(noted, crate::Mark::ViewerMarked(id))),
                                     )
                                     .map(|row| notes.on(row, at))
-                                    .when_some(lit, |row, (lit, line)| {
-                                        let painted = lit_canvas(
-                                            lit,
-                                            layout.clone(),
-                                            focused,
-                                            noted.clone(),
-                                            id,
-                                            caret_at.clone(),
-                                        );
+                                    .when_some(lit, |row, (_, line)| {
                                         let (press, down) = (layout.clone(), line.clone());
-                                        row.child(painted)
-                                            .on_mouse_down(
+                                        row.on_mouse_down(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                                     if e.modifiers.platform {
@@ -1142,7 +1272,17 @@ impl Workspace {
                                             .text_color(rgb(theme::MUTED))
                                             .child(SharedString::from((at + 1).to_string())),
                                     )
-                                    .child(div().text_color(rgb(theme::TEXT)).child(text))
+                                    // Its text scrolled sideways (`left`), clipped with its lights.
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .relative()
+                                            .overflow_hidden()
+                                            .children(painted)
+                                            .child(div().relative().left(px(-left)).text_color(rgb(theme::TEXT)).child(text)),
+                                    )
                             })
                             .collect()
                     }),
@@ -1151,7 +1291,15 @@ impl Workspace {
                 .size_full()
                 .px_2()
                 .font_family(crate::terminal::font_family())
-                .text_xs();
+                .text_xs()
+                // With a caret, a sideways wheel scrolls the text sideways, never down.
+                .when(plus, |list| {
+                    let mut list = list.on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        this.viewer_wheel_across(id, e, window, cx)
+                    }));
+                    list.style().restrict_scroll_to_axis = Some(true);
+                    list
+                });
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
@@ -1184,7 +1332,67 @@ impl Workspace {
         });
         // A conflict asks over the comment foot.
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
-        pane.children(ime).child(body).children(foot).into_any_element()
+        let motion = view.map(|view| self.motion_canvas(id, view));
+        pane.children(ime).child(body).children(motion).children(foot).into_any_element()
+    }
+
+    /// Over viewer `id`'s rows, after them: its caret where it is drawn, clipped to the text; where
+    /// it lands (the input method's window, a test run's `caret_rect`); a frame asked for while
+    /// anything of it moves (`editor_frames`).
+    fn motion_canvas(&self, id: PaneId, view: &FileView) -> impl IntoElement {
+        let (m, handle, caret_at, frames) =
+            (view.motion.clone(), view.handle(), view.caret_at.clone(), self.editor_frames.clone());
+        let caret =
+            self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
+        let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
+        let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+            let now = m.now.get();
+            if let (true, Some(origin), Some(area)) = (caret, m.origin.get(), m.area.get()) {
+                let list = handle.bounds();
+                let clip = Bounds::from_corners(point(area.left(), list.top()), point(area.right(), list.bottom()));
+                let bar = |y: f32, x: f32| {
+                    let at = origin + point(px(x), px(y));
+                    Bounds::from_corners(at - point(px(1.), px(0.)), at + point(px(1.), px(LINE)))
+                };
+                let drawn = bar(m.row.get().at(now).clamp(0., m.bottom.get()), m.x.get().at(now).max(0.));
+                window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                    window.paint_quad(gpui::fill(drawn, rgb(theme::PRIMARY)))
+                });
+                if m.head.get() {
+                    // The view at rest: as far again as its top and left edge have yet to go.
+                    let top = -f32::from(handle.offset().y) - m.top_to(&handle);
+                    let left = m.left.get().at(now).max(0.) - m.left.get().to();
+                    let landed = bar(m.row.get().to(), m.x.get().to()) + point(px(left), px(top));
+                    caret_at.set(Some(landed));
+                    if let Some(noted) = &noted {
+                        noted.borrow_mut().insert(crate::Mark::ViewerCaret(id), landed);
+                    }
+                }
+            }
+            if m.moving(now) {
+                frames.set(frames.get() + 1);
+                window.request_animation_frame();
+            } else if m.redraw.take() {
+                window.request_animation_frame();
+            }
+        };
+        canvas(|_, _, _| {}, paint).absolute().size_full()
+    }
+
+    /// A sideways wheel or swipe over viewer `id`'s text (`editor`): it follows at once, no further
+    /// than the widest line on show goes.
+    fn viewer_wheel_across(&mut self, id: PaneId, e: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(view) = self.viewers.get(&id) else { return };
+        let d = e.delta.pixel_delta(window.line_height());
+        if d.x.abs() <= d.y.abs() {
+            return;
+        }
+        let m = &view.motion;
+        let width = m.area.get().map_or(0., |area| f32::from(area.size.width));
+        let most = (m.widest.get() + glide::MARGIN - width).max(0.);
+        let left = (m.left.get().at(crate::loop_ms()) - f32::from(d.x)).clamp(0., most);
+        m.left.set(snapped(left));
+        cx.notify();
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
@@ -1504,6 +1712,12 @@ impl Workspace {
     }
 }
 
+fn snapped(at: f32) -> Glide {
+    let mut glide = Glide::default();
+    glide.snap(at);
+    glide
+}
+
 /// What the editor's caret lights on a row (`editor`): its selected bytes, its line break
 /// selected, the caret's byte. Bytes within the row's line.
 #[derive(Clone)]
@@ -1530,24 +1744,78 @@ fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
     }
 }
 
-/// The selection under a row's text, its break as a nub past the line's end, and the caret: a
-/// bar at its byte, where the text was shaped (tabs, wide glyphs). The caret only while the viewer
-/// has the keyboard; the selection dimmer without it. A test run notes where the caret is.
-fn lit_canvas(
-    lit: Lit,
-    layout: gpui::TextLayout,
-    focused: bool,
-    noted: Option<crate::Marks>,
-    id: PaneId,
-    caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
-) -> impl IntoElement {
+/// The selection under row `at`'s text and its break as a nub past the line's end, where the text
+/// was shaped (tabs, wide glyphs); dimmer without the keyboard. Notes where the text is for the
+/// caret drawn over the rows (`motion_canvas`); on the caret's row takes its x and aims its glide
+/// and the view's sideways follow. There the selection's end is the caret as drawn, so it never
+/// leaves it behind.
+fn lit_canvas(lit: Lit, layout: gpui::TextLayout, focused: bool, at: usize, m: Rc<Motion>) -> impl IntoElement {
     let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
         let len = layout.len();
         let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+        let Some(start) = x(0) else { return };
+        let now = m.now.get();
+        m.origin.set(Some(point(start, row.top() - px(at as f32 * LINE))));
+        m.area.set(Some(row));
+        let width = x(len).map_or(0., |end| f32::from(end - start));
+        m.widest.set(m.widest.get().max(width + f32::from(start - row.left()) + m.left.get().at(now).max(0.)));
+        if let Some(head) = lit.caret {
+            m.head.set(true);
+            if !m.measured.replace(true) {
+                let to = x(head).map_or(0., |p| f32::from(p - start));
+                let mut glide = m.x.get();
+                match m.snap.get() {
+                    true => glide.snap(to),
+                    false => {
+                        let zeta = glide::damping((to - glide.at(now)).abs(), NEAR, f32::from(row.size.width));
+                        glide.aim(to, now, f32::MAX, glide::CARET, zeta)
+                    }
+                }
+                m.x.set(glide);
+                let mut left = m.left.get();
+                let goal = glide::across(left.to(), f32::from(row.size.width), to);
+                if goal != left.to() {
+                    let wide = f32::from(row.size.width);
+                    if m.still.get() {
+                        left.snap(goal);
+                        m.redraw.set(true);
+                    } else {
+                        left.aim(
+                            goal,
+                            now,
+                            wide,
+                            glide::SCROLL,
+                            glide::damping((goal - left.at(now)).abs(), NEAR, wide),
+                        );
+                    }
+                    m.left.set(left);
+                }
+            }
+        }
         let colour = rgb(if focused { theme::SELECTION } else { theme::SELECTED });
         let span = |from: Pixels, to: Pixels| Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
-        if let Some((from, to)) = lit.selected.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
-            window.paint_quad(gpui::fill(span(from, to), colour));
+        if let Some(range) = lit.selected.as_ref() {
+            let (mut from, mut to) = (x(range.start), x(range.end));
+            // The caret's end where the caret is drawn, across and up or down.
+            let (drawn, top) =
+                (start + px(m.x.get().at(now).max(0.)), row.top() + px(m.row.get().at(now) - at as f32 * LINE));
+            let mut band = None;
+            match lit.caret {
+                Some(head) if head == range.end => {
+                    (to, band) = (Some(drawn), Some((row.top(), (top + px(LINE)).min(row.bottom()))))
+                }
+                Some(head) if head == range.start => {
+                    (from, band) = (Some(drawn), Some((top.max(row.top()), row.bottom())))
+                }
+                _ => {}
+            }
+            let (high, low) = band.unwrap_or((row.top(), row.bottom()));
+            if let (Some(from), Some(to)) = (from, to)
+                && high < low
+            {
+                let lit = Bounds::from_corners(point(from.min(to), high), point(from.max(to), low));
+                window.paint_quad(gpui::fill(lit, colour));
+            }
         }
         if let Some(end) = x(len).filter(|_| lit.broken) {
             window.paint_quad(gpui::fill(span(end, end + px(6.)), colour));
@@ -1555,14 +1823,6 @@ fn lit_canvas(
         if let Some((from, to)) = lit.marked.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
             let under = Bounds::from_corners(point(from, row.bottom() - px(2.)), point(to, row.bottom() - px(1.)));
             window.paint_quad(gpui::fill(under, rgb(theme::TEXT)));
-        }
-        if let Some(at) = lit.caret.filter(|_| focused).and_then(x) {
-            let bar = span(at - px(1.), at + px(1.));
-            caret_at.set(Some(bar));
-            window.paint_quad(gpui::fill(bar, rgb(theme::PRIMARY)));
-            if let Some(noted) = &noted {
-                noted.borrow_mut().insert(crate::Mark::ViewerCaret(id), bar);
-            }
         }
     };
     canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()

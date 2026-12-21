@@ -1199,6 +1199,8 @@ struct Workspace {
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
     picture_frames: u64,
+    /// Frames the editor's glides and eased scrolls asked for (`viewer::Motion`).
+    editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
@@ -2286,6 +2288,7 @@ impl Workspace {
             web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
+            editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
@@ -5999,6 +6002,8 @@ impl Workspace {
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
+                // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
+                "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.

@@ -56,6 +56,7 @@ pub mod focus;
 mod fuzz;
 pub mod gist;
 pub mod glance;
+pub mod glide;
 pub mod goto;
 pub mod handoff;
 pub mod history;
