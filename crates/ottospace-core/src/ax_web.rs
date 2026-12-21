@@ -368,16 +368,30 @@ pub fn agent_resolved(found: &[std::net::IpAddr], allow: WebReach) -> Result<(),
     found.iter().try_for_each(|ip| allowed(ip_reach(*ip), allow))
 }
 
-/// Whether a page may stay where its document came from: DevTools' `remoteIPAddress` (`10.0.0.5`,
-/// `::1`, `[::1]`), checked at `allow` as a name's answers are. A name that looked up public when
-/// checked and answered from the local network when fetched (rebinding) is refused. None, or one
-/// that cannot be read (a cached page's, a service worker's): passes, nothing to check.
-pub fn came_from(ip: Option<&str>, allow: WebReach) -> Result<(), &'static str> {
+/// Whether a page may stay given where a response came from: DevTools' `remoteIPAddress`
+/// (`10.0.0.5`, `::1`, `[::1]`) and `remotePort`, and the request's `url`, the address checked at
+/// `allow` as a name's answers are. A name that looked up public when checked and answered from the
+/// local network when fetched (rebinding) is refused. A port other than the address's is a proxy's
+/// (Chromium connects to a name at its own port): passes. No address, or one that cannot be read (a
+/// service worker's): passes, nothing to check.
+pub fn came_from((ip, port, url): (Option<&str>, Option<u64>, &str), allow: WebReach) -> Result<(), &'static str> {
     let ip = ip.map(|ip| ip.trim_start_matches('[').trim_end_matches(']'));
-    match ip.and_then(|ip| ip.parse::<std::net::IpAddr>().ok()) {
-        Some(ip) => agent_resolved(&[ip], allow),
-        None => Ok(()),
+    let Some(ip) = ip.and_then(|ip| ip.parse::<std::net::IpAddr>().ok()) else { return Ok(()) };
+    let rest = url.split_once("://").map(|(scheme, rest)| (scheme.to_ascii_lowercase(), rest));
+    let own = rest.and_then(|(scheme, rest)| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+        let explicit = host.rsplit_once(':').filter(|(_, p)| !p.contains(']')).and_then(|(_, p)| p.parse().ok());
+        explicit.or(match scheme.as_str() {
+            "http" | "ws" => Some(80),
+            "https" | "wss" => Some(443),
+            _ => None,
+        })
+    });
+    if port.is_some() && own.is_some() && port != own {
+        return Ok(());
     }
+    agent_resolved(&[ip], allow)
 }
 
 fn allowed(reach: Reach, allow: WebReach) -> Result<(), &'static str> {
@@ -1182,13 +1196,19 @@ mod tests {
     /// task may reach, never do.
     #[test]
     fn a_document_is_checked_where_it_came_from() {
-        assert_eq!(came_from(Some("10.0.0.5"), WebReach::Local), Err(NOT_LOOPBACK), "rebinding");
-        assert_eq!(came_from(Some("[::1]"), WebReach::Public), Err(NOT_INTERNET));
-        assert_eq!(came_from(Some("::1"), WebReach::Local), Ok(()));
-        assert_eq!(came_from(Some("93.184.216.34"), WebReach::Public), Ok(()));
-        assert_eq!(came_from(Some("169.254.169.254"), WebReach::Network), Err(NEVER));
-        assert_eq!(came_from(None, WebReach::Public), Ok(()), "from the cache: nothing to check");
-        assert_eq!(came_from(Some(""), WebReach::Public), Ok(()));
+        let at = |ip, port, url| came_from((Some(ip), port, url), WebReach::Local);
+        assert_eq!(at("10.0.0.5", Some(80), "http://made-up.example/"), Err(NOT_LOOPBACK), "rebinding");
+        assert_eq!(at("10.0.0.5", Some(8080), "http://made-up.example:8080/x"), Err(NOT_LOOPBACK));
+        assert_eq!(at("10.0.0.5", Some(3128), "https://made-up.example/"), Ok(()), "a proxy's port");
+        assert_eq!(at("10.0.0.5", None, "http://made-up.example/"), Err(NOT_LOOPBACK), "no port: checked");
+        assert_eq!(at("::1", Some(5174), "https://localhost:5174/"), Ok(()));
+        let public = |ip| came_from((Some(ip), Some(443), "https://made-up.example/"), WebReach::Public);
+        assert_eq!(public("[::1]"), Err(NOT_INTERNET));
+        assert_eq!(public("93.184.216.34"), Ok(()));
+        let network = came_from((Some("169.254.169.254"), Some(80), "http://made-up.example/"), WebReach::Network);
+        assert_eq!(network, Err(NEVER));
+        assert_eq!(came_from((None, None, "https://made-up.example/"), WebReach::Public), Ok(()), "a service worker's");
+        assert_eq!(came_from((Some(""), Some(443), "https://made-up.example/"), WebReach::Public), Ok(()));
     }
 
     #[test]

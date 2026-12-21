@@ -18338,15 +18338,18 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     let rebound = lan.as_ref().and_then(|lan| lan.local_addr().ok()).map(|addr| format!("http://{addr}/made-up.png"));
     if let Some(lan) = lan {
         std::thread::spawn(move || {
+            // A thread each: Chromium may open a connection it sends nothing on.
             for stream in lan.incoming().flatten() {
-                let mut line = String::new();
-                let mut reader = BufReader::new(&stream);
-                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
-                    line.clear();
-                }
-                let head =
-                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                let _ = (&stream).write_all(head.as_bytes());
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(&stream);
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                        line.clear();
+                    }
+                    let head =
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = (&stream).write_all(head.as_bytes());
+                });
             }
         });
     }
@@ -18443,7 +18446,7 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
             reply["error"].as_str().is_some_and(|e| e.contains("its page was left")).then_some(reply)
         });
         let why = blanked["error"].as_str().unwrap_or_default();
-        assert!(why.contains("reach local"), "{blanked}");
+        assert!(why.contains("shows no web page") && why.contains("reach local"), "{blanked}");
         assert!(!blanked.to_string().contains(&rebound), "the address is in no reply: {blanked}");
     }
     drop(otto);

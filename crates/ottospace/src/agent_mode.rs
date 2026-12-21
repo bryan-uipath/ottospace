@@ -406,9 +406,13 @@ impl Workspace {
         }
         let task = match access {
             Ok(task) => task,
-            // A page left for a blank one (`web::came`): the refusal says why.
+            // A task's page left for a blank one (`web::came`): the refusal says why.
             Err(why) => {
-                let why = match self.web.refused(pane) {
+                let left = self
+                    .web
+                    .left(pane)
+                    .filter(|_| matches!(caller, Caller::Task(_)) && self.model.shows_no_web_page(pane));
+                let why = match left {
                     Some(stop) => format!("{why}; its page was left: {stop}"),
                     None => why,
                 };

@@ -94,8 +94,11 @@ sends requests as the signed-in user. So it is never implied by act.
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
   loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
   `file:`, only the file the pane shows reloads.
-- Rebinding (4b): while a task holds a page, `Network` is on and each response's
-  `remoteIPAddress` is checked at the reach (`ax_web::came_from`), the page's own requests too;
+- Rebinding (4b): while a task holds a page, `Network` is on and each response to a page that is
+  the task's (its `web_open`'s, or one its act or a step from it led to; never one the user went
+  to, or a restored one) has its `remoteIPAddress` checked at the reach (`ax_web::came_from`), the
+  page's own requests too. A port other than the address's is a proxy's (Chromium connects to a
+  name at its own port) and passes;
   one past it leaves the page for `about:blank`, a read's refusal saying why. After the fact: a
   script may see that one response first (CEF's resource hooks carry no address; Chromium's
   Private Network Access is the inline guard). None for a service worker's response (no address:
