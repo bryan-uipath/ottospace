@@ -2693,7 +2693,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     git(&app, &["add", "."]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
     std::fs::create_dir_all(app.join("target/debug")).unwrap();
-    for (file, text) in [(".rustc_info.json", "{}"), ("debug/.cargo-lock", ""), ("debug/lib.rlib", "built")] {
+    for (file, text) in [("debug/.cargo-lock", ""), ("debug/lib.rlib", "built")] {
         std::fs::write(app.join("target").join(file), text).unwrap();
     }
     fake_repo(&root.join("repos/web"));

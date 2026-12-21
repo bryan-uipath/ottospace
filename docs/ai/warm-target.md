@@ -11,12 +11,16 @@ clone of its checkout's `target/`.
   it: it is as warm as that checkout's last build.
 - **Never during a build.** Cargo's locks in each profile's folder are taken without waiting; one
   held means a build runs, and the worktree starts cold, as before. A Cargo command started in the
-  checkout meanwhile waits until the clone is made.
-- **Locks before the checkout.** Cargo decides by time whether the workspace's own crates are fresh.
-  Taken first, no build can end after the worktree's files are written, so every source is newer
-  than the clone and is built again. Dependencies are matched by version, features and flags.
+  checkout meanwhile waits for the clone, under a second.
+- **Cloned before the checkout.** The clone is staged in `worktrees_dir`, the locks let go, then git
+  runs, then the clone is moved in. Cargo decides by time whether the workspace's own crates are
+  fresh: every source is newer than the clone, so they are built again. No lock is held while git
+  runs a hook, which may run Cargo. Dependencies are matched by version, features and flags.
 - **Left cold:** no `Cargo.toml` at the root, `target/` not ignored by git, a `target` there already,
-  or a `worktrees_dir` on another volume. Nothing is said: the build only takes longer.
+  a hook that dates files back (`git restore-mtime`), or a `worktrees_dir` on another volume.
+  Nothing is said: the build only takes longer.
+- **Left behind:** ottospace quitting between the two leaves a `.warm-target-*` folder in
+  `worktrees_dir`, safe to delete.
 
 `du` counts shared blocks in every clone, so it overstates what a worktree takes, and what removing
 one frees.

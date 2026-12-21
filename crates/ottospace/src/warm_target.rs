@@ -2,87 +2,118 @@
 //! an APFS copy-on-write clone, so dependencies are neither built nor stored twice, and each
 //! worktree still has a `target/` (and Cargo lock) of its own. See `docs/ai/warm-target.md`.
 
-use std::ffi::{CString, OsStr};
-use std::os::unix::{ffi::OsStrExt, io::AsRawFd};
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
 use std::{fs, io};
-
-/// Cargo's locks in a profile's folder: `target/debug/.cargo-lock`.
-const LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
 
 /// `<sys/clonefile.h>`; libc has none.
 const CLONE_NOFOLLOW: u32 = 1;
 
-/// A checkout's `target/`, no build running in it while this is held.
+/// A clone of a checkout's `target/`, waiting beside the worktrees for one to be made. Dropped, it goes.
 pub struct Warm {
-    target: PathBuf,
-    locks: Vec<fs::File>,
-}
-
-impl Drop for Warm {
-    /// Unlocked, not only closed: a child forked meanwhile has the open files too, until it execs.
-    fn drop(&mut self) {
-        for lock in &self.locks {
-            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
-        }
-    }
+    staged: PathBuf,
+    since: SystemTime,
 }
 
 impl Warm {
-    /// The `target/` of the checkout at `repo`, its locks taken; none if it has none Cargo made, or
-    /// a build runs there. Take it before the worktree's checkout: the sources are then newer than
-    /// what it holds, so Cargo builds the workspace's own crates again.
-    pub fn hold(repo: &Path) -> Option<Self> {
+    /// Clones the `target/` of the checkout at `repo` into `root` (`worktrees_dir`), under Cargo's
+    /// locks; none if a build runs there, it has none, or `root` is on another volume. Before the
+    /// worktree's checkout: its sources are then newer, so Cargo builds the workspace's own crates
+    /// again; and no lock is held while git runs a hook, which may run Cargo.
+    pub fn stage(repo: &Path, root: &Path) -> Option<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         let target = repo.join("target");
-        if !is_dir(&target) || !target.join(".rustc_info.json").is_file() {
+        if !repo.join("Cargo.toml").is_file() || !is_dir(&target) {
             return None;
         }
-        let mut warm = Self { target, locks: Vec::new() };
-        // `target/<profile>`, and `target/<triple>/<profile>`.
-        let profiles = folders(&warm.target).into_iter().flat_map(|at| [vec![at.clone()], folders(&at)].concat());
-        for lock in profiles.flat_map(|profile| LOCKS.map(|name| profile.join(name))) {
-            match fs::File::open(&lock) {
-                Ok(file) if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 => {
-                    warm.locks.push(file);
-                }
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                _ => return None,
-            }
-        }
-        (!warm.locks.is_empty()).then_some(warm)
+        let held = Held::take(&target)?;
+        fs::create_dir_all(root).ok()?;
+        let name = format!(".warm-target-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let warm = Self { staged: root.join(name), since: SystemTime::now() };
+        clone(&target, &warm.staged).ok()?;
+        // A profile's first build makes its lock after ours were listed: part of it may be here.
+        (locks(&warm.staged, DEPTH).len() == held.0.len()).then_some(warm)
     }
 
-    /// Clones it into the new `worktree`. Best effort: a worktree with no `Cargo.toml`, with a
-    /// `target` already, or where git would list it, stays cold; so does one on another volume.
-    pub fn clone_into(&self, worktree: &Path) {
-        let to = worktree.join("target");
-        if !worktree.join("Cargo.toml").is_file() || fs::symlink_metadata(&to).is_ok() || !ignored(worktree) {
-            return;
-        }
-        let c = |path: &Path| CString::new(path.as_os_str().as_bytes());
-        let (Ok(from), Ok(into)) = (c(&self.target), c(&to)) else { return };
-        if unsafe { libc::clonefile(from.as_ptr(), into.as_ptr(), CLONE_NOFOLLOW) } != 0
-            && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists
-        {
-            // Part of a clone: a build must not trust it.
-            let _ = fs::remove_dir_all(&to);
+    /// Moves it into the new `worktree`, never over a `target` there. Best effort: a worktree that is
+    /// no Cargo project, or where git would list it, stays cold; so does one whose files a hook
+    /// dated before the clone (`git restore-mtime`), as Cargo would take the clone's crates for its own.
+    pub fn place(self, worktree: &Path) {
+        let dated = fs::metadata(worktree.join("Cargo.toml")).and_then(|meta| meta.modified());
+        if dated.is_ok_and(|at| at >= self.since) && ignored(worktree) {
+            let _ = crate::worktree::rename_new(&self.staged, &worktree.join("target"));
         }
     }
+}
+
+impl Drop for Warm {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.staged);
+    }
+}
+
+/// How deep Cargo's locks are looked for: `target/<tool's>/<triple>/<profile>/.cargo-lock`.
+const DEPTH: usize = 3;
+
+/// Cargo's locks in a `target/`, held.
+struct Held(Vec<fs::File>);
+
+impl Held {
+    /// None if there is none, or a build has one.
+    fn take(target: &Path) -> Option<Self> {
+        let mut held = Self(Vec::new());
+        for lock in locks(target, DEPTH) {
+            let file = fs::File::open(lock).ok()?;
+            file.try_lock().ok()?;
+            held.0.push(file);
+        }
+        (!held.0.is_empty()).then_some(held)
+    }
+}
+
+impl Drop for Held {
+    /// Unlocked, not only closed: a child forked meanwhile has the open files too, until it execs.
+    fn drop(&mut self) {
+        for lock in &self.0 {
+            let _ = lock.unlock();
+        }
+    }
+}
+
+/// Cargo's lock files under `at` (`.cargo-lock`, `.cargo-build-lock`), links not followed. A folder
+/// with one is a profile's: not looked into.
+fn locks(at: &Path, depth: usize) -> Vec<PathBuf> {
+    let paths: Vec<PathBuf> = fs::read_dir(at).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    let is_lock = |path: &&PathBuf| {
+        let name = path.file_name().unwrap_or_default().as_bytes();
+        name.starts_with(b".cargo") && name.ends_with(b"lock") && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+    };
+    let here: Vec<PathBuf> = paths.iter().filter(is_lock).cloned().collect();
+    if !here.is_empty() || depth == 0 {
+        return here;
+    }
+    paths.iter().filter(|path| is_dir(path)).flat_map(|path| locks(path, depth - 1)).collect()
+}
+
+fn clone(from: &Path, to: &Path) -> io::Result<()> {
+    let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (from, to) = (c(from)?, c(to)?);
+    if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), CLONE_NOFOLLOW) } == 0 {
+        return Ok(());
+    }
+    Err(io::Error::last_os_error())
 }
 
 /// Whether git ignores `target/` in `worktree`.
 fn ignored(worktree: &Path) -> bool {
-    crate::worktree::git(worktree, &["check-ignore", "-q", "target/"].map(OsStr::new)).is_ok_and(|(ok, _)| ok)
+    crate::worktree::git(worktree, &["check-ignore", "-q", "target/"]).is_ok_and(|(ok, _)| ok)
 }
 
 fn is_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
-}
-
-/// The folders in `at`, links not followed.
-fn folders(at: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(at).into_iter().flatten().flatten();
-    entries.map(|entry| entry.path()).filter(|path| is_dir(path)).collect()
 }
 
 #[cfg(test)]
@@ -91,56 +122,78 @@ mod tests {
     use crate::scratch::Scratch;
     use std::process::Command;
 
-    /// A checkout with a `target/` as Cargo leaves it, and a worktree's folder that ignores its own.
-    fn checkouts(name: &str) -> (Scratch, PathBuf, PathBuf) {
+    /// A checkout with a `target/` as Cargo leaves it, in a folder for worktrees.
+    fn checkout(name: &str) -> (Scratch, PathBuf) {
         let scratch = Scratch::dir(&format!("ottospace-warm-{name}-{}", std::process::id()));
-        let (repo, worktree) = (scratch.join("app"), scratch.join("wt"));
-        for dir in ["app/target/debug", "app/target/wasm32/release", "wt"] {
-            fs::create_dir_all(scratch.join(dir)).unwrap();
-        }
-        fs::write(repo.join("target/.rustc_info.json"), "{}").unwrap();
+        let repo = scratch.join("app");
+        fs::create_dir_all(repo.join("target/debug")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "").unwrap();
         fs::write(repo.join("target/debug/.cargo-lock"), "").unwrap();
         fs::write(repo.join("target/debug/lib.rlib"), "main's").unwrap();
-        assert!(Command::new("git").arg("-C").arg(&worktree).args(["init", "-q"]).status().unwrap().success());
-        fs::write(worktree.join("Cargo.toml"), "").unwrap();
-        fs::write(worktree.join(".gitignore"), "/target/\n").unwrap();
-        (scratch, repo, worktree)
+        (scratch, repo)
+    }
+
+    /// A worktree's checkout, made now.
+    fn worktree(at: PathBuf, ignore: &str) -> PathBuf {
+        fs::create_dir_all(&at).unwrap();
+        assert!(Command::new("git").arg("-C").arg(&at).args(["init", "-q"]).status().unwrap().success());
+        fs::write(at.join("Cargo.toml"), "").unwrap();
+        fs::write(at.join(".gitignore"), ignore).unwrap();
+        at
+    }
+
+    fn staged(root: &Path) -> usize {
+        let names = fs::read_dir(root).unwrap().flatten().map(|entry| entry.file_name());
+        names.filter(|name| name.to_string_lossy().starts_with(".warm-target")).count()
     }
 
     #[test]
     fn a_clone_is_a_target_of_its_own() {
-        let (_scratch, repo, worktree) = checkouts("own");
+        let (scratch, repo) = checkout("own");
         let mtime = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
-        Warm::hold(&repo).unwrap().clone_into(&worktree);
-        let (theirs, ours) = (repo.join("target/debug/lib.rlib"), worktree.join("target/debug/lib.rlib"));
+        let warm = Warm::stage(&repo, &scratch).unwrap();
+        // Not held while git runs: a hook's Cargo in the checkout does not wait.
+        assert!(Held::take(&repo.join("target")).is_some());
+        let made = worktree(scratch.join("wt"), "/target/\n");
+        warm.place(&made);
+        let (theirs, ours) = (repo.join("target/debug/lib.rlib"), made.join("target/debug/lib.rlib"));
         assert_eq!(mtime(&theirs), mtime(&ours), "Cargo compares times");
         fs::write(&ours, "the branch's").unwrap();
         assert_eq!(fs::read_to_string(&theirs).unwrap(), "main's");
         // One there already is left as it is.
-        Warm::hold(&repo).unwrap().clone_into(&worktree);
+        let warm = Warm::stage(&repo, &scratch).unwrap();
+        fs::write(made.join("Cargo.toml"), "").unwrap();
+        warm.place(&made);
         assert_eq!(fs::read_to_string(&ours).unwrap(), "the branch's");
+        assert_eq!(staged(&scratch), 0, "a clone was left behind");
     }
 
     #[test]
     fn a_running_build_leaves_the_worktree_cold() {
-        let (_scratch, repo, _worktree) = checkouts("busy");
-        // A build for another triple counts too.
-        for lock in ["target/debug/.cargo-lock", "target/wasm32/release/.cargo-build-lock"] {
+        let (scratch, repo) = checkout("busy");
+        fs::create_dir_all(repo.join("target/llvm-cov-target/wasm32/release")).unwrap();
+        for lock in ["target/debug/.cargo-lock", "target/llvm-cov-target/wasm32/release/.cargo-build-lock"] {
             let build = fs::File::create(repo.join(lock)).unwrap();
-            assert_eq!(unsafe { libc::flock(build.as_raw_fd(), libc::LOCK_SH) }, 0);
-            assert!(Warm::hold(&repo).is_none(), "{lock}");
-            unsafe { libc::flock(build.as_raw_fd(), libc::LOCK_UN) };
+            build.lock_shared().unwrap();
+            assert!(Warm::stage(&repo, &scratch).is_none(), "{lock}");
+            build.unlock().unwrap();
         }
-        assert!(Warm::hold(&repo).is_some(), "released");
+        assert!(Warm::stage(&repo, &scratch).is_some(), "released");
     }
 
     #[test]
-    fn only_a_cargo_target_git_ignores_is_cloned() {
-        let (_scratch, repo, worktree) = checkouts("ignored");
-        fs::write(worktree.join(".gitignore"), "").unwrap();
-        Warm::hold(&repo).unwrap().clone_into(&worktree);
-        assert!(!worktree.join("target").exists(), "git would list it");
-        fs::remove_file(repo.join("target/.rustc_info.json")).unwrap();
-        assert!(Warm::hold(&repo).is_none(), "another tool's target/");
+    fn a_worktree_cargo_or_git_would_misread_stays_cold() {
+        let (scratch, repo) = checkout("cold");
+        let warm = Warm::stage(&repo, &scratch).unwrap();
+        let listed = worktree(scratch.join("listed"), "");
+        warm.place(&listed);
+        assert!(!listed.join("target").exists(), "git would list it");
+        let warm = Warm::stage(&repo, &scratch).unwrap();
+        let dated = worktree(scratch.join("dated"), "/target/\n");
+        let manifest = fs::File::options().write(true).open(dated.join("Cargo.toml")).unwrap();
+        manifest.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        warm.place(&dated);
+        assert!(!dated.join("target").exists(), "its sources are older than the clone");
+        assert_eq!(staged(&scratch), 0, "a clone was left behind");
     }
 }

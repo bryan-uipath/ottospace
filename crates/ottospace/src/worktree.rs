@@ -50,14 +50,14 @@ pub fn start(
     done: mpsc::Sender<Made>,
 ) {
     std::thread::spawn(move || {
-        // Held from before the checkout until its `target/` is cloned.
-        let warm = warm.then(|| Warm::hold(Path::new(&repo))).flatten();
+        // Cloned before the checkout, whose files are then newer.
+        let warm = root.as_ref().filter(|_| warm).and_then(|root| Warm::stage(Path::new(&repo), Path::new(root)));
         let made = match &root {
             Some(root) => add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh, restore),
             None => Err(format!("{path} is not inside worktrees_dir")),
         };
         if let (Some(warm), Ok(target)) = (warm, &made) {
-            warm.clone_into(target);
+            warm.place(target);
         }
         let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
         let result = made.map(|target| target.to_string_lossy().into_owned());
