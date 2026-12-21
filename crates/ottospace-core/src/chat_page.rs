@@ -598,18 +598,14 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
     let chat = m.chat(subject)?;
     let models = m.talk_models(subject);
     let agents = m.talk_agents(subject);
-    let runner = m.runner_of(subject).map(|runner| runner.name());
+    let runner = m.runner_of(subject);
     let rows = items.iter().filter_map(|item| match item {
-        // Each with its runner's name: `claude · opus-5.5`.
-        crate::row_menu::Item::Model(n) => models.get(usize::from(*n)).map(|id| {
-            let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
-            MenuRow {
-                name: runner.map_or_else(|| short.clone(), |runner| format!("{runner} · {short}")),
-                on: m.talk_on(subject, id),
-                next: chat.model_next.as_ref() == Some(id),
-                colour: None,
-                handover: false,
-            }
+        crate::row_menu::Item::Model(n) => models.get(usize::from(*n)).map(|id| MenuRow {
+            name: m.model_label(runner, id),
+            on: m.talk_on(subject, id),
+            next: chat.model_next.as_ref() == Some(id),
+            colour: None,
+            handover: false,
         }),
         crate::row_menu::Item::Persona(n) => agents.get(usize::from(*n)).map(|to| {
             let id = subject.task();

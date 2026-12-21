@@ -10875,6 +10875,7 @@ impl Model {
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 self.continuing.retain(|task| Subject::Task(*task) != id);
+                self.handing.retain(|handing| Subject::Task(handing.task) != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
                     if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {

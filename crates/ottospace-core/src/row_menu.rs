@@ -445,10 +445,7 @@ impl Model {
                 let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
                 let on = self.talk_on(subject, id);
                 let next = self.chat(subject).is_some_and(|chat| chat.model_next.as_ref() == Some(id));
-                let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
-                // With its runner's name, as the other runner's beside it: `claude · opus-5.5`.
-                let short =
-                    self.runner_of(subject).map_or(short.clone(), |runner| format!("{} · {short}", runner.name()));
+                let short = self.model_label(self.runner_of(subject), id);
                 match (on, next) {
                     (true, _) => format!("✓ {short}"),
                     (_, true) => format!("{short} · next turn"),
