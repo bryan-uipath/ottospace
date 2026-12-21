@@ -152,7 +152,11 @@ impl Pages {
 
     pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
 
-    pub(crate) fn guard(&self, _pane: PaneId, _reach: Option<ottospace_core::agent_mode::WebReach>) {}
+    pub(crate) fn guard(&self, _pane: PaneId, _hold: (Option<ottospace_core::agent_mode::WebReach>, bool)) {}
+
+    pub(crate) fn left(&self, _pane: PaneId) -> Option<&'static str> {
+        None
+    }
 
     pub(crate) fn refused(&self, _pane: PaneId) -> Option<&'static str> {
         None
@@ -196,7 +200,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool)>) {}
+    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool, bool)>) {}
 
     pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
         None
@@ -525,11 +529,26 @@ mod cef_pages {
         file: Option<String>,
         /// Why the main frame's last step was stopped, until one goes: a read says it (`Pages::refused`).
         refused: Option<&'static str>,
+        /// Why the page was left for a blank one (`came`), until the next goes elsewhere.
+        left: Option<&'static str>,
+        /// Whose the page is: the user's navigation's, or the page's first (a restored one, a link the
+        /// user opened). Its responses are not checked (`came`), but a task's `web_open`'s first.
+        own: Option<Own>,
+        /// The page's first navigation is still to come.
+        fresh: bool,
+        /// A task's `web_open` made the pane (`Pages::guard`).
+        opened: bool,
     }
 
     thread_local! {
         /// Panes whose first address the user gave before their page opened (`Pages::load`), and when.
         static FIRST: RefCell<HashMap<PaneId, std::time::Instant>> = RefCell::new(HashMap::new());
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Own {
+        User,
+        First,
     }
 
     struct Held {
@@ -565,10 +584,15 @@ mod cef_pages {
             // A frame within the page is never the user's: they navigate the page, not its frames.
             let users = main && users_hop(redirect, self.users, gesture, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
+            if main && self.left.is_some() && url == "about:blank" {
+                return 0;
+            }
             if main && !redirect {
                 // A new navigation: steps held for lookups are dropped, never loaded after it.
-                (self.users, self.cleared) = (users, None);
+                (self.users, self.cleared, self.left) = (users, None, None);
                 self.held.clear();
+                let first = std::mem::take(&mut self.fresh);
+                self.own = if users { Some(Own::User) } else { first.then_some(Own::First) };
             }
             let Some(reach) = self.reach else {
                 if main {
@@ -1538,14 +1562,40 @@ mod cef_pages {
         static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
         /// The requests of each page a task holds, by browser (`Pages::records`), and whether its
         /// page's DevTools were open last frame: closing them turns `Network` off, so it is turned on again.
-        static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool)>> = RefCell::new(HashMap::new());
+        static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool, bool)>> = RefCell::new(HashMap::new());
+    }
+
+    /// A response to a held page from past its reach (a name looked up public, then answering from
+    /// the local network: rebinding): the page is left for a blank one, its held steps dropped, and a
+    /// read says why. A page the user went to is never checked (`Guard::own`).
+    fn came(browser: &mut Browser, frame: &std::rc::Weak<RefCell<Frame>>, params: &serde_json::Value) {
+        let Some(frame) = frame.upgrade() else { return };
+        let response = |key: &str| params.pointer(&format!("/response/{key}")).cloned().unwrap_or_default();
+        let (ip, port, url) = (response("remoteIPAddress"), response("remotePort"), response("url"));
+        let Ok(mut frame) = frame.try_borrow_mut() else { return };
+        let guard = &mut frame.guard;
+        let users = match guard.own {
+            Some(Own::User) => true,
+            Some(Own::First) => !guard.opened,
+            None => false,
+        };
+        let Some(reach) = guard.reach.filter(|_| !users) else { return };
+        let to = (ip.as_str(), port.as_u64(), url.as_str().unwrap_or_default());
+        let Err(why) = ottospace_core::ax_web::came_from(to, reach) else { return };
+        (guard.refused, guard.left) = (Some(why), Some(why));
+        guard.held.clear();
+        guard.cleared = None;
+        drop(frame);
+        if let Some(main) = browser.main_frame() {
+            main.load_url(Some(&"about:blank".into()));
+        }
     }
 
     /// The next DevTools message's id.
     static ASK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
     wrap_dev_tools_message_observer! {
-        struct Answers { host: Host }
+        struct Answers { host: Host, frame: std::rc::Weak<RefCell<Frame>> }
 
         impl DevToolsMessageObserver {
             fn on_dev_tools_method_result(
@@ -1562,15 +1612,19 @@ mod cef_pages {
 
             // Kept only while a read listens to this page.
             fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
-                let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                let Some(browser) = browser else { return };
+                let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
                 if method.starts_with("Network.") {
                     if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
                         return;
                     }
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    if method == "Network.responseReceived" {
+                        came(browser, &self.frame, &params);
+                    }
                     NET.with_borrow_mut(|net| {
-                        let Some((net, _)) = net.get_mut(&id) else { return };
-                        let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                        let Some((net, _, true)) = net.get_mut(&id) else { return };
                         net.heard(&method, &params);
                     });
                     return;
@@ -2467,12 +2521,19 @@ mod cef_pages {
         }
 
         /// Each web page's hold (`Model::web_guard`): its steps checked at that reach, or none.
-        pub(crate) fn guard(&self, pane: PaneId, reach: Option<WebReach>) {
+        pub(crate) fn guard(&self, pane: PaneId, (reach, opened): (Option<WebReach>, bool)) {
             if let Pages::Running(pages) = self
                 && let Some(page) = pages.get(&pane)
             {
-                page.frame.borrow_mut().guard.reach = reach;
+                let guard = &mut page.frame.borrow_mut().guard;
+                (guard.reach, guard.opened) = (reach, opened);
             }
+        }
+
+        /// Why pane `pane`'s page was left for a blank one (`came`), while it shows that.
+        pub(crate) fn left(&self, pane: PaneId) -> Option<&'static str> {
+            let Pages::Running(pages) = self else { return None };
+            pages.get(&pane).and_then(|page| page.frame.borrow().guard.left)
         }
 
         /// Name `host` looked up and its answers passed at `reach` (`web_go`, `web_open`): pane `pane`'s
@@ -2649,7 +2710,9 @@ mod cef_pages {
                 frame.guard.users = false;
             }
             if page.tools.is_none() {
-                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+                page.tools = host
+                    .add_dev_tools_message_observer(Some(&mut Answers::new(Host, Rc::downgrade(&page.frame))))
+                    .map(Live::new);
             }
             let id = ASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (asker, answer) = std::sync::mpsc::channel();
@@ -2689,23 +2752,32 @@ mod cef_pages {
             pages.values().any(|page| page.inspects == Some(id))
         }
 
-        /// Each web page's requests recorded while `on` (`Model::web_records`): its `Network` on, its
-        /// requests kept; else off and forgotten. Closing the user's DevTools turns it off (`LEFT_ON`:
-        /// they share its one session), so it is turned on again; never off while they are open.
-        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool)>) {
+        /// Each web page's `Network` on while `on` (held: its responses' addresses checked, `came`), its
+        /// requests kept while `record` (`Model::web_records`); else off and forgotten. Closing the
+        /// user's DevTools turns it off (`LEFT_ON`: they share its one session), so it is turned on
+        /// again; never off while they are open.
+        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool, bool)>) {
             let Pages::Running(pages) = self else { return };
             let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
             NET.with_borrow_mut(|net| net.retain(|id, _| live.contains(id)));
-            for (pane, on) in panes {
+            for (pane, on, record) in panes {
                 let Pages::Running(pages) = &*self else { return };
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
                 let inspected = self.inspected(pane);
-                let was =
-                    NET.with_borrow_mut(|net| net.get_mut(&id).map(|(_, open)| std::mem::replace(open, inspected)));
+                let was = NET.with_borrow_mut(|net| {
+                    let (net, open, kept) = net.get_mut(&id)?;
+                    if !record {
+                        *net = ottospace_core::ax_web::Net::default();
+                    }
+                    *kept = record;
+                    Some(std::mem::replace(open, inspected))
+                });
                 let method = match (on, was) {
                     (true, None) => {
-                        NET.with_borrow_mut(|net| net.insert(id, (ottospace_core::ax_web::Net::default(), inspected)));
+                        NET.with_borrow_mut(|net| {
+                            net.insert(id, (ottospace_core::ax_web::Net::default(), inspected, record))
+                        });
                         Some("Network.enable")
                     }
                     (true, Some(true)) if !inspected => Some("Network.enable"),
@@ -2725,7 +2797,7 @@ mod cef_pages {
         pub(crate) fn requests(&self, pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
             let Pages::Running(pages) = self else { return None };
             let id = pages.get(&pane)?.browser.identifier();
-            NET.with_borrow(|net| net.get(&id).map(|(net, _)| net.clone()))
+            NET.with_borrow(|net| net.get(&id).filter(|(_, _, kept)| *kept).map(|(net, _, _)| net.clone()))
         }
 
         /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
@@ -2739,7 +2811,9 @@ mod cef_pages {
                 return Err("a read of this page's console is still on: try again in a moment");
             }
             if page.tools.is_none() {
-                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+                page.tools = host
+                    .add_dev_tools_message_observer(Some(&mut Answers::new(Host, Rc::downgrade(&page.frame))))
+                    .map(Live::new);
             }
             HEARD.with_borrow_mut(|heard| heard.insert(id, Vec::new()));
             Ok(id)
@@ -3431,6 +3505,7 @@ mod cef_pages {
             laid: false,
             stopped: None,
             guard: Guard {
+                fresh: true,
                 cleared: Some(url.to_string()),
                 file: url.starts_with("file:").then(|| url.to_string()),
                 ..Guard::default()

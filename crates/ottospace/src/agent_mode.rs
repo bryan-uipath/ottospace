@@ -412,7 +412,18 @@ impl Workspace {
         }
         let task = match access {
             Ok(task) => task,
-            Err(why) => return drop(reply.send(control::error(&why))),
+            // A task's page left for a blank one (`web::came`): the refusal says why.
+            Err(why) => {
+                let left = self
+                    .web
+                    .left(pane)
+                    .filter(|_| matches!(caller, Caller::Task(_)) && self.model.shows_no_web_page(pane));
+                let why = match left {
+                    Some(stop) => format!("{why}; its page was left: {stop}"),
+                    None => why,
+                };
+                return drop(reply.send(control::error(&why)));
+            }
         };
         // A pick that cannot be answered: refused before the read.
         if let Err(why) = pick.check() {

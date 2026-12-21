@@ -12461,11 +12461,13 @@ impl Render for Workspace {
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
-            self.web.guard(pane.id, self.model.web_guard(pane.id));
+            let opened = self.model.agent.opened.contains_key(&pane.id);
+            self.web.guard(pane.id, (self.model.web_guard(pane.id), opened));
         }
-        // A held page's requests, for `web_network`.
+        // A held page's responses checked where they came from; its requests kept for `web_network`.
         let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        self.web.records(webs.map(|p| (p.id, self.model.web_records(p.id))).collect());
+        let webs = webs.map(|p| (p.id, self.model.web_guard(p.id).is_some(), self.model.web_records(p.id)));
+        self.web.records(webs.collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).

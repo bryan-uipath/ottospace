@@ -18327,11 +18327,40 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
 fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     use std::io::{BufRead, BufReader, Write};
     let Some(bin) = web_bin() else { return };
-    // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes there.
+    // This Mac's own address on its local network (none sent: a UDP socket's route), and a server
+    // there: a page loading from it is what a name rebound to the local network gives.
+    let lan = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| socket.connect("8.8.8.8:53").and(socket.local_addr()))
+        .ok()
+        .map(|addr| addr.ip())
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .and_then(|ip| std::net::TcpListener::bind((ip, 0)).ok());
+    let rebound = lan.as_ref().and_then(|lan| lan.local_addr().ok()).map(|addr| format!("http://{addr}/made-up.png"));
+    if let Some(lan) = lan {
+        std::thread::spawn(move || {
+            // A thread each: Chromium may open a connection it sends nothing on.
+            for stream in lan.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(&stream);
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                        line.clear();
+                    }
+                    let head =
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = (&stream).write_all(head.as_bytes());
+                });
+            }
+        });
+    }
+    let image = rebound.clone().unwrap_or_default();
+    // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes
+    // there; `/rebound`: a page loading from it.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let image = image.clone();
             std::thread::spawn(move || {
                 let (mut line, mut first) = (String::new(), String::new());
                 let mut reader = BufReader::new(&stream);
@@ -18348,6 +18377,9 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
                     "/" => ("200 OK", String::new(), "<h1>made-up start page</h1>".to_string()),
                     "/jump" => ("302 Found", format!("Location: {lan}\r\n"), String::new()),
                     "/script" => ("200 OK", String::new(), script),
+                    "/rebound" => {
+                        ("200 OK", String::new(), format!("<h1>made-up rebound page</h1><img src='{image}'>"))
+                    }
                     _ => ("404 Not Found", String::new(), String::new()),
                 };
                 let head = format!(
@@ -18404,6 +18436,19 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     });
     assert_eq!(scripted["captured"]["url"], format!("{start}script"), "{scripted}");
     assert!(!scripted.to_string().contains("10.255.255.1"), "the address is in no reply: {scripted}");
+    // A response from the local network (rebinding): the page is left for a blank one.
+    if let Some(rebound) = rebound {
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("{start}rebound")}).to_string());
+        let blanked = otto.wait_for("the rebound page left", |o| {
+            let reply = o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
+            std::thread::sleep(Duration::from_millis(500));
+            reply["error"].as_str().is_some_and(|e| e.contains("its page was left")).then_some(reply)
+        });
+        let why = blanked["error"].as_str().unwrap_or_default();
+        assert!(why.contains("shows no web page") && why.contains("reach local"), "{blanked}");
+        assert!(!blanked.to_string().contains(&rebound), "the address is in no reply: {blanked}");
+    }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -20285,7 +20330,7 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
         }
     };
     let page = otto.wait_for("the first pane's page", drawn(first, 1));
-    assert!(page["foot"].is_null(), "read only: no composer: {page}");
+    assert!(page["foot"]["draft"] != true, "ended: nothing to write: {page}");
     let shown = otto.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     assert!(shown["ready"] == true && shown["rows"]["says"] == 2, "the shown one's page: {shown}");
     // The user's click on the first: shown now, the second kept, each page with its conversation.
@@ -20308,6 +20353,140 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A live conversation kept beside another (`pane_tabs`, task 495): focus moving to the other pane
+/// leaves its composer drawn, the draft in it, not gone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let fixtures = vec![("turn1.jsonl", format!("{init}\n{}", said("Planned.")))];
+    let (otto, root, _) = web_chat("page-kept-foot", &bin, &fixtures, "pane_tabs", &[]);
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    page_field(&otto);
+    otto.user_key("d r a f t");
+    // A made-up ended session, opened in a pane beside it: focus leaves the task's.
+    session_beside(&otto, &root);
+    // The kept page of `pane`, painted (no cover over it), its composer drawn.
+    let kept = |pane: u64| move |o: &Otto| kept_page(o, pane);
+    let page = otto.wait_for("the task's kept page", kept(task_pane));
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let session_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    // Back and forth: the pages swap, each painted again, never left under its cover.
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    let middle = |o: &Otto, pane: u64| at(rect(&o.drawn()["bounds"][pane.to_string()]), 0.5, 0.4);
+    otto.user_click(middle(&otto, task_pane));
+    otto.wait_for("the session's kept page", kept(session_pane));
+    otto.user_click(middle(&otto, session_pane));
+    let page = otto.wait_for("the task's kept page again", kept(task_pane));
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!(chat["draft_chars"], "draft".len(), "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A made-up ended session in `root`'s session folder (`native_setup`'s), opened as the user's
+/// pick into a new empty pane: it takes focus.
+fn session_beside(otto: &Otto, root: &Path) {
+    let repo = root.join("repos/app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444443";
+    let dir = root.join("sessions/claude/projects").join(ottospace_sessions::claude::slug(&repo));
+    std::fs::create_dir_all(&dir).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    let reply = json!({"type": "assistant", "message": {"id": "msg_0", "model": "claude-opus-5-5",
+        "content": [{"type": "text", "text": "made-up reply"}]},
+        "timestamp": "2026-11-13T09:00:05.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(dir.join(format!("{id}.jsonl")), format!("{user}\n{reply}\n")).unwrap();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = format!("session:claude:{id}");
+    let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
+    otto.user_click(at(at_row, 0.3, 0.3));
+}
+
+/// The kept page of `pane`, painted (no cover over it), its composer drawn.
+fn kept_page(o: &Otto, pane: u64) -> Option<Value> {
+    let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
+    let page = kept.as_array()?.iter().find(|p| p["pane"] == pane)?.clone();
+    (page["ready"] == true && page["shown"] == true && !page["foot"].is_null()).then_some(page)
+}
+
+/// A permission card waiting in a kept conversation pane (`pane_tabs`, task 495): the user's first
+/// click on its Allow focuses the pane and allows it, no second click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_panes_card_is_allowed_by_the_first_click() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "git push"}});
+    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
+    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
+        "tool_name": "Bash", "input": {"command": "git push"}, "tool_use_id": "toolu_1"}});
+    let fixtures =
+        vec![("turn1.jsonl", [init, tool, ask.to_string()].join("\n")), ("turn1-allowed.jsonl", said("Pushed."))];
+    let (otto, root, record) = web_started("page-kept-card", &bin, true, &fixtures, "pane_tabs", &[]);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("the card", |o| o.control_opt("talk:chat-allow"));
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    // Kept: its card drawn over its composer.
+    let allow = otto.wait_for("the kept page's card", |o| {
+        let page = kept_page(o, task_pane)?;
+        page["card"]["allow"].is_array().then(|| rect(&page["card"]["allow"]))
+    });
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    otto.user_click(at(allow, 0.5, 0.5));
+    otto.wait_for("allowed", |o| stdin().contains(r#""behavior":"allow""#).then(|| o.call(json!({"cmd": "state"}))));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["focused"], task_pane, "focused too");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A kept conversation pane mid-turn (`pane_tabs`, task 495): the user's first click on its Done
+/// marks the task done, though focusing it adds Stop to its header before the button is let go.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_panes_done_acts_on_the_first_click() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let working = format!(
+        r#"{{"type":"stream_event",{S},"parent_tool_use_id":null,"event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Working"}}}}}}"#
+    );
+    let fixtures = vec![("turn1.jsonl", format!("{init}\n{working}\n{{\"_sleep\":30}}\n{}", said("Planned.")))];
+    let (otto, root, _) = web_started("page-kept-done", &bin, true, &fixtures, "pane_tabs", &[]);
+    otto.wait_for("the turn", |o| {
+        (o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["working"] == true).then_some(())
+    });
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    let done = otto.wait_for("the kept page's Done", |o| {
+        let page = kept_page(o, task_pane)?;
+        page["head"]["rects"]["done"].is_array().then(|| rect(&page["head"]["rects"]["done"]))
+    });
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    otto.user_click(at(done, 0.5, 0.5));
+    let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    otto.wait_for("done", |o| Some(task(o)).filter(|t| t["state"] == "done"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A conversation in Terminal view kept beside another (`pane_tabs`): a page of its own, its

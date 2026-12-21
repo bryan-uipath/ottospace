@@ -79,6 +79,9 @@ const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 pub(crate) struct Sent {
     /// The page loaded and asked for the view: before then, nothing is sent.
     ready: bool,
+    /// Its header as a kept pane drew it, until swapped in heard a header press: a first click on
+    /// Done is read against it (the shown one's may have none: over a sub-agent).
+    kept_head: Option<chat_page::Head>,
     /// What the view was made from last (`signature`): the same, and nothing is made or sent.
     signature: Option<u64>,
     key: String,
@@ -502,6 +505,8 @@ impl Workspace {
             let at = self.cells.get(pane).map(|cell| cell.get().origin).unwrap_or_default();
             let mut page = snapshot(true, sent, [f32::from(at.x), f32::from(at.y)]);
             page["pane"] = json!(pane);
+            // It painted its conversation since it was opened or swapped: no cover over it.
+            page["shown"] = json!(sent.shown());
             page
         };
         Value::Array(panes.into_iter().map(page).collect())
@@ -606,9 +611,11 @@ impl Workspace {
             std::mem::swap(&mut *page, sent);
             // Each shows once it painted its next push, which adds or drops the composer: never a
             // frame of the other's (the native drawer covers the shown one, the ground the kept one).
+            // Each pushed again, even unchanged: its next paint shows it.
             for sent in [&mut *page, sent] {
-                sent.began = sent.serial + 1;
+                (sent.began, sent.signature) = (sent.serial + 1, None);
             }
+            page.kept_head = page.view.as_ref().and_then(|view| view.head.clone());
             self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
         }
     }
@@ -821,13 +828,16 @@ impl Workspace {
     }
 
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
-    /// parts, decided as it decides them; the queue and the brief, the core's.
-    fn chat_page_foot(&self, subject: &Subject) -> Option<chat_page::Foot> {
+    /// parts, decided as it decides them; the queue and the brief, the core's. A kept pane's
+    /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
+    fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
-        if !self.chat_page_foots(subject) {
-            return None;
-        }
-        let chat = self.model.chat(subject)?;
+        let talk = host == ChatHost::Talk;
+        let chat = if talk {
+            self.model.chat(subject).filter(|_| self.chat_page_foots(subject))?
+        } else {
+            self.page_transcript(subject)?.1?
+        };
         let t = &chat.transcript;
         let (mut placeholder, mut hint, ghost) = self.composer_words(subject, chat);
         // The Deny's words are the card's: the composer says nothing of them.
@@ -835,10 +845,10 @@ impl Workspace {
             (placeholder, hint) = ("".into(), "");
         }
         let editing = self.model.edits(subject).then(|| self.editing_words());
-        let open = t.live || self.model.shown_draft_chat().is_some();
+        let open = self.model.draft_open(subject);
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
-        let draft =
-            (open && editing.is_none()).then(|| self.page_draft(&chat.draft, !chat.deny && !chat.answers_other()));
+        let keyed = talk && !chat.deny && !chat.answers_other();
+        let draft = (open && editing.is_none()).then(|| self.page_draft(&chat.draft, keyed));
         let task = subject.task();
         let chips = match task.and_then(|id| self.model.suggestion(id)) {
             Some(Suggestion::Choices(choices, lit)) => choices
@@ -866,7 +876,7 @@ impl Workspace {
         let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
         // As the native composer's button (`start_button`): Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
-            (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) => {
+            (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
                 Some(crate::talk::start_words(resumes).0)
             }
             _ => None,
@@ -883,10 +893,10 @@ impl Workspace {
             handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
-            switch: !self.model.talk_models(subject).is_empty(),
+            switch: talk && !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
-            mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
             comment: self.composer_comments(subject),
             comments: chat
                 .images
@@ -915,13 +925,13 @@ impl Workspace {
     }
 
     /// The permission card the page draws over `subject`'s composer: only with its composer.
-    fn chat_page_card(&self, subject: &Subject, foot: bool) -> Option<chat_page::CardView> {
+    fn chat_page_card(&self, subject: &Subject, foot: bool, talk: bool) -> Option<chat_page::CardView> {
         let chat = self.model.chat(subject).filter(|_| foot)?;
         let front = chat.transcript.cards.front()?;
         // The whole request only once shown whole: a cut one's preview needs none.
         let ticket = front.ticket;
         let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
-        let note = chat.deny.then(|| self.page_draft(&chat.note, true));
+        let note = chat.deny.then(|| self.page_draft(&chat.note, talk));
         chat_page::card(
             chat,
             full.as_deref(),
@@ -984,25 +994,26 @@ impl Workspace {
         // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
         let quiet =
             host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
-        let foot = self.chat_page_foot(subject);
+        let foot = self.chat_page_foot(host, subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
-        let card = self.chat_page_card(subject, foot.is_some());
+        let talk = host == ChatHost::Talk;
+        let card = self.chat_page_card(subject, foot.is_some(), talk);
         let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
         let ask = self
             .model
             .chat(subject)
             .filter(|_| foot.is_some())
-            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)))
+            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed && talk)))
             .map(|ask| chat_page::AskView {
                 proof: subject.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
                 ..ask
             });
         let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
-        let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.
@@ -1112,6 +1123,8 @@ impl Workspace {
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
+            // A kept pane's: its header's Done acts on the press, which also focuses its pane.
+            "kept": host != ChatHost::Talk,
         });
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
@@ -1153,7 +1166,10 @@ impl Workspace {
             sent.card = card_text;
         }
         if sent.foot != foot_text {
-            let draft = foot_json["draft"].to_string();
+            // Its text and caret, not who has the keys: a press on it as it takes them still lands.
+            let mut draft = foot_json["draft"].clone();
+            draft.as_object_mut().map(|d| d.remove("keys"));
+            let draft = draft.to_string();
             if sent.draft != draft {
                 (sent.draft, sent.draft_at) = (draft, sent.serial);
             }
@@ -1458,6 +1474,9 @@ impl Workspace {
     /// What the page said since the last look, each read against what it shows (`chat_page::ask`)
     /// and carried out as the user's: only the user's hand reaches it.
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A press that focused a kept pane: its page is the shown one's before its click is heard,
+        // so the click acts (Allow, Send now, Done) at once.
+        self.chat_talk_follows();
         let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
             return self.chat_kept_heard(window, cx);
@@ -1489,6 +1508,23 @@ impl Workspace {
             let sent = self.drawer.page.borrow();
             let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
+            drop(sent);
+            // A header press from when it was kept: Done, read against the header it was on.
+            let head_press = serde_json::from_str::<Value>(&message).is_ok_and(|m| m["t"] == "head");
+            let was_kept = head_press.then(|| self.drawer.page.borrow_mut().kept_head.take()).flatten();
+            // Done still on offer (not while its agent stops).
+            let done = self.model.finish(&subject).is_some_and(|buttons| buttons.done);
+            let asked = match (asked, was_kept.filter(|_| done)) {
+                (Err(_), Some(head)) => {
+                    let view = View { head: Some(head), ..View::default() };
+                    chat_page::ask(&message, &view, &key).and_then(|ask| match ask {
+                        Ask::Head(id) if id == "talk-done" => Ok(Ask::Head(id)),
+                        _ => Err("not Done".into()),
+                    })
+                }
+                (asked, _) => asked,
+            };
+            let sent = self.drawer.page.borrow();
             // A place in the draft measured on an older one (a key came between): dropped.
             let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
                 && serde_json::from_str::<Value>(&message)
@@ -1589,6 +1625,10 @@ impl Workspace {
     fn page_drew(&self, host: ChatHost, serial: u64) {
         let Some(mut sent) = self.sent_at(host) else { return };
         sent.drawn = sent.drawn.max(serial);
+        // It drew as the shown one's: a press after this was on that header.
+        if serial >= sent.began {
+            sent.kept_head = None;
+        }
         let said = sent.said.unwrap_or_else(std::time::Instant::now);
         sent.heard = Some((sent.drawn, said));
         if sent.echo == Some(serial) {
@@ -1651,7 +1691,9 @@ impl Workspace {
                 self.chat_page_edit(Edit::Click { at: byte(self, at), count, shift }, window, cx)
             }
             Ask::Drag(to) => self.chat_page_edit(Edit::Drag { to: byte(self, to) }, window, cx),
-            Ask::Caret { up, down, .. } => self.field.borrow_mut().set_page_moves(up, down),
+            // The shown page's field alone: a kept page's draft is not the one typed in.
+            Ask::Caret { up, down, .. } if host == ChatHost::Talk => self.field.borrow_mut().set_page_moves(up, down),
+            Ask::Caret { .. } => {}
             Ask::Queue { id, edit: true } => drop(self.dispatch(Action::QueueEdit { id }, Origin::User, window, cx)),
             Ask::Queue { id, edit: false } => drop(self.dispatch(Action::QueueRemove { id }, Origin::User, window, cx)),
             Ask::QueueNow => drop(self.dispatch(Action::QueueSendAll, Origin::User, window, cx)),
@@ -1929,6 +1971,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
                 "matrix": rect("talk:matrix"),
                 "spent": rect("talk:spent"),
                 "strip": rect("talk:strip"),
+                "done": rect("talk:talk-done"),
             })
         });
         json!({
@@ -1963,6 +2006,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "more": card.more,
             "note": card.note.as_ref().map(|note| json!({ "chars": note.text.chars().count(), "keys": note.keys })),
             "rect": if test { rect("talk:chat-card") } else { None },
+            "allow": if test { rect("talk:chat-allow") } else { None },
         })
     });
     // The question card over the composer: its shape, where it is; never its words.
