@@ -19476,6 +19476,9 @@ mod tests {
         // Its console too: what a page logs may carry a token.
         let console = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
         assert!(console.is_err_and(|why| why.contains("is at See")));
+        // And its requests: where a page sends what.
+        let network = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
+        assert!(network.is_err_and(|why| why.contains("is at See")));
         m.update(Action::Open { kind: app(3), axis: Right, beside: None });
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
@@ -19487,8 +19490,11 @@ mod tests {
         assert_eq!(console, Err(crate::agent_mode::NOT_A_PAGE.into()), "an app has no console");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Network, 9_000), Ok(task));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
         let off = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
+        assert_eq!(off, Err("feature off: web_devtools".into()));
+        let off = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
         assert_eq!(off, Err("feature off: web_devtools".into()));
         // A wait is a read: at See, a page's alone, behind the flag too.
         let wait = m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000);

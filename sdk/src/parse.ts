@@ -102,6 +102,8 @@ import type {
   DisplaysReply,
   MovesReply,
   WebConsoleReply,
+  WebNetworkReply,
+  NetRequest,
   WebWaitReply,
   WebOpenReply,
   WebProfile,
@@ -4283,6 +4285,36 @@ export function webConsoleReply(value: unknown): WebConsoleReply {
     captured: {
       ...untrusted(captured, "captured"),
       lines: lines.map((line, i) => consoleLine(line, `captured.lines[${i}]`)),
+    },
+  };
+}
+
+function netRequest(value: unknown, at: string): NetRequest {
+  const o = fields(value, at);
+  return {
+    url: str(o.url, `${at}.url`),
+    method: str(o.method, `${at}.method`),
+    type: str(o.type, `${at}.type`),
+    status: orNull(num)(o.status, `${at}.status`),
+    ...(o.failed !== undefined ? { failed: str(o.failed, `${at}.failed`) } : {}),
+    bytes: orNull(num)(o.bytes, `${at}.bytes`),
+    ms: orNull(num)(o.ms, `${at}.ms`),
+  };
+}
+
+export function webNetworkReply(value: unknown): WebNetworkReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const requests: unknown = captured.requests;
+  if (!Array.isArray(requests)) throw wrong("captured.requests", "an array", requests);
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      total: num(captured.total, "captured.total"),
+      requests: requests.map((request, i) => netRequest(request, `captured.requests[${i}]`)),
     },
   };
 }

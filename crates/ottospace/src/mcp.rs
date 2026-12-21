@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 38] = [
+const TOOLS: [Tool; 39] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -125,6 +125,12 @@ const TOOLS: [Tool; 38] = [
         about: "At See and act on a web pane: its console's errors and warnings. Untrusted.",
         cmd: Some("web_console"),
         args: &[PANE],
+    },
+    Tool {
+        name: "web_network",
+        about: "At See and act on a web pane: requests its page made while held. No headers or bodies. Untrusted.",
+        cmd: Some("web_network"),
+        args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
     },
     Tool {
         name: "web_wait",

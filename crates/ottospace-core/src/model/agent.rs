@@ -195,7 +195,7 @@ impl Model {
         if grant.level < Level::See {
             return Err(off_at(pane));
         }
-        if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
+        if matches!(what, AppUse::Console | AppUse::Wait | AppUse::Network) && !self.features.on(Feature::WebDevtools) {
             return Err(Feature::WebDevtools.off().into());
         }
         // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.

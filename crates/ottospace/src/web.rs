@@ -194,6 +194,12 @@ impl Pages {
         Vec::new()
     }
 
+    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool)>) {}
+
+    pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
+        None
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -1528,6 +1534,9 @@ mod cef_pages {
         static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
         /// The DevTools events heard for a `web_console` read, by browser: from `listen` to `heard`.
         static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
+        /// The requests of each page a task holds, by browser (`Pages::records`), and whether its
+        /// page's DevTools were open last frame: closing them turns `Network` off, so it is turned on again.
+        static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool)>> = RefCell::new(HashMap::new());
     }
 
     /// The next DevTools message's id.
@@ -1552,10 +1561,18 @@ mod cef_pages {
             // Kept only while a read listens to this page.
             fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
                 let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                let method = method.map(|method| method.to_string()).unwrap_or_default();
+                if method.starts_with("Network.") {
+                    NET.with_borrow_mut(|net| {
+                        let Some((net, _)) = net.get_mut(&id) else { return };
+                        let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                        net.heard(&method, &params);
+                    });
+                    return;
+                }
                 if !HEARD.with_borrow(|heard| heard.contains_key(&id)) {
                     return;
                 }
-                let method = method.map(|method| method.to_string()).unwrap_or_default();
                 let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
                 // Only an error or warning is kept; a page logging without end keeps its last ones.
                 let event = (method, params);
@@ -2663,6 +2680,45 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return false };
             let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return false };
             pages.values().any(|page| page.inspects == Some(id))
+        }
+
+        /// Each web page's requests recorded while a task holds it (`on`) and the flag is on: its
+        /// `Network` on, its requests kept; else off and forgotten. Turned on again once its user's
+        /// DevTools close (they share its one session), and never off while they are open.
+        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool)>) {
+            let Pages::Running(pages) = self else { return };
+            let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
+            NET.with_borrow_mut(|net| net.retain(|id, _| live.contains(id)));
+            for (pane, on) in panes {
+                let Pages::Running(pages) = &*self else { return };
+                let Some(page) = pages.get(&pane) else { continue };
+                let id = page.browser.identifier();
+                let inspected = pages.values().any(|other| other.inspects == Some(id));
+                let was =
+                    NET.with_borrow_mut(|net| net.get_mut(&id).map(|(_, open)| std::mem::replace(open, inspected)));
+                let method = match (on, was) {
+                    (true, None) => {
+                        NET.with_borrow_mut(|net| net.insert(id, (ottospace_core::ax_web::Net::default(), inspected)));
+                        Some("Network.enable")
+                    }
+                    (true, Some(true)) if !inspected => Some("Network.enable"),
+                    (false, Some(_)) => {
+                        NET.with_borrow_mut(|net| net.remove(&id));
+                        (!inspected).then_some("Network.disable")
+                    }
+                    _ => None,
+                };
+                if let Some(method) = method {
+                    drop(self.devtools(pane, method, serde_json::json!({})));
+                }
+            }
+        }
+
+        /// The requests pane `pane`'s page made while held (`records`); none while not.
+        pub(crate) fn requests(&self, pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
+            let Pages::Running(pages) = self else { return None };
+            let id = pages.get(&pane)?.browser.identifier();
+            NET.with_borrow(|net| net.get(&id).map(|(net, _)| net.clone()))
         }
 
         /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.

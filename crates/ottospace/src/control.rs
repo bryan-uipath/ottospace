@@ -718,6 +718,18 @@ pub enum Request {
     WebConsole {
         pane: PaneId,
     },
+    /// At See and act, on a web pane (`web_devtools` flag): the requests its page made while a task
+    /// held it, the last `limit` (default 50, at most 200) whose address has `pattern` (any case),
+    /// oldest first. Never a header or a body; an address without its query. The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","total":3,
+    /// "requests":[{"url","method","type","status","failed","bytes","ms"}]}}`, not the state.
+    WebNetwork {
+        pane: PaneId,
+        #[serde(default)]
+        pattern: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
     /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
     /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of

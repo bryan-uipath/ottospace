@@ -584,6 +584,101 @@ pub fn scrubbed(text: &str) -> String {
     out
 }
 
+/// One request `web_network` lists: its address without sign-in, query or fragment (a token rides
+/// there), method, Chromium's type (`Document`, `XHR`, `Fetch`, `Script`..), status (none until
+/// answered), why it failed (`net::ERR_..`, `canceled`), bytes over the wire and its time in ms.
+/// Never a header or a body.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct NetRow {
+    pub url: String,
+    pub method: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    pub bytes: Option<u64>,
+    pub ms: Option<u64>,
+}
+
+/// The requests a page a task holds made, heard from its DevTools `Network` events: at most
+/// `NET_KEPT`, the oldest dropped first. A redirect ends its row (its status) and starts the next.
+#[derive(Clone, Debug, Default)]
+pub struct Net {
+    /// Each row's request id (none once a redirect ended it) and start, in Chromium's seconds.
+    rows: Vec<(Option<String>, f64, NetRow)>,
+}
+
+/// The most requests a page keeps, and a reply lists (`web_network`'s `limit`, default 50).
+pub const NET_KEPT: usize = 500;
+pub const NET_LISTED: usize = 200;
+/// The longest address listed: a `data:` one runs to megabytes.
+const NET_URL: usize = 300;
+
+impl Net {
+    /// One `Network` event: `requestWillBeSent`, `responseReceived`, `loadingFinished`, `loadingFailed`.
+    pub fn heard(&mut self, method: &str, params: &serde_json::Value) {
+        let Some(id) = params["requestId"].as_str() else { return };
+        let at = params["timestamp"].as_f64().unwrap_or_default();
+        let ms = |start: f64| ((at - start).max(0.) * 1000.).round() as u64;
+        let row = self.rows.iter_mut().rev().find(|(of, ..)| of.as_deref() == Some(id));
+        match method {
+            "Network.requestWillBeSent" => {
+                // A redirect: the row it ends takes the redirect's status.
+                if let Some((of, start, row)) = row
+                    && let Some(status) = params["redirectResponse"]["status"].as_f64()
+                {
+                    (*of, row.status, row.ms) = (None, Some(status as u16), Some(ms(*start)));
+                }
+                let url =
+                    crate::capture::plain(&scrubbed(params["request"]["url"].as_str().unwrap_or_default()), NET_URL);
+                let url = url.split(['?', '#']).next().unwrap_or_default().to_string();
+                let method = params["request"]["method"].as_str().unwrap_or("GET").chars().take(16).collect();
+                let kind = params["type"].as_str().unwrap_or("Other").chars().take(32).collect();
+                let row = NetRow { url, method, kind, status: None, failed: None, bytes: None, ms: None };
+                if self.rows.len() >= NET_KEPT {
+                    self.rows.remove(0);
+                }
+                self.rows.push((Some(id.to_string()), at, row));
+            }
+            "Network.responseReceived" => {
+                if let Some((_, _, row)) = row {
+                    row.status = params["response"]["status"].as_f64().map(|status| status as u16);
+                }
+            }
+            "Network.loadingFinished" => {
+                if let Some((of, start, row)) = row {
+                    (row.bytes, row.ms) = (params["encodedDataLength"].as_f64().map(|b| b as u64), Some(ms(*start)));
+                    *of = None;
+                }
+            }
+            "Network.loadingFailed" => {
+                if let Some((of, start, row)) = row {
+                    let why = match params["canceled"].as_bool() {
+                        Some(true) => "canceled",
+                        _ => params["errorText"].as_str().unwrap_or("failed"),
+                    };
+                    (row.failed, row.ms) = (Some(crate::capture::plain(why, 100)), Some(ms(*start)));
+                    *of = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The last `limit` (at most `NET_LISTED`) requests whose address has `pattern` (any case),
+    /// oldest first, and how many have it.
+    pub fn list(&self, pattern: Option<&str>, limit: Option<usize>) -> (Vec<NetRow>, usize) {
+        let pattern = pattern.map(str::to_lowercase);
+        let matched: Vec<&NetRow> = (self.rows.iter().map(|(_, _, row)| row))
+            .filter(|row| pattern.as_deref().is_none_or(|p| row.url.to_lowercase().contains(p)))
+            .collect();
+        let limit = limit.unwrap_or(50).min(NET_LISTED);
+        let shown = matched[matched.len().saturating_sub(limit)..].iter().map(|row| (*row).clone()).collect();
+        (shown, matched.len())
+    }
+}
+
 /// One console line `web_console` answers with: an error or warning the page logged, threw, or
 /// Chromium reported for it (a failed load).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -1034,6 +1129,53 @@ mod tests {
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
         assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn a_pages_requests_are_listed_without_query_headers_or_bodies() {
+        use serde_json::json;
+        let mut net = Net::default();
+        let sent = |id: &str, url: &str, at: f64| {
+            json!({"requestId": id, "timestamp": at, "type": "Fetch",
+                "request": {"url": url, "method": "POST", "headers": {"Authorization": "Bearer made-up"}}})
+        };
+        net.heard("Network.requestWillBeSent", &sent("1", "https://u:p@api.example/v4/execute?token=made-up#x", 1.0));
+        net.heard("Network.responseReceived", &json!({"requestId": "1", "response": {"status": 404}}));
+        net.heard("Network.loadingFinished", &json!({"requestId": "1", "timestamp": 1.25, "encodedDataLength": 120}));
+        net.heard("Network.requestWillBeSent", &sent("2", "https://cdn.example/a.js", 2.0));
+        net.heard(
+            "Network.loadingFailed",
+            &json!({"requestId": "2", "timestamp": 2.5, "errorText": "net::ERR_FAILED"}),
+        );
+        // A redirect: the first row ends with its status, the next starts under the same id.
+        net.heard("Network.requestWillBeSent", &sent("3", "https://a.example/old", 3.0));
+        let moved = json!({"requestId": "3", "timestamp": 3.1, "type": "Document",
+            "request": {"url": "https://a.example/new", "method": "GET"}, "redirectResponse": {"status": 302}});
+        net.heard("Network.requestWillBeSent", &moved);
+        net.heard("Network.responseReceived", &json!({"requestId": "3", "response": {"status": 200}}));
+        let (rows, total) = net.list(None, None);
+        assert_eq!(total, 4);
+        let first = &rows[0];
+        assert_eq!(first.url, "https://api.example/v4/execute", "no sign-in, query or fragment");
+        assert_eq!((first.status, first.bytes, first.ms), (Some(404), Some(120), Some(250)));
+        assert_eq!(rows[1].failed.as_deref(), Some("net::ERR_FAILED"));
+        assert_eq!((rows[2].url.as_str(), rows[2].status), ("https://a.example/old", Some(302)));
+        assert_eq!(
+            (rows[3].url.as_str(), rows[3].status, rows[3].kind.as_str()),
+            ("https://a.example/new", Some(200), "Document")
+        );
+        let said = serde_json::to_string(&rows).unwrap_or_default();
+        assert!(!said.contains("made-up") && !said.contains("Bearer"), "{said}");
+        // By pattern, any case; the last `limit`.
+        let (rows, total) = net.list(Some("V4/EXEC"), None);
+        assert_eq!((rows.len(), total), (1, 1));
+        assert_eq!(net.list(None, Some(1)).0[0].url, "https://a.example/new");
+        // At most `NET_KEPT`: the oldest go.
+        for n in 0..NET_KEPT {
+            net.heard("Network.requestWillBeSent", &sent(&format!("k{n}"), "https://made.up/k", 9.0));
+        }
+        assert_eq!(net.list(Some("api.example"), None).1, 0);
+        assert_eq!(net.list(None, Some(9999)).0.len(), NET_LISTED);
     }
 
     #[test]

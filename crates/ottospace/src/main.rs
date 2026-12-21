@@ -4678,6 +4678,10 @@ impl Workspace {
                     self.serve_web_console(pane, pass, reply, window, cx);
                     continue;
                 }
+                Request::WebNetwork { pane, pattern, limit } => {
+                    self.serve_web_network(pane, (pattern, limit), pass, reply, window, cx);
+                    continue;
+                }
                 Request::WebOpen { url, profile } => {
                     self.serve_web_open(url, profile, pass, reply, window, cx);
                     continue;
@@ -12388,6 +12392,10 @@ impl Render for Workspace {
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
             self.web.guard(pane.id, self.model.web_guard(pane.id));
         }
+        // A held page's requests, for `web_network` (`web_devtools` flag).
+        let recording = self.model.features.on(ottospace_core::features::Feature::WebDevtools);
+        let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
+        self.web.records(webs.map(|p| (p.id, recording && self.model.web_guard(p.id).is_some())).collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
