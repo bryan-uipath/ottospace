@@ -399,6 +399,16 @@ pub fn parse(lang: Lang, text: &str, deadline: Instant) -> Option<Tree> {
 
 /// A tree walk sharing the parse budget must exclude the same one-time query build.
 pub fn parse_with_deadline(lang: Lang, text: &str, deadline: Instant) -> Option<(Tree, Instant)> {
+    parse_from(lang, text, None, deadline)
+}
+
+/// `text` parsed again from `old`, its tree before an edit, edited (`Tree::edit`): only what
+/// the edit changed is parsed anew.
+pub fn reparse(lang: Lang, text: &str, old: &Tree, deadline: Instant) -> Option<Tree> {
+    parse_from(lang, text, Some(old), deadline).map(|(tree, _)| tree)
+}
+
+fn parse_from(lang: Lang, text: &str, old: Option<&Tree>, deadline: Instant) -> Option<(Tree, Instant)> {
     if text.len() > MAX_PARSE || now() >= deadline {
         return None;
     }
@@ -408,11 +418,11 @@ pub fn parse_with_deadline(lang: Lang, text: &str, deadline: Instant) -> Option<
     let deadline = deadline + (now() - start);
     let mut parser = Parser::new();
     parser.set_language(&grammar(lang)?).ok()?;
-    Some((parse_with(&mut parser, text, deadline)?, deadline))
+    Some((parse_with(&mut parser, text, old, deadline)?, deadline))
 }
 
 /// `text` parsed by `parser` over its included ranges, if before `deadline`.
-fn parse_with(parser: &mut Parser, text: &str, deadline: Instant) -> Option<Tree> {
+fn parse_with(parser: &mut Parser, text: &str, old: Option<&Tree>, deadline: Instant) -> Option<Tree> {
     #[cfg(test)]
     {
         tests::PARSES.with(|parses| parses.set(parses.get() + 1));
@@ -428,7 +438,7 @@ fn parse_with(parser: &mut Parser, text: &str, deadline: Instant) -> Option<Tree
     };
     let bytes = text.as_bytes();
     let mut read = |at: usize, _| &bytes[at.min(bytes.len())..];
-    parser.parse_with_options(&mut read, None, Some(ParseOptions::new().progress_callback(&mut past)))
+    parser.parse_with_options(&mut read, old, Some(ParseOptions::new().progress_callback(&mut past)))
 }
 
 /// The languages inside `tree` over `bytes` by `lang`'s injections query, each with its ranges: the content
@@ -588,6 +598,20 @@ impl Colours {
         self.lang
     }
 
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Lines `around` coloured now, with time to finish: a reparse's colours are ready before
+    /// they are drawn (a fence's code never plain for a frame).
+    pub fn warm(&self, around: Range<usize>) {
+        self.outer.set(Some(deadline(BUDGET)));
+        for chunk in around.start / CHUNK..around.end.div_ceil(CHUNK) {
+            self.line(chunk * CHUNK);
+        }
+        self.outer.set(None);
+    }
+
     /// Line `at`'s runs, by byte within it: its chunk coloured the first time it is asked for, and
     /// again on a later draw while some of it is left.
     pub fn line(&self, at: usize) -> Vec<Mark> {
@@ -660,7 +684,7 @@ impl Colours {
         let mut parser = Parser::new();
         let set = grammar(lang).is_some_and(|grammar| parser.set_language(&grammar).is_ok())
             && parser.set_included_ranges(ranges).is_ok();
-        let tree = if set { parse_with(&mut parser, &self.text, until) } else { None };
+        let tree = if set { parse_with(&mut parser, &self.text, None, until) } else { None };
         if tree.is_none() && set && try_later(left, until) {
             self.defer();
             return None;

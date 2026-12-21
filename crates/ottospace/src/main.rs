@@ -157,6 +157,7 @@ mod pop_ups;
 mod progress;
 mod projects;
 mod prs;
+mod recolour;
 mod record;
 mod remote;
 mod reorder;

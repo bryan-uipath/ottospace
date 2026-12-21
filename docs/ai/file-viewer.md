@@ -117,6 +117,12 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   - A displaced write that is not text (binary, too large) is swapped back and comes back as
     `Changed`; a save's stamp is the written file's own (`fstat`), so a write after it is read.
   - Deferred: a three-way merge.
+  - Colours while typing (row 4, `recolour.rs`): the frame after a key moves the last colours
+    with the edit (`recolour::shift`: runs before stay, runs after move, a run the edit is inside
+    or continues stretches), so nothing is drawn plain; then the text is coloured again off the
+    main thread (its grammar: `Tree::edit` and a parse from the old tree, the lines near the edit
+    coloured there; else the lexer) and swapped in. Edits made meanwhile are moved into it. A
+    reparse past `BUDGET` keeps the moved colours. A test run's `styled`: the runs on show.
   - Letters type; the gutter's + (`ViewerComment`) comments on the caret's
     lines through the same composer.
 

@@ -260,6 +260,7 @@ import type {
   TasksBar,
   Terminal,
   StyledSpan,
+  ViewerSpan,
   Truncated,
   WaitReply,
   InputMethodReply,
@@ -783,6 +784,7 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
     drawn.syntax = orNull(oneOf(langs, "a grammar"))(o.syntax, `${at}.syntax`);
   }
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
+  if (o.styled !== undefined) drawn.styled = orNull(list(viewerSpan))(o.styled, `${at}.styled`);
   if (o.caret_rect !== undefined) drawn.caret_rect = orNull(rect)(o.caret_rect, `${at}.caret_rect`);
   if (o.lines_rect !== undefined) drawn.lines_rect = rect(o.lines_rect, `${at}.lines_rect`);
   if (o.plus_rect !== undefined) drawn.plus_rect = orNull(rect)(o.plus_rect, `${at}.plus_rect`);
@@ -3196,6 +3198,12 @@ function terminal(value: unknown, at: string): Terminal {
     visual_cursor: orNull(pair)(o.visual_cursor, `${at}.visual_cursor`),
     styled: orNull(list(styledSpan))(o.styled, `${at}.styled`),
   };
+}
+
+function viewerSpan(value: unknown, at: string): ViewerSpan {
+  const o = fields(value, at);
+  const tokens = ["keyword", "type", "string", "number", "comment", "key", "function", "punctuation", "added", "removed", "hunk"] as const;
+  return { row: num(o.row, `${at}.row`), text: str(o.text, `${at}.text`), token: oneOf(tokens, "a token")(o.token, `${at}.token`) };
 }
 
 function styledSpan(value: unknown, at: string): StyledSpan {

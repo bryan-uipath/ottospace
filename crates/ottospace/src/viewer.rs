@@ -4,7 +4,7 @@
 //! the conversation's renderer, lines with their numbers, or a picture), and tells the core what
 //! it read and where the view is. Never its text: the state has the path, kind, line and count.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
@@ -33,6 +33,7 @@ use crate::Workspace;
 use crate::conversation::Links;
 use crate::highlight::{self, Mark};
 use crate::markdown::{self, Block};
+use crate::recolour::{Base, Live};
 use crate::syntax::{self, Colours};
 use crate::viewer_picture::{self, Picture};
 
@@ -46,9 +47,6 @@ const SETTLE: Duration = Duration::from_millis(200);
 /// A read shows nothing this long, then its spinner fades in over `SPIN_FADE`.
 const SPIN_DELAY: Duration = Duration::from_millis(300);
 const SPIN_FADE: Duration = Duration::from_millis(200);
-
-/// An edited text at most this long is coloured again by the lexer at each change; longer, plain.
-const RELEX_MAX: usize = 256 * 1024;
 
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
@@ -122,8 +120,11 @@ pub struct FileView {
     keep: bool,
     /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
     pressed: bool,
-    /// Its text's colours by the lexer after an edit (`editor`), and the buffer's version they are of.
-    relexed: Option<(u64, Rc<Vec<Vec<Mark>>>)>,
+    /// Its text as read, and its colours once edited (`editor`).
+    text: Option<Arc<str>>,
+    live: Option<Live>,
+    /// A test run's: the runs on show, `viewers[n].styled`.
+    styled: RefCell<Vec<serde_json::Value>>,
     /// Where its caret was last painted: the input method's candidate window goes under it.
     pub(crate) caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -152,7 +153,9 @@ impl FileView {
             asked: Instant::now(),
             keep,
             pressed: false,
-            relexed: None,
+            text: None,
+            live: None,
+            styled: RefCell::default(),
             caret_at: Rc::default(),
         };
         view.read(shows);
@@ -600,12 +603,15 @@ impl Workspace {
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
-                    view.relexed = None;
+                    (view.live, view.text) = (None, Some(text.clone()));
                     actions.push(Action::ViewerText { pane: *id, path: path.clone(), file, text, stamp });
                 } else if view.keep && !kept && matches!(view.body, Body::Lines(..)) {
                     // Read before `editor` was on: again, for its text.
                     view.read(*shows);
                 }
+                cx.notify();
+            }
+            if view.live.as_mut().is_some_and(Live::take) {
                 cx.notify();
             }
             // A change on disk: read again once it has held still for `SETTLE` (an editor's save
@@ -777,23 +783,22 @@ impl Workspace {
         }
     }
 
-    /// Viewer `id`'s text coloured by the lexer once edited (`editor`), each version once; none
-    /// before an edit (the read's colours hold) or past `RELEX_MAX` (plain).
-    fn relexed(&mut self, id: PaneId) -> Option<Rc<Vec<Vec<Mark>>>> {
-        let buffer = self.model.viewer_buffer(id).filter(|b| b.version() > 0)?;
-        let view = self.viewers.get_mut(&id)?;
-        match &view.relexed {
-            Some((version, marks)) if *version == buffer.version() => Some(marks.clone()),
-            _ => {
-                let text = buffer.text();
-                let marks = match text.len() <= RELEX_MAX {
-                    true => highlight::by_line(text, &highlight::marks(extension(&view.path), text)),
-                    false => Vec::new(),
-                };
-                let marks = Rc::new(marks);
-                view.relexed = Some((buffer.version(), marks.clone()));
-                Some(marks)
-            }
+    /// Viewer `id`'s colours brought up to its text once edited (`editor`): moved with each edit,
+    /// made again off the main thread (`recolour`). Before an edit the read's colours hold.
+    fn follow_colours(&mut self, id: PaneId) {
+        let Some(buffer) = self.model.viewer_buffer(id).filter(|b| b.version() > 0) else { return };
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.live.is_none() {
+            let (Body::Lines(_, marks, colours), Some(text)) = (&view.body, &view.text) else { return };
+            let base = match colours {
+                Some(colours) => Base::Tree(colours.clone()),
+                None if marks.is_empty() => return,
+                None => Base::Lexed(marks.clone(), extension(&view.path).to_string()),
+            };
+            view.live = Some(Live::new(base, text.clone()));
+        }
+        if let Some(live) = &mut view.live {
+            live.follow(buffer);
         }
     }
 
@@ -1026,8 +1031,13 @@ impl Workspace {
                     ElementId::Name(format!("viewer-lines:{id}").into()),
                     rows + spare,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        // Edited: its text's lines, coloured by the lexer.
-                        let relexed = this.relexed(id);
+                        // Edited: its colours moved with the text, made again when ready.
+                        this.follow_colours(id);
+                        let live = this.viewers.get(&id).and_then(|view| view.live.as_ref());
+                        let styled = this.viewers.get(&id).filter(|_| noted.is_some()).map(|view| &view.styled);
+                        if let Some(styled) = styled {
+                            styled.borrow_mut().clear();
+                        }
                         range
                             .map(|at| {
                                 if at >= rows {
@@ -1038,15 +1048,20 @@ impl Workspace {
                                     None => lines.get(at).map_or("", String::as_str).chars().take(MAX_DRAWN).collect(),
                                 };
                                 // Runs past what is drawn of a long line are cut with it.
-                                let runs = match (&relexed, &colours) {
-                                    (Some(lexed), _) => {
-                                        lexed.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line))
-                                    }
+                                let runs = match (live, &colours) {
+                                    (Some(live), _) => highlight::within(&live.line(at), &line),
                                     (None, Some(colours)) => colours.line(at),
                                     (None, None) => {
                                         marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line))
                                     }
                                 };
+                                if let Some(styled) = styled {
+                                    let span = |(run, token): &Mark| {
+                                        let token = format!("{token:?}").to_lowercase();
+                                        serde_json::json!({ "row": at, "text": &line[run.clone()], "token": token })
+                                    };
+                                    styled.borrow_mut().extend(runs.iter().map(span));
+                                }
                                 let lit = (caret.as_ref().zip(this.model.viewer_buffer(id)))
                                     .map(|(c, b)| (lit_row(b, c, at), Rc::<str>::from(line.as_str())));
                                 let text = source_line(line, runs);
@@ -1422,6 +1437,7 @@ impl Workspace {
                 "lines": lines.len(),
                 "syntax": colours.as_ref().map(|colours| colours.lang().grammar().name),
                 "marked_rect": marked(id),
+                "styled": std::env::var_os("OTTOSPACE_E2E").map(|_| view.styled.borrow().clone()),
             }),
             _ => serde_json::Value::Null,
         };
