@@ -149,6 +149,12 @@ impl Model {
         };
     }
 
+    /// A task on a worker (`workers` flag): it runs there, drawn here from its events.
+    pub(crate) fn on_worker(&self, subject: &Subject) -> bool {
+        let on = self.features.on(crate::features::Feature::Workers);
+        on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
+    }
+
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
     /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
@@ -479,8 +485,10 @@ mod tests {
         assert_eq!(json["machine"], 9);
         let back: crate::tasks::Task = serde_json::from_value(json).expect("a task file");
         assert_eq!(back.machine, Some(WorkerId(9)));
-        // This Mac never starts a worker's task.
+        // Its start is the shell's to send to the worker, once: started, nothing here resumes it.
         let id = task.as_ref().map_or(0, |t| t.id);
+        assert!(matches!(m.agent_start(&Subject::Task(id)), Some((crate::agents::Start::New(_), _))));
+        m.tasks.started(id, Some(1_000));
         assert_eq!(m.agent_start(&Subject::Task(id)), None);
         // A suggestion alone moves nothing; the newest task of the repository ran here.
         m.update(Action::OpenCompose { text: "build the .exe >app".into() });
@@ -539,6 +547,46 @@ mod tests {
         m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
         let task = m.tasks.get(task.id).cloned().expect("kept");
         assert_eq!((task.machine, task.alias.as_deref()), (None, Some("winapp")));
+    }
+
+    /// A worker's task filed for a repository this Mac also has, by a worktree's name: it keeps the
+    /// repository's alias, makes no worktree here, is drawn natively and never switches to a
+    /// terminal; once it ran, nothing starts it again, the flag on or off.
+    #[test]
+    fn a_workers_task_keeps_its_repositorys_alias_and_runs_only_there() {
+        let with_app = || {
+            let mut m = paired();
+            let wt = crate::repos::Worktree {
+                name: "brisk-otter".into(),
+                path: "/code/.wt/brisk-otter".into(),
+                branch: None,
+                locked: false,
+            };
+            let app =
+                crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![wt] };
+            m.repos.push(app);
+            m.repo_dirs.worktrees = Some("/code/.wt".into());
+            m
+        };
+        let mut m = with_app();
+        // Here, its line makes a worktree; for the worker, none.
+        let mut here = with_app();
+        here.update(Action::OpenCompose { text: "fix it >app".into() });
+        let effects = here.update(Action::ComposeSubmit { open: true });
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        m.update(Action::OpenCompose { text: "fix it %atlas >brisk-otter".into() });
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("app")));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let subject = Subject::Task(task.id);
+        assert_eq!(m.talk_view(&subject), crate::transcript::View::Native);
+        m.tasks.started(task.id, Some(1_000));
+        assert_eq!(m.agent_start(&subject), None);
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.agent_start(&subject), None, "never again here");
     }
 
     #[test]

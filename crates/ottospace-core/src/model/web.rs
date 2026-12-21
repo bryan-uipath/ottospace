@@ -919,9 +919,9 @@ mod tests {
             m.update(cafe.sent_by(Origin::Socket)),
             [Effect::WebGo { pane: at, step: WebStep::Reload, user: false }]
         );
-        // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
+        // A relative path, beside a pane that is not there, or one in a workspace not on show: nothing.
         let hidden = m.focused;
-        m.update(Action::NewTab);
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         let panes = m.panes.len();
         m.update(
             Action::OpenPage { path: "index.html".into(), beside: None, owner: None, tab: false }

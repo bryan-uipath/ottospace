@@ -307,8 +307,35 @@
       }
     },
     {
+      "name": "web_network",
+      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "address part"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "max 200"
+          }
+        },
+        "required": [
+          "pane"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "web_wait",
-      "description": "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+      "description": "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -326,6 +353,18 @@
           "gone": {
             "type": "boolean",
             "description": "until none"
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "until no request"
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "description": "default 500"
+          },
+          "requests": {
+            "type": "string",
+            "description": "URL part, no query"
           },
           "timeout_ms": {
             "type": "integer",

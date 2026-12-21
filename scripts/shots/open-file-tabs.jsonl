@@ -1,4 +1,4 @@
-# A task's agent opens three summaries with `open_file` and `"tab":true` (flag `pane_tabs`): the
+# A task's agent opens three summaries with `open_file` and `"tab":true`: the
 # first splits off its conversation, the next two join that pane as its tabs. Before: open-file-splits.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# app\n"}

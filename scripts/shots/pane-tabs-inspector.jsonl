@@ -1,5 +1,4 @@
 # Tabs in panes: the inspector is a pane beside the app pane it reads, not the drawer. Made-up tree.
-{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
 {"write":"home/settings.json","text":"{\"repos\": []}\n"}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}

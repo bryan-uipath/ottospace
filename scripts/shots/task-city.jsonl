@@ -1,4 +1,4 @@
-# A task's city opens with its new workspace (`city_beside_task`, on by default; `pane_tabs`): its
+# A task's city opens with its new workspace (`city_beside_task`, on by default): its
 # code city in a pane right of its conversation, titled `City · <checkout>`, none behind it at
 # `opacity` 0.85. `started`: a new task from the box (⌘N). `filed`: a task filed and opened, not started.
 # The stand-in `claude` replays task-city/fixtures.

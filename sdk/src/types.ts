@@ -215,14 +215,14 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history" | "machines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "pane_tabs"
   | "side_questions"
   | "whisper"
   | "cookie_import"
   | "desktop_tools"
   | "editor"
   | "workers"
-  | "change_dots";
+  | "change_dots"
+  | "warm_target";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -552,7 +552,7 @@ export interface PaneFit {
   stuck?: "no_split" | "at_limit";
 }
 
-/** A pane's tabs (`pane_tabs`): the others than `shown` are in no layout. */
+/** A pane's tabs: the others than `shown` are in no layout. */
 export interface Stack {
   tabs: PaneId[];
   shown: PaneId;
@@ -1281,6 +1281,8 @@ export interface ChatPageCard {
   note: { chars: number; keys: boolean } | null;
   /** Test runs only. */
   rect: Rect | null;
+  /** Its Allow. Test runs only. */
+  allow: Rect | null;
 }
 
 export interface ChatPageHead {
@@ -1306,7 +1308,7 @@ export interface ChatPageHead {
   faces_more: number;
   switcher: boolean;
   /** Test runs only: where its parts were drawn, in the window's points. */
-  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
+  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null; done: Rect | null } | null;
 }
 
 export interface ChatPageFoot {
@@ -2206,7 +2208,7 @@ export interface Model {
   copy_always: PaneId[];
   /** The tabs of the workspaces. Home has none. */
   tabs: Tab[];
-  /** Panes of several tabs (`pane_tabs`): `tabs` in order, `shown` the one its layout leaf names. */
+  /** Panes of several tabs: `tabs` in order, `shown` the one its layout leaf names. */
   stacks: Stack[];
   /** Index into `tabs`; null while Home is on show. */
   active: number | null;
@@ -3294,9 +3296,10 @@ export interface Snapshot {
       here?: boolean;
     } | null;
   } | null;
-  /** Test runs only: where Ask's card is drawn (`panel`), and its pill's × (`close`, while it
-   * asks), while Ask is open. Else null. */
-  ask_rects: { panel: Rect | null; close: Rect | null } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), and its × (`close`), while Ask is open;
+   * `slip`, the web build's page drawing it: whether it does (`shown`), the step painted, and its
+   * box, lines and controls by name. Else null. */
+  ask_rects: { panel: Rect | null; close: Rect | null; slip: AskSlipRects } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3366,7 +3369,7 @@ export interface Snapshot {
     width: number;
     /** Collapsed into its rail, which always shows: nothing in its place. Only the user collapses or opens it (⌘⇧R, its → and ←). */
     collapsed: boolean;
-    /** With tabs in panes (`pane_tabs`): the transcript shown over the panes from the left rail. */
+    /** The transcript shown over the panes from the left rail. */
     transcript_left: boolean;
     agents: Record<string, { model: string; ended: boolean; cols: number; rows: number; lines: string[] }>;
     /**
@@ -3382,8 +3385,8 @@ export interface Snapshot {
      * reported. Never a word.
      */
     page: ChatPage;
-    /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
-    kept_pages: (ChatPage & { pane: number })[];
+    /** The other conversation panes on show: each one's page, with its pane. Never a word. */
+    kept_pages: (ChatPage & { pane: number; shown: boolean })[];
     /**
      * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
      * `native_height`: the native field's height the page leaves room for, null without it.
@@ -3878,6 +3881,29 @@ export interface WebConsoleReply {
   captured: Untrusted & { lines: ConsoleLine[] };
 }
 
+/** One request of `webNetwork`: never a header or a body. */
+export interface NetRequest {
+  /** Without its query or fragment. */
+  url: string;
+  method: string;
+  /** Chromium's: `Document`, `XHR`, `Fetch`, `Script`… */
+  type: string;
+  /** Null until answered. */
+  status: number | null;
+  /** Why it failed: `net::ERR_…`, `canceled`. */
+  failed?: string;
+  bytes: number | null;
+  ms: number | null;
+}
+
+/** `webNetwork`: the requests a held page made, oldest first; `total` counts every match. */
+export interface WebNetworkReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: Untrusted & { total: number; requests: NetRequest[] };
+}
+
 /** `appLook`: where the picture of the pane was written. */
 /** A task's recording of a terminal: its task and when its cap stops it (ms, the model's clock). */
 export interface Recording {
@@ -4054,11 +4080,25 @@ export interface WebWaitArgs {
   root?: number;
   query?: string;
   gone?: boolean;
+  /** Until no request has been in flight for `quiet_ms` (default 500). Not with a node's fields. */
+  quiet?: boolean;
+  quiet_ms?: number;
+  /** With `quiet`: only requests whose address holds it count. */
+  requests?: string;
   timeout_ms?: number;
 }
 
 /** `webWait`: the node's subtree, as `appRead`'s; with `gone`, that none shows. */
 export type WebWaitReply = AppReadReply | { ok: true; pane: PaneId; task: TaskId; gone: true };
+
+/** `webWait` with `quiet`: how long the page took to go quiet. */
+export interface WebWaitQuietReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  quiet: true;
+  waited_ms: number;
+}
 
 export interface AppReadArgs {
   pane: PaneId;
@@ -4091,3 +4131,9 @@ export interface MarkGoArgs extends MarkRefArgs {
 export interface MarkRenameArgs extends MarkRefArgs {
   to: string;
 }
+
+/** Ask's card as the page's slip (test runs): each part present while drawn. */
+export type AskSlipRects = {
+  shown: boolean;
+  step: string | null;
+} & Partial<Record<"box" | "heard" | "here" | "will" | "held" | "outcome" | "seal" | "send" | "drop" | "close", Rect>>;

@@ -14,7 +14,7 @@ smoke: splits_are_drawn_where_the_layout_says the_users_pane_keys_focus_resize_a
 smoke: terminal_runs_a_typed_command bad_requests_are_refused_and_quit_exits a_test_leaves_nothing_in_the_temp_dir
 
 broad: focus_and_close_follow_the_layout tasks_are_listed_as_an_inbox_and_pop_opens_the_next
-broad: the_rail_holds_the_tasks_then_the_transcript_always_and_only_the_user_switches_it
+broad: a_drag_reports_its_drop_zone_from_the_move_that_starts_it
 broad: a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back a_question_card_sends_the_users_pick
 broad: sneak_mode_labels_the_controls_and_a_typed_label_clicks_one
 broad: nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or_not
@@ -91,7 +91,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?filed(\.rs|/)                                                     a_filed_decision|filed_decisions
 /src/(.*/)?(focus|week_focus)(\.rs|/)                                        week_focus
 /src/(.*/)?pass(\.rs|/)                                                      pass
-/src/(.*/)?(worktree|worktrees|repos|prs)(\.rs|/)                            worktree|repo|pull_request
+/src/(.*/)?(worktree|worktrees|warm_target|repos|prs)(\.rs|/)                     worktree|repo|pull_request
 /src/(.*/)?clone\.rs                                                          clone|repo
 /src/(.*/)?cookie_import\.rs                                                  -
 /src/(.*/)?(workers|machines)(\.rs|/)                                       machines
@@ -113,6 +113,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
 /src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent
+/src/(.*/)?models_read\.rs                                                     the_models_are_the_clis|agent_tag_names
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?history(\.rs|/)                                                   history_section
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd

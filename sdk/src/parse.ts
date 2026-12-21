@@ -104,7 +104,10 @@ import type {
   DisplaysReply,
   MovesReply,
   WebConsoleReply,
+  WebNetworkReply,
+  NetRequest,
   WebWaitReply,
+  WebWaitQuietReply,
   WebOpenReply,
   WebProfile,
   ConsoleLine,
@@ -1995,6 +1998,7 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     kept_pages: list((value: unknown, at: string) => ({
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
+      shown: bool(fields(value, at).shown, `${at}.shown`),
     }))(o.kept_pages, `${at}.kept_pages`),
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),
@@ -2062,6 +2066,7 @@ function chatPage(value: unknown, at: string): ChatPage {
       more: num(c.more, `${at}.more`),
       note: orNull(note)(c.note, `${at}.note`),
       rect: orNull(rect)(c.rect, `${at}.rect`),
+      allow: orNull(rect)(c.allow, `${at}.allow`),
     };
   };
   const menu = (value: unknown, at: string) => {
@@ -2149,6 +2154,7 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
       matrix: orNull(rect)(r.matrix, `${at}.matrix`),
       spent: orNull(rect)(r.spent, `${at}.spent`),
       strip: orNull(rect)(r.strip, `${at}.strip`),
+      done: orNull(rect)(r.done, `${at}.done`),
     };
   };
   return {
@@ -2614,8 +2620,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "pane_tabs") return value;
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3888,7 +3893,16 @@ export function snapshot(value: unknown): Snapshot {
     })(o.ask_bar, "ask_bar"),
     ask_rects: orNull((value, at) => {
       const rects = fields(value, at);
-      return { panel: orNull(rect)(rects.panel, `${at}.panel`), close: orNull(rect)(rects.close, `${at}.close`) };
+      const slip = fields(rects.slip, `${at}.slip`);
+      const parts = ["box", "heard", "here", "will", "held", "outcome", "seal", "send", "drop", "close"] as const;
+      const drawn = Object.fromEntries(
+        parts.filter((part) => slip[part] !== undefined).map((part) => [part, rect(slip[part], `${at}.slip.${part}`)]),
+      );
+      return {
+        panel: orNull(rect)(rects.panel, `${at}.panel`),
+        close: orNull(rect)(rects.close, `${at}.close`),
+        slip: { shown: bool(slip.shown, `${at}.slip.shown`), step: orNull(str)(slip.step, `${at}.slip.step`), ...drawn },
+      };
     })(o.ask_rects, "ask_rects"),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
@@ -4375,10 +4389,45 @@ export function webConsoleReply(value: unknown): WebConsoleReply {
   };
 }
 
+function netRequest(value: unknown, at: string): NetRequest {
+  const o = fields(value, at);
+  return {
+    url: str(o.url, `${at}.url`),
+    method: str(o.method, `${at}.method`),
+    type: str(o.type, `${at}.type`),
+    status: orNull(num)(o.status, `${at}.status`),
+    ...(o.failed !== undefined ? { failed: str(o.failed, `${at}.failed`) } : {}),
+    bytes: orNull(num)(o.bytes, `${at}.bytes`),
+    ms: orNull(num)(o.ms, `${at}.ms`),
+  };
+}
+
+export function webNetworkReply(value: unknown): WebNetworkReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const requests: unknown = captured.requests;
+  if (!Array.isArray(requests)) throw wrong("captured.requests", "an array", requests);
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      total: num(captured.total, "captured.total"),
+      requests: requests.map((request, i) => netRequest(request, `captured.requests[${i}]`)),
+    },
+  };
+}
+
 export function webWaitReply(value: unknown): WebWaitReply {
   const o = fields(value, "reply");
   if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
   return appReadReply(value);
+}
+
+export function webWaitQuietReply(value: unknown): WebWaitQuietReply {
+  const o = fields(value, "reply");
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), quiet: true, waited_ms: num(o.waited_ms, "waited_ms") };
 }
 
 function recording(value: unknown, at: string): Recording {

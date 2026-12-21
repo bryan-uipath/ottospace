@@ -1,10 +1,9 @@
-//! Tabs in panes (`pane_tabs`): a conversation is a pane's content, not the drawer's
+//! A conversation is a pane's content, not the drawer's
 //! (`docs/ai/pane-tabs.md`, "The model"). The drawer's state stays the one shown conversation:
 //! "open" is "it has its pane".
 
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::agents::Start;
-use crate::features::Feature;
 use crate::runner::{RunnerId, Support};
 use crate::talk::{Subject, Talk};
 use crate::transcript::{Transcript, View};
@@ -12,9 +11,6 @@ use crate::transcript::{Transcript, View};
 impl Model {
     /// The pane of the tab on show holding `subject`'s conversation, kept behind or not.
     pub fn talk_pane(&self, subject: &Subject) -> Option<PaneId> {
-        if !self.features.on(Feature::PaneTabs) {
-            return None;
-        }
         let holds = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { subject: s }) if s == subject);
         self.with_stacked(self.leaves_of(self.active)).into_iter().find(holds)
     }
@@ -22,9 +18,6 @@ impl Model {
     /// The conversation panes on show but the shown conversation's, in layout order: each draws its
     /// own conversation to read, until the user focuses it.
     pub fn talks_kept(&self) -> Vec<(PaneId, Subject)> {
-        if !self.features.on(Feature::PaneTabs) {
-            return Vec::new();
-        }
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task);
         let kept = |id: PaneId| match self.pane(id).map(|p| &p.kind) {
             Some(Kind::Conversation { subject }) if Some(subject) != shown => Some((id, subject.clone())),
@@ -73,7 +66,7 @@ impl Model {
     /// there it is open, and with the keyboard its pane is focused. None there: it fills an empty
     /// pane on show (the focused first), else it is a new tab of the focused pane.
     pub(crate) fn settle_talk_pane(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::PaneTabs) || *self.space() == Owner::Home {
+        if *self.space() == Owner::Home {
             return;
         }
         // Decisions: the card's conversation splits beside the card (⌘L), never behind it.
@@ -317,12 +310,5 @@ impl Model {
         let Some(id) = shown else { return false };
         self.close_pane(id, effects);
         true
-    }
-
-    /// `pane_tabs` turned off: conversations leave their panes for the drawer, as they were.
-    pub(crate) fn talk_panes_off(&mut self, effects: &mut Vec<Effect>) {
-        let held: Vec<PaneId> =
-            self.panes.iter().filter(|p| matches!(p.kind, Kind::Conversation { .. })).map(|p| p.id).collect();
-        self.close_talk_panes(held, effects);
     }
 }

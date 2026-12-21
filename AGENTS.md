@@ -232,8 +232,9 @@ Design note: `docs/ai/attention/plan.md`.
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
     stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
     `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; a test run draws it in the
-    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; `slip`: the web
+    build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
+    never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
@@ -464,6 +465,10 @@ Design note: `docs/ai/attention/plan.md`.
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
+- `OTTOSPACE_MODELS=<program>` (read only under `OTTOSPACE_E2E`) stands for each runner's CLI asked
+  which models it offers (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
+  and its request lines on stdin, it prints the CLI's answer line. A test run that names none asks
+  none: never the user's `claude` or `codex`, and the built-in lists stay.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   names tasks (`summarize.task_names`): given `<title>…</title>` on its stdin, it prints the name; given
   `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:
@@ -593,9 +598,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
   `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
-  fake `claude` is `ottospace-worker-fake`) and its window; then the window, beside a live worker,
-  launched and pictured (the artifact `worker-window`). Never on pull requests; not in "main is red"
-  yet.
+  fake `claude` is `ottospace-worker-fake`) and its window, their clippy (`-D unused`); then the
+  window, beside a live worker, launched and pictured (the artifact `worker-window`); then both in
+  release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
+  `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
+  Never on pull requests; not in "main is red" yet.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.

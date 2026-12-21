@@ -3,7 +3,6 @@
 //! or ⌘N away. What fills the place, or moves the view, puts it aside too.
 
 use super::{Action, Effect, Mode, Model, Origin, Owner};
-use crate::features::Feature;
 
 impl Model {
     /// The main window's tab, by id, while it is an empty place that keeps the box at its foot:
@@ -23,8 +22,7 @@ impl Model {
         };
         // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
         // undone Done's. Not an empty place, or the box would open over it.
-        let filling = self.features.on(Feature::PaneTabs)
-            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+        let filling = !matches!(self.space(), Owner::Home | Owner::Decisions)
             && self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
             && self.annotated().is_none();
         (empty && !filling).then_some(tab.id)
@@ -63,7 +61,7 @@ impl Model {
             return false;
         }
         let left = std::mem::replace(&mut self.place_seen, here);
-        // The place filled in the step that opened its box (a conversation's pane, `pane_tabs`): the
+        // The place filled in the step that opened its box (a conversation's pane): the
         // box is put aside. Not one the user has typed in since, nor one moved away from (pinned).
         let on_show = self.tabs.get(self.active).map(|tab| tab.id);
         if opened && here.is_none() && on_show == left {
@@ -95,8 +93,7 @@ mod tests {
     /// A workspace with one terminal, on show.
     fn workspace() -> Model {
         let mut m = Model::default();
-        // Top-row tabs: with tabs in panes a new tab is one in a pane.
-        m.update(Action::SetFeatures { features: Features::all().with(crate::features::Feature::PaneTabs, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         assert!(m.empty_place().is_none() && m.compose.is_none());
         m
@@ -161,7 +158,7 @@ mod tests {
     #[test]
     fn a_split_fills_the_place_past_the_box() {
         let mut m = workspace();
-        m.update(Action::NewEmptyTab);
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         typed(&mut m, "half");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         assert_eq!((m.compose.is_none(), m.empty_place(), m.mode()), (true, None, Mode::Normal));

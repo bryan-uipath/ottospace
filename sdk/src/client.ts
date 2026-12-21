@@ -16,7 +16,9 @@ import {
   displaysReply,
   movesReply,
   webConsoleReply,
+  webNetworkReply,
   webWaitReply,
+  webWaitQuietReply,
   webOpenReply,
   calendarReply,
   noteReply,
@@ -67,8 +69,10 @@ import type {
   DisplaysReply,
   MovesReply,
   WebConsoleReply,
+  WebNetworkReply,
   WebWaitArgs,
   WebWaitReply,
+  WebWaitQuietReply,
   WebOpenReply,
   AppReadArgs,
   AppReadReply,
@@ -343,7 +347,7 @@ export class Client {
   newTab(): Promise<Snapshot> {
     return this.snapshot({ cmd: "new_tab" });
   }
-  /** With `pane_tabs`: a new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
+  /** A new empty tab in the focused pane; what it showed is kept behind it (`state.stacks`). */
   paneTabNew(): Promise<Snapshot> {
     return this.snapshot({ cmd: "pane_tab_new" });
   }
@@ -766,11 +770,22 @@ export class Client {
     return webConsoleReply(await this.send({ cmd: "web_console", ...args }));
   }
   /**
+   * At See and act on a web pane (`web_devtools` flag): the requests its page made while a task
+   * held it, the last `limit` (default 50, at most 200) whose address has `pattern`, oldest first.
+   * No headers or bodies; addresses without their query.
+   */
+  async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
+    return webNetworkReply(await this.send({ cmd: "web_network", ...args }));
+  }
+  /**
    * At See on a web pane (`web_devtools` flag): waits until a node shows (`root` or `query`), its
    * subtree as `appRead` gives it; with `gone`, until none does.
    */
-  async webWait(args: WebWaitArgs): Promise<WebWaitReply> {
-    return webWaitReply(await this.send({ cmd: "web_wait", ...args }));
+  async webWait(args: WebWaitArgs & { quiet: true }): Promise<WebWaitQuietReply>;
+  async webWait(args: WebWaitArgs): Promise<WebWaitReply>;
+  async webWait(args: WebWaitArgs): Promise<WebWaitReply | WebWaitQuietReply> {
+    const reply = await this.send({ cmd: "web_wait", ...args });
+    return args.quiet ? webWaitQuietReply(reply) : webWaitReply(reply);
   }
   /** `appRead`'s older name (default: the focused pane), on its terms. */
   async axTree(args: AxTreeArgs = {}): Promise<AppReadReply> {

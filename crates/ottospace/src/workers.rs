@@ -28,6 +28,7 @@ use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
+pub(crate) mod job;
 pub(crate) mod keys;
 
 use keys::{Book, Paired};
@@ -41,6 +42,8 @@ const NEWS: usize = 256;
 const COMMIT_WAIT: Duration = Duration::from_secs(30);
 /// How often the interfaces' addresses are read again.
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
+/// How often each worker's jobs' lease is renewed: well inside the shortest offline limit (1 s).
+const RENEW_EVERY: Duration = Duration::from_millis(250);
 /// A refused key is asked for again this long after, or at the user's Pair.
 const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -114,6 +117,9 @@ pub(crate) struct Link {
     drawn: Option<Instant>,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
+    /// The tasks running on workers.
+    pub(crate) jobs: job::Jobs,
+    renewed: Option<Instant>,
 }
 
 impl Default for Link {
@@ -137,6 +143,8 @@ impl Default for Link {
             confirmed: None,
             drawn: None,
             nics: None,
+            jobs: job::Jobs::default(),
+            renewed: None,
         }
     }
 }
@@ -427,6 +435,7 @@ impl Workspace {
                 In::Closed(conn) => self.closed(conn, window, cx),
             }
         }
+        self.flush_jobs();
         let now = now_ms();
         for conn in self.workers.gate.expired(now) {
             self.workers.close(conn);
@@ -623,6 +632,9 @@ impl Workspace {
                             offline_limit: hello.offline_limit,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
+                        // Its jobs: an unanswered `Start` again, the others resumed.
+                        let out = self.workers.jobs.outgoing(worker, true);
+                        self.send_to(worker, out);
                     }
                     Err(_) => self.failed(conn, window, cx),
                 }
@@ -642,6 +654,43 @@ impl Workspace {
         }
     }
 
+    /// What the conversations asked of their workers, sent to those whose link is up; and,
+    /// every `RENEW_EVERY`, each worker's jobs' lease renewed.
+    fn flush_jobs(&mut self) {
+        self.workers.jobs.take_asked();
+        let up: Vec<WorkerId> = (self.workers.conns.values())
+            .filter_map(|c| match c.state {
+                State::Up { worker, .. } => Some(worker),
+                _ => None,
+            })
+            .collect();
+        let renew = self.workers.renewed.is_none_or(|at| at.elapsed() >= RENEW_EVERY);
+        if renew {
+            self.workers.renewed = Some(Instant::now());
+        }
+        for worker in up {
+            let mut out = self.workers.jobs.outgoing(worker, false);
+            let jobs = self.workers.jobs.of(worker);
+            if renew && !jobs.is_empty() {
+                out.push(ToWorker::Renew { jobs });
+            }
+            self.send_to(worker, out);
+        }
+    }
+
+    /// Sealed and sent to `worker`, if its link is up.
+    fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
+        let up = self
+            .workers
+            .conns
+            .iter_mut()
+            .find(|(_, c)| matches!(&c.state, State::Up { worker: w, .. } if *w == worker));
+        let Some((id, Conn { state: State::Up { session, .. }, .. })) = up else { return };
+        let id = *id;
+        let sealed: Vec<Vec<u8>> = msgs.iter().filter_map(|m| session.seal(m).ok()).collect();
+        sealed.into_iter().for_each(|bytes| self.workers.send(id, bytes));
+    }
+
     fn set_state(&mut self, conn: ConnId, state: State) {
         if let Some(c) = self.workers.conns.get_mut(&conn) {
             c.state = state;
@@ -650,6 +699,10 @@ impl Workspace {
 
     /// A worker's message after its `Hello`: its load now. Jobs' messages come with sending tasks.
     fn worker_message(&mut self, worker: WorkerId, msg: ToMain, window: &Window, cx: &mut Context<Self>) {
+        if !matches!(msg, ToMain::Vitals(_)) {
+            let back = self.workers.jobs.heard(worker, msg);
+            return self.send_to(worker, back);
+        }
         if let ToMain::Vitals(v) = msg {
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
@@ -819,6 +872,7 @@ impl Workspace {
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
     pub(crate) fn forget_worker(&mut self, worker: WorkerId) {
+        self.workers.jobs.forget(worker);
         let Some(book) = self.workers.book.as_mut() else { return };
         let Some(key) = book.paired.iter().find(|p| worker_id(&p.pin.peer) == worker).map(|p| p.pin.peer) else {
             return;

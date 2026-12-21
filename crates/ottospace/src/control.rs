@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
-use ottospace_core::features::{Feature, Features};
+
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
 use ottospace_core::tasks::{Heading, State, TaskId};
@@ -110,9 +110,9 @@ pub enum Request {
         #[serde(default)]
         new_tab: bool,
     },
-    /// A new tab of Workspace, selected.
+    /// As `PaneTabNew`; from Home, a tab of the workspace selected last.
     NewTab,
-    /// With `pane_tabs`: a new, empty tab in the focused pane, shown; what it showed is kept behind it.
+    /// A new, empty tab in the focused pane, shown; what it showed is kept behind it.
     PaneTabNew,
     /// Selects a tab by its index in `state.tabs`, and with it its space (a hidden one comes back).
     SelectTab {
@@ -250,7 +250,7 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab`: a pane
     /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
@@ -526,7 +526,8 @@ pub enum Request {
     CitySpin,
     /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
-    /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn).
+    /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn;
+    /// `slip`, the web build's page drawing it: the step painted, its lines and controls).
     /// `{"cmd":"ask_bar","text":"fix the flaky test"}`. Refused outside a test run: only the user asks.
     AskBar {
         #[serde(default)]
@@ -729,6 +730,18 @@ pub enum Request {
     WebConsole {
         pane: PaneId,
     },
+    /// At See and act, on a web pane (`web_devtools` flag): the requests its page made while a task
+    /// held it, the last `limit` (default 50, at most 200) whose address has `pattern` (any case),
+    /// oldest first. Never a header or a body; an address without its query. The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","total":3,
+    /// "requests":[{"url","method","type","status","failed","bytes","ms"}]}}`, not the state.
+    WebNetwork {
+        pane: PaneId,
+        #[serde(default)]
+        pattern: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
     /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
     /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of
@@ -741,7 +754,8 @@ pub enum Request {
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
     /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
-    /// "gone":true}`), not the state.
+    /// "gone":true}`), not the state. With `quiet` instead: until no request (`requests`: one whose
+    /// address holds it) has been in flight for `quiet_ms` (default 500; `ax_web::Quiet`).
     WebWait {
         pane: PaneId,
         #[serde(default)]
@@ -750,6 +764,12 @@ pub enum Request {
         query: Option<String>,
         #[serde(default)]
         gone: bool,
+        #[serde(default)]
+        quiet: bool,
+        #[serde(default)]
+        quiet_ms: Option<u64>,
+        #[serde(default)]
+        requests: Option<String>,
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
@@ -1301,16 +1321,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     }
 }
 
-/// Why a request of a feature that is off is refused: `feature off: <name>`. Off, a feature has
-/// no request of its own; what only reads the state answers with its part empty.
-pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
-    let feature = match request {
-        Request::PaneTabNew => Feature::PaneTabs,
-        _ => return None,
-    };
-    (!features.on(feature)).then(|| feature.off())
-}
-
 /// Pane kinds a client may create. App panes come from `open_app`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1634,24 +1644,6 @@ mod tests {
         ];
         for line in ordinary {
             assert_eq!(test_refusal(&parse(line), false), None);
-        }
-        // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::PaneTabs, false);
-        let tab = parse(r#"{"cmd":"pane_tab_new"}"#);
-        assert_eq!(feature_refusal(&tab, &off), Some("feature off: pane_tabs"));
-        assert_eq!(feature_refusal(&tab, &Features::all()), None);
-        let always = [
-            r#"{"cmd":"marks"}"#,
-            r#"{"cmd":"section","section":"marks"}"#,
-            r#"{"cmd":"section","section":"projects"}"#,
-            r#"{"cmd":"week_focus"}"#,
-            r#"{"cmd":"decision","id":1}"#,
-        ];
-        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
-            .into_iter()
-            .chain(always)
-        {
-            assert_eq!(feature_refusal(&parse(line), &off), None, "{line}");
         }
         // Nor a directory for the Repos list: it is written to the user's settings.
         let add = parse(r#"{"cmd":"repo_add","path":"/tmp/app"}"#);

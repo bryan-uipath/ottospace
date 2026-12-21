@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 39] = [
+const TOOLS: [Tool; 40] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -127,14 +127,23 @@ const TOOLS: [Tool; 39] = [
         args: &[PANE],
     },
     Tool {
+        name: "web_network",
+        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+        cmd: Some("web_network"),
+        args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
+    },
+    Tool {
         name: "web_wait",
-        about: "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+        about: "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
         cmd: Some("web_wait"),
         args: &[
             PANE,
             ("root", "integer", "web ref", false),
             ("query", "string", "name part", false),
             ("gone", "boolean", "until none", false),
+            ("quiet", "boolean", "until no request", false),
+            ("quiet_ms", "integer", "default 500", false),
+            ("requests", "string", "URL part, no query", false),
             ("timeout_ms", "integer", "max 60000", false),
         ],
     },
