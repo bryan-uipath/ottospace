@@ -167,10 +167,10 @@ mod tests {
         keys(&mut m, &["alt-right", "shift-alt-right"]);
         assert_eq!(at(&m, id), Some((2, 7)));
         assert_eq!(m.viewer_copy(), Some((id, " main")));
-        // Esc collapses it; ⌃D still scrolls, the caret stays; `j` is a letter, typed.
+        // Esc collapses it; ⌃D scrolls, the caret with it at its column; `j` is a letter, typed.
         assert!(m.viewer_takes("escape") && !m.viewer_takes("j"));
         keys(&mut m, &["escape", "ctrl-d"]);
-        assert_eq!((at(&m, id), m.viewer(id).map(|v| v.top)), (Some((7, 7)), Some(1)));
+        assert_eq!((at(&m, id), m.viewer(id).map(|v| v.top)), (Some((19, 19)), Some(1)));
         keys(&mut m, &["cmd-a"]);
         assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT))));
         // Only text and code, never a diff or markdown drawn; a client may not hand the text.
@@ -193,6 +193,154 @@ mod tests {
         // Letters and digits are typed, not counts or moves.
         keys(&mut m, &["5", "left", "j"]);
         assert_eq!(m.viewer(id).map(|v| v.top), Some(0));
+    }
+
+    /// Every key that moves the caret or the view ends with the caret's line on show: a page down
+    /// takes the caret a page too (its column kept), the file's ends land whole.
+    #[test]
+    fn the_caret_stays_on_show_after_pages_and_jumps() {
+        let long: String = (0..1000).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(1001);
+        text(&mut m, id, &long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 961, page: 40 }.sent_by(Origin::System));
+        let shown = |m: &Model| {
+            let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+            let line = buffer.line_of(view.caret.as_ref().unwrap().head) as u32;
+            (view.top <= line && line < view.top + view.page, line, view.top)
+        };
+        keys(&mut m, &["down", "down", "right", "right"]);
+        for key in ["pagedown", "pagedown", "ctrl-d", "ctrl-u", "pageup", "cmd-down", "up", "up", "cmd-up", "pagedown"]
+        {
+            keys(&mut m, &[key]);
+            assert!(shown(&m).0, "after {key}: {:?}", shown(&m));
+        }
+        // Two pages and a half down, two back: the caret moved with them, at its column.
+        keys(&mut m, &["cmd-up", "down", "down", "right", "right", "pagedown"]);
+        assert_eq!((shown(&m).1, m.viewer(id).map(|v| v.top)), (42, Some(40)));
+        let head = m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        assert_eq!(head, Some(long.find("line 42").unwrap() + 2), "its column kept");
+        // At the end: the last line whole on the last page.
+        keys(&mut m, &["cmd-down"]);
+        assert_eq!(shown(&m), (true, 1000, 961));
+    }
+
+    #[test]
+    fn follow_handles_last_rows() {
+        let page = 40;
+        for n in [0u32, 1, 39, 40, 41, 6000] {
+            for newline in [false, true] {
+                let mut body: String = (0..n).map(|k| format!("l{k}\n")).collect();
+                if !newline {
+                    body.pop();
+                }
+                let (mut m, id) = opened(n + 1);
+                text(&mut m, id, &body);
+                // As the shell lays it out: two spare rows under the last.
+                let lines = m.viewer_buffer(id).unwrap().lines() as u32;
+                let most = (lines + 2).saturating_sub(page);
+                m.update(Action::ViewerScrolled { pane: id, top: 0, most, page }.sent_by(Origin::System));
+                for key in
+                    ["cmd-down", "cmd-up", "pagedown", "pagedown", "pagedown", "pageup", "cmd-down", "pageup", "up"]
+                {
+                    keys(&mut m, &[key]);
+                    let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+                    let line = buffer.line_of(view.caret.as_ref().unwrap().head) as u32;
+                    assert!(
+                        view.top <= line && line < view.top + page,
+                        "{n} lines ({newline}), {key}: {line} {}",
+                        view.top
+                    );
+                }
+                keys(&mut m, &["cmd-down"]);
+                let head = m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+                assert_eq!(head, Some(body.len()), "{n} lines: the end, past its trailing empty row too");
+            }
+        }
+    }
+
+    /// Seeded files, views and keys: after every key that moves the caret or the view, the caret's
+    /// line is on show (the view told its rows as the shell lays them out, after each key).
+    #[test]
+    fn follow_contains_head() {
+        const KEYS: &[&str] = &[
+            "up",
+            "down",
+            "left",
+            "right",
+            "pageup",
+            "pagedown",
+            "ctrl-d",
+            "ctrl-u",
+            "cmd-up",
+            "cmd-down",
+            "alt-left",
+            "alt-right",
+            "shift-down",
+            "cmd-shift-down",
+            "cmd-shift-up",
+            "enter",
+            "backspace",
+            "cmd-z",
+        ];
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        for seed in 0..150 {
+            let lines = 1 + below(300);
+            let body: String = (0..lines).map(|n| format!("{}{}\n", "é".repeat(below(30)), n)).collect();
+            let (mut m, id) = opened(lines as u32);
+            text(&mut m, id, &body);
+            let page = 1 + below(60) as u32;
+            let tell = |m: &mut Model, top: u32| {
+                let rows = m.viewer_buffer(id).map_or(0, |b| b.lines()) as u32;
+                let most = (rows + 2).saturating_sub(page);
+                m.update(Action::ViewerScrolled { pane: id, top: top.min(most), most, page }.sent_by(Origin::System));
+            };
+            let top = below(lines) as u32;
+            tell(&mut m, top);
+            for _ in 0..60 {
+                let key = KEYS[below(KEYS.len())];
+                let place = |m: &Model| m.viewer(id).map(|v| (v.caret.as_ref().map(|c| c.head), v.top));
+                let before = place(&m);
+                keys(&mut m, &[key]);
+                let top = m.viewer(id).map_or(0, |v| v.top);
+                tell(&mut m, top);
+                if place(&m) == before {
+                    continue;
+                }
+                let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+                let line = buffer.line_of(view.caret.as_ref().unwrap().head) as u32;
+                assert!(
+                    view.top <= line && line < view.top + page,
+                    "seed {seed}, {key}: line {line}, top {}, page {page}",
+                    view.top
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn paging_keeps_grapheme_column() {
+        let mut lines = vec!["mid".to_string(); 200];
+        (lines[0], lines[40], lines[80]) = ("a👩‍💻é rest".into(), "s".into(), "abcdefgh".into());
+        let body = lines.join("\n");
+        let (mut m, id) = opened(200);
+        text(&mut m, id, &body);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 162, page: 40 }.sent_by(Origin::System));
+        let start = |line: usize| lines[..line].iter().map(|l| l.len() + 1).sum::<usize>();
+        let head = |m: &Model| m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        // After three graphemes, the second of them four chars.
+        keys(&mut m, &["right", "right", "right"]);
+        assert_eq!(head(&m), Some("a👩‍💻é".len()));
+        // A short line clamps it; the next long one has its column back.
+        keys(&mut m, &["pagedown"]);
+        assert_eq!(head(&m), Some(start(40) + 1));
+        keys(&mut m, &["pagedown"]);
+        assert_eq!(head(&m), Some(start(80) + 3));
     }
 
     #[test]

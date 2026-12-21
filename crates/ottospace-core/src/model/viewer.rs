@@ -432,14 +432,29 @@ impl Model {
         if self.caret_key(id, key, effects) {
             return;
         }
+        // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
+        let last = self.view_doc(id).filter(|(view, _)| view.caret.is_some()).map(|(_, doc)| doc.buffer.lines() - 1);
         let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
+                let (was, page) = (view.top, view.page);
                 let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
+                let top = last.map_or(top, |last| top.min((last as u32).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
+                }
+                // The editor's caret goes as far as the view, and stays on show (`editor`).
+                if let Some((view, doc)) = self.view_doc(id)
+                    && let Some(caret) = &view.caret
+                {
+                    let line = doc.buffer.line_of(caret.head) as i64 + top as i64 - was as i64;
+                    let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
+                    let line = line.clamp(top.min(last) as i64, last as i64) as usize;
+                    if line != doc.buffer.line_of(caret.head) {
+                        view.caret = Some(caret.paged(&doc.buffer, line));
+                    }
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),

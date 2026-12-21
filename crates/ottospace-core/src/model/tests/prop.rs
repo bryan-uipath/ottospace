@@ -6371,8 +6371,32 @@ impl Run {
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
         let setting_before_card = m.setting_asks.pending.clone();
+        // The keyboard viewer's caret and top before a key (`editor`).
+        let caret_place = |m: &Model| {
+            let id = m.keyboard_viewer()?;
+            let view = m.viewer(id)?;
+            Some((id, view.caret.as_ref()?.head, view.top))
+        };
+        let caret_before = matches!(action, Action::ViewerKey { .. }).then(|| caret_place(m)).flatten();
         let effects = m.update(sent);
         check(m)?;
+        // A key that moved the caret or the view leaves the caret on show, unless the view can go
+        // no further (`most`) or has no rows.
+        if let (Some(before), Some(after)) = (caret_before, caret_place(m))
+            && before.0 == after.0
+            && before != after
+            && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
+        {
+            let line = buffer.line_of(after.1) as u32;
+            let pinned = view.most.is_some_and(|most| view.top >= most);
+            ensure!(
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned,
+                "{action:?}: the caret's line {line} off show, top {} page {} most {:?}",
+                view.top,
+                view.page,
+                view.most
+            );
+        }
         // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
         if let Some((subject, queue)) = unasked_before {
             let told = effects.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == subject));

@@ -2,9 +2,14 @@
 //! model already moved them to, on a damped spring. The shell keeps the clock and draws
 //! (`viewer.rs`); under Reduce Motion it snaps. Design: `docs/ai/editor/plan.md`.
 
-/// The caret's spring and the view's, in radians a second: stiffer is snappier.
+/// The caret's spring, the view's and the caret's trail's, in radians a second: stiffer is
+/// snappier. The trail's is softer, so its tail lags the caret into a streak.
 pub const CARET: f32 = 60.;
 pub const SCROLL: f32 = 45.;
+pub const TAIL: f32 = 26.;
+/// The trail shows while its tail is this many points or more behind the caret: a character's
+/// step (about 7) never draws one.
+pub const TRAIL: f32 = 9.;
 /// Damping of a far move: a touch under critical, so it lands with a small bounce (about 3% of the
 /// distance, under a line or two once a long jump starts a page short). Near moves: critical.
 pub const FAR: f32 = 0.72;
@@ -81,8 +86,15 @@ impl Glide {
     /// motion, never restarts or queues it). Further than `reach`: from `reach` short of it, so a
     /// long jump shows its direction without racing through the lines between.
     pub fn aim(&mut self, to: f32, now: u64, reach: f32, omega: f32, zeta: f32) {
-        let (from, velocity) = if self.resting(now) { (self.at(now), 0.) } else { self.state(now) };
-        let from = if (to - from).abs() > reach { to - reach.copysign(to - from) } else { from };
+        let (from, mut velocity) = if self.resting(now) { (self.at(now), 0.) } else { self.state(now) };
+        // Restarted short of it, it keeps only speed toward it: a reversal never flings it away.
+        let from = match (to - from).abs() > reach {
+            true => {
+                velocity = if velocity * (to - from) > 0. { velocity } else { 0. };
+                to - reach.copysign(to - from)
+            }
+            false => from,
+        };
         *self = Glide { from, velocity, to, since: now, omega, zeta };
     }
 
@@ -90,6 +102,81 @@ impl Glide {
     pub fn snap(&mut self, to: f32) {
         *self = Glide { from: to, to, ..Glide::default() };
     }
+}
+
+/// The caret as drawn over the view (`editor`): its place from the view's top-left corner, and
+/// its trail's tail, each axis on a spring. Over the view, not the text: while the text scrolls on
+/// its own spring, the caret goes straight from where it showed to where it lands, in sight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ride {
+    x: Glide,
+    y: Glide,
+    tail_x: Glide,
+    tail_y: Glide,
+}
+
+impl Ride {
+    /// Toward `to` (x, y) from where it is drawn: critical within `near`, a small bounce across
+    /// `view` (width, height); the tail critical, softer.
+    pub fn aim(&mut self, to: [f32; 2], now: u64, near: f32, view: [f32; 2]) {
+        let axes = [(&mut self.x, &mut self.tail_x), (&mut self.y, &mut self.tail_y)];
+        for ((head, tail), (to, far)) in axes.into_iter().zip(to.into_iter().zip(view)) {
+            let zeta = damping((to - head.at(now)).abs(), near, far);
+            head.aim(to, now, f32::MAX, CARET, zeta);
+            tail.aim(to, now, f32::MAX, TAIL, 1.);
+        }
+    }
+
+    /// There at once, no trail: typing, a drag, the wheel, Reduce Motion.
+    pub fn snap(&mut self, to: [f32; 2]) {
+        for (glide, to) in
+            [(&mut self.x, to[0]), (&mut self.tail_x, to[0]), (&mut self.y, to[1]), (&mut self.tail_y, to[1])]
+        {
+            glide.snap(to);
+        }
+    }
+
+    pub fn to(&self) -> [f32; 2] {
+        [self.x.to(), self.y.to()]
+    }
+
+    pub fn moving(&self, now: u64) -> bool {
+        [self.x, self.y, self.tail_x, self.tail_y].iter().any(|glide| glide.moving(now))
+    }
+
+    /// Where its head is drawn at `now`, a caret `size` (width, height) in a `view`: on its way,
+    /// never out of the view (a bounce past an edge, a jump's far end); at rest exactly at `to`.
+    pub fn head(&self, now: u64, view: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+        match self.moving(now) {
+            true => inside([self.x.at(now), self.y.at(now)], view, size),
+            false => self.to(),
+        }
+    }
+
+    /// Its trail at `now`: steps from the tail (strength 0) toward the head (to 1), in the view as
+    /// the head is; none while the tail is within `TRAIL` of it, so none at rest.
+    pub fn trail(&self, now: u64, view: [f32; 2], size: [f32; 2]) -> Vec<([f32; 2], f32)> {
+        let head = self.head(now, view, size);
+        let tail = inside([self.tail_x.at(now), self.tail_y.at(now)], view, size);
+        let (dx, dy) = (head[0] - tail[0], head[1] - tail[1]);
+        let length = dx.hypot(dy);
+        if length < TRAIL {
+            return Vec::new();
+        }
+        let steps = (length / 2.).ceil().clamp(2., 32.) as usize;
+        (0..steps)
+            .map(|k| {
+                let t = k as f32 / steps as f32;
+                ([tail[0] + dx * t, tail[1] + dy * t], t)
+            })
+            .collect()
+    }
+}
+
+/// `at` kept within `view`, a thing `size` big: never past its right or bottom edge, nor left or
+/// above it.
+fn inside(at: [f32; 2], view: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    [0, 1].map(|n| at[n].clamp(0., (view[n] - size[n]).max(0.)))
 }
 
 /// Where a view `width` wide, its left edge at `left`, goes so the caret at `at` (points from the
@@ -190,5 +277,217 @@ mod tests {
         assert_eq!(across(300., 400., 10.), 0.);
         // A narrow view keeps a quarter of itself.
         assert_eq!(across(0., 40., 50.), 20.);
+    }
+
+    /// A made-up sequence's numbers, seeded: the same every run.
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self) -> f32 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+
+        fn within(&mut self, from: f32, to: f32) -> f32 {
+            from + (to - from) * self.next()
+        }
+    }
+
+    #[test]
+    fn converges_at_every_frame_rate() {
+        let mut gaps = Seeded(7);
+        for omega in [CARET, SCROLL, TAIL] {
+            for distance in [1., 36., 720., 108_000.].into_iter().flat_map(|d: f32| [d, -d]) {
+                let mut g = Glide::default();
+                g.snap(0.);
+                g.aim(distance, 1000, 720., omega, damping(distance.abs(), 36., 720.));
+                // 30, 60 and 120 Hz, and gaps of any length.
+                for step in [33, 17, 8, 0] {
+                    let mut now = 1000;
+                    while now < 1600 {
+                        let at = g.at(now);
+                        assert!(at.is_finite() && at == g.at(now), "omega {omega} distance {distance} at {now}");
+                        now += if step == 0 { 1 + (gaps.next() * 60.) as u64 } else { step };
+                    }
+                }
+                assert_eq!((g.at(1600), g.moving(1600)), (distance, false), "omega {omega} distance {distance}");
+            }
+        }
+    }
+
+    #[test]
+    fn overshoot_scales_with_distance() {
+        for omega in [CARET, SCROLL] {
+            for distance in (1..=1440).step_by(7).map(|d| d as f32).flat_map(|d| [d, -d]) {
+                let mut g = Glide::default();
+                g.snap(0.);
+                g.aim(distance, 0, 720., omega, damping(distance.abs(), 36., 720.));
+                let past = (0..600).map(|t| (g.at(t) - distance) * distance.signum()).fold(0., f32::max);
+                let travel = distance.abs().min(720.);
+                match travel <= 36. {
+                    true => assert!(past < 1e-3, "{distance}: no bounce, {past} past"),
+                    false => assert!(past <= travel * 0.04 + 0.01, "{distance}: {past} past"),
+                }
+                if travel >= 720. {
+                    assert!(past >= travel * 0.03, "a page's bounce shows: {past}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retarget_preserves_signed_velocity() {
+        for after in [8, 20, 40, 80] {
+            for to in [0., 360., 900.] {
+                let mut g = glide(0., 720., SCROLL, damping(720., 36., 720.));
+                let before = g.state(1000 + after);
+                g.aim(to, 1000 + after, f32::MAX, SCROLL, damping((to - before.0).abs(), 36., 720.));
+                let now = g.state(1000 + after);
+                assert!((now.0 - before.0).abs() < 1e-3 && (now.1 - before.1).abs() < 0.5, "{after} ms, to {to}");
+                // Its own place, never an earlier aim's.
+                assert_eq!(g.at(3000), to);
+            }
+        }
+    }
+
+    #[test]
+    fn far_reversal_bounds_inherited_speed() {
+        let mut g = Glide::default();
+        g.snap(0.);
+        let mut to = 0.;
+        for n in 0..10u64 {
+            to = if n % 2 == 0 { 108_000. } else { 0. };
+            let now = 1000 + n * 25;
+            g.aim(to, now, 720., SCROLL, FAR);
+            assert!((g.at(now) - to).abs() <= 720.01, "restarted within reach");
+            for t in now..now + 25 {
+                assert!((g.at(t) - to).abs() <= 720. * 1.1, "never flung away: {}", g.at(t));
+            }
+        }
+        assert_eq!((g.at(3000), g.moving(3000)), (to, false));
+    }
+
+    /// The view's spring and the caret's ride on a long jump each way, at three heights: the
+    /// caret is drawn within the page every frame, and lands exactly.
+    #[test]
+    fn jump_caret_stays_inside_page() {
+        const LINE: f32 = 18.;
+        for height in [360., 674., 720.] {
+            let (view, size) = ([600., height], [2., LINE]);
+            let max = (6000. + 2.) * LINE - height;
+            let last = 5999. * LINE - max;
+            for (from, to, caret_from, caret_to) in [(0., max, 0., last), (max, 0., last, 0.)] {
+                let mut top = Glide::default();
+                top.snap(from);
+                top.aim(to, 1000, height, SCROLL, damping((to - from).abs(), 36., height));
+                let mut ride = Ride::default();
+                ride.snap([0., caret_from]);
+                ride.aim([0., caret_to], 1000, 36., view);
+                for now in (1000..1800).step_by(8) {
+                    let [_, y] = ride.head(now, view, size);
+                    assert!((0. ..=height - LINE).contains(&y), "height {height}: {y} at {now}");
+                    for ([_, y], _) in ride.trail(now, view, size) {
+                        assert!((0. ..=height - LINE).contains(&y), "trail at {y}");
+                    }
+                }
+                assert_eq!((ride.head(1800, view, size), ride.moving(1800)), ([0., caret_to], false));
+                assert!(!top.moving(1800));
+            }
+        }
+    }
+
+    #[test]
+    fn trail_follows_then_expires() {
+        let (view, size) = ([600., 720.], [2., 18.]);
+        let mut ride = Ride::default();
+        ride.snap([0., 0.]);
+        ride.aim([0., 360.], 1000, 36., view);
+        let trail = ride.trail(1030, view, size);
+        let head = ride.head(1030, view, size);
+        assert!(!trail.is_empty() && trail.len() <= 32, "a trail on a 20-line move");
+        // Behind the head on its way, faint at the tail, stronger toward the head.
+        assert!(trail.iter().all(|([_, y], t)| *y <= head[1] && (0. ..1.).contains(t)));
+        assert!(trail.windows(2).all(|w| w[0].1 < w[1].1));
+        // Turned back: it follows, then fades away, and nothing more moves.
+        ride.aim([0., 0.], 1040, 36., view);
+        assert!(ride.moving(1100));
+        assert!(ride.trail(1800, view, size).is_empty() && !ride.moving(1800));
+        // A character's step: no trail at all.
+        ride.aim([7., 0.], 2000, 36., view);
+        assert!((2000..2300).all(|now| ride.trail(now, view, size).is_empty()));
+    }
+
+    #[test]
+    fn snap_clears_trail() {
+        let (view, size) = ([600., 720.], [2., 18.]);
+        let mut ride = Ride::default();
+        ride.snap([0., 0.]);
+        ride.aim([300., 600.], 1000, 36., view);
+        assert!(!ride.trail(1020, view, size).is_empty());
+        ride.snap([40., 100.]);
+        assert_eq!(ride.head(1020, view, size), [40., 100.]);
+        assert!(ride.trail(1020, view, size).is_empty() && !ride.moving(1020));
+    }
+
+    #[test]
+    fn arbitrary_glides_settle() {
+        for seed in 0..200 {
+            let mut r = Seeded(seed);
+            let mut g = Glide::default();
+            g.snap(0.);
+            let mut now = 0;
+            for _ in 0..20 {
+                now += (r.next() * 200.) as u64;
+                let to = r.within(-5000., 5000.);
+                match r.next() < 0.1 {
+                    true => g.snap(to),
+                    false => {
+                        let reach = r.within(36., 2000.);
+                        g.aim(to, now, reach, [CARET, SCROLL, TAIL][seed as usize % 3], r.within(FAR, 1.))
+                    }
+                }
+                let (at, speed) = g.state(now + 5);
+                assert!(at.is_finite() && speed.is_finite(), "seed {seed}");
+            }
+            assert_eq!((g.at(now + 1000), g.moving(now + 1000)), (g.to(), false), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn across_is_idempotent() {
+        let mut r = Seeded(3);
+        for _ in 0..5000 {
+            let (left, width, at) = (r.within(0., 3000.), r.within(10., 2000.), r.within(0., 6000.));
+            let to = across(left, width, at);
+            assert!(to >= 0. && (to..=to + width).contains(&at), "{left} {width} {at}: {to}");
+            assert_eq!(across(to, width, at), to, "{left} {width} {at}");
+        }
+    }
+
+    #[test]
+    fn trail_is_bounded() {
+        for seed in 0..200 {
+            let mut r = Seeded(seed);
+            let view = [r.within(100., 1400.), r.within(100., 900.)];
+            let size = [2., 18.];
+            let mut ride = Ride::default();
+            ride.snap([0., 0.]);
+            let mut now = 0;
+            for _ in 0..20 {
+                now += (r.next() * 300.) as u64;
+                let to = [r.within(0., view[0] - size[0]), r.within(0., view[1] - size[1])];
+                match r.next() < 0.15 {
+                    true => ride.snap(to),
+                    false => ride.aim(to, now, 36., view),
+                }
+                let trail = ride.trail(now + 10, view, size);
+                assert!(trail.len() <= 32, "seed {seed}");
+                for ([x, y], t) in trail {
+                    assert!((0. ..1.).contains(&t) && x >= 0. && y >= 0., "seed {seed}");
+                    assert!(x <= view[0] - size[0] + 1e-3 && y <= view[1] - size[1] + 1e-3, "seed {seed}");
+                }
+            }
+            assert!(ride.trail(now + 2000, view, size).is_empty() && !ride.moving(now + 2000), "seed {seed}");
+        }
     }
 }
