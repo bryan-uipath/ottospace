@@ -5511,7 +5511,7 @@ fn check_views(m: &Model) -> Result<(), String> {
         ids.sort_unstable();
         ids
     };
-    // The State view also lists the tasks snoozed for a time, under Snoozed.
+    // The State view also lists the tasks snoozed for a time, under Later.
     let timed = m.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone() && t.state.group().is_some());
     let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
     state.sort_unstable();

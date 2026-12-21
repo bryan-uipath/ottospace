@@ -38,9 +38,7 @@ impl Model {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
             // A time only where it can be kept: this instance holds later.json.
-            (Some(_), None) if self.features.on(crate::features::Feature::Later) && self.later.read => {
-                &['#', '>', '@', '~']
-            }
+            (Some(_), None) if self.later.read => &['#', '>', '@', '~'],
             (Some(_), None) => &['#', '>', '@'],
         }
     }

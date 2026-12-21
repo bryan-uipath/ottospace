@@ -37,7 +37,6 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
-    Later,
     DesktopTools,
     Awake,
     CookieImport,
@@ -50,7 +49,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 17] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -59,7 +58,6 @@ pub const ALL: [Feature; 18] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
-    Feature::Later,
     Feature::DesktopTools,
     Feature::Awake,
     Feature::CookieImport,
@@ -105,6 +103,7 @@ pub const RETIRED: &[&str] = &[
     "say_warm",
     "parakeet",
     "agents",
+    "later",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -125,7 +124,6 @@ impl Feature {
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
-            Feature::Later => "later",
             Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
@@ -155,7 +153,6 @@ impl Feature {
             | Feature::PaneTabs
             | Feature::TaskSummaries
             | Feature::SuggestedReply
-            | Feature::Later
             | Feature::History
             | Feature::Curtain => Stage::Preview,
         }
@@ -177,7 +174,6 @@ impl Feature {
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
-            Feature::Later => "Later, with a When",
             Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
@@ -221,9 +217,6 @@ impl Feature {
             }
             Feature::Remote => {
                 "A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
-            }
-            Feature::Later => {
-                "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
             }
             Feature::Awake => {
                 "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
@@ -270,7 +263,6 @@ impl Feature {
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
-            Feature::Later => "feature off: later",
             Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
@@ -422,7 +414,6 @@ mod tests {
                 Feature::TaskNames,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
-                Feature::Later,
                 Feature::History,
                 Feature::Curtain
             ]
@@ -437,7 +428,6 @@ mod tests {
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Remote,
-                Feature::Later,
                 Feature::DesktopTools,
                 Feature::Awake,
                 Feature::CookieImport,
@@ -459,7 +449,6 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::Later, true)
                 .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
@@ -471,7 +460,7 @@ mod tests {
                 .with(Feature::Editor, true),
             Features::all()
         );
-        let list = " editor,web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " editor,web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -517,7 +506,6 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("later", true),
                     ("desktop_tools", false),
                     ("awake", false),
                     ("cookie_import", false),
@@ -551,7 +539,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools, editor"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools, editor"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

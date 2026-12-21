@@ -1,8 +1,7 @@
-//! A task filed to start at a time starts then, by ottospace's clock (`later` flag): see
+//! A task filed to start at a time starts then, by ottospace's clock: see
 //! `crate::later` and `docs/ai/later.md` (Waking).
 
 use super::{Effect, Model, Subject};
-use crate::features::Feature;
 use crate::later::{AT_ONCE, Later, Then};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
@@ -20,7 +19,7 @@ impl Model {
     /// The person's ↵ with a time on the clock: task `id` starts by itself then, armed as it is
     /// now. Theirs alone.
     pub(crate) fn later_file(&mut self, id: TaskId, later: Later, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Later) || !self.by_user {
+        if !self.by_user {
             return;
         }
         let default = self.default_agent().to_string();
@@ -61,7 +60,7 @@ impl Model {
 
     /// The tasks whose time has come, and what each does now.
     fn later_now(&self, now: u64) -> Vec<(TaskId, Due)> {
-        if !self.features.on(Feature::Later) || !self.later.read {
+        if !self.later.read {
             return Vec::new();
         }
         let mut busy = self.later_at_work();
@@ -108,7 +107,7 @@ impl Model {
         let ahead = ats.iter().copied().find(|at| *at > self.now);
         // Due already (a client's tick passed it unfired): since the first time that is due.
         let now = ats.iter().copied().take_while(|at| *at <= self.now).find(|at| self.later_due(*at));
-        now.or(ahead).filter(|_| self.features.on(Feature::Later) && self.later.read)
+        now.or(ahead).filter(|_| self.later.read)
     }
 
     /// The soonest time after `now` of a task armed to start by itself. One whose time passed
@@ -116,17 +115,12 @@ impl Model {
     pub(crate) fn later_armed_next(&self) -> Option<u64> {
         let armed = |task: &&Task| waits(task, u64::MAX) && self.later.armed(task);
         let ats = self.tasks.list.iter().filter(armed).filter_map(|task| task.later.as_ref()?.at());
-        ats.filter(|at| *at > self.now).min().filter(|_| self.features.on(Feature::Later) && self.later.read)
+        ats.filter(|at| *at > self.now).min().filter(|_| self.later.read)
     }
 
     /// On ottospace's clock: each task whose time has come starts, armed as it is and its runner
     /// free (`AT_ONCE`), where it was filed for; or, missed, waits for the person. Never shown.
     pub(crate) fn later_fires(&mut self, effects: &mut Vec<Effect>) {
-        // Off, times pass unseen: on again, they are missed.
-        if !self.features.on(Feature::Later) {
-            self.later.since = None;
-            return;
-        }
         self.later.since.get_or_insert(self.now);
         let due = self.later_now(self.now);
         if due.is_empty() {
@@ -590,20 +584,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_instance_that_read_the_arms_fires_and_times_passed_while_off_are_missed() {
+    fn only_the_instance_that_read_the_arms_fires() {
         let mut m = Model::default();
         tick(&mut m, 1_000);
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         m.later.read = false;
         assert!(!starts(&tick(&mut m, 5_000), id) && !m.due(5_000), "another instance keeps later.json");
         m.later.read = true;
-        let features =
-            |on| crate::features::Features::from_settings(&[("later".to_string(), on)].into_iter().collect());
-        m.update(Action::SetFeatures { features: features(false) }.sent_by(Origin::System));
-        tick(&mut m, 5_000);
-        m.update(Action::SetFeatures { features: features(true) }.sent_by(Origin::System));
-        assert!(!starts(&tick(&mut m, 6_000), id), "its time passed while the flag was off");
-        assert!(m.tasks.get(id).and_then(|t| t.later.as_ref()).is_some_and(|l| l.missed));
+        assert!(starts(&tick(&mut m, 5_000), id), "read, its time starts it");
     }
 
     #[test]
