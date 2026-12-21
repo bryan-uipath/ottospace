@@ -18885,7 +18885,7 @@ fn the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
         json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "verify": ["cargo test-7f3a"]}),
     );
     let foot = otto.wait_for("its card", |o| Some(page_foot(o)).filter(|f| !f["handoff"].is_null()));
-    assert_eq!(foot["handoff"], json!({"runner": "claude", "replaced": 0, "open": false}), "{foot}");
+    assert_eq!(foot["handoff"], json!({"runner": "claude", "replaced": 0, "open": false, "next": "Codex"}), "{foot}");
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     // The page reports its row's rect after it draws it.
     let row = otto.wait_for("its row", |o| o.control_opt("talk:handoff-toggle"));
@@ -18893,6 +18893,8 @@ fn the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert_eq!(page_foot(&otto)["handoff"]["open"], false, "a client's click");
     otto.user_click(middle(row));
     otto.wait_for("it opened", |o| (page_foot(o)["handoff"]["open"] == true).then_some(()));
+    // Opened, it offers Continue with the other runner.
+    otto.wait_for("its Continue", |o| o.control_opt("talk:handoff-continue"));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -21764,7 +21766,7 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert!(card(&otto).is_null(), "no handoff: no card");
     otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "open": ["docs-7f3a"]}));
     otto.wait_for("its card", |o| (card(o)["open"] == false).then_some(()));
-    assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false}));
+    assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false, "next": "Codex"}));
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     otto.click(middle(otto.control("talk:handoff-toggle")), 1);
     assert_eq!(card(&otto)["open"], false, "a client's click");
@@ -21773,6 +21775,51 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
     assert_eq!(card(&otto)["open"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The opened handoff card's Continue hands the task to the other runner: Claude's agent ends, the
+/// stand-in Codex starts, its first message the checkpoint fenced and labelled another agent's. A
+/// client's press starts nothing; the words stay out of the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alone() {
+    let (root, record, env) = native_setup("handoff-continue", &[], &[("FAKE_SAY_PASS", "1")]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    for file in ["thread.jsonl", "turn1.jsonl"] {
+        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
+    }
+    let otto = launch_env("handoff-continue", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let card = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["handoff"].clone();
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "open": ["docs-7f3a"]}));
+    otto.wait_for("its card", |o| (card(o)["open"] == false).then_some(()));
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.user_click(middle(otto.control("talk:handoff-toggle")));
+    assert_eq!(card(&otto)["next"], "Codex");
+    let codex = |_: &Otto| std::fs::read_to_string(record.join("argv")).ok().filter(|a| a.starts_with("app-server"));
+    otto.click(middle(otto.control("talk:handoff-continue")), 1);
+    assert!(codex(&otto).is_none(), "a client's press");
+    otto.user_click(middle(otto.control("talk:handoff-continue")));
+    otto.wait_for("Codex to start", codex);
+    let stdin = otto.wait_for("its first message", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("turn/start"))
+    });
+    assert!(
+        stdin.contains("<handoff>") && stdin.contains("tests pass-7f3a") && stdin.contains("- docs-7f3a"),
+        "{stdin}"
+    );
+    assert!(stdin.contains("not the user"), "labelled another agent's: {stdin}");
+    otto.wait_for("Claude Code next", |o| (card(o)["next"] == "Claude Code").then_some(()));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

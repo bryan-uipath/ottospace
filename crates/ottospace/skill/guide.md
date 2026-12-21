@@ -40,7 +40,8 @@ below. Its rules hold for both.
   risks harm or blocks progress. Omit options for acknowledgement. This grants no permission.
 - **Hand off.** Before your turn ends on unfinished work, or when asked, save a checkpoint with
   `task_handoff`: a `summary`, `decisions` made, `open` work, how to `verify`, relevant `files`.
-  Keep it short and current: a new one replaces the last. Another runner may go on from it.
+  Keep it short and current: a new one replaces the last. The user may hand the task to another
+  runner with it: that agent's first message is your checkpoint, labelled yours, not the user's.
 - **Config changes.** Read `settings` and `guide` topic `settings`. For a `proposable` key use
   `settings_propose` with the whole new value, preserving unrelated fields. The user applies it
   in Decisions. Re-read `settings` to verify. A pending proposal replaces the previous one.

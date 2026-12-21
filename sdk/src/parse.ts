@@ -1761,7 +1761,12 @@ function chatWorking(value: unknown, at: string): ChatWorking {
 
 function chatHandoff(value: unknown, at: string): ChatHandoff {
   const o = fields(value, at);
-  return { runner: orNull(str)(o.runner, `${at}.runner`), replaced: num(o.replaced, `${at}.replaced`), open: bool(o.open, `${at}.open`) };
+  return {
+    runner: orNull(str)(o.runner, `${at}.runner`),
+    replaced: num(o.replaced, `${at}.replaced`),
+    open: bool(o.open, `${at}.open`),
+    next: orNull(str)(o.next, `${at}.next`),
+  };
 }
 
 function chatSummary(value: unknown, at: string): ChatSummary {

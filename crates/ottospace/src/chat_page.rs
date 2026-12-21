@@ -1612,6 +1612,11 @@ impl Workspace {
                     self.dispatch(Action::HandoffFold { id }, Origin::User, window, cx);
                 }
             }
+            Ask::HandoffContinue => {
+                if let Some(id) = task {
+                    self.dispatch(Action::HandoffContinue { id }, Origin::User, window, cx);
+                }
+            }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
@@ -1823,7 +1828,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
                 "shelf": brief.shelf.as_ref().map(crate::conversation::shelf_json),
             })),
             // Never its words: whose, how many it replaced, open.
-            "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
+            "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open, "next": h.next })),
             "ghost": foot.ghost,
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,

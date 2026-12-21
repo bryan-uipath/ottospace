@@ -1097,6 +1097,8 @@ pub struct HandoffCard {
     pub left: Vec<String>,
     pub verify: Vec<String>,
     pub files: Vec<String>,
+    /// Who its Continue hands the task to (`Model::handoff_next`): "Codex".
+    pub next: Option<String>,
 }
 
 /// Task `id`'s handoff card, while it has one; `open` only by the user's click.
@@ -1113,6 +1115,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
         left: given.open.clone(),
         verify: given.verify.clone(),
         files: given.files.clone(),
+        next: m.handoff_next(id).map(|runner| runner.spec().display.to_string()),
     })
 }
 
@@ -1508,6 +1511,8 @@ pub enum Ask {
     Brief(crate::summary::Act),
     /// The handoff card's row: open or fold it.
     Handoff,
+    /// The handoff card's Continue: the next runner takes the task over.
+    HandoffContinue,
     /// The mic, as its press: dictation starts, or keeps the words.
     Mic,
     /// 💬, as its click: comment mode for this conversation.
@@ -1674,6 +1679,7 @@ impl Ask {
             | Ask::QueueNow
             | Ask::Brief(_)
             | Ask::Handoff
+            | Ask::HandoffContinue
             | Ask::Mic
             | Ask::Comment
             | Ask::Model
@@ -1790,6 +1796,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("handoff") => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             foot.handoff.as_ref().map(|_| Ask::Handoff).ok_or_else(|| "no handoff".into())
+        }
+        Some("handoff_continue") => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let offered = foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some());
+            offered.then_some(Ask::HandoffContinue).ok_or_else(|| "no Continue".into())
         }
         Some("brief") => {
             use crate::summary::Act;
@@ -2155,6 +2166,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
         "handoff-toggle" => foot.handoff.is_some(),
+        "handoff-continue" => foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some()),
         "brief-toggle" => brief.is_some_and(|b| matches!(b.state, BriefState::Ready | BriefState::Stale)),
         "brief-refresh" => {
             brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
@@ -2632,6 +2644,7 @@ mod tests {
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
         assert!(asked(json!({"t": "handoff"})).is_err(), "no handoff on show");
+        assert!(asked(json!({"t": "handoff_continue"})).is_err(), "no handoff on show");
         assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");

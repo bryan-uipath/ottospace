@@ -1429,6 +1429,11 @@ pub enum Action {
     HandoffFold {
         id: TaskId,
     },
+    /// The user's Continue on task `id`'s handoff card: the other runner takes the task over, a
+    /// new session whose first message carries the checkpoint. Only the user's.
+    HandoffContinue {
+        id: TaskId,
+    },
     TaskSetState {
         id: TaskId,
         state: State,
@@ -3922,6 +3927,7 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::HandoffFold { .. }
+            | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4685,6 +4691,7 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::HandoffFold { .. }
+            | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -6126,6 +6133,10 @@ pub struct Model {
     /// Tasks whose handoff card the user opened: it comes folded.
     #[serde(skip)]
     pub handoffs_open: Vec<TaskId>,
+    /// Tasks a Continue moved to another runner whose new session has not started yet: its
+    /// first message carries the handoff (`agent_start`).
+    #[serde(skip)]
+    continuing: Vec<TaskId>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -6660,6 +6671,7 @@ impl Default for Model {
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
             handoffs_open: Vec::new(),
+            continuing: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
@@ -7043,6 +7055,7 @@ impl Model {
             // A brief's link opens, and its words go to the clipboard, only by the user's hand.
             Action::Brief { .. } => Some(crate::summary::USERS_ALONE),
             Action::HandoffFold { .. } => Some(crate::handoff::USERS_ALONE),
+            Action::HandoffContinue { .. } => Some(crate::handoff::USERS_SWITCH),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -8813,6 +8826,7 @@ impl Model {
                 None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
                 None => {}
             },
+            Action::HandoffContinue { id } => self.handoff_continue(id, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -10694,7 +10708,9 @@ impl Model {
                     self.tasks.started(task, Some(at).filter(|at| *at > 0));
                     // A runner that names its own session: look for it (`AgentSessions`).
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
-                        let cwd = self.tasks.get(task).and_then(|task| task.dir().cloned());
+                        // Where `agent_start` started it: the worktree its agent moved into, else its folder.
+                        let cwd = self.task_moved(task).map(String::from);
+                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
                     // Its session gone on with: the task runs, as for a new one, and follows it.
@@ -10836,6 +10852,7 @@ impl Model {
                 self.awaiting.retain(|subject| *subject != id);
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
+                self.continuing.retain(|task| Subject::Task(*task) != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
                     if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
@@ -11320,6 +11337,9 @@ impl Model {
                             Some(by) => Some(agents::filed_by(by, body.as_deref())),
                             None => body,
                         };
+                        // Continued from another runner: its checkpoint after the task's own words.
+                        let handoff = task.handoff.as_ref().filter(|_| self.continuing.contains(id));
+                        let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -16150,6 +16170,7 @@ mod tests {
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
         Action::HandoffFold { .. },
+        Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -16738,6 +16759,7 @@ mod tests {
                 at: 1,
             },
             Action::HandoffFold { id: 1 },
+            Action::HandoffContinue { id: 1 },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
@@ -17758,6 +17780,7 @@ mod tests {
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
                     Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
+                    Action::HandoffContinue { .. } if origin != Origin::User => Some(crate::handoff::USERS_SWITCH),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -28087,6 +28110,7 @@ mod tests {
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
                     Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
+                    Action::HandoffContinue { .. } if origin != Origin::User => Some(crate::handoff::USERS_SWITCH),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
