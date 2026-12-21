@@ -34,9 +34,9 @@ pub(crate) fn files() -> model_files::Model {
 /// Loaded once and kept: a cold load compiles for the Neural Engine, seconds.
 static LOADED: Mutex<Option<Arc<Parakeet>>> = Mutex::new(None);
 
-/// It is loaded: a start does not wait on it.
+/// It is loaded: a start does not wait on it. Never waits: a load under way holds the lock.
 pub(crate) fn is_loaded() -> bool {
-    LOADED.lock().is_ok_and(|loaded| loaded.is_some())
+    LOADED.try_lock().is_ok_and(|loaded| loaded.is_some())
 }
 
 /// Loads it and keeps it. Waits: off the main thread.
@@ -79,6 +79,16 @@ pub(crate) fn recogniser(rate: f64, on: impl Fn(Heard) + Send + Sync + 'static) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A load under way (its lock held) is cold at once: a dictation's start never waits on it.
+    #[test]
+    fn a_load_under_way_is_cold_without_waiting() {
+        let held = LOADED.lock().expect("the lock");
+        let (send, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(is_loaded()).ok());
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(2)), Ok(false));
+        drop(held);
+    }
 
     /// Parakeet hears a sentence `say` speaks, through Whisper's worker. Run by hand: it downloads
     /// its 632 MB into `OTTOSPACE_HOME/models`, never `~/.ottospace`.

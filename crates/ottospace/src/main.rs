@@ -2227,6 +2227,16 @@ impl Workspace {
         editor::sweep();
         // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
+        // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
+        if std::env::var_os("OTTOSPACE_E2E").is_none()
+            && let Ok(ear) = ear::Ear::chosen(&model.features)
+        {
+            std::thread::spawn(move || {
+                if ear.files().is_some_and(|files| files.present()) {
+                    drop(ear.warm());
+                }
+            });
+        }
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
