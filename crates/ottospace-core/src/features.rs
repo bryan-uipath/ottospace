@@ -46,10 +46,11 @@ pub enum Feature {
     Curtain,
     NativeEditing,
     WebDevtools,
+    Editor,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 17] = [
+pub const ALL: [Feature; 18] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -67,6 +68,7 @@ pub const ALL: [Feature; 17] = [
     Feature::Curtain,
     Feature::NativeEditing,
     Feature::WebDevtools,
+    Feature::Editor,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -132,6 +134,7 @@ impl Feature {
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
             Feature::Curtain => "curtain",
+            Feature::Editor => "editor",
         }
     }
 
@@ -145,7 +148,8 @@ impl Feature {
             | Feature::CookieImport
             | Feature::Ask
             | Feature::NativeEditing
-            | Feature::WebDevtools => Stage::Experimental,
+            | Feature::WebDevtools
+            | Feature::Editor => Stage::Experimental,
             Feature::PlaceBox
             | Feature::TaskNames
             | Feature::PaneTabs
@@ -182,6 +186,7 @@ impl Feature {
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Curtain => "The Curtain",
+            Feature::Editor => "Editor",
         }
     }
 
@@ -241,6 +246,9 @@ impl Feature {
             Feature::Ask => {
                 "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
+            Feature::Editor => {
+                "File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md)"
+            }
             Feature::History => {
                 "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"
             }
@@ -271,6 +279,7 @@ impl Feature {
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Curtain => "feature off: curtain",
+            Feature::Editor => "feature off: editor",
         }
     }
 }
@@ -395,6 +404,7 @@ mod tests {
             Feature::Ask,
             Feature::NativeEditing,
             Feature::WebDevtools,
+            Feature::Editor,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -435,7 +445,8 @@ mod tests {
                 Feature::History,
                 Feature::Curtain,
                 Feature::NativeEditing,
-                Feature::WebDevtools
+                Feature::WebDevtools,
+                Feature::Editor
             ])
         );
         assert_eq!(
@@ -456,10 +467,11 @@ mod tests {
                 .with(Feature::History, true)
                 .with(Feature::Curtain, true)
                 .with(Feature::NativeEditing, true)
-                .with(Feature::WebDevtools, true),
+                .with(Feature::WebDevtools, true)
+                .with(Feature::Editor, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " editor,web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -513,7 +525,8 @@ mod tests {
                     ("history", true),
                     ("curtain", true),
                     ("native_editing", false),
-                    ("web_devtools", false)
+                    ("web_devtools", false),
+                    ("editor", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -538,7 +551,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools, editor"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

@@ -226,7 +226,8 @@ export type Feature =
   | "cookie_import"
   | "history"
   | "curtain"
-  | "desktop_tools";
+  | "desktop_tools"
+  | "editor";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -413,6 +414,10 @@ export interface Viewer {
   select?: [number, number];
   /** A routine's viewer (`routines`): its file and its notes, a tab each; `memory`, the notes' on show. */
   routine?: { name: string; file: string; notes: string; memory: boolean };
+  /** The editor's caret (`editor`, code and text): its byte in the file's text. */
+  cursor?: number;
+  /** The editor's selection, while not empty: `[anchor, head]`, bytes. */
+  selection?: [number, number];
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
@@ -508,6 +513,9 @@ export interface ViewerDrawn {
     | null;
   /** A test run's: where the first marked line is drawn, while it shows. */
   marked_rect?: Rect | null;
+  /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
+  caret_rect?: Rect | null;
+  lines_rect?: Rect;
   /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
   tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */

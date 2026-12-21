@@ -110,7 +110,7 @@ impl Buffer {
     }
 
     /// The nearest grapheme boundary at or after `byte`.
-    fn snap_up(&self, byte: usize) -> usize {
+    pub(crate) fn snap_up(&self, byte: usize) -> usize {
         if byte >= self.text.len() {
             return self.text.len();
         }

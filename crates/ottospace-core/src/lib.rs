@@ -19,6 +19,7 @@ pub mod calendar;
 pub mod caps_return;
 pub mod capture;
 pub mod capture_model;
+pub mod caret;
 pub mod cell_art;
 pub mod changes;
 pub mod chat_page;

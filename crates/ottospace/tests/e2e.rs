@@ -25679,6 +25679,84 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
 }
 
+/// The editor's caret in a viewer (`editor`): a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
+/// (the user's alone), a double click a word, a drag across lines; read again shorter, it stays
+/// within. Off, no caret. Never the file's text in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
+    let dir = support::temp(&format!("ottospace-e2e-viewer-caret-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let text = "fn alpha() {}\nlet beta = 2;\n\tgamma();\n";
+    std::fs::write(&file, text).unwrap();
+    let path = file.to_str().unwrap();
+    let otto = Otto::launch_with("viewer-caret", &[("OTTOSPACE_FEATURES", "editor")]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": path}));
+    viewer_read(&otto, 2, 3);
+    let drawn = otto.wait_for("the caret drawn", |o| {
+        let drawn = o.drawn();
+        (view(&drawn, 2)["cursor"] == 0 && drawn["viewers"]["2"]["caret_rect"].is_array()).then_some(drawn)
+    });
+    assert!(!drawn.to_string().contains("alpha"), "the file's text is in the state");
+    let lines = rect(&drawn["viewers"]["2"]["lines_rect"]);
+    let row = |n: f64| lines[1] + 18. * n + 9.;
+    let mouse = |action: &str, x: f64, y: f64, clicks: u64, modifiers: &[&str]| {
+        let event = json!({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": clicks, "modifiers": modifiers, "as": "user"});
+        otto.call(event)
+    };
+    // A click right of line 2's text: its end. ⇧← four times: `= 2;`, the caret first.
+    mouse("down", lines[0] + lines[2] - 20., row(1.), 1, &[]);
+    let reply = mouse("up", lines[0] + lines[2] - 20., row(1.), 1, &[]);
+    assert_eq!(view(&reply, 2)["cursor"], 27);
+    let reply = otto.user_key("shift-left shift-left shift-left shift-left");
+    assert_eq!(view(&reply, 2)["selection"], json!([27, 23]));
+    // A client's ⌘C copies none of the file; the user's does.
+    assert_eq!(otto.call(json!({"cmd": "key", "keys": "cmd-c"}))["copied"], Value::Null);
+    assert_eq!(otto.user_key("cmd-c")["copied"], "= 2;");
+    // ⇧⌥← a word more; ← collapses to its start; ⌘→ the line's end.
+    assert_eq!(view(&otto.user_key("shift-alt-left"), 2)["selection"], json!([27, 18]));
+    assert_eq!(view(&otto.user_key("left"), 2)["cursor"], 18);
+    assert_eq!(view(&otto.user_key("cmd-right"), 2)["cursor"], 27);
+    // ⌘A, ⌘C: the whole file, as it is on disk.
+    assert_eq!(view(&otto.user_key("cmd-a"), 2)["selection"], json!([0, text.len()]));
+    assert_eq!(otto.user_key("cmd-c")["copied"], text);
+    // Where the caret is drawn says each glyph's width: a double click on `beta` selects it.
+    let x0 = rect(&otto.user_key("cmd-up")["viewers"]["2"]["caret_rect"])[0];
+    let x1 = rect(&otto.user_key("right")["viewers"]["2"]["caret_rect"])[0];
+    let glyph = x1 - x0;
+    assert!(glyph > 4., "a glyph {glyph} wide");
+    mouse("down", x0 + 1. + glyph * 5.5, row(1.), 2, &[]);
+    let reply = mouse("up", x0 + 1. + glyph * 5.5, row(1.), 2, &[]);
+    assert_eq!(view(&reply, 2)["selection"], json!([18, 22]));
+    // ⇧-click extends it; a drag from line 1 into line 3 selects across.
+    let reply = mouse("down", x0 + 1. + glyph * 3., row(0.), 1, &["shift"]);
+    let up = mouse("up", x0 + 1. + glyph * 3., row(0.), 1, &["shift"]);
+    assert_eq!(
+        (view(&reply, 2)["selection"].clone(), view(&up, 2)["selection"].clone()),
+        (json!([18, 3]), json!([18, 3]))
+    );
+    let reply = otto.user_drag([x0 + 1., row(0.)], [lines[0] + lines[2] - 20., row(2.)]);
+    assert_eq!(view(&reply, 2)["selection"], json!([0, text.len() - 1]));
+    // The tab is wider than a glyph: the caret after it is further right.
+    let reply = otto.user_key("cmd-up down down right");
+    assert!(rect(&reply["viewers"]["2"]["caret_rect"])[0] - x0 > glyph * 1.5, "a tab drawn as one glyph");
+    // Read again, shorter: the caret stays within.
+    otto.user_key("cmd-a");
+    std::fs::write(&file, "fn x\n").unwrap();
+    otto.wait_for("the caret within the shorter file", |o| {
+        (view(&o.call(json!({"cmd": "state"})), 2)["selection"] == json!([0, 5])).then_some(())
+    });
+    drop(otto);
+    // Off: no caret, and arrows scroll as before.
+    let otto = Otto::launch("viewer-caret-off");
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": path}));
+    let state = viewer_read(&otto, 2, 1);
+    assert_eq!((&view(&state, 2)["cursor"], &state["viewers"]["2"]["caret_rect"]), (&Value::Null, &Value::Null));
+}
+
 /// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
 /// in the new-task box, as one message, and the tray empties.
 #[test]
