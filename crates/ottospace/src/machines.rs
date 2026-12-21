@@ -2,8 +2,7 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
-use ottospace_core::features::Feature;
-use ottospace_core::workers::{Os, Pairing, State, Worker};
+use ottospace_core::workers::{Pairing, State, Worker, os_name};
 use ottospace_core::{Action, theme};
 
 use crate::skills::sub_heading;
@@ -14,10 +13,10 @@ fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
 }
 
-/// `online`, `busy`, `reconnecting`, `offline · 12m`.
+/// `online`, `busy`, `reconnecting`, `offline · 3h`.
 pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     match worker.state(now) {
-        State::Offline { since } => format!("offline · {}m", now.saturating_sub(since) / 60_000),
+        State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
         _ => state_word(worker, now).into(),
     }
 }
@@ -32,14 +31,6 @@ pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
     }
 }
 
-fn os_name(os: Os) -> &'static str {
-    match os {
-        Os::Mac => "macOS",
-        Os::Windows => "Windows",
-        Os::Linux => "Linux",
-    }
-}
-
 /// `m:ss` until `closes`.
 fn left(closes: u64, now: u64) -> String {
     let secs = closes.saturating_sub(now) / 1000;
@@ -47,6 +38,11 @@ fn left(closes: u64, now: u64) -> String {
 }
 
 impl Workspace {
+    /// A heading, marked for tests (`machines:workers`), its count after it.
+    fn machines_heading(&self, id: &'static str, label: &'static str, n: usize) -> gpui::AnyElement {
+        div().child(sub_heading(label, n)).child(self.controls.mark(id)).into_any_element()
+    }
+
     /// A button of the pane: its click is the user's act, refused in the core from anyone else.
     fn machines_button(
         &self,
@@ -171,20 +167,21 @@ impl Workspace {
         let add = ui::Button::Ghost(ui::Face::Label("Pair a worker…".into()));
         let pair =
             (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
-        let heading =
-            div().flex().items_center().justify_between().child(sub_heading("Workers", workers.len())).children(pair);
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(self.machines_heading("machines:workers", "Workers", workers.len()))
+            .children(pair);
         let mut children = vec![heading.into_any_element()];
         children.extend(self.model.pairing.as_ref().map(|p| self.render_pairing(p, cx)));
         if rows.is_empty() && self.model.pairing.is_none() {
             children.push(hint("None paired yet."));
         }
         children.extend(well(rows, 0.));
-        children.push(sub_heading("Remote UIs", 0).into_any_element());
-        children.push(hint(match self.model.features.on(Feature::Remote) {
-            true => "Phone and Quest reach this Mac through the dev transport (ottospace remote).",
-            false => "None: the remote flag is off.",
-        }));
-        children.push(sub_heading("Trusted networks", 0).into_any_element());
+        children.push(self.machines_heading("machines:remote", "Remote UIs", 0));
+        children.push(hint("None yet."));
+        children.push(self.machines_heading("machines:networks", "Trusted networks", 0));
         let addrs = self.workers.addresses();
         children.push(match addrs.iter().any(|a| !a.ip().is_loopback()) {
             true => {

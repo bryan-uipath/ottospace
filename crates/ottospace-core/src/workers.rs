@@ -309,7 +309,8 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
     here(None)
 }
 
-fn os_name(os: Os) -> &'static str {
+/// `macOS`, `Windows`, `Linux`.
+pub fn os_name(os: Os) -> &'static str {
     match os {
         Os::Mac => "macOS",
         Os::Windows => "Windows",
