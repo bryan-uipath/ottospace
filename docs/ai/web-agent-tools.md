@@ -91,8 +91,9 @@ sends requests as the signed-in user. So it is never implied by act.
   own is not: a new navigation within 2 s of their address or ‹ › ↻, or of a click or key Chromium
   marks as its gesture, after the task's last act, and its redirects; a frame's step never is. A
   metadata address is stopped even then, but where the user typed it. A name not checked in the
-  last minute is held, looked up (one at a time; a newer navigation drops it), and loaded again once
-  it passes (a GET); a form sent to one is stopped; a frame's step to one goes (slice 4's). A name that looks up
+  last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
+  loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
+  `file:`, only the file the pane shows reloads. A name that looks up
   differently when Chromium fetches it (rebinding), and a page's own requests (`fetch`, images),
   wait for slice 4, which sees each page's IP.
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain

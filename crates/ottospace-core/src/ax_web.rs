@@ -425,8 +425,7 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
 
 /// What one step of a navigation (a redirect, a script's, a click's) in a page a task holds may do,
 /// at its profile's reach: go, go once `host`'s answers pass (`agent_resolved`), or stop. A page's
-/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host; `file:` too (a
-/// file `open_file` shows, reloaded; Chromium keeps a web page from it).
+/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Hop {
     Go,
@@ -436,7 +435,7 @@ pub enum Hop {
 
 pub fn hop(url: &str, reach: WebReach) -> Hop {
     let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).unwrap_or_default();
-    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript" | "file") {
+    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript") {
         return Hop::Go;
     }
     match agent_address(url, reach) {
@@ -1033,7 +1032,7 @@ mod tests {
         assert_eq!(hop("http://router.local/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
         assert_eq!(hop("http://169.254.169.254/", WebReach::Network), Hop::Stop(NEVER));
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
-        assert_eq!(hop("file:///tmp/made-up.html", WebReach::Public), Hop::Go, "a file open_file shows");
+        assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
     }
 

@@ -507,12 +507,14 @@ mod cef_pages {
         cleared: Option<String>,
         /// Names whose answers passed, at that reach, and when: a step to one goes at once.
         hosts: Vec<(String, WebReach, std::time::Instant)>,
-        /// The step held for its name's lookup (its number, address and name), and whether a lookup
-        /// is on its way: one at a time, the newest held step looked up after it.
-        looking: Option<(u64, String, String)>,
-        asking: bool,
-        held: u64,
+        /// Steps held for their names' lookups (each numbered; a frame's by its id), at most
+        /// `HELD`; one lookup at a time, oldest first (`asking`: its number).
+        held: Vec<Held>,
+        asking: Option<u64>,
+        count: u64,
         looked: std::sync::Arc<std::sync::Mutex<Option<(u64, Vec<std::net::IpAddr>)>>>,
+        /// The file the pane shows (`open_file`'s, the user's): it alone of `file:` reloads.
+        file: Option<String>,
         /// Why the main frame's last step was stopped, until one goes: a read says it (`Pages::refused`).
         refused: Option<&'static str>,
     }
@@ -522,21 +524,33 @@ mod cef_pages {
         static FIRST: RefCell<HashMap<PaneId, std::time::Instant>> = RefCell::new(HashMap::new());
     }
 
+    struct Held {
+        number: u64,
+        url: String,
+        host: String,
+        /// A frame within the page: its identifier, loaded alone once its name passes.
+        frame: Option<String>,
+    }
+
+    /// The most steps held for lookups at once: past it, a step to an unchecked name is stopped.
+    const HELD: usize = 8;
+
     /// How long a name's answers stand for its next steps.
     const HOST_CHECKED: std::time::Duration = std::time::Duration::from_secs(60);
 
     impl Guard {
-        /// A step to `url`: go (0) or stop (1, Chromium's answer). A main frame's GET to a name not
-        /// checked lately stops and is looked up; its answers passing, the page goes there
-        /// (`Pages::looked`). A frame within the page to a name goes: its requests are slice 4's.
+        /// A step to `url`: go (0) or stop (1, Chromium's answer). A GET to a name not
+        /// checked lately stops and is looked up; its answers passing, the page (or that frame) goes
+        /// there (`Pages::looked`). `frame`: a frame within the page's identifier; none, the page's.
         fn step(
             &mut self,
             url: &str,
-            main: bool,
+            frame: Option<String>,
             redirect: bool,
             (get, gesture): (bool, bool),
         ) -> ::std::os::raw::c_int {
             use ottospace_core::ax_web::{Hop, Lately, NEVER, hop, users_hop};
+            let main = frame.is_none();
             let now = std::time::Instant::now();
             let ago = |at: Option<std::time::Instant>| at.map(|at| now - at);
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
@@ -544,8 +558,9 @@ mod cef_pages {
             let users = main && users_hop(redirect, self.users, gesture, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
             if main && !redirect {
-                // A new navigation: a step held for a lookup is dropped, never loaded after it.
-                (self.users, self.cleared, self.looking) = (users, None, None);
+                // A new navigation: steps held for lookups are dropped, never loaded after it.
+                (self.users, self.cleared) = (users, None);
+                self.held.clear();
             }
             let Some(reach) = self.reach else {
                 if main {
@@ -553,6 +568,11 @@ mod cef_pages {
                 }
                 return 0;
             };
+            // The file the pane shows, reloaded: any other `file:` is stopped below.
+            if main && self.file.as_deref() == Some(url) {
+                self.refused = None;
+                return 0;
+            }
             let step = hop(url, reach);
             let stop = match step {
                 // Never a metadata service or the like, but where the user (or `web_go`) sent it.
@@ -563,13 +583,13 @@ mod cef_pages {
                 Hop::Look(host) => {
                     self.hosts.retain(|(_, _, at)| now - *at < HOST_CHECKED);
                     let known = self.hosts.iter().any(|(h, r, _)| *h == host && *r == reach);
-                    match (known, main, get) {
-                        (true, ..) | (false, false, _) => None,
-                        (false, true, true) => {
-                            self.look(url, host);
+                    match (known, get && self.held.len() < HELD) {
+                        (true, _) => None,
+                        (false, true) => {
+                            self.look(url, host, frame);
                             return 1;
                         }
-                        (false, true, false) => Some(UNCHECKED),
+                        (false, false) => Some(UNCHECKED),
                     }
                 }
             };
@@ -579,23 +599,23 @@ mod cef_pages {
             stop.map_or(0, |_| 1)
         }
 
-        /// The newest held step's name looked up off the main thread: one lookup at a time.
-        fn look(&mut self, url: &str, host: String) {
-            self.held += 1;
-            self.looking = Some((self.held, url.to_string(), host));
+        /// A step held for its name's lookup, off the main thread, one at a time.
+        fn look(&mut self, url: &str, host: String, frame: Option<String>) {
+            self.count += 1;
+            self.held.push(Held { number: self.count, url: url.to_string(), host, frame });
             self.ask();
         }
 
         fn ask(&mut self) {
-            let Some((held, _, host)) = self.looking.clone().filter(|_| !self.asking) else { return };
-            self.asking = true;
-            let looked = self.looked.clone();
+            let Some(next) = self.held.first().filter(|_| self.asking.is_none()) else { return };
+            let (number, host, looked) = (next.number, next.host.clone(), self.looked.clone());
+            self.asking = Some(number);
             std::thread::spawn(move || {
                 use std::net::ToSocketAddrs;
                 let found =
                     (host.as_str(), 0).to_socket_addrs().map(|f| f.map(|a| a.ip()).collect()).unwrap_or_default();
                 if let Ok(mut slot) = looked.lock() {
-                    *slot = Some((held, found));
+                    *slot = Some((number, found));
                 }
                 super::PAINTED.ring();
             });
@@ -608,7 +628,8 @@ mod cef_pages {
         }
     }
 
-    /// A form sent to a name not checked yet: refused, not looked up (a second load would lose its body).
+    /// A form sent to a name not checked yet, or past `HELD`: refused, not looked up (a second load
+    /// would lose a form's body).
     const UNCHECKED: &str = "sent to a host not checked yet: open its page first (web_go)";
 
     struct Dragging {
@@ -1743,12 +1764,13 @@ mod cef_pages {
                 user_gesture: ::std::os::raw::c_int,
                 is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                let main = frame.is_none_or(|frame| frame.is_main() != 0);
+                // A frame within the page, by its identifier; none, the page itself.
+                let frame = frame.filter(|frame| frame.is_main() == 0).map(|frame| CefString::from(&frame.identifier()).to_string());
                 let (url, get) = request.map_or((String::new(), true), |request| {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
-                self.painter.frame.borrow_mut().guard.step(&url, main, is_redirect != 0, (get, user_gesture != 0))
+                self.painter.frame.borrow_mut().guard.step(&url, frame, is_redirect != 0, (get, user_gesture != 0))
             }
 
             // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
@@ -2416,6 +2438,7 @@ mod cef_pages {
                 frame.asked = Some(url.to_string());
                 // Checked at its reach just now (`web_go`), or the user's: its first step goes.
                 frame.guard.cleared = Some(url.to_string());
+                frame.guard.file = url.starts_with("file:").then(|| url.to_string());
             }
         }
 
@@ -2451,24 +2474,32 @@ mod cef_pages {
             for page in pages.values() {
                 let mut frame = page.frame.borrow_mut();
                 let guard = &mut frame.guard;
-                let Some((held, found)) = guard.looked.lock().ok().and_then(|mut slot| slot.take()) else { continue };
-                guard.asking = false;
-                // Not the newest held step (a newer one, or a navigation since): that one is asked now.
-                let Some((_, url, host)) = guard.looking.take_if(|(newest, ..)| *newest == held) else {
-                    guard.ask();
-                    continue;
-                };
+                let Some((number, found)) = guard.looked.lock().ok().and_then(|mut slot| slot.take()) else { continue };
+                guard.asking = None;
+                // Its step, unless a navigation since dropped it; the next held one asked now.
+                let at = guard.held.iter().position(|held| held.number == number);
+                let held = at.map(|at| guard.held.remove(at));
+                guard.ask();
                 // Held no more (Off): the page is the user's again, and goes nowhere by itself.
-                let Some(reach) = guard.reach else { continue };
+                let (Some(held), Some(reach)) = (held, guard.reach) else { continue };
                 if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, reach) {
-                    guard.refused = Some(why);
+                    if held.frame.is_none() {
+                        guard.refused = Some(why);
+                    }
                     continue;
                 }
-                guard.passed(host, reach);
-                guard.cleared = Some(url.clone());
+                guard.passed(held.host, reach);
+                if held.frame.is_none() {
+                    guard.cleared = Some(held.url.clone());
+                }
                 drop(frame);
-                if let Some(main) = page.browser.main_frame() {
-                    main.load_url(Some(&url.as_str().into()));
+                let id = held.frame.map(|id| CefString::from(id.as_str()));
+                let target = match &id {
+                    Some(id) => page.browser.frame_by_identifier(Some(id)),
+                    None => page.browser.main_frame(),
+                };
+                if let Some(target) = target {
+                    target.load_url(Some(&held.url.as_str().into()));
                 }
             }
         }
@@ -3336,7 +3367,11 @@ mod cef_pages {
             waiting: None,
             laid: false,
             stopped: None,
-            guard: Guard { cleared: Some(url.to_string()), ..Guard::default() },
+            guard: Guard {
+                cleared: Some(url.to_string()),
+                file: url.starts_with("file:").then(|| url.to_string()),
+                ..Guard::default()
+            },
         }));
         // The conversation's page begins a frame when the app says (`pace`): at once after a change,
         // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.
