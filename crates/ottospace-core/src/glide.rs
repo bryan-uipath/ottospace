@@ -17,9 +17,9 @@ pub const TRAIL: f32 = 9.;
 /// Room kept beside the caret when the view follows it sideways, in points.
 pub const MARGIN: f32 = 32.;
 
-/// At rest within this many points, and slower than `REST_SPEED` points a second: no more frames.
+/// At rest once its energy is that of a spring held this many points out: no more frames. Energy only
+/// falls, so once at rest it never moves again by itself.
 const REST: f32 = 0.5;
-const REST_SPEED: f32 = 10.;
 
 /// The trail's strength at the caret (its alpha); at its tail, `TRAIL_FAINT` of it.
 pub const TRAIL_OPACITY: f32 = 0.38;
@@ -52,7 +52,7 @@ impl Springs {
         let d = Springs::default();
         let [spring, tail, zeta, trail] = given;
         let kept = |v: Option<f32>, range: &std::ops::RangeInclusive<f32>, default: f32| {
-            v.filter(|v| v.is_finite()).map_or(default, |v| v.clamp(*range.start(), *range.end()))
+            v.map_or(default, |v| crate::layout_file::bounded(v, *range.start(), *range.end(), default))
         };
         Springs {
             spring: kept(spring, &OMEGA, d.spring),
@@ -101,7 +101,7 @@ impl Glide {
     /// Settled: close enough and slow enough that drawing it at `to` shows no jump.
     fn resting(&self, now: u64) -> bool {
         let (at, speed) = self.state(now);
-        (at - self.to).abs() < REST && speed.abs() < REST_SPEED
+        (at - self.to).hypot(speed / self.omega.max(1.)) < REST
     }
 
     /// Where it is drawn at `now`; at rest exactly `to`.
@@ -115,6 +115,11 @@ impl Glide {
 
     pub fn moving(&self, now: u64) -> bool {
         !self.resting(now)
+    }
+
+    /// Gone past `to` since its last aim (a bounce on its way back).
+    fn passed(&self, now: u64) -> bool {
+        (self.to - self.at(now)) * (self.to - self.from) < 0.
     }
 
     /// Toward `to` from where it is drawn at `now`, at the speed it has: a new aim mid-way only
@@ -178,9 +183,10 @@ impl Ride {
     }
 
     /// Its trail at `now`: steps from the tail (strength 0) toward the head (to 1), in the view as
-    /// the head is; none while the tail is within `TRAIL` of it, so none at rest.
+    /// the head is; none while the tail is within `TRAIL` of it, so none at rest, nor once the tail
+    /// has bounced past where the caret lands (it would draw ahead of it).
     pub fn trail(&self, now: u64, view: [f32; 2], size: [f32; 2]) -> Vec<([f32; 2], f32)> {
-        if !self.moving(now) {
+        if !self.moving(now) || self.tail_x.passed(now) || self.tail_y.passed(now) {
             return Vec::new();
         }
         let head = self.head(now, view, size);
@@ -384,6 +390,36 @@ mod tests {
         // A character's step: no trail at all.
         ride.aim([7., 0.], 2000, &springs);
         assert!((2000..2300).all(|now| ride.trail(now, view, size).is_empty()));
+    }
+
+    #[test]
+    fn the_trail_is_behind_the_caret_every_frame() {
+        // A move from rest, down or up, near or far: no step of it ever ahead of the caret.
+        let (view, size) = ([600., 900.], [2., 18.]);
+        for (from, to) in [(0., 360.), (0., 800.), (800., 0.), (400., 20.)] {
+            let mut ride = Ride::default();
+            ride.snap([0., from]);
+            ride.aim([0., to], 1000, &Springs::default());
+            for now in 1000..1600 {
+                let head = ride.head(now, view, size)[1];
+                for ([_, y], _) in ride.trail(now, view, size) {
+                    assert!((y - head) * (to - from) <= 1e-3, "{from} to {to} at {now}: {y} ahead of {head}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn once_at_rest_it_stays_there() {
+        // Even the softest spring a setting may make: no rest, then motion again.
+        for (omega, zeta) in [(*OMEGA.start(), *DAMPING.start()), (SPRING, ZETA), (*OMEGA.end(), *DAMPING.start())] {
+            for distance in [1., 18., 800., -18.] {
+                let mut g = Glide::default();
+                g.aim(distance, 0, omega, zeta);
+                let rest = (0..20_000).find(|t| !g.moving(*t)).expect("rests");
+                assert!((rest..rest + 5000).all(|t| !g.moving(t) && g.at(t) == distance), "{omega} {zeta} {distance}");
+            }
+        }
     }
 
     #[test]

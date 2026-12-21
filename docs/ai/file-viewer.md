@@ -90,8 +90,8 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
   (`Effect::ViewerScroll`). ⌘C is the user's (`clip::Verb::Copied`).
 - **Motion** (`editor`, row 5): the model moves at once; the shell eases what is drawn
-  (`viewer::Motion`, `glide`, a damped spring in closed form: a retarget keeps its speed; near moves
-  critical, far ones a touch under, never drawn past the file's ends): the caret glides from where
+  (`viewer::Motion`, `glide`, one damped spring in closed form, ζ 0.72: a retarget keeps its place
+  and speed, a move lands past its place by under 4% of it, never drawn past the file's ends): the caret glides from where
   it is painted (an edit or a drag snaps),
   `ViewerScroll` eases the list's offset (an edit's follow snaps; the wheel takes over mid-way),
   and the text scrolls sideways to keep the caret `glide::MARGIN` from either edge. The core is

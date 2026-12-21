@@ -59,8 +59,8 @@ read and posted, with back-and-forth navigation.
   `Tree::edit` + a budgeted reparse off the main thread, one at a time; a result for an older
   text is kept and the edits since moved into it.
 - **Animation is the shell's**, over a model that already moved: cursor glides on motions, snaps
-  on typing; scroll eases; retargets from where it is painted; long jumps cover a page, not the
-  distance. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
+  on typing; scroll eases; a new target bends the motion from where it is painted, at its speed;
+  long jumps cover the whole distance on the same spring. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
   (`Model::clip`), the light computed by the shell (`clip_lights`).
   Reduce Motion: at once; `counts.editor_frames` zero at rest.
 - **Visible ranges**: strong visual-mode fill with anchor and head marked; linewise fills the

@@ -26132,8 +26132,12 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
 /// A viewer (pane 2) on `file`, `lines` long, with the editor's caret (`editor`), drawn; and where
 /// its lines are drawn.
 fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64; 4]) {
-    let mut env = vec![("OTTOSPACE_FEATURES", "editor")];
-    env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+    editor_viewer_with(name, file, lines, if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] })
+}
+
+/// `editor_viewer` with more of the instance's environment (`OTTOSPACE_HOME`).
+fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]) -> (Otto, [f64; 4]) {
+    let env = [&[("OTTOSPACE_FEATURES", "editor")], more].concat();
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
@@ -26408,8 +26412,8 @@ fn reduce_motion_has_no_editor_frames() {
     assert_eq!(editor_rest(&otto), 0);
 }
 
-/// Slow springs in `developer` (`editor`): ⌘↓ still glides 600 ms on, where the defaults have
-/// landed, then lands where the model put it.
+/// Slow springs in `developer` (`editor`): ⌘↓ still moves 600 ms on, where the defaults have landed
+/// by 400, then lands where the model put it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tuned_springs_reach_the_glide() {
@@ -26420,22 +26424,13 @@ fn tuned_springs_reach_the_glide() {
     let slow = json!({"editor_spring": 5, "editor_trail_spring": 5});
     let settings = json!({"restore_layout": false, "developer": slow});
     std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
-    let env = [("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", dir.to_str().unwrap())];
-    let otto = Otto::launch_with("editor-springs", &env);
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
-    viewer_read(&otto, 2, 3000);
-    otto.wait_for("the caret drawn", |o| o.drawn()["viewers"]["2"]["caret_rect"].is_array().then_some(()));
-    let before = editor_frames(&otto);
+    let (otto, _) = editor_viewer_with("editor-springs", &file, 3000, &[("OTTOSPACE_HOME", dir.to_str().unwrap())]);
     otto.user_key("cmd-down");
     std::thread::sleep(Duration::from_millis(600));
-    let v = otto.drawn()["viewers"]["2"].clone();
-    assert_ne!(rect(&v["caret_rect"]), rect(&v["drawn_caret_rect"]), "still gliding at 600 ms");
-    otto.wait_for("landed", |o| {
-        let v = o.drawn()["viewers"]["2"].clone();
-        (rect(&v["caret_rect"]) == rect(&v["drawn_caret_rect"])).then_some(())
-    });
-    assert!(editor_rest(&otto) > before + 36, "frames all the way");
+    let at = editor_frames(&otto);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(editor_frames(&otto) > at, "still moving 600 to 900 ms on");
+    caret_shows(&otto, "landed");
 }
 
 /// The caret at a long line's end, then its pane narrowed by a split (`editor`): the view follows

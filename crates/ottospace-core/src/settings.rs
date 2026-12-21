@@ -335,7 +335,7 @@ pub struct Developer {
     pub display_sync: Option<bool>,
     /// The editor's motion (`editor`, `glide::Springs`): the caret's and view's stiffness, and the
     /// trail's (radians a second, 5 to 200), their damping (0.3 to 1, 1 no bounce), the trail's
-    /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies at once.
+    /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies from the next move.
     #[serde(default)]
     pub editor_spring: Option<f32>,
     #[serde(default)]

@@ -77,6 +77,9 @@ check "a slow repeat is a new caption" \
   is '[c[2] for c in captions([(100, "down"), (900, "down")], 5000)]' "['↓', '↓']"
 check "the next key cuts a caption, unfaded" \
   is 'captions([(100, "cmd-down"), (400, "cmd-up")], 5000)' "[(100, 400, '⌘↓', False), (400, 1100, '⌘↑', True)]"
+check "typed text and a named key: each its own run" is 'run_text(key_runs("g o space o n enter"))' "go on  ↩"
+check "a long caption keeps its end, 32 long" is '(lambda t: len(t) == 32 and t[0] == "…" and t.endswith("ghij"))(run_text(key_runs(" ".join("abcdefghij" * 5))))' "True"
+check "a key cut 10 ms after still shows a frame" is 'captions([(100, "down"), (110, "up")], 5000)[0][1] - 100 >= 1000 / FPS' "True"
 check "the recording's end cuts the last" is 'captions([(100, "G")], 500)' "[(100, 500, 'G', True)]"
 pill() { image pill "⇧⌘↓ ×3" "$work/pill.png" 26 >/dev/null && [ "$(field "$work/pill.png" w)" -gt 60 ]; }
 check "a pill is drawn" pill
