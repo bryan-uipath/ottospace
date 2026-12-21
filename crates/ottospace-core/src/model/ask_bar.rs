@@ -1038,7 +1038,8 @@ mod tests {
 
     fn model() -> Model {
         let mut m = Model::default();
-        let displays = vec![Display { uid: "a".into(), frame: Frame::new(0., 0., 1600., 1000.), scale: 2. }];
+        let displays =
+            vec![Display { uid: "a".into(), frame: Frame::new(0., 0., 1600., 1000.), scale: 2., visible: None }];
         m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
         let window = |id: u32, name: &str, front| Window {
             id,

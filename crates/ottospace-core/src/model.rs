@@ -195,7 +195,7 @@ const BINDS_TOO: &str = " in this workspace";
 /// A `task_brief` with no task to give.
 const NAME_A_TASK: &str = "name a task: {\"cmd\":\"task_brief\",\"id\":7}";
 /// A `task_brief` whose pass no live agent holds. Wrong or ended alike: which, it does not say.
-const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
+pub const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
 /// Why a client may not link a tab to a task, or unlink it.
 pub const TABS_USERS: &str = "only the user says which space a tab is of";
 pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one a step";
@@ -737,6 +737,8 @@ pub enum Section {
     Changes,
     /// The listed repositories' past agent sessions, newest first. Only while sessions are read.
     History,
+    /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
+    Machines,
 }
 
 impl Section {
@@ -753,6 +755,7 @@ impl Section {
             Section::Marks => "marks",
             Section::Changes => "changes",
             Section::History => "history",
+            Section::Machines => "machines",
         }
     }
 
@@ -769,12 +772,21 @@ impl Section {
             Section::Marks => "Marks",
             Section::Changes => "Changes",
             Section::History => "History",
+            Section::Machines => "Machines",
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes | Section::History)
+        matches!(
+            self,
+            Section::Skills
+                | Section::Calendar
+                | Section::Marks
+                | Section::Changes
+                | Section::History
+                | Section::Machines
+        )
     }
 }
 
@@ -5396,10 +5408,11 @@ pub enum Effect {
         pane: Option<PaneId>,
     },
     /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
-    /// of the file it shows, reloaded).
+    /// of the file it shows, reloaded). `user`: the user's own, its steps never checked (`web::Guard`).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
+        user: bool,
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
@@ -8980,7 +8993,7 @@ impl Model {
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
-                    effects.push(Effect::WebGo { pane, step });
+                    effects.push(Effect::WebGo { pane, step, user: true });
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
@@ -9411,6 +9424,8 @@ impl Model {
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
+            // Nor Machines with the `workers` flag off.
+            Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -10627,7 +10642,14 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes | Section::History)
+                    Some(
+                        Section::Projects
+                            | Section::Routines
+                            | Section::Skills
+                            | Section::Changes
+                            | Section::History
+                            | Section::Machines
+                    )
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -13093,6 +13115,7 @@ impl Model {
             Section::Routines => self.routines.on(),
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
+            Section::Machines => self.features.on(Feature::Workers),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()
@@ -14989,7 +15012,7 @@ impl Model {
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
-            None => Vec::new(),
+            Some(Section::Machines) | None => Vec::new(),
         }
     }
 
@@ -18248,6 +18271,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
@@ -19267,6 +19291,27 @@ mod tests {
 
     /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
     /// `off`, and the `settings` request withholds the rules.
+    #[test]
+    fn a_web_page_a_task_holds_is_guarded_at_its_profiles_reach() {
+        use crate::agent_mode::{Level, WebReach};
+        let mut m = Model::default();
+        let rules = r#"{"web_profiles": {"lan": {"reach": "network"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.web_guard(page), Some(WebReach::Local), "held at the default's reach");
+        // Another profile drops the grant: unheld until the user gives one again.
+        m.update(Action::WebProfile { pane: page, profile: Some("lan".into()) });
+        assert_eq!(m.web_guard(page), None);
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.web_guard(page), Some(WebReach::Network));
+        // Off: the user's alone, never checked.
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert_eq!(m.web_guard(page), None);
+        let term = m.focused.unwrap_or_default();
+        assert_eq!(m.web_guard(term), None, "not a web page");
+    }
+
     #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
         use crate::agent_mode::{Devtools, Level, WebReach};
@@ -22376,8 +22421,8 @@ mod tests {
     fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
-        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Changes), vec![]));
+        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Machines, with no rows
+        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Machines), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.
@@ -28657,6 +28702,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen

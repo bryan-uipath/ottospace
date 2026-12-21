@@ -63,7 +63,11 @@ pub fn windows() -> Vec<Listed> {
 /// The desktop's windows for desktop tools, front to back: an app's own (layer 0), not this
 /// process's nor one in `skip` (ottospace's hosted ones). A title is read, from its app, only of
 /// an app `titled` names; the user is in the front app's first window.
-pub fn desktop(skip: &[u32], titled: impl Fn(&str) -> bool) -> Vec<ottospace_core::model::desktop::Window> {
+pub fn desktop(
+    skip: &[u32],
+    only: Option<i32>,
+    titled: impl Fn(&str) -> bool,
+) -> Vec<ottospace_core::model::desktop::Window> {
     let me = std::process::id() as i32;
     let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
     let mut apps: std::collections::HashMap<i32, (String, String)> = std::collections::HashMap::new();
@@ -73,7 +77,9 @@ pub fn desktop(skip: &[u32], titled: impl Fn(&str) -> bool) -> Vec<ottospace_cor
     let mut desktop = Vec::new();
     for listed in windows() {
         let tiny = listed.frame.w < 2. || listed.frame.h < 2.;
-        if listed.layer != 0 || listed.pid == me || skip.contains(&listed.id) || tiny {
+        // `only`: no other process is asked anything (an app-window test run's canary).
+        let other = only.is_some_and(|pid| pid != listed.pid);
+        if listed.layer != 0 || listed.pid == me || skip.contains(&listed.id) || tiny || other {
             continue;
         }
         // Its bundle id, else its name: `com.tinyspeck.slackmacgap`, `Slack`.
@@ -100,6 +106,17 @@ pub fn desktop(skip: &[u32], titled: impl Fn(&str) -> bool) -> Vec<ottospace_cor
     desktop
 }
 
+/// The window the user is in now, as `desktop` marks `front`: the front app's frontmost window,
+/// none while ottospace is in front. No app is asked anything: the window server's list alone.
+pub fn front_window(skip: &[u32]) -> Option<u32> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
+    if front == std::process::id() as i32 {
+        return None;
+    }
+    let mine = |w: &&Listed| w.pid == front && w.layer == 0 && !skip.contains(&w.id) && w.frame.w >= 2. && w.frame.h >= 2.;
+    windows().iter().find(mine).map(|w| w.id)
+}
+
 /// Each window's title, by its id, as `pid` says, briefly.
 fn titles_of(pid: i32) -> std::collections::HashMap<u32, String> {
     let titled = |w: crate::ax::Window| Some((w.id()?, w.title()?));
@@ -124,7 +141,7 @@ mod tests {
     #[test]
     fn the_desktop_lists_no_title_unasked_and_none_of_ours() {
         let me = std::process::id() as i32;
-        let desktop = super::desktop(&[], |_| false);
+        let desktop = super::desktop(&[], None, |_| false);
         eprintln!("{} windows on the desktop", desktop.len());
         assert!(desktop.iter().all(|w| w.title.is_empty() && w.pid != me && !w.app.is_empty()));
         assert!(desktop.iter().filter(|w| w.front).count() <= 1);

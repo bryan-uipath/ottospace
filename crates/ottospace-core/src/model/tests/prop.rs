@@ -283,7 +283,12 @@ impl Gen<'_> {
         let mut displays: Vec<Display> = Vec::new();
         for (uid, x) in pool {
             if displays.len() < n && (uid == "d1" || uid == "d2" || self.rng.coin()) {
-                displays.push(Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. });
+                displays.push(Display {
+                    uid: uid.into(),
+                    frame: Frame::new(x, 0., 1728., 1117.),
+                    scale: 2.,
+                    visible: None,
+                });
             }
         }
         let main = match self.rng.below(4) {
@@ -329,7 +334,15 @@ impl Gen<'_> {
     }
 
     fn region(&mut self) -> Region {
-        self.rng.pick(&[Region::Left, Region::Right, Region::Full])
+        // A rect: one that fits, one clamped, one with no size.
+        self.rng.pick(&[
+            Region::Left,
+            Region::Right,
+            Region::Full,
+            Region::Rect(Frame::new(40., 30., 640., 480.)),
+            Region::Rect(Frame::new(-50., 9000., 5000., 300.)),
+            Region::Rect(Frame::new(0., 0., 0., 480.)),
+        ])
     }
 
     fn tab_id(&mut self) -> u32 {
@@ -389,9 +402,8 @@ impl Gen<'_> {
             } else {
                 self.m.space().clone()
             }),
-            2 if self.rng.coin() => MenuOf::RailTools,
             6 if self.rng.coin() => MenuOf::Back,
-            2 => MenuOf::Transcript,
+            2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
@@ -4412,6 +4424,11 @@ fn check(m: &Model) -> Result<(), String> {
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
+    // Machines is open, or has the rail's keyboard, only with the `workers` flag.
+    let machines_shown =
+        m.sidebar() == Some(Section::Machines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Machines));
+    ensure!(!machines_shown || m.features.on(Feature::Workers), "the Machines section with the flag off");
+
     // History is open, or has the rail's keyboard, only while sessions are read; newest first.
     let history_shown =
         m.sidebar() == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));
@@ -5223,7 +5240,6 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
-            MenuOf::Transcript => m.listen_shown() && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
@@ -8832,7 +8848,7 @@ impl Run {
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
                 // Or an `OpenPage` of the file it shows, reloaded.
-                Effect::WebGo { pane, step } => {
+                Effect::WebGo { pane, step, .. } => {
                     let again = *step == crate::model::web::WebStep::Reload
                         && matches!(&action, Action::OpenPage { path, .. } if matches!(m.pane(*pane).map(|p| &p.kind),
                             Some(Kind::Web { url, .. }) if crate::model::web::file_path(url).as_ref() == Some(path)));
@@ -13118,8 +13134,18 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         Action::SetDisplays {
             displays: vec![
-                Display { uid: "d1".into(), frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 },
-                Display { uid: "d2".into(), frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 },
+                Display {
+                    uid: "d1".into(),
+                    frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+                Display {
+                    uid: "d2".into(),
+                    frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
             ],
             main: Some("d1".into()),
         }

@@ -296,7 +296,7 @@ const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach 
 /// Refused at any reach.
 const UNREAD: &str = "a host that cannot be read as an address";
 /// Refused at any reach.
-const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
+pub const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
 
 /// Where a task may send its page (`web_go`, `web_open`): a web address (`model::web::address`) as
 /// far as its profile's `reach` lets: the internet; this Mac (`localhost`, `127.x`, `::1`) from
@@ -420,6 +420,68 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
         Reach::Internet
     } else {
         Reach::Local
+    }
+}
+
+/// What one step of a navigation (a redirect, a script's, a click's) in a page a task holds may do,
+/// at its profile's reach: go, go once `host`'s answers pass (`agent_resolved`), or stop. A page's
+/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Hop {
+    Go,
+    Look(String),
+    Stop(&'static str),
+}
+
+pub fn hop(url: &str, reach: WebReach) -> Hop {
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).unwrap_or_default();
+    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript") {
+        return Hop::Go;
+    }
+    match agent_address(url, reach) {
+        Err(why) => Hop::Stop(why),
+        Ok((_, Some(host))) => Hop::Look(host),
+        Ok((_, None)) => Hop::Go,
+    }
+}
+
+/// Whether two addresses are one as Chromium writes it: scheme and host in any case, an empty path
+/// `/`. e.g. `HTTPS://Example.com` is `https://example.com/`.
+pub fn same_address(a: &str, b: &str) -> bool {
+    let canon = |url: &str| {
+        let rest = url.split_once("://")?.1;
+        let tail = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+        let slash = if tail.starts_with('/') { "" } else { "/" };
+        Some(format!("{}{slash}{tail}", origin(url)?))
+    };
+    canon(a).is_some_and(|a| Some(a) == canon(b))
+}
+
+/// How long after the user's own click, key or address a new navigation is still theirs.
+const USERS_HOP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When the user last acted on a page, and the task: each `None` for never, else how long ago.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lately {
+    /// Their address or ‹ › ↻: the browser's own controls.
+    pub ui: Option<std::time::Duration>,
+    /// Their click or key in the page.
+    pub input: Option<std::time::Duration>,
+    pub task: Option<std::time::Duration>,
+}
+
+/// Whether a step of a main frame's navigation is the user's, never checked: a redirect is its
+/// navigation's (`was`). A new one is theirs after their address or ‹ › ↻, or a click or key the
+/// page turned into a navigation (`gesture`, Chromium's word), within `USERS_HOP` and after the
+/// task's last act. e.g. a link the user clicked 0.3 s ago, the task idle: theirs; a page's timer
+/// after their click (no gesture), or a frame's step: checked.
+pub fn users_hop(redirect: bool, was: bool, gesture: bool, lately: Lately) -> bool {
+    let recent = |ago: Option<std::time::Duration>| {
+        ago.is_some_and(|ago| ago <= USERS_HOP && lately.task.is_none_or(|task| ago < task))
+    };
+    match redirect {
+        true => was,
+        false => recent(lately.ui) || (gesture && recent(lately.input)),
     }
 }
 
@@ -962,6 +1024,42 @@ mod tests {
 
     /// At reach `network` the local network goes too; a host that cannot be read, and an address no
     /// task may reach, never do.
+    #[test]
+    fn a_step_of_a_tasks_page_is_checked_at_its_reach() {
+        assert_eq!(hop("http://127.0.0.1:5174/login", WebReach::Local), Hop::Go);
+        assert_eq!(hop("http://127.0.0.1/", WebReach::Public), Hop::Stop(NOT_INTERNET));
+        assert_eq!(hop("http://192.168.1.1/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
+        assert_eq!(hop("http://router.local/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
+        assert_eq!(hop("http://169.254.169.254/", WebReach::Network), Hop::Stop(NEVER));
+        assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
+        assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
+        assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn an_address_is_one_as_chromium_writes_it() {
+        assert!(same_address("https://Example.com", "https://example.com/"));
+        assert!(same_address("http://127.0.0.1:8/a?b", "http://127.0.0.1:8/a?b"));
+        assert!(same_address("https://x.example?q", "https://x.example/?q"));
+        assert!(!same_address("https://example.com/a", "https://example.com/b"));
+        assert!(!same_address("about:blank", "about:blank"), "no host: never the same");
+    }
+
+    #[test]
+    fn a_navigation_is_the_users_only_just_after_their_own_input() {
+        let s = |ms| Some(std::time::Duration::from_millis(ms));
+        let input = |ago, task| Lately { input: ago, task, ..Lately::default() };
+        assert!(users_hop(false, false, true, input(s(300), None)), "their click, the task idle");
+        assert!(users_hop(false, false, true, input(s(300), s(5000))), "the task acted before");
+        assert!(!users_hop(false, false, true, input(s(300), s(100))), "the task acted since");
+        assert!(!users_hop(false, false, false, input(s(300), None)), "no gesture: the page's timer");
+        assert!(!users_hop(false, false, true, input(s(2500), None)), "too long ago: a page's own");
+        assert!(users_hop(false, false, false, Lately { ui: s(50), ..Lately::default() }), "their address");
+        assert!(!users_hop(false, false, true, Lately::default()));
+        assert!(users_hop(true, true, false, input(None, s(1))), "a redirect is its navigation's");
+        assert!(!users_hop(true, false, true, input(s(1), None)));
+    }
+
     #[test]
     fn at_reach_network_the_local_network_goes_and_an_unread_host_never() {
         for lan in [

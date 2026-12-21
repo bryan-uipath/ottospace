@@ -472,7 +472,7 @@ impl Model {
         }
         let Some(url) = address(&path) else { return };
         let kind = Kind::Web { url, profile: None };
-        let reload = |pane| Effect::WebGo { pane, step: WebStep::Reload };
+        let reload = |pane| Effect::WebGo { pane, step: WebStep::Reload, user: false };
         let named = beside;
         // An owner's: where its workspace takes it, and a pane there showing it already reloads.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
@@ -904,7 +904,10 @@ mod tests {
         // Right of the focused pane: the last leaf.
         assert_eq!(m.layout.as_ref().map(|l| l.leaves().last().copied()), Some(Some(id)));
         // Again: the one pane, reloaded, no second.
-        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::WebGo { pane: id, step: WebStep::Reload }]);
+        assert_eq!(
+            m.update(open.sent_by(Origin::Socket)),
+            [Effect::WebGo { pane: id, step: WebStep::Reload, user: false }]
+        );
         assert_eq!(m.panes.iter().filter(|p| p.kind == web).count(), 1);
         // Chromium's address for it, escaped, at an anchor: still the one pane, reloaded.
         let cafe = Action::OpenPage { path: "/tmp/brief/café.html".into(), beside: None, owner: None, tab: false };
@@ -912,7 +915,10 @@ mod tests {
         let at = m.panes.iter().find(|p| matches!(&p.kind, Kind::Web { url, .. } if url.contains("caf"))).map(|p| p.id);
         let at = at.expect("its web pane");
         m.update(Action::WebAt { pane: at, url: "file:///tmp/brief/caf%C3%A9.html#two".into() });
-        assert_eq!(m.update(cafe.sent_by(Origin::Socket)), [Effect::WebGo { pane: at, step: WebStep::Reload }]);
+        assert_eq!(
+            m.update(cafe.sent_by(Origin::Socket)),
+            [Effect::WebGo { pane: at, step: WebStep::Reload, user: false }]
+        );
         // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
         let hidden = m.focused;
         m.update(Action::NewTab);
@@ -960,7 +966,7 @@ mod tests {
         }
         assert_eq!(
             m.update(Action::WebStep { pane, step: WebStep::Back }),
-            [Effect::WebGo { pane, step: WebStep::Back }]
+            [Effect::WebGo { pane, step: WebStep::Back, user: true }]
         );
         assert_eq!(
             m.refusal(&Action::WebAt { pane, url: "https://x.example".into() }, Origin::Socket),

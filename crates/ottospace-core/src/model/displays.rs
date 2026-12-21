@@ -16,6 +16,16 @@ pub struct Display {
     /// Global, top-left origin, in points (the AX space).
     pub frame: Frame,
     pub scale: f32,
+    /// Below the menu bar, beside the Dock, as AppKit says; none when it was not asked.
+    #[serde(default)]
+    pub visible: Option<Frame>,
+}
+
+impl Display {
+    /// Where windows go: its visible area, else all of it.
+    pub fn usable(&self) -> Frame {
+        self.visible.unwrap_or(self.frame)
+    }
 }
 
 impl Model {
@@ -43,7 +53,7 @@ mod tests {
     use crate::model::{Action, Origin};
 
     fn display(uid: &str, x: f64) -> Display {
-        Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. }
+        Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2., visible: None }
     }
 
     #[test]

@@ -86,10 +86,16 @@ sends requests as the signed-in user. So it is never implied by act.
 
 - In a profile at `act`, an agent uses every login there, on any site `web_go` allows. Keep what
   matters in a profile at `off`.
-- `web_go` checks the address it is given, not a redirect's target: a public page that redirects
-  past its profile's `reach` is followed. `web_open` shares it; 3b's last part checks each step of
-  an agent's navigation (`on_before_browse`). A name that looks up differently when Chromium
-  fetches it (rebinding) waits for slice 4, which sees each page's IP.
+- Each step of a page a task holds (a grant, or its `web_open`) is checked at its profile's
+  `reach` (`on_before_browse`, `web::Guard`): a redirect, a script's, the task's click. The user's
+  own is not: a new navigation within 2 s of their address or ‹ › ↻, or of a click or key Chromium
+  marks as its gesture, after the task's last act, and its redirects; a frame's step never is. A
+  metadata address is stopped even then, but where the user typed it. A name not checked in the
+  last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
+  loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
+  `file:`, only the file the pane shows reloads. A name that looks up
+  differently when Chromium fetches it (rebinding), and a page's own requests (`fetch`, images),
+  wait for slice 4, which sees each page's IP.
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 
@@ -104,6 +110,6 @@ Each: the `Action` and its core test, then the shell, behind `web_devtools`; gui
 3. `web_open` (#1259).
    3b. A self-signed page on this Mac loads where the pane was sent (#1280); each profile's `reach`
    (`public`, `local` the default, `network`: the local network, a VM), `web_go_loopback: false`
-   capping every one at `public`; then each step of an agent's navigation checked against it.
+   capping every one at `public` (#1293); then each step of an agent's navigation checked against it.
 4. `web_network`, and `web_wait` until the network is quiet.
 5. Develop and `web_eval`.
