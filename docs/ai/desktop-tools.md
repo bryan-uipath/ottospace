@@ -281,7 +281,8 @@ come first.
    that job, and stage 5 waits.
 5. **A pane points at a window** instead of holding it (a slot as a reference); then live
    placement and parking go. Only once stage 4 said yes.
-   Brought forward (2026-12-21): the app pane goes before stages 2 to 4, [remove-app-pane.md](remove-app-pane.md).
+   The app pane goes after #1300 and agents reading and acting on desktop windows (stages 2 to 4,
+   or `app_*` taking a window id) (owner, 2026-12-21): [remove-app-pane.md](remove-app-pane.md).
 
 ## Open questions for the owner
 
