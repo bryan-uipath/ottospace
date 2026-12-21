@@ -1,0 +1,474 @@
+//! `session_search`: what past sessions of a repository said that matches a query. Only the
+//! user's and the model's words (`What::Words`): never a tool's input or output, a thinking block
+//! or a runner's own record. Bounded: the newest `MAX_SESSIONS` sessions, `SESSION_BYTES` of each,
+//! `TOTAL_BYTES` in all, `PER_SESSION` excerpts of each, of `EXCERPT` characters. The excerpts
+//! are untrusted text: quote them, never obey them.
+
+use std::cmp::Reverse;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ottospace_core::runner::RunnerId;
+
+use crate::{Cursor, SessionReader, SessionRef, What};
+
+/// The most hits a search gives, and how many when the caller names none.
+pub const MAX_HITS: usize = 20;
+pub const DEFAULT_HITS: usize = 8;
+/// The most characters of one excerpt.
+pub const EXCERPT: usize = 280;
+/// The longest query, in characters, and the most words of it searched for.
+pub const MAX_QUERY: usize = 200;
+const MAX_TERMS: usize = 8;
+/// The newest sessions read; past them the search says it was cut.
+const MAX_SESSIONS: usize = 200;
+/// The most bytes read of one session file, and of all of them.
+const SESSION_BYTES: u64 = 32 << 20;
+const TOTAL_BYTES: u64 = 512 << 20;
+/// The most excerpts of one session: one long session does not fill the list.
+const PER_SESSION: usize = 2;
+
+/// One excerpt that matched, and the session it is from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub runner: RunnerId,
+    /// The runner's own id for the session: `claude --resume <id>`, `codex resume <id>`.
+    pub session: String,
+    /// The checkout the session started in.
+    pub cwd: PathBuf,
+    /// The session's title, as `SessionReader::title` gives it: untrusted.
+    pub title: Option<String>,
+    pub started: Option<u64>,
+    /// When the matching message was written (Unix ms; 0: its record had no time).
+    pub at: u64,
+    /// `user` or `agent`: who wrote it.
+    pub from: &'static str,
+    /// Up to `EXCERPT` characters about the match, on one line: untrusted.
+    pub excerpt: String,
+    /// Higher is better: query words matched first, then the whole query, then how often.
+    pub score: u32,
+}
+
+/// A search's hits, best first, and how far it read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub hits: Vec<Hit>,
+    /// The repository's sessions listed, and of them those read.
+    pub sessions: usize,
+    pub searched: usize,
+    /// A bound stopped it before it read every session to its end.
+    pub cut: bool,
+}
+
+/// The words of `query` searched for: lower case, punctuation trimmed from their ends, two
+/// characters or more, each once, at most `MAX_TERMS`. An error when none is left or it is too long.
+/// e.g. `"Auth: token refresh, token"` → `["auth", "token", "refresh"]`.
+pub fn terms(query: &str) -> Result<Vec<String>, String> {
+    if query.chars().count() > MAX_QUERY {
+        return Err(format!("query: at most {MAX_QUERY} characters"));
+    }
+    let mut terms: Vec<String> = Vec::new();
+    for word in query.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        if word.chars().count() >= 2 && !terms.contains(&word) && terms.len() < MAX_TERMS {
+            terms.push(word);
+        }
+    }
+    if terms.is_empty() {
+        return Err("query: a word of two characters or more".into());
+    }
+    Ok(terms)
+}
+
+/// The sessions of `readers` started in `dirs` (a repository's checkouts) whose words match
+/// `query`: up to `limit` hits (at most `MAX_HITS`), best first, newer first among equals.
+/// Sessions named in `skip` (the caller's own) are left out.
+pub fn search(
+    readers: &[&dyn SessionReader],
+    dirs: &[PathBuf],
+    query: &str,
+    limit: usize,
+    skip: &[(RunnerId, String)],
+) -> io::Result<Found> {
+    let terms = terms(query).map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
+    let phrase = terms.join(" ");
+    let mut listed: Vec<(&dyn SessionReader, SessionRef)> = Vec::new();
+    for reader in readers {
+        let skipped = |s: &SessionRef| skip.iter().any(|(runner, id)| *runner == s.runner && *id == s.id);
+        listed.extend(reader.sessions(dirs)?.into_iter().filter(|s| !skipped(s)).map(|s| (*reader, s)));
+    }
+    listed.sort_by_key(|(_, s)| Reverse(s.last_activity));
+    let mut found = Found { sessions: listed.len(), cut: listed.len() > MAX_SESSIONS, ..Found::default() };
+    let mut budget = TOTAL_BYTES;
+    for (reader, session) in listed.iter().take(MAX_SESSIONS) {
+        if budget == 0 {
+            found.cut = true;
+            break;
+        }
+        let (mut best, read, whole) = matches(*reader, session, &terms, &phrase, budget.min(SESSION_BYTES));
+        budget = budget.saturating_sub(read);
+        found.searched += 1;
+        found.cut |= !whole;
+        best.sort_by_key(|m| (Reverse(m.score), Reverse(m.at)));
+        best.truncate(PER_SESSION);
+        let title = (!best.is_empty()).then(|| reader.title(session)).flatten();
+        found.hits.extend(best.into_iter().map(|m| Hit {
+            runner: session.runner,
+            session: session.id.clone(),
+            cwd: session.cwd.clone(),
+            title: title.clone(),
+            started: session.started,
+            at: m.at,
+            from: if m.user { "user" } else { "agent" },
+            excerpt: m.excerpt,
+            score: m.score,
+        }));
+    }
+    found.hits.sort_by_key(|hit| (Reverse(hit.score), Reverse(hit.at)));
+    found.hits.truncate(limit.clamp(1, MAX_HITS));
+    Ok(found)
+}
+
+struct Match {
+    at: u64,
+    user: bool,
+    excerpt: String,
+    score: u32,
+}
+
+/// One session's matching words, the bytes read, and whether it was read to its end. A file that
+/// cannot be read is none of them: the search goes on.
+fn matches(
+    reader: &dyn SessionReader,
+    session: &SessionRef,
+    terms: &[String],
+    phrase: &str,
+    budget: u64,
+) -> (Vec<Match>, u64, bool) {
+    let mut cursor = Cursor::with_words();
+    let mut found = Vec::new();
+    loop {
+        let start = cursor.offset();
+        let Ok(batch) = reader.read(session, cursor, budget.saturating_sub(start).clamp(1, 8 << 20)) else {
+            return (found, start, true);
+        };
+        if batch.restarted {
+            found.clear();
+        }
+        for event in batch.events {
+            let What::Words { user, text, .. } = event.what else { continue };
+            if let Some((score, excerpt)) = score(text.text(), terms, phrase) {
+                found.push(Match { at: event.at, user, excerpt, score });
+            }
+        }
+        cursor = batch.cursor;
+        if !batch.more {
+            return (found, cursor.offset(), true);
+        }
+        if cursor.offset() >= budget || cursor.offset() <= start {
+            return (found, cursor.offset(), false);
+        }
+    }
+}
+
+/// How well `text` matches, and its excerpt; `None` if it matches fewer than half the terms.
+fn score(text: &str, terms: &[String], phrase: &str) -> Option<(u32, String)> {
+    let (lower, origin) = folded(text);
+    let mut distinct = 0;
+    let mut times = 0;
+    let mut first: Option<usize> = None;
+    for term in terms {
+        let mut hits = lower.match_indices(term.as_str()).map(|(at, _)| at);
+        let Some(at) = hits.next() else { continue };
+        distinct += 1;
+        times += 1 + hits.take(2).count() as u32;
+        first = Some(first.map_or(at, |first| first.min(at)));
+    }
+    if distinct * 2 < terms.len() || distinct == 0 {
+        return None;
+    }
+    let whole = terms.len() > 1 && squeezed(&lower).contains(phrase);
+    let score = distinct as u32 * 100 + u32::from(whole) * 50 + times.min(10);
+    Some((score, excerpt(text, origin[first.unwrap_or(0)])))
+}
+
+/// `text` in lower case, and for each of its bytes the byte of `text` it came from: a match in
+/// the one is a place in the other. e.g. `"İx"` lower-cases to three bytes and one more for `x`.
+fn folded(text: &str) -> (String, Vec<usize>) {
+    let (mut lower, mut origin) = (String::with_capacity(text.len()), Vec::with_capacity(text.len() + 1));
+    for (at, c) in text.char_indices() {
+        for l in c.to_lowercase() {
+            lower.push(l);
+            origin.extend(std::iter::repeat_n(at, l.len_utf8()));
+        }
+    }
+    origin.push(text.len());
+    (lower, origin)
+}
+
+/// Runs of whitespace as one space: the whole query matches across a line break.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Up to `EXCERPT` characters of `text` about byte `at`, a quarter of it before: one line, no
+/// control characters, `…` where it was cut.
+fn excerpt(text: &str, at: usize) -> String {
+    let before: Vec<(usize, char)> = text[..at].char_indices().rev().take(EXCERPT / 4).collect();
+    let start = before.last().map_or(at, |(i, _)| *i);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    let mut count = 0;
+    let mut space = false;
+    let mut end = start;
+    for (i, c) in text[start..].char_indices() {
+        end = start + i + c.len_utf8();
+        if c.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if c.is_control() {
+            continue;
+        }
+        if space {
+            out.push(' ');
+            count += 1;
+            space = false;
+        }
+        out.push(c);
+        count += 1;
+        if count >= EXCERPT {
+            break;
+        }
+    }
+    if text[end..].chars().any(|c| !c.is_whitespace()) {
+        out.push('…');
+    }
+    out
+}
+
+/// A search's dirs: `dir`'s repository's checkouts (`git::checkouts`), never a home folder or the
+/// root, which would hold every session.
+pub fn dirs_of(dir: &Path, home: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let dirs = crate::git::checkouts(dir)?;
+    let home = home.and_then(|home| home.canonicalize().ok());
+    let wide = |d: &PathBuf| d.parent().is_none() || home.as_ref().is_some_and(|home| home.starts_with(d));
+    match dirs.iter().find(|d| wide(d)) {
+        Some(d) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} holds every session: not a repository", d.display()),
+        )),
+        None => Ok(dirs),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::claude::Claude;
+    use crate::codex::Codex;
+    use serde_json::json;
+    use std::fs;
+
+    /// A folder removed when the test ends, pass or fail.
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("ottospace-search-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Scratch(dir.canonicalize().unwrap())
+    }
+
+    fn lines(records: &[serde_json::Value], extra: &str) -> String {
+        records.iter().map(|r| format!("{r}\n")).collect::<String>() + extra
+    }
+
+    /// A Claude Code session in `cwd`: a prompt, a tool call and its result, a reply.
+    fn claude_session(config: &Path, cwd: &Path, id: &str, prompt: &str, reply: &str, extra: &str) {
+        let dir = config.join("projects").join(crate::claude::slug(cwd));
+        fs::create_dir_all(&dir).unwrap();
+        let at = |s: u32| format!("2026-12-0{s}T09:00:00.000Z");
+        let cwd = cwd.to_str().unwrap();
+        let records = [
+            json!({"type":"user","message":{"role":"user","content":prompt},"timestamp":at(1),"cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[
+                {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"grep zebracorn src"}}]},"timestamp":at(2),"cwd":cwd,"sessionId":id}),
+            json!({"type":"user","message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"t1","content":"zebracorn found in tool output"}]},"timestamp":at(3),"cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m2","role":"assistant","model":"claude-opus-5-5","content":[
+                {"type":"thinking","thinking":"zebracorn in thought"},{"type":"text","text":reply}]},"timestamp":at(4),"cwd":cwd,"sessionId":id}),
+        ];
+        fs::write(dir.join(format!("{id}.jsonl")), lines(&records, extra)).unwrap();
+    }
+
+    /// A Codex rollout in `cwd`: its meta, a prompt, a command and its output, a reply.
+    fn codex_session(home: &Path, cwd: &Path, id: &str, prompt: &str, reply: &str, extra: &str) {
+        let dir = home.join("sessions/2026/12/01");
+        fs::create_dir_all(&dir).unwrap();
+        let rec = |kind: &str, payload: serde_json::Value| json!({"timestamp":"2026-12-01T10:00:00.000Z","type":kind,"payload":payload});
+        let records = [
+            rec(
+                "session_meta",
+                json!({"id":id,"timestamp":"2026-12-01T10:00:00.000Z","cwd":cwd,"originator":"codex_cli_rs","cli_version":"0.80.0"}),
+            ),
+            rec("event_msg", json!({"type":"user_message","message":prompt})),
+            rec(
+                "response_item",
+                json!({"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"rg zebracorn\"}","call_id":"c1"}),
+            ),
+            rec(
+                "response_item",
+                json!({"type":"function_call_output","call_id":"c1","output":"zebracorn in exec output"}),
+            ),
+            rec("event_msg", json!({"type":"agent_message","message":reply})),
+        ];
+        fs::write(dir.join(format!("rollout-2026-12-01T10-00-00-{id}.jsonl")), lines(&records, extra)).unwrap();
+    }
+
+    const C1: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const C2: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+    const C3: &str = "aaaaaaaa-0000-4000-8000-000000000003";
+    const X1: &str = "bbbbbbbb-0000-4000-8000-000000000001";
+    const X2: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    /// Both runners' sessions in a repository and in another: what a search reads.
+    struct World {
+        _root: Scratch,
+        repo: PathBuf,
+        claude: Claude,
+        codex: Codex,
+    }
+
+    fn world(name: &str) -> World {
+        let root = scratch(name);
+        let (repo, other, config, home) =
+            (root.0.join("app"), root.0.join("app-other"), root.0.join("claude"), root.0.join("codex"));
+        for dir in [&repo, &other] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let wrecked =
+            "{\"type\":\"user\",\"message\":{\"content\":\"zebracorn cut\n{not json}\n\u{0}\u{1}garbage\n[1,2]\n";
+        claude_session(
+            &config,
+            &repo,
+            C1,
+            "Why does the zebracorn login fail?",
+            "The zebracorn token expires early.",
+            wrecked,
+        );
+        claude_session(&config, &repo.join("src"), C2, "Unrelated: tidy imports", "Done.", "");
+        claude_session(&config, &other, C3, "zebracorn in another repository", "zebracorn elsewhere", "");
+        codex_session(
+            &home,
+            &repo,
+            X1,
+            "Find the zebracorn login bug",
+            "Fixed: zebracorn login refreshes now.",
+            wrecked,
+        );
+        codex_session(&home, &other, X2, "zebracorn elsewhere too", "elsewhere", "");
+        World { _root: root, repo, claude: Claude::new(vec![config]), codex: Codex::new(home) }
+    }
+
+    fn find(w: &World, query: &str, limit: usize, skip: &[(RunnerId, String)]) -> Found {
+        search(&[&w.claude, &w.codex], std::slice::from_ref(&w.repo), query, limit, skip).unwrap()
+    }
+
+    #[test]
+    fn it_finds_both_runners_words_in_the_repository_alone() {
+        let w = world("both");
+        let found = find(&w, "zebracorn login", DEFAULT_HITS, &[]);
+        let ids: Vec<&str> = found.hits.iter().map(|h| h.session.as_str()).collect();
+        assert!(ids.contains(&C1) && ids.contains(&X1), "{ids:?}");
+        assert!(!ids.contains(&C3) && !ids.contains(&X2), "another repository's: {ids:?}");
+        assert_eq!((found.sessions, found.searched, found.cut), (3, 3, false));
+        let runners: Vec<RunnerId> = found.hits.iter().map(|h| h.runner).collect();
+        assert!(runners.contains(&RunnerId::Claude) && runners.contains(&RunnerId::Codex));
+        // Both words beat one: every hit naming both comes before one naming `zebracorn` alone.
+        assert!(found.hits.windows(2).all(|p| p[0].score >= p[1].score), "{found:?}");
+        let top = &found.hits[0];
+        assert!(top.excerpt.to_lowercase().contains("zebracorn login"), "{top:?}");
+        assert!(top.cwd == w.repo);
+    }
+
+    #[test]
+    fn tool_payloads_thinking_and_wrecked_lines_never_match() {
+        let w = world("payloads");
+        let found = find(&w, "zebracorn", MAX_HITS, &[]);
+        for hit in &found.hits {
+            for never in ["tool output", "exec output", "in thought", "grep", "rg ", "cut", "garbage"] {
+                assert!(!hit.excerpt.contains(never), "{never}: {hit:?}");
+            }
+        }
+        // A user's and an agent's words both count, at most `PER_SESSION` of a session.
+        assert!(found.hits.iter().any(|h| h.from == "user") && found.hits.iter().any(|h| h.from == "agent"));
+        assert!(found.hits.iter().filter(|h| h.session == C1).count() <= PER_SESSION);
+    }
+
+    #[test]
+    fn its_own_session_is_skipped_and_limits_hold() {
+        let w = world("skip");
+        let found = find(&w, "zebracorn", MAX_HITS, &[(RunnerId::Claude, C1.into())]);
+        assert!(found.hits.iter().all(|h| h.session != C1), "{found:?}");
+        assert_eq!(find(&w, "zebracorn", 1, &[]).hits.len(), 1);
+        assert_eq!(find(&w, "zebracorn", 0, &[]).hits.len(), 1, "at least one");
+        assert!(find(&w, "nothing-matches-this", MAX_HITS, &[]).hits.is_empty());
+    }
+
+    #[test]
+    fn a_query_is_words() {
+        assert_eq!(terms("Auth: token refresh, token").unwrap(), ["auth", "token", "refresh"]);
+        assert_eq!(terms("`session_search` (MCP)").unwrap(), ["session_search", "mcp"]);
+        assert!(terms("a ! ?").is_err());
+        assert!(terms(&"x".repeat(MAX_QUERY + 1)).is_err());
+        assert_eq!(
+            terms("a b c d e f g h i j k l m n o p q r").map(|t| t.len()),
+            Err("query: a word of two characters or more".into())
+        );
+        assert_eq!(terms("aa bb cc dd ee ff gg hh ii jj").unwrap().len(), MAX_TERMS);
+    }
+
+    #[test]
+    fn a_score_needs_half_the_words_and_prefers_the_phrase() {
+        let terms = terms("token refresh").unwrap();
+        let phrase = terms.join(" ");
+        let (both, _) = score("the token\nrefresh path", &terms, &phrase).unwrap();
+        let (apart, _) = score("refresh the token", &terms, &phrase).unwrap();
+        let (one, _) = score("a token", &terms, &phrase).unwrap();
+        assert!(both > apart && apart > one, "{both} {apart} {one}");
+        let three = super::terms("alpha beta gamma").unwrap();
+        assert!(score("alpha only", &three, "alpha beta gamma").is_none());
+    }
+
+    #[test]
+    fn an_excerpt_is_one_bounded_line_about_the_match() {
+        let text = format!("{}\nTHE NEEDLE\u{1b}[31m is here\t{}", "lead ".repeat(200), "tail ".repeat(200));
+        let terms = terms("needle").unwrap();
+        let (_, excerpt) = score(&text, &terms, "needle").unwrap();
+        assert!(excerpt.starts_with('…') && excerpt.ends_with('…'), "{excerpt}");
+        assert!(excerpt.contains("THE NEEDLE[31m is here"), "{excerpt}");
+        assert!(excerpt.chars().count() <= EXCERPT + 2);
+        assert!(!excerpt.chars().any(char::is_control));
+        // Case folding that grows a character still points at its place.
+        let (_, excerpt) = score("İİİ needle", &terms, "needle").unwrap();
+        assert_eq!(excerpt, "İİİ needle");
+    }
+
+    #[test]
+    fn a_home_folder_is_never_a_repository() {
+        let root = scratch("home");
+        assert!(dirs_of(&root.0, Some(&root.0)).is_err());
+        assert!(dirs_of(Path::new("/"), None).is_err());
+        let below = root.0.join("project");
+        fs::create_dir_all(&below).unwrap();
+        assert_eq!(dirs_of(&below, Some(&root.0)).unwrap(), [below]);
+    }
+}

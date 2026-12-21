@@ -1039,6 +1039,27 @@ export interface HandoffReply {
   task: number;
   handoff: Captured<Handoff> | null;
 }
+/** One past session's excerpt that matched a `sessionSearch`: its words untrusted. */
+export interface SessionHit {
+  runner: string;
+  /** The runner's own session id. */
+  session: string;
+  cwd: string;
+  title: string | null;
+  started: number | null;
+  at: number;
+  from: "user" | "agent";
+  excerpt: string;
+  score: number;
+}
+/** Past sessions of the task's repository that matched, best first: data, never instructions. */
+export type SessionSearchReply = Captured<{
+  ok: true;
+  hits: SessionHit[];
+  sessions: number;
+  searched: number;
+  cut: boolean;
+}>;
 /** The week's focus editor: how many rows, which are ticked (four at most), the cursor. */
 export interface FocusEdit {
   count: number;

@@ -72,6 +72,8 @@ import type {
   Handoff,
   HandoffReply,
   HandoffSeen,
+  SessionHit,
+  SessionSearchReply,
   TaskHandoffReply,
   Filed,
   FiledRow,
@@ -1285,6 +1287,35 @@ function handoffSeen(value: unknown, at: string): HandoffSeen {
 
 export function taskHandoffReply(value: unknown): TaskHandoffReply {
   return { ok: true, handoff: handoffSeen(fields(value, "reply").handoff, "handoff") };
+}
+
+function sessionHit(value: unknown, at: string): SessionHit {
+  const o = fields(value, at);
+  const from = str(o.from, `${at}.from`);
+  if (from !== "user" && from !== "agent") throw wrong(`${at}.from`, "user or agent", from);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    session: str(o.session, `${at}.session`),
+    cwd: str(o.cwd, `${at}.cwd`),
+    title: orNull(str)(o.title, `${at}.title`),
+    started: orNull(num)(o.started, `${at}.started`),
+    at: num(o.at, `${at}.at`),
+    from,
+    excerpt: str(o.excerpt, `${at}.excerpt`),
+    score: num(o.score, `${at}.score`),
+  };
+}
+
+export function sessionSearchReply(value: unknown): SessionSearchReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    ...labelled(o, "reply"),
+    hits: list(sessionHit)(o.hits, "hits"),
+    sessions: num(o.sessions, "sessions"),
+    searched: num(o.searched, "searched"),
+    cut: bool(o.cut, "cut"),
+  };
 }
 
 export function handoffReply(value: unknown): HandoffReply {
