@@ -2299,7 +2299,7 @@ function historyRow(value: unknown, at: string): HistoryRow {
 
 function agentsBar(value: unknown, at: string): AgentsBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
+  return { rows: list(agentRow)(o.rows, `${at}.rows`) };
 }
 
 function agentRow(value: unknown, at: string): AgentRow {
@@ -2506,7 +2506,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools") return value;
   throw wrong(at, "a feature", value);
 }
 

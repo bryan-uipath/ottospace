@@ -37,7 +37,6 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
-    Agents,
     Later,
     DesktopTools,
     Awake,
@@ -50,7 +49,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 17] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -59,7 +58,6 @@ pub const ALL: [Feature; 18] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
-    Feature::Agents,
     Feature::Later,
     Feature::DesktopTools,
     Feature::Awake,
@@ -104,6 +102,7 @@ pub const RETIRED: &[&str] = &[
     "changes",
     "say_warm",
     "parakeet",
+    "agents",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -120,7 +119,6 @@ impl Feature {
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
-            Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
@@ -153,7 +151,6 @@ impl Feature {
             | Feature::PaneTabs
             | Feature::TaskSummaries
             | Feature::SuggestedReply
-            | Feature::Agents
             | Feature::Later
             | Feature::History
             | Feature::Curtain => Stage::Preview,
@@ -172,7 +169,6 @@ impl Feature {
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
-            Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
@@ -208,9 +204,6 @@ impl Feature {
             }
             Feature::TaskSummaries => {
                 "When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
-            }
-            Feature::Agents => {
-                "Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
             }
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
@@ -265,7 +258,6 @@ impl Feature {
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
-            Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
@@ -420,7 +412,6 @@ mod tests {
                 Feature::TaskNames,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
-                Feature::Agents,
                 Feature::Later,
                 Feature::History,
                 Feature::Curtain
@@ -436,7 +427,6 @@ mod tests {
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Remote,
-                Feature::Agents,
                 Feature::Later,
                 Feature::DesktopTools,
                 Feature::Awake,
@@ -458,7 +448,6 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::Agents, true)
                 .with(Feature::Later, true)
                 .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
@@ -470,7 +459,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,agents,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -516,7 +505,6 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("agents", true),
                     ("later", true),
                     ("desktop_tools", false),
                     ("awake", false),
@@ -550,7 +538,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, agents, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

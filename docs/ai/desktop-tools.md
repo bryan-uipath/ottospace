@@ -285,5 +285,3 @@ come first.
 ## Open questions for the owner
 
 - After stage 5, does a workspace still restore its windows' places, or only list them?
-- Ephemeral tasks' lines live under the dispatcher's row, in the Agents section (`agents` flag,
-  off by default): with it off, where?

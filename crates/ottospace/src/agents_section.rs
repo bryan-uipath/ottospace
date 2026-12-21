@@ -1,4 +1,4 @@
-//! The Agents section (`agents` flag): each persona, what it runs, and the tasks it works
+//! The Agents section: each persona, what it runs, and the tasks it works
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, rgb};
@@ -126,13 +126,11 @@ impl Workspace {
     /// The section as the state gives it: each persona's name, kind, what it runs, whether it
     /// runs nothing, its tasks, and where its row and its tasks' rows were drawn.
     pub(crate) fn agents_bar(&self) -> serde_json::Value {
-        let on = self.on(Feature::Agents);
         let marks = self.marks.borrow();
         let drawn = |at: usize| serde_json::json!(marks.get(&Mark::AgentRow(at)).copied().map(rect));
         let mut at = 0;
         let mut rows = Vec::new();
-        let personas = if on { self.model.personas() } else { Vec::new() };
-        for persona in personas {
+        for persona in self.model.personas() {
             let mut row = serde_json::json!(persona);
             row["row"] = drawn(at);
             let shown = if persona.folded { 0 } else { persona.tasks.len() };
@@ -140,6 +138,6 @@ impl Workspace {
             at += 1 + shown;
             rows.push(row);
         }
-        serde_json::json!({ "on": on, "rows": rows })
+        serde_json::json!({ "rows": rows })
     }
 }

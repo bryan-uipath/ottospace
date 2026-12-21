@@ -84,9 +84,9 @@ check "and it runs with both" [ "$status" = 0 ]
 run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
 check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, task_names"
 check "and it runs" [ "$status" = 0 ]
-run env OTTOSPACE_FEATURES=agents "$shot" first-run --bin "$bin" --out "$work/flags"
+run env OTTOSPACE_FEATURES=whisper "$shot" first-run --bin "$bin" --out "$work/flags"
 check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"
-check "the instance's flags, its alone" says "  flags: agents"
+check "the instance's flags, its alone" says "  flags: whisper"
 run "$shot" first-run --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"
