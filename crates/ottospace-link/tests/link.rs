@@ -516,3 +516,11 @@ fn handshake_messages_never_exceed_the_pre_handshake_budget() {
     let limits = ottospace_link::limits::Limits::default();
     assert!(msg1.len() + msg3 <= limits.handshake_bytes);
 }
+
+/// An older worker's `Vitals` without `disk` reads as not read, `(0, 0)`.
+#[test]
+fn vitals_without_disk_read_as_unknown() {
+    let old = r#"{"t":"vitals","cpu":5,"memory":40,"on_battery":false,"locked":false,"jobs":[]}"#;
+    let Ok(ToMain::Vitals(v)) = serde_json::from_str::<ToMain>(old) else { panic!("an older worker's vitals") };
+    assert_eq!((v.cpu, v.disk), (5, (0, 0)));
+}

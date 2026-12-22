@@ -17936,6 +17936,7 @@ mod tests {
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
                     memory: 1,
+                    disk: None,
                     on_battery: false,
                     jobs: 0,
                     at: 0,

@@ -741,14 +741,8 @@ impl Worker<'_> {
     /// Runs an accepted job's CLI under its guard, then sends the prompt (not on a resume).
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
-        // The folder as granted, not something swapped in since (a link put in its place).
-        // Windows: `folder`, which reaches no share on the way (a junction to one put above it).
-        #[cfg(windows)]
-        let found = paths::folder(&j.path);
-        #[cfg(unix)]
-        let found = paths::real(Path::new(&j.path));
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
-        if found.as_deref() != Some(&j.path) || !self.home.may_grant(&j.path) {
+        if !still_granted(&j.path) || !self.home.may_grant(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             self.send(main, &ToMain::Accepted { job: job.clone() });
             return self.exited(main, job, None, None);
@@ -1181,7 +1175,7 @@ impl Worker<'_> {
         let v = msg::Vitals {
             cpu: cpu(),
             memory: memory(),
-            disk: disk(self.home),
+            disk: shared_disk(&self.policy),
             on_battery: false,
             locked: self.host.locked,
             jobs,
@@ -1482,10 +1476,57 @@ fn memory() -> u8 {
     if got == 0 { (100 - level.clamp(0, 100)) as u8 } else { 0 }
 }
 
-/// Free and total bytes of the worker's own disk.
-#[cfg(unix)]
-fn disk(home: &Home) -> (u64, u64) {
-    let Ok(path) = std::ffi::CString::new(home.path("").as_os_str().as_encoded_bytes()) else { return (0, 0) };
+/// The folder as granted, not something swapped in since (a link put in its place). Windows:
+/// `folder`, which reaches no share on the way (a junction to one put above it).
+fn still_granted(path: &str) -> bool {
+    #[cfg(windows)]
+    let found = paths::folder(path);
+    #[cfg(unix)]
+    let found = paths::real(Path::new(path));
+    found.as_deref() == Some(path)
+}
+
+/// Free and total bytes where the shared folders are: the volume with the least free, as the
+/// one a job may fill first; `(0, 0)`: none shared or read. Read on a thread of its own, one at a
+/// time, so a hung network mount never holds this loop (Stop, leases): the last reading.
+fn shared_disk(policy: &Policy) -> (u64, u64) {
+    static LAST: Mutex<((u64, u64), bool)> = Mutex::new(((0, 0), false));
+    let mut last = lock(&LAST);
+    if !last.1 {
+        last.1 = true;
+        let paths: Vec<String> = policy.folders.iter().map(|f| f.path.clone()).collect();
+        std::thread::spawn(move || {
+            let read = paths.iter().filter(|p| still_granted(p)).map(|p| disk(Path::new(p)));
+            *lock(&LAST) = (tightest(read).unwrap_or((0, 0)), false);
+        });
+    }
+    last.0
+}
+
+/// The reading with the least free bytes; one not read (`(0, 0)`) is skipped.
+fn tightest(read: impl Iterator<Item = (u64, u64)>) -> Option<(u64, u64)> {
+    read.filter(|(_, total)| *total > 0).min_by_key(|(free, _)| *free)
+}
+
+/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
+#[cfg(target_os = "macos")]
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
+    // SAFETY: a zeroed struct `statfs` fills. Its counts are 64-bit; `statvfs`'s wrap at 16 TiB.
+    unsafe {
+        let mut s: libc::statfs = std::mem::zeroed();
+        if libc::statfs(path.as_ptr(), &mut s) != 0 {
+            return (0, 0);
+        }
+        let block = u64::from(s.f_bsize);
+        (s.f_bavail.saturating_mul(block), s.f_blocks.saturating_mul(block))
+    }
+}
+
+/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
     // SAFETY: a zeroed struct `statvfs` fills.
     unsafe {
         let mut s: libc::statvfs = std::mem::zeroed();
@@ -1533,11 +1574,11 @@ fn memory() -> u8 {
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { 0 } else { m.dwMemoryLoad.min(100) as u8 }
 }
 
-/// Free (to this user) and total bytes of the worker's own disk.
+/// Free (to this user) and total bytes of the volume `path` is on; `(0, 0)`: not read.
 #[cfg(windows)]
-fn disk(home: &Home) -> (u64, u64) {
+fn disk(path: &Path) -> (u64, u64) {
     let (mut free, mut total) = (0u64, 0u64);
-    let path = crate::win::wide(home.path(""));
+    let path = crate::win::wide(path);
     // SAFETY: a NUL-terminated path and two u64s it fills.
     let ok = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -1589,6 +1630,17 @@ mod tests {
 
     fn screen() -> bool {
         LOCKED.load(Ordering::SeqCst)
+    }
+
+    /// The shared folders' volume with the least free is the one said; one not read is skipped.
+    #[test]
+    fn the_disk_said_is_the_shared_volume_with_the_least_free() {
+        let read = [(500, 1_000), (0, 0), (20, 2_000), (900, 1_000)];
+        assert_eq!(tightest(read.into_iter()), Some((20, 2_000)));
+        assert_eq!(tightest([(0, 0)].into_iter()), None);
+        // A real folder reads its volume: something free, never more than its size.
+        let (free, total) = disk(&std::env::temp_dir());
+        assert!(total > 0 && free <= total, "{free} of {total}");
     }
 
     /// An app approval answered after the screen locked, before any poll saw it: refused, as the

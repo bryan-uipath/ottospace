@@ -91,7 +91,12 @@ impl Model {
                         w.offline_limit = offline_limit;
                         (w.link, w.vitals) = (Link::Up, None);
                     }
-                    Said::Vitals(vitals) => w.vitals = Some(vitals),
+                    // A disk of no size is none said; never more free than its size.
+                    Said::Vitals(vitals) => {
+                        let disk =
+                            vitals.disk.filter(|(_, total)| *total > 0).map(|(free, total)| (free.min(total), total));
+                        w.vitals = Some(workers::Vitals { disk, ..vitals });
+                    }
                 }
             }
             Action::WorkerLost { worker, at } => {
@@ -456,10 +461,19 @@ mod tests {
             );
         }
         assert_eq!(m.workers.len(), 1, "a name no `%` tag can name");
-        let vitals = Vitals { cpu: 12, memory: 50, on_battery: true, jobs: 1, at: 5 };
+        let vitals = Vitals { cpu: 12, memory: 50, disk: None, on_battery: true, jobs: 1, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
         m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!(m.workers[0].state(5), State::Busy);
+        // A disk of no size is none said; more free than its size, its size.
+        let disk = |m: &Model| m.workers[0].vitals.and_then(|v| v.disk);
+        for (said_disk, kept) in
+            [(Some((0, 0)), None), (Some((u64::MAX, 7)), Some((7, 7))), (Some((3, 9)), Some((3, 9)))]
+        {
+            let vitals = Vitals { disk: said_disk, ..vitals };
+            m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+            assert_eq!(disk(&m), kept, "{said_disk:?}");
+        }
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
@@ -624,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_lost_workers_lease_counts_down_only_with_jobs_and_a_limit() {
-        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 1, at: 0 };
+        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
         let w = Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy), offline_limit: 60_000, ..atlas() };
         assert_eq!(w.lease_left(31_000), Some(30_000));
         assert_eq!(w.lease_left(90_000), Some(0), "past it: stopped");
@@ -817,7 +831,7 @@ mod tests {
     #[test]
     fn a_reconnect_drops_old_vitals_and_bad_aliases() {
         let mut m = paired();
-        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 2, at: 5 };
+        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 2, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
