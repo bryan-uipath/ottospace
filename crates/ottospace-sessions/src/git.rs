@@ -48,7 +48,8 @@ pub(crate) fn common_dir(root: &Path) -> Option<PathBuf> {
     let admin = root.join(pointer.trim().strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
     let common = admin.join(text(&admin.join("commondir"))?.trim()).canonicalize().ok()?;
     let back = admin.join(text(&admin.join("gitdir"))?.trim()).canonicalize().ok()?;
-    let own = admin.parent() == Some(&common.join("worktrees")) && back == dot_git.canonicalize().ok()?;
+    // This folder's own `.git`, by its place: a link to a worktree's is not it.
+    let own = admin.parent() == Some(&common.join("worktrees")) && back == root.canonicalize().ok()?.join(".git");
     own.then_some(common)
 }
 
