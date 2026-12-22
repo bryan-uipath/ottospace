@@ -186,6 +186,10 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     {
         return None;
     }
+    #[cfg(target_os = "linux")]
+    if through_proc(&full) {
+        return None;
+    }
     let mut existing = full.clone();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let base = loop {
@@ -220,6 +224,39 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Whether `path` passes through `/proc`, by its name or a link's: `/proc/self/cwd` is one folder to
+/// the worker and another to the CLI, so what the worker checks is not what the CLI opens.
+#[cfg(target_os = "linux")]
+fn through_proc(path: &Path) -> bool {
+    let (mut at, mut links) = (PathBuf::from("/"), 0);
+    let parts = |p: &Path| p.components().rev().map(|c| c.as_os_str().to_os_string()).collect::<Vec<_>>();
+    // What is left to walk, the next one last.
+    let mut left = parts(path);
+    while let Some(part) = left.pop() {
+        // `..` from what is already resolved; a `/` starts again.
+        if part == ".." {
+            at.pop();
+        }
+        if part == ".." || part == "." {
+            continue;
+        }
+        at.push(part);
+        if at.starts_with("/proc") {
+            return true;
+        }
+        if let Ok(to) = std::fs::read_link(&at) {
+            links += 1;
+            // More than the system follows.
+            if links > 40 {
+                return true;
+            }
+            at.pop();
+            left.extend(parts(&to));
+        }
+    }
+    false
 }
 
 /// The files a permission request names, as the policy checks them.
@@ -411,6 +448,26 @@ mod tests {
             let up = canonical(w, "../work2/x").unwrap();
             assert!(!ottospace_core::paths::inside(w, &up), "a sibling with the same prefix");
         }
+    }
+
+    /// `l/code/app/f` with `l` a link to `/proc/self/cwd`: inside for a worker in `/`, and out of the
+    /// folder for a CLI in it. Refused, however it gets there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_through_proc_is_refused() {
+        let dir = Scratch(std::env::temp_dir().join(format!("ottospace-worker-proc-{}", std::process::id())));
+        std::fs::create_dir_all(dir.0.join("work/src")).unwrap();
+        let w = real(&dir.0.join("work")).unwrap();
+        let at = |name: &str| Path::new(&w).join(name);
+        link(Path::new("/proc/self/cwd"), &at("l"), true);
+        link(Path::new("./l"), &at("src/../two"), true);
+        link(Path::new("/dev/fd"), &at("fds"), true);
+        link(Path::new("./src"), &at("fine"), true);
+        for bad in ["l", "l/x", "two/x", "src/../l/x", "fds/0", "/proc/self/cwd/x", "/proc/1/root"] {
+            assert_eq!(canonical(&w, bad), None, "{bad}");
+        }
+        assert_eq!(folder("/proc/self/cwd"), None, "nor granted");
+        assert_eq!(canonical(&w, "fine/new.rs"), Some(format!("{w}/src/new.rs")));
     }
 
     /// Windows: never `\\?\`; refused before any file is touched: what Win32 reads otherwise
