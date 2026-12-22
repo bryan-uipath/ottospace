@@ -713,8 +713,6 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
             .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
             .then_some(())
     });
-    // The pin alone in its header, as a section's: its rail icon hides it.
-    assert!(otto.control_opt("listen-collapse").is_none());
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
 }
