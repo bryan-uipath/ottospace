@@ -34,6 +34,17 @@ pub struct Host {
     pub status: String,
 }
 
+/// What a confirm asks: the user's own act, once they say yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Set it up as a worker.
+    Connect(HostId),
+    /// The provider named makes one.
+    Create(String),
+    /// The machine goes for good, and its worker here.
+    Delete(HostId),
+}
+
 /// Setting one up, step by step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -73,7 +84,9 @@ pub struct Listing {
     /// `None`: never listed; the user asks (`Action::HostsRead`).
     pub list: Option<Vec<Host>>,
     pub reading: bool,
-    /// Why the last listing failed.
+    /// Its `create` runs.
+    pub making: bool,
+    /// Why the last listing, or making, failed.
     pub why: Option<String>,
 }
 
@@ -82,10 +95,11 @@ pub struct Listing {
 pub struct Hosts {
     /// By provider; one never listed has none.
     pub of: BTreeMap<String, Listing>,
-    /// The one whose Connect… asks to confirm.
-    pub asked: Option<HostId>,
+    /// The confirm on show.
+    pub asked: Option<Ask>,
     pub connecting: Option<(HostId, Stage)>,
-    /// The one last tried, and why it failed.
+    pub deleting: Option<HostId>,
+    /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
 
@@ -102,11 +116,20 @@ impl Hosts {
     /// The settings read again: what a provider gone or changed had listed goes.
     pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>) {
         self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
-        self.asked = self.asked.take().filter(|id| self.find(id).is_some());
+        self.prune();
         self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some());
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
+        self.deleting = self.deleting.take().filter(|id| was.get(&id.provider) == now.get(&id.provider));
+    }
+
+    /// A confirm of what is listed no more goes.
+    pub fn prune(&mut self) {
+        self.asked = self.asked.take().filter(|ask| match ask {
+            Ask::Connect(id) | Ask::Delete(id) => self.find(id).is_some(),
+            Ask::Create(provider) => self.of.contains_key(provider),
+        });
     }
 }
 
@@ -221,7 +244,7 @@ mod tests {
         for key in ["kept", "changed", "gone"] {
             hosts.of.insert(key.into(), Listing::default());
         }
-        hosts.asked = Some(HostId { provider: "gone".into(), id: "h".into() });
+        hosts.asked = Some(Ask::Create("gone".into()));
         hosts.retain(&map(&[("kept", &a), ("changed", &a), ("gone", &a)]), &map(&[("kept", &a), ("changed", &b)]));
         assert!(hosts.of.keys().eq(["kept"]) && hosts.asked.is_none(), "{hosts:?}");
     }

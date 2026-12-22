@@ -539,6 +539,15 @@ impl Gen<'_> {
         HostId { provider: "lab".into(), id }
     }
 
+    fn host_ask(&mut self) -> crate::hosts::Ask {
+        use crate::hosts::Ask;
+        match self.rng.below(3) {
+            0 => Ask::Connect(self.host_id()),
+            1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            _ => Ask::Delete(self.host_id()),
+        }
+    }
+
     fn hosts(&mut self) -> Vec<crate::hosts::Host> {
         let host = |g: &mut Self, id: &str| crate::hosts::Host {
             id: HostId { provider: "lab".into(), id: id.into() },
@@ -2030,8 +2039,13 @@ const MAKERS: &[Make] = &[
         by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
-    |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
-    |g| Action::HostConnect { host: g.host_id() },
+    |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
+    |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
+    |g| Action::HostDone {
+        ask: g.host_ask(),
+        by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
+        result: if g.rng.coin() { Ok(()) } else { Err("no".into()) },
+    },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
@@ -2661,7 +2675,7 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
-                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#,
+                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
@@ -7984,20 +7998,37 @@ impl Run {
                 Effect::HostsRead { provider, .. } => {
                     let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
                     let known = m.workers_reach.providers.contains_key(provider);
-                    let asked = matches!(action, Action::HostsRead { .. });
-                    ensure!(user && asked && reading && known, "{origin:?} listed {provider}'s hosts")
+                    // Asked for, or read again as the making the user asked for ends.
+                    let asked = user && matches!(action, Action::HostsRead { .. });
+                    let made = origin == Origin::System && matches!(action, Action::HostDone { .. });
+                    ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
+                }
+                Effect::HostCreate { provider, .. } => {
+                    let making = m.hosts.of.get(provider).is_some_and(|l| l.making);
+                    ensure!(user && matches!(action, Action::HostDo { .. }) && making, "{origin:?} made a machine")
+                }
+                Effect::HostDelete { host, .. } => {
+                    let going = m.hosts.deleting.as_ref() == Some(host);
+                    let busy = m.host_worker(host).is_some_and(|w| w.state(m.now) == crate::workers::State::Busy);
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && going && !busy,
+                        "{origin:?}'s {action:?} deleted {host:?}"
+                    )
                 }
                 Effect::HostConnect { host, .. } => {
                     let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
                     let fit = host.ready && host.os == Os::Linux;
                     ensure!(
-                        user && matches!(action, Action::HostConnect { .. }) && at && fit,
+                        user && matches!(action, Action::HostDo { .. }) && at && fit,
                         "{origin:?}'s {action:?} set up {host:?}"
                     )
                 }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
-                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                    // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
+                    let ended = matches!(action, Action::HostStepped { .. } | Action::HostDone { .. });
+                    let ended = ended && origin == Origin::System;
+                    ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -9994,6 +10025,7 @@ fn code(sent: &Envelope) -> String {
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("ask", "crate::hosts::Ask"),
         ("by", "crate::settings"),
         ("fields", "crate::settings"),
         ("os", "Os"),

@@ -2,6 +2,7 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
+use ottospace_core::hosts::Ask;
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
@@ -479,13 +480,46 @@ impl Workspace {
             (false, Some(_)) => "Refresh",
         };
         let read = Action::HostsRead { provider: key.to_string() };
+        let create = Ask::Create(key.to_string());
+        let asking = hosts.asked.as_ref() == Some(&create);
+        let ask = |ask: Ask| Action::HostAsk { ask: Some(ask) };
+        let new = ask(create.clone());
+        let make = self.model.host_may(&create) && !asking;
+        let make = make.then(|| self.machines_button(&format!("host-new:{nth}"), ghost_label("New…"), new, cx));
         let heading = div()
             .flex()
             .items_center()
             .justify_between()
             .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), list.len()))
-            .child(self.machines_button(&format!("host-list:{nth}"), ghost_label(label), read, cx));
+            .child(div().flex().items_center().children(make).child(self.machines_button(
+                &format!("host-list:{nth}"),
+                ghost_label(label),
+                read,
+                cx,
+            )));
         children.push(heading.into_any_element());
+        // What will run, as the user wrote it: what it makes, and costs, is in it.
+        if let Some(argv) = provider.create.as_ref().filter(|_| asking) {
+            children.push(hint(format!("Makes a machine: {}", argv.join(" "))));
+            let (no, yes) = (Action::HostAsk { ask: None }, Action::HostDo { ask: create });
+            let buttons = div()
+                .flex()
+                .justify_end()
+                .gap_1()
+                .px_2()
+                .pb_1()
+                .child(self.machines_button(&format!("host-keep:{nth}"), ghost_label("Cancel"), no, cx))
+                .child(self.machines_button(
+                    &format!("host-create:{nth}"),
+                    ui::Button::Primary("Create".into()),
+                    yes,
+                    cx,
+                ));
+            children.push(buttons.into_any_element());
+        }
+        if listing.making {
+            children.push(hint("Making one… it can take minutes. It is listed once it is there."));
+        }
         if listing.list.is_none() {
             children.push(hint("Connect one over SSH and tasks can run there."));
         }
@@ -501,7 +535,11 @@ impl Workspace {
         for (at, host) in (first..).zip(list) {
             let worker = self.model.host_worker(&host.id);
             let under = hosts.connecting.as_ref().filter(|(id, _)| *id == host.id).map(|(_, stage)| *stage);
-            let asked = hosts.asked.as_ref() == Some(&host.id);
+            let connect = Ask::Connect(host.id.clone());
+            let delete = Ask::Delete(host.id.clone());
+            let asked = hosts.asked.as_ref() == Some(&connect);
+            let ending = hosts.asked.as_ref() == Some(&delete);
+            let going = hosts.deleting.as_ref() == Some(&host.id);
             let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
             let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
                 ui::button((kind, at), look, ui::State::Rest)
@@ -512,32 +550,44 @@ impl Workspace {
                     }))
                     .into_any_element()
             };
-            let id = Some(host.id.clone());
-            let ends = match (under, asked) {
+            // ⋯, then Delete to confirm, as a worker's Remove.
+            let more = self.model.host_may(&delete);
+            let more = more.then(|| button("host-more", ghost_label("⋯"), ask(delete.clone()), cx));
+            let mut ends = match (under, asked) {
                 (Some(_), _) => Vec::new(),
+                _ if going => Vec::new(),
+                _ if ending => vec![
+                    button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
+                    button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
+                ],
                 (None, true) => vec![
-                    button("host-cancel", ghost_label("Cancel"), Action::HostAsk { host: None }, cx),
-                    button(
-                        "host-connect",
-                        ui::Button::Primary("Connect".into()),
-                        Action::HostConnect { host: host.id.clone() },
-                        cx,
-                    ),
+                    button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
+                    button("host-connect", ui::Button::Primary("Connect".into()), Action::HostDo { ask: connect }, cx),
                 ],
                 (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
                     let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
-                    vec![button("host-ask", ghost_label(label), Action::HostAsk { host: id }, cx)]
+                    vec![button("host-ask", ghost_label(label), ask(connect), cx)]
                 }
                 _ => Vec::new(),
             };
+            let status = ends.is_empty();
+            ends.extend(more.filter(|_| !asked && !ending));
             let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
-                .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
+                .when(status, |r| r.child(row_meta(host.status.clone())))
                 .children(ends);
             rows.push(row.into_any_element());
             let said = match (under, asked) {
                 (Some(stage), _) => Some(stage.words().to_string()),
+                _ if going => Some("Deleting it…".to_string()),
+                _ if ending => Some(match worker.map(|w| self.model.worker_tasks(w.id).len()) {
+                    Some(1) => format!("Deletes {} for good, with all on it: 1 task there is not done.", host.name),
+                    Some(n) if n > 1 => {
+                        format!("Deletes {} for good, with all on it: {n} tasks there are not done.", host.name)
+                    }
+                    _ => format!("Deletes {} for good, with all on it.", host.name),
+                }),
                 (None, true) => Some(format!(
                     "Installs the ottospace worker on {} over SSH and shares the repositories in its home folder. \
                      Tasks run there as you, with the sign-ins it holds.",
@@ -552,7 +602,7 @@ impl Workspace {
             };
             rows.extend(said.map(hint));
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
-            rows.extend(why.map(|(_, why)| failed(&format!("Not connected: {why}"))));
+            rows.extend(why.map(|(_, why)| failed(why)));
         }
         children.extend(well(rows, 0.));
     }

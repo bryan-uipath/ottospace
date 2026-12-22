@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Host, HostId, Step};
+use ottospace_core::hosts::{Ask, Host, HostId, Step};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -997,6 +997,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Done(ask, by, result) => Action::HostDone { ask, by, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
                     let now = self.model.workers_reach.providers.get(&host.provider);
@@ -1249,11 +1250,16 @@ impl Workspace {
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();
             let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
-            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "why": of.why })
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": of.making, "why": of.why })
         };
         serde_json::json!({
             "providers": providers.iter().map(provider).collect::<Vec<_>>(),
-            "asked": h.asked,
+            "asked": h.asked.as_ref().map(|ask| match ask {
+                Ask::Connect(_) => "connect",
+                Ask::Create(_) => "create",
+                Ask::Delete(_) => "delete",
+            }),
+            "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })

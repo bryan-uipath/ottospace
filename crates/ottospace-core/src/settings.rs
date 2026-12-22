@@ -1011,6 +1011,12 @@ pub struct Provider {
     /// Runs `{command}` there. `{options}`: OpenSSH's options (`-o`, `-R`), each a word of its own.
     /// `["ssh", "{options}", "me@{id}", "{command}"]`.
     pub ssh: Vec<String>,
+    /// Makes one, and ends once it is made: `["vms", "create", "--wait"]`. Asks nothing.
+    #[serde(default)]
+    pub create: Option<Vec<String>>,
+    /// Deletes `{id}` for good. Asks nothing: the user has confirmed.
+    #[serde(default)]
+    pub delete: Option<Vec<String>>,
 }
 
 fn running() -> String {
@@ -1050,17 +1056,31 @@ impl Provider {
         self.ssh.iter().flat_map(word).collect()
     }
 
+    /// `delete` for the machine `id`.
+    pub fn delete_argv(&self, id: &str) -> Option<Vec<String>> {
+        Some(self.delete.as_ref()?.iter().map(|word| word.replace("{id}", id)).collect())
+    }
+
     /// Why it cannot be used, or `None`.
     fn wrong(&self, key: &str) -> Option<String> {
         let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
         if !plain(key) || key.len() > 64 || !plain(self.title(key)) {
             return Some("a provider's key and name are plain words".into());
         }
-        let argvs = [("list", Some(&self.list)), ("check", self.check.as_ref()), ("ssh", Some(&self.ssh))];
+        let argvs = [
+            ("list", Some(&self.list)),
+            ("check", self.check.as_ref()),
+            ("ssh", Some(&self.ssh)),
+            ("create", self.create.as_ref()),
+            ("delete", self.delete.as_ref()),
+        ];
         for (name, argv) in argvs {
             if argv.is_some_and(|argv| argv.first().is_none_or(|program| !plain(program) || program.contains('{'))) {
                 return Some(format!("{key}.{name} is a program and its arguments: [\"vms\", \"list\"]"));
             }
+        }
+        if self.delete.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
+            return Some(format!("{key}.delete needs {{id}}: which one"));
         }
         let once = |mark: &str| self.ssh.iter().filter(|word| *word == mark).count() == 1;
         let id = self.ssh.iter().any(|word| word.contains("{id}"));
@@ -2009,7 +2029,9 @@ mod tests {
         assert!(wrong(&format!(r#"{{"list": ["x"], "check": [""], {ssh}}}"#)).contains("lab.check"));
         assert!(wrong(r#"{"list": ["x"], "ssh": ["ssh", "{id}", "{command}"]}"#).contains("{options}"));
         assert!(wrong(r#"{"list": ["x"], "ssh": ["{id}", "{options}", "{command}"]}"#).contains("lab.ssh"));
-        assert!(wrong(&format!(r#"{{"list": ["x"], "create": ["x"], {ssh}}}"#)).contains("create"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "resize": ["x"], {ssh}}}"#)).contains("resize"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "create": [], {ssh}}}"#)).contains("lab.create"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "delete": ["vms", "delete"], {ssh}}}"#)).contains("{id}"));
         // A command may name a secret: a client gets none, right or wrong.
         for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
             let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);

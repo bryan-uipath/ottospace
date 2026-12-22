@@ -1595,13 +1595,21 @@ pub enum Action {
         by: Box<crate::settings::Provider>,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
-    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    /// The user's Connect…, New… or ⋯ (Delete): it asks to confirm; `None`: Cancel.
     HostAsk {
-        host: Option<crate::hosts::HostId>,
+        ask: Option<crate::hosts::Ask>,
     },
-    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
-    HostConnect {
-        host: crate::hosts::HostId,
+    /// The user's yes to the confirm on show: `ottospace-worker` installed over SSH, paired and
+    /// started; a machine made; or one deleted.
+    HostDo {
+        ask: crate::hosts::Ask,
+    },
+    /// How a making or a deletion ended. The shell's alone.
+    HostDone {
+        ask: crate::hosts::Ask,
+        /// The commands it ran by, as `HostsSaid`'s.
+        by: Box<crate::settings::Provider>,
+        result: Result<(), String>,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
     HostStepped {
@@ -4363,7 +4371,8 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4684,7 +4693,8 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5413,6 +5423,16 @@ pub enum Effect {
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
+    },
+    /// The user's Create: the provider's `create` run (`Action::HostDone`).
+    HostCreate {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
+    HostDelete {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
     },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
@@ -11731,7 +11751,8 @@ impl Model {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -17380,7 +17401,8 @@ mod tests {
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
-        Action::HostConnect { .. },
+        Action::HostDo { .. },
+        Action::HostDone { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -18078,8 +18100,13 @@ mod tests {
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
-            Action::HostAsk { host: None },
-            Action::HostConnect { host: host.clone() },
+            Action::HostAsk { ask: None },
+            Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostDone {
+                ask: crate::hosts::Ask::Create("p".into()),
+                by: Default::default(),
+                result: Err(text()),
+            },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
@@ -18871,13 +18898,14 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29432,13 +29460,14 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }

@@ -32303,7 +32303,8 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
     let providers = json!({
         "a-gone": {"list": ["/nowhere/vms"], "ssh": ["/nowhere/vms", "{id}", "{options}", "{command}"]},
         "lab": {"name": "Lab machines", "list": [vms, "list"], "items": "vms", "check": [vms, "check"],
-            "ssh": [vms, "ssh", "{id}", "{options}", "{command}"]},
+            "ssh": [vms, "ssh", "{id}", "{options}", "{command}"],
+            "create": [vms, "create"], "delete": [vms, "delete", "{id}"]},
     });
     let settings = json!({"features": {"workers": true}, "workers": {"port": port, "providers": providers}});
     let home = user_folder("machines-hosts", &settings.to_string());
@@ -32314,6 +32315,11 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         {"id": "a-2", "name": "old", "status": "Terminated", "os": "linux"},
     ]});
     std::fs::write(vm.join("vms.json"), listing.to_string()).unwrap();
+    // What it lists once one is made, and once `atlas` is deleted.
+    let new = json!({"id": "a-3", "name": "new", "status": "Running", "os": "linux"});
+    let (old, atlas) = (listing["vms"][1].clone(), listing["vms"][0].clone());
+    std::fs::write(vm.join("create.json"), json!({"vms": [atlas, old, new]}).to_string()).unwrap();
+    std::fs::write(vm.join("delete.json"), json!({"vms": [old, new]}).to_string()).unwrap();
     let script = |name: &str, body: &str| {
         let path = vm.join(name);
         std::fs::write(&path, format!("#!/bin/bash\nD={}\n{body}", vm.display())).unwrap();
@@ -32325,6 +32331,7 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         "vms",
         r#"[ "$1" = list ] && exec cat "$D/vms.json"
 [ "$1" = check ] && exit 0
+if [ "$1" = create ] || [ "$1" = delete ]; then echo "$*" >> "$D/acts"; exec cp "$D/$1.json" "$D/vms.json"; fi
 [ "$2" = a-1 ] || { echo "no such machine" >&2; exit 1; }
 export HOME="$D/vm" OTTOSPACE_HOME="$D/w" OTTOSPACE_E2E=1 PATH="$D/bin:/usr/bin:/bin"
 script="${!#}"; prev=
@@ -32413,6 +32420,29 @@ echo $! > "$D/run"
         let mains = std::fs::read_to_string(vm.0.join("w/mains.json")).unwrap_or_default();
         (!mains.contains("127.0.0.1")).then_some(())
     });
+    // One made: listed once it is there.
+    let acts = || std::fs::read_to_string(vm.0.join("acts")).unwrap_or_default();
+    let names = |o: &Otto| -> Vec<String> {
+        let hosts = o.drawn()["machines"]["hosts"].clone();
+        assert_eq!(hosts["failed"], Value::Null, "{hosts}");
+        let list = hosts["providers"][1]["list"].as_array().cloned().unwrap_or_default();
+        list.iter().filter_map(|h| h["name"].as_str().map(String::from)).collect()
+    };
+    otto.user_click(at(otto.control("host-new:1"), 0.5, 0.5));
+    otto.click(at(otto.control("host-create:1"), 0.5, 0.5), 1);
+    assert_eq!((otto.drawn()["machines"]["hosts"]["asked"].clone(), acts()), (json!("create"), String::new()));
+    otto.user_click(at(otto.control("host-create:1"), 0.5, 0.5));
+    otto.wait_for("the new machine", |o| (names(o) == ["atlas", "old", "new"]).then_some(()));
+    // One deleted: only the one asked, its worker here with it.
+    otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
+    otto.wait_for("online once more", online);
+    otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
+    otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
+    assert_eq!(acts(), "create\n", "a client's click deletes none");
+    otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
+    otto.wait_for("deleted", |o| (names(o) == ["old", "new"]).then_some(()));
+    assert_eq!((otto.drawn()["machines"]["workers"].clone(), acts()), (json!([]), "create\ndelete a-1\n".into()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -15,6 +15,7 @@ use gpui::{
     Window, black, canvas, div, point, prelude::*, px, rgb,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
+use ottospace_core::hosts::Ask;
 use ottospace_core::marks::Field;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
@@ -411,12 +412,21 @@ impl Workspace {
                 let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
                 provider.cloned().map(|provider| Action::HostsRead { provider })
             }
-            ("host-cancel", _) => Some(Action::HostAsk { host: None }),
-            ("host-ask" | "host-connect", _) => {
+            ("host-new" | "host-create", _) => {
+                let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
+                provider.cloned().map(Ask::Create).map(|ask| match kind {
+                    "host-new" => Action::HostAsk { ask: Some(ask) },
+                    _ => Action::HostDo { ask },
+                })
+            }
+            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-more" | "host-delete", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.map(|host| match kind {
-                    "host-ask" => Action::HostAsk { host: Some(host) },
-                    _ => Action::HostConnect { host },
+                    "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
+                    "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
+                    "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
+                    _ => Action::HostDo { ask: Ask::Connect(host) },
                 })
             }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
