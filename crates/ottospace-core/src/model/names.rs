@@ -167,9 +167,7 @@ impl Model {
         let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
         items.into_iter().flatten().filter_map(|item| match &item.entry {
             // Another agent's message is never the user's words (`session_send`).
-            Entry::User { text, .. } if crate::drafts::received(text.text()).is_some() => {
-                Some(("other-agent", text.text()))
-            }
+            Entry::User { text, .. } if crate::drafts::from_agent(text.text()) => Some(("other-agent", text.text())),
             Entry::User { text, .. } => Some(("user", text.text())),
             Entry::Assistant { text, streaming: false } => Some(("agent", text.text())),
             _ => None,

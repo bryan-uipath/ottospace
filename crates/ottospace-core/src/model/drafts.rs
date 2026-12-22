@@ -181,22 +181,28 @@ impl Model {
     pub(super) fn draft_set(&mut self, id: Option<u64>, status: Status, effects: &mut Vec<Effect>) {
         let Some(id) = id else { return };
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
-        if let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) {
-            let draft = Draft { status, ..task.drafts.remove(at) };
-            effects.push(Effect::DraftStatus { draft: id, from: draft.from, to: draft.given.to.clone(), status });
-            task.drafts.push(draft);
-        }
+        let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) else { return };
+        let was = task.drafts.remove(at);
+        let (from, to, answers) = (was.from, was.given.to.clone(), was.answers);
+        let failed = (was.status, status) == (Status::Delivered, Status::Failed);
+        task.drafts.push(Draft { status, ..was });
         crate::drafts::trim(&mut task.drafts);
-        let ends = self.message_draft(id).and_then(|d| Some((d.from, d.given.to.task()?)));
-        if let Some((from, to)) = ends.filter(|_| status == Status::Delivered) {
+        // Delivered: its recipient's next to the sender is the reply. Failed after that: as before it.
+        if let Some(to) = to.task().filter(|_| failed || status == Status::Delivered) {
             for task in &mut self.tasks.list {
-                match task.id {
-                    of if of == to => drop(task.to_answer.insert(from)),
-                    of if of == from => drop(task.to_answer.remove(&to)),
-                    _ => {}
+                let (other, owes) = match task.id {
+                    id if id == to => (from, !failed),
+                    id if id == from => (to, failed && answers.is_some()),
+                    _ => continue,
+                };
+                if owes {
+                    task.to_answer.insert(other);
+                } else {
+                    task.to_answer.remove(&other);
                 }
             }
         }
+        effects.push(Effect::DraftStatus { draft: id, from, to, status });
     }
 
     pub(super) fn drafts_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -796,6 +802,24 @@ mod tests {
         assert_eq!((last(&m, 0), last(&m, 1)), (None, Some(a)));
     }
 
+    /// One that failed after it was sent leaves no reply owed; a failed reply is owed still.
+    #[test]
+    fn a_failed_delivery_is_not_answered() {
+        let (mut m, a, b) = two();
+        let owes = |m: &Model, at: usize| m.tasks.list[at].to_answer.iter().copied().collect::<Vec<_>>();
+        draft(&mut m, a, b, "x");
+        send(&mut m);
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![], vec![a]));
+        m.draft_set(Some(1), Status::Failed, &mut Vec::new());
+        assert!(owes(&m, 1).is_empty());
+        m.draft_set(Some(1), Status::Delivered, &mut Vec::new());
+        draft(&mut m, b, a, "reply");
+        m.draft_set(Some(2), Status::Delivered, &mut Vec::new());
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![b], vec![]));
+        m.draft_set(Some(2), Status::Failed, &mut Vec::new());
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![], vec![a]));
+    }
+
     /// In both transcripts it is a message, never a call nor the user's words: the sender's has its
     /// status, the recipient's has it only once delivered.
     #[test]
@@ -834,6 +858,16 @@ mod tests {
         // The summarizer's and the dispatcher's too: never as the user's words.
         assert!(m.exchanges(b).any(|(tag, text)| tag == "other-agent" && text.contains("cause")));
         assert!(!m.exchanges(b).any(|(tag, text)| tag == "user" && text.contains("cause")));
+        // One with a comment's heading in it is kept whole; one cut short is still not the user's.
+        let noted = crate::capture::with_comments("a", &[(1, "The user commented on x".into())]);
+        draft(&mut m, a, b, &noted);
+        send(&mut m);
+        let sent = m.message_draft(2).unwrap().message();
+        let user = |text: &str| Event::UserText { text: crate::transcript::Text::new(text), images: Vec::new() };
+        events(&mut m, b, user(&sent));
+        assert_eq!(rows(&m, b).last().unwrap().text, noted);
+        events(&mut m, b, user(&sent[..sent.len() - 20]));
+        assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
         // A refused call is a call as any other.
         events(&mut m, a, start("c2"));
         events(&mut m, a, end("c2", r#"{"ok":false,"error":"no such task"}"#));

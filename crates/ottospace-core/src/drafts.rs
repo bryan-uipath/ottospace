@@ -157,6 +157,12 @@ pub fn in_reply_to(task: TaskId) -> String {
     format!("{REPLY}{task}'s message")
 }
 
+/// Whether `message` starts as an agent's does, even if cut or added to: never the user's words alone.
+pub(crate) fn from_agent(message: &str) -> bool {
+    let from = message.strip_prefix(SENDER).and_then(|rest| rest.split_once(APPROVED));
+    from.is_some_and(|(from, _)| from.parse::<TaskId>().is_ok())
+}
+
 /// `message` as `Draft::message` writes it, to the byte, or `None`: any other text, the user's
 /// words around or between two of them too.
 pub fn received(message: &str) -> Option<Received> {
