@@ -24,7 +24,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
 .call.proof .plead.pass { color: var(--ok); }
 .call.proof .plead.fail { color: var(--err); }
-.call .dur.reopen { color: var(--fg); }
+.call .dur.lit { color: var(--fg); }
 .call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .desc .words.mono { font: 12px var(--mono); }

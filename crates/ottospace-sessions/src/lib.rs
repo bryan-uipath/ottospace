@@ -110,8 +110,9 @@ pub struct Cursor {
     /// Codex `task_evidence` and `session_send` calls with no output yet, by opaque call id: their
     /// reply names the piece or draft their row draws. At most `MAX_OPEN`.
     proofs: BTreeSet<String>,
-    /// Codex `open_file` and `web_open` calls with no output yet: only their reply says one was refused.
-    opens: BTreeSet<String>,
+    /// Codex calls whose row leads somewhere (`call_rows::go`), with no output yet: only their reply
+    /// says one was refused. At most `MAX_OPEN`.
+    goes: BTreeSet<String>,
     /// Edit calls carry their change (`What::ToolStart.diff`), every call its gist and a call's
     /// end its output (`gist`, `output`).
     edits: bool,

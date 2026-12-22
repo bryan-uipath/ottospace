@@ -1,6 +1,7 @@
 //! Codex. Rollouts: `<codex home>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<id>.jsonl`.
 //! Schema seen in codex-cli 0.166.0 and in rollouts from earlier 2026 versions.
 
+use ottospace_core::model::call_rows;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -334,20 +335,18 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             if cursor.edits && ottospace_core::transcript::keeps_reply(&label) {
                 track(&mut cursor.proofs, id.clone());
             }
-            let opens = ottospace_core::model::reopen::opens(&label);
-            if opens {
-                track(&mut cursor.opens, id.clone());
+            let special = call_rows::special(&label);
+            if special.is_some_and(|special| special.go.is_some()) {
+                track(&mut cursor.goes, id.clone());
             }
-            // A memory save's or a pane's arguments whole: its row reads them (`memory::row`, `reopen::opened`).
-            let detail = payload["arguments"]
-                .as_str()
-                .filter(|_| cursor.words && (opens || label == ottospace_core::memory::TOOL))
-                .map(|args| {
-                    ottospace_core::transcript::Text::new(ottospace_core::transcript::cut(
-                        args,
-                        ottospace_core::glance::MAX_DETAIL,
-                    ))
-                });
+            // The arguments whole where its row is read from them (`call_rows::SPECIAL`).
+            let whole = special.is_some_and(|special| special.keeps == call_rows::Keeps::Input);
+            let detail = payload["arguments"].as_str().filter(|_| cursor.words && whole).map(|args| {
+                ottospace_core::transcript::Text::new(ottospace_core::transcript::cut(
+                    args,
+                    ottospace_core::glance::MAX_DETAIL,
+                ))
+            });
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail, diff, gist: None });
             if kind == "web_search_call" {
                 // A web search is written once, when it is over.
@@ -366,9 +365,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let refined = cursor.refined.remove(&id);
             let (failed, station, summary) =
                 refined.map_or((false, None, None), |r| (r.failed, Some(r.station), Some(r.summary)));
-            // No record says an MCP call failed: `{"ok":true}` is a pane opened, anything else a refusal.
+            // No record says an MCP call failed: `{"ok":true}` is a call done, anything else a refusal.
             // Escaped where the output is a string of JSON.
-            let refused = cursor.opens.remove(&id)
+            let refused = cursor.goes.remove(&id)
                 && !ottospace_core::gist::output(&payload["output"]).text().replace('\\', "").contains(r#""ok":true"#);
             let failed = failed || refused;
             // A proof call's reply, which names its piece.

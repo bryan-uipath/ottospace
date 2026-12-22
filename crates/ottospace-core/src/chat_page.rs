@@ -312,25 +312,9 @@ pub struct CallRow {
     /// A `task_evidence` call's piece, drawn as a proof row (`proof_rows`); filled by the shell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<ProofRow>,
-    /// A pane it opened (`opened_row`): a click opens it again; filled by the shell.
+    /// Its row as a click takes it somewhere (`Model::call_link`); filled by the shell.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opened: Option<OpenedRow>,
-}
-
-/// A call that opened a pane, as its row draws it.
-#[derive(Clone, Debug, PartialEq, Hash, Serialize)]
-pub struct OpenedRow {
-    /// `Opened out/report.html`: the agent's path or address, data.
-    pub label: String,
-    /// Its pane is still there (`open`), else `Reopen`.
-    pub said: &'static str,
-}
-
-/// `item`'s row as the pane it opened (`reopen::opened`), its file relative to `repo`.
-pub fn opened_row(m: &crate::model::Model, item: &Item, repo: Option<&str>) -> Option<OpenedRow> {
-    let opened = crate::model::reopen::opened(item)?;
-    let said = if m.opened_pane(&opened).is_some() { "open" } else { "Reopen" };
-    Some(OpenedRow { label: format!("Opened {}", opened.label(repo)), said })
+    pub link: Option<crate::model::call_rows::Link>,
 }
 
 /// A `task_evidence` call's piece as its transcript row draws it (`docs/ai/proof-shelf.md` §6).
@@ -1079,7 +1063,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
-        opened: None,
+        link: None,
     })
 }
 

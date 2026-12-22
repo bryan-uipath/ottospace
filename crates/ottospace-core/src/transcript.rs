@@ -13,6 +13,7 @@ use crate::ask::{Chosen, Form, FormShape, Question};
 use crate::diff::{Diff, DiffShape};
 use crate::gist::{self, Gist};
 use crate::glance::Glances;
+use crate::model::call_rows::{Keeps, special};
 use crate::tasks::Pasted;
 
 /// Text a model, a tool or the CLI wrote. Never `Serialize`; `Debug` prints its length only.
@@ -650,19 +651,15 @@ fn own(items: &[&Item]) -> Vec<bool> {
     out
 }
 
-/// A call drawn by what its reply names, so its reply is kept: a piece of proof, a message to
-/// another agent.
+/// A call drawn by what its reply names, so its reply is kept (`call_rows::SPECIAL`).
 pub fn keeps_reply(tool: &str) -> bool {
-    [crate::evidence::TOOL, crate::drafts::TOOL].contains(&tool)
+    special(tool).is_some_and(|special| special.keeps == Keeps::Reply)
 }
 
-/// A call that is its own row: proof, a memory saved, a pane opened, or a message drafted. A refused `session_send`
-/// is a call as any other.
+/// A call that is its own row (`call_rows::SPECIAL`). A refused `session_send` is a call as any other.
 fn own_row(tool: &str, output: Option<&Text>) -> bool {
     let drafted = || output.and_then(|output| crate::drafts::reply_id(output.text())).is_some();
-    [crate::evidence::TOOL, crate::memory::TOOL].contains(&tool)
-        || crate::model::reopen::opens(tool)
-        || (tool == crate::drafts::TOOL && drafted())
+    special(tool).is_some() && (tool != crate::drafts::TOOL || drafted())
 }
 
 /// Each run of two or more calls it counts (`own`), with only calls between: one group. Other
@@ -697,8 +694,7 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut run: Option<Group> = None;
     for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
-            // A piece of proof attached, a pane opened, a message to another agent or a save to the
-            // agent's memory is its own row: never folded away in a run of calls.
+            // Drawn as what it did (a proof, a pane opened, a message): never folded away in a run of calls.
             Entry::Tool { tool, output, .. } if own_row(tool, output.as_ref()) => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {

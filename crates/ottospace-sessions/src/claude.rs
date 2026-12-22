@@ -1,6 +1,7 @@
 //! Claude Code. Transcripts: `<config dir>/projects/<slugged cwd>/<session id>.jsonl`.
 //! Live processes: `<config dir>/sessions/<pid>.json`. Schema seen in Claude Code 2.1.322.
 
+use ottospace_core::model::call_rows;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -505,12 +506,12 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let diff = cursor.edits.then(|| ottospace_core::diff::claude(tool, &block["input"])).flatten();
         let gist = cursor.edits.then(|| ottospace_core::gist::claude(tool, &block["input"])).flatten();
         let label = station::tool_label(tool);
-        // A memory save's or a `web_open`'s input whole: its row reads it (`memory::row`, `reopen::opened`).
-        let whole = [ottospace_core::memory::TOOL, ottospace_core::model::reopen::WEB_OPEN].contains(&label.as_str());
+        // The input whole where its row is read from it (`call_rows::SPECIAL`) and it has no words of its own.
+        let whole = call_rows::special(&label).is_some_and(|special| special.keeps == call_rows::Keeps::Input);
         let whole = whole.then(|| block["input"].to_string());
         let detail = cursor
             .words
-            .then(|| whole.as_deref().or_else(|| ottospace_core::glance::call_detail(tool, &block["input"])))
+            .then(|| ottospace_core::glance::call_detail(tool, &block["input"]).or(whole.as_deref()))
             .flatten();
         let cut = |detail| ottospace_core::transcript::cut(detail, ottospace_core::glance::MAX_DETAIL);
         let detail = detail.map(|detail| ottospace_core::transcript::Text::new(cut(detail)));

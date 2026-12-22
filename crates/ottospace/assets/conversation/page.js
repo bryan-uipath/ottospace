@@ -201,16 +201,16 @@
     return r;
   }
 
-  // A call that opened a pane: what it opened, and at the right `Reopen` once closed; a click goes to it.
-  function opened(c) {
-    const r = el("div", "call proof" + (c.sub ? " sub" : ""));
+  // A call whose row leads somewhere (`call_rows::Link`): what it did, how it stands; a click goes there.
+  function link(c) {
+    const l = c.link, r = el("div", "call proof" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);
-    r.appendChild(el("span", "plead", "◫"));
+    r.appendChild(el("span", "plead", l.mark));
     const desc = el("span", "desc");
-    desc.appendChild(el("span", "words", c.opened.label));
+    desc.appendChild(el("span", "words", l.label));
     r.appendChild(desc);
-    r.appendChild(el("span", "dur" + (c.opened.said === "Reopen" ? " reopen" : ""), c.opened.said));
+    r.appendChild(el("span", "dur" + (l.lit ? " lit" : ""), l.said));
     return r;
   }
 
@@ -226,7 +226,7 @@
 
   function call(c) {
     if (c.proof) return proof(c);
-    if (c.opened) return opened(c);
+    if (c.link) return link(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);

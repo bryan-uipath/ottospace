@@ -1775,14 +1775,14 @@ const MAKERS: &[Make] = &[
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
     |g| {
-        use crate::model::reopen::Opened;
+        use crate::model::call_rows::{Go, Opened};
         let opened = if g.rng.coin() {
-            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string() }
+            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string(), page: g.rng.coin() }
         } else {
             let url = g.rng.pick(&["https://example.com/a", "http://example.com", "javascript:x"]).to_string();
             Opened::Web { url, profile: g.rng.coin().then(|| "work".into()) }
         };
-        Action::Reopen { opened, page: g.rng.coin() }
+        Action::CallGo { go: Go::Pane(opened) }
     },
     |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
@@ -3790,7 +3790,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
-            | Action::Reopen { .. }
+            | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -7555,7 +7555,7 @@ impl Run {
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
-                Some(Action::LinkOpen { .. } | Action::Reopen { .. } | Action::PrOpen { browser: false, .. })
+                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
             )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
@@ -9856,7 +9856,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("then", "crate::later::Then"),
-        ("opened", "crate::model::reopen::Opened"),
+        ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
