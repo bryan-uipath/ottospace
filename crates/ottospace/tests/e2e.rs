@@ -4670,8 +4670,8 @@ esac
     assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
     assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
     // Its row folds it, the user's click alone; first in the scroll, which stays at its foot.
-    let body = rect(&otto.drawn()["drawer"]["body"]);
-    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": body[0] + body[2] / 2., "y": body[1] + body[3] / 2., "dy": 3000., "precise": true, "as": "user"}));
+    let mid = at(rect(&otto.drawn()["drawer"]["body"]), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": mid[0], "y": mid[1], "dy": 3000., "precise": true, "as": "user"}));
     let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
     otto.click(at(fold, 0.5, 0.5), 1);
     assert_eq!(page(&otto)["dispatched"]["open"], true);
@@ -18637,9 +18637,11 @@ fn said(words: &str) -> String {
 /// the drawer's (pane null).
 fn talk_stop(o: &Otto) -> Option<Value> {
     let state = o.call(json!({"cmd": "state"}));
-    let panes = state["state"]["panes"].as_array()?;
-    let talks = |id: &Value| panes.iter().any(|p| p["id"] == *id && p["kind"]["type"] == "conversation");
-    state["page_stops"].as_array()?.iter().find(|stop| stop["pane"].is_null() || talks(&stop["pane"])).cloned()
+    // Its own, not another conversation's kept beside it.
+    let subject = &state["state"]["talk"]["task"];
+    let own = |p: &&Value| p["kind"]["type"] == "conversation" && p["kind"]["subject"] == *subject;
+    let pane = state["state"]["panes"].as_array()?.iter().find(own).map_or(Value::Null, |p| p["id"].clone());
+    state["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned()
 }
 
 /// The `page_stopped` lines of the event log in `root`'s home.
@@ -19441,8 +19443,8 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
     wheel(3000.);
     otto.user_click([body[0] + 16., page_top(&otto, body) + 40.]);
     wheel(-3000.);
-    // Over the brief's row, which is over the composer.
-    let foot = otto.control("talk:brief-refresh");
+    // Over the brief's row, which is over the composer (no summarizer: "No brief", once it settles).
+    let foot = otto.wait_for("the brief's row", |o| o.control_opt("talk:brief-refresh"));
     let end = [body[0] + body[2] - 40., foot[1] - 30.];
     for action in ["down", "up"] {
         let shift =
