@@ -451,6 +451,9 @@ impl Model {
                 continue;
             }
             let line = match &items[at].entry {
+                Entry::User { text, .. } if let Some(read) = crate::drafts::received(text.text()) => {
+                    Some(Line::Note { text: format!("Task {}'s message: {}", read.from, read.text) })
+                }
                 Entry::User { text, .. } => Some(match chat.asked.as_ref().filter(|(id, _)| *id == items[at].id) {
                     Some((_, parts)) => user_line(parts),
                     None => Line::User { text: text.text().to_string(), tags: Vec::new() },

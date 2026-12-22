@@ -2626,7 +2626,7 @@ first brainstorm:
 [task-conversation.md](ai/task-conversation.md): a task's agent in a right drawer, the three zones, how an agent is started; stage 1 as built (the agent's terminal in the drawer), and what is later.
 [sessions-as-tasks.md](ai/sessions-as-tasks.md): a `claude` or `codex` started in a terminal as a read-only card among tasks: live, aged out, hidden until it needs you. Design note, not built.
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ ottospace, one writer at a time, what cannot carry across. Design note, not built.
-[session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it with one key, to tasks ottospace runs only (Copy for the rest); fenced as another agent's. Design note, not built.
+[session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it with one key, to tasks ottospace runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built, behind the flag `session_send`.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward ottospace subsuming it.
 

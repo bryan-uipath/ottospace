@@ -117,7 +117,7 @@ first. What they share:
   gate's own: only `session_send`'s says the user approved the message.
 - **The look:** drawn as itself in the sender's colour (name, to whom, the text), never as a tool
   call. In the sender's transcript it always shows its status (pending, declined, expired, queued,
-  delivered, failed); in the receiver's it appears only once delivered.
+  delivered, failed, copied); in the receiver's it appears only once delivered.
 - **Privacy:** its text is never in the state, a socket reply or the event log: id, from, to,
   status and time alone. The words live in the task's file, as `Task::queued`'s do; the only
   readers are the card (here) and `board_read` (that call's members and mediator).

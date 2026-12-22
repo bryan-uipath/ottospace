@@ -650,6 +650,11 @@ fn own(items: &[&Item]) -> Vec<bool> {
     out
 }
 
+/// A call drawn as what it made: a piece of proof, a message to another agent.
+fn own_row(tool: &str) -> bool {
+    [crate::evidence::TOOL, crate::drafts::TOOL].contains(&tool)
+}
+
 /// Each run of two or more calls it counts (`own`), with only calls between: one group. Other
 /// calls in a run go with it; before its first counted call they are rows of their own. Open
 /// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
@@ -682,8 +687,9 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut run: Option<Group> = None;
     for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
-            // A piece of proof attached is its own row: never folded away in a run of calls.
-            Entry::Tool { tool, .. } if tool == crate::evidence::TOOL => close(run.take(), n),
+            // A piece of proof attached, or a message to another agent, is its own row: never folded
+            // away in a run of calls.
+            Entry::Tool { tool, .. } if own_row(tool) => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,
@@ -1537,9 +1543,10 @@ impl Transcript {
                     (*at, self.revision) = (rev, rev);
                     *state = if failed { Call::Failed } else { Call::Done };
                     *ended = (*ended).max(when);
-                    // Only a command's row opens on what it printed; a proof's reply names its piece.
+                    // Only a command's row opens on what it printed; a proof's reply names its piece,
+                    // a message's its draft.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
-                    let proof = tool == crate::evidence::TOOL;
+                    let proof = own_row(tool);
                     let keeps = |output: &Text| (command || proof) && !output.is_empty() && kept.is_none();
                     if let Some(output) = output.filter(keeps) {
                         grew = output.len();

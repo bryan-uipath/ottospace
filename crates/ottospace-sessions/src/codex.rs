@@ -330,7 +330,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let label = mcp(tool, payload).unwrap_or_else(|| station::tool_label(tool));
             let patch = payload["input"].as_str().filter(|_| cursor.edits && tool == "apply_patch");
             let diff = patch.and_then(ottospace_core::diff::codex_patch);
-            if cursor.edits && label == ottospace_core::evidence::TOOL {
+            // Drawn by what they made, which their reply names: a proof, a message to another agent.
+            let own = [ottospace_core::evidence::TOOL, ottospace_core::drafts::TOOL].contains(&label.as_str());
+            if cursor.edits && own {
                 track(&mut cursor.proofs, id.clone());
             }
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail: None, diff, gist: None });
@@ -600,8 +602,8 @@ mod tests {
         ends.collect()
     }
 
-    /// A `task_evidence` call's reply is kept, for a cursor that keeps outputs: it names the
-    /// proof row's piece. Another call's is not.
+    /// A `task_evidence` or `session_send` call's reply is kept, for a cursor that keeps outputs: it
+    /// names the piece, or the draft, its row draws. Another call's is not.
     #[test]
     fn a_task_evidence_calls_reply_is_kept() {
         let call = |id: &str, name: &str| {
@@ -618,7 +620,9 @@ mod tests {
                 "output": "{\"ok\":true,\"evidence\":{\"n\":2}}"}),
             )
         };
-        let records = [call("a", "task_evidence"), call("b", "workspace"), done("a"), done("b")];
+        let records = ["task_evidence", "session_send"]
+            .map(|name| [call("a", name), call("b", "workspace"), done("a"), done("b")]);
+        let records = records.concat();
         let read = |mut cursor: Cursor| {
             let mut events = Vec::new();
             records.iter().for_each(|r| record_events(r, &mut cursor, &mut events));
@@ -630,8 +634,8 @@ mod tests {
             outputs.collect::<Vec<_>>()
         };
         let reply = Some(r#"{"ok":true,"evidence":{"n":2}}"#.to_string());
-        assert_eq!(read(Cursor { edits: true, ..Cursor::default() }), [reply, None]);
-        assert_eq!(read(Cursor::default()), [None, None]);
+        assert_eq!(read(Cursor { edits: true, ..Cursor::default() }), [reply.clone(), None, reply, None]);
+        assert_eq!(read(Cursor::default()), [None, None, None, None]);
     }
 
     #[test]

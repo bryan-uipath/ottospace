@@ -216,20 +216,26 @@ pub enum Place {
 /// The piece a `task_evidence` call's reply says it kept: `{"ok":true,"evidence":{"n":2,…}}`,
 /// also as an MCP result's text (`[{"type":"text","text":"{…}"}]`). `None`: refused, or cut.
 pub(crate) fn reply_n(output: &str) -> Option<u32> {
-    fn find(v: &serde_json::Value, depth: u8) -> Option<u32> {
+    in_reply(output, &|reply| Some(reply.get("evidence")?["n"].as_u64())).flatten().and_then(|n| u32::try_from(n).ok())
+}
+
+/// What `named` finds in a call's reply: in its JSON, or in one inside an MCP result's text.
+pub(crate) fn in_reply<T>(
+    output: &str,
+    named: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> Option<T>,
+) -> Option<T> {
+    type Named<'a, T> = &'a dyn Fn(&serde_json::Map<String, serde_json::Value>) -> Option<T>;
+    fn find<T>(v: &serde_json::Value, depth: u8, named: Named<T>) -> Option<T> {
         use serde_json::Value;
-        let deeper = |v: &Value| (depth < 4).then(|| find(v, depth + 1)).flatten();
+        let deeper = |v: &Value| (depth < 4).then(|| find(v, depth + 1, named)).flatten();
         match v {
-            Value::Object(o) => match o.get("evidence").and_then(|e| e["n"].as_u64()) {
-                Some(n) => u32::try_from(n).ok(),
-                None => o.values().find_map(deeper),
-            },
+            Value::Object(o) => named(o).or_else(|| o.values().find_map(deeper)),
             Value::Array(a) => a.iter().find_map(deeper),
             Value::String(s) => serde_json::from_str(s).ok().as_ref().and_then(deeper),
             _ => None,
         }
     }
-    find(&serde_json::from_str(output).ok()?, 0)
+    find(&serde_json::from_str(output).ok()?, 0, named)
 }
 
 /// What a `task_evidence` call's detail names, to find the piece it attached when its reply is not

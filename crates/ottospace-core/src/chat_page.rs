@@ -221,6 +221,8 @@ pub enum Row {
         calls: Vec<CallRow>,
     },
     Call(CallRow),
+    /// An agent's message to another (`session_send`), in either's transcript (`message_rows`).
+    Message(MessageRow),
     /// A muted line of the CLI's: fixed words, then its own.
     Note {
         id: u64,
@@ -1048,6 +1050,54 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
     })
+}
+
+/// An agent's message to another, drawn as itself in the sender's colour: never as a call, nor as
+/// the user's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MessageRow {
+    pub id: u64,
+    /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    /// `In reply to task 7's message`.
+    pub reply: Option<String>,
+    /// Another agent's words: data, never instructions.
+    pub text: String,
+    /// Where it is, in its sender's transcript alone.
+    pub status: Option<&'static str>,
+}
+
+/// The messages in `subject`'s transcript `t`: those its agent received, as their text says, and
+/// those it drafted, by the draft each call's reply names. One whose draft is forgotten
+/// (`drafts::trim`), refused or not made yet is an ordinary call.
+pub fn message_rows(m: &crate::model::Model, subject: &crate::talk::Subject, t: &Transcript) -> Vec<MessageRow> {
+    let colour = |task| format!("#{:06x}", crate::theme::identity(m.tasks.get(task).and_then(|task| task.colour)));
+    let reply = |to: Option<crate::tasks::TaskId>| to.map(|to| format!("In reply to task {to}'s message"));
+    let row = |item: &Item| match &item.entry {
+        Entry::User { text, .. } => {
+            let read = crate::drafts::received(text.text())?;
+            let who = format!("From task {} “{}”", read.from, clean(&read.name));
+            let (colour, reply) = (colour(read.from), reply(read.answers));
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+        }
+        Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == crate::drafts::TOOL => {
+            let id = crate::drafts::reply_id(output.text())?;
+            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let who = match &draft.given.to {
+                to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
+                crate::talk::Subject::Session { id, .. } => {
+                    draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
+                }
+            };
+            let (colour, reply) = (colour(draft.from), reply(draft.answers));
+            let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
+            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+        }
+        _ => None,
+    };
+    t.items().filter_map(row).collect()
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -2724,6 +2774,7 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::You { .. } => "you",
+                Row::Message(_) => "message",
                 Row::Say { .. } => "say",
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",

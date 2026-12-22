@@ -1868,6 +1868,10 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
+        // An agent's message, sent or received: neither a call nor the user's words.
+        if let Some(message) = self.message_row(subject, id) {
+            return self.message(subject, key, message);
+        }
         match &item.entry {
             Entry::User { text, images } => {
                 let copy = text.text().to_string();
@@ -3073,6 +3077,36 @@ impl Workspace {
             .child(div().flex().flex_wrap().gap_1p5().children(tiles))
             .children(snippet)
             .children(stale)
+    }
+
+    /// Item `id`'s message between agents, if it is one.
+    fn message_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::MessageRow> {
+        let rows = ottospace_core::chat_page::message_rows(&self.model, subject, self.model.kept_transcript(subject)?);
+        rows.into_iter().find(|row| row.id == id)
+    }
+
+    /// A message between agents: who, its status, and its words beside the sender's colour. Plain
+    /// text: data, never followed.
+    fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+        div()
+            .relative()
+            .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
+            .pl_2()
+            .border_l_2()
+            .border_color(rgb(colour))
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(muted(row.who).flex_1().min_w_0())
+                    .children(row.status.map(|status| muted(status.into()).flex_none())),
+            )
+            .children(row.reply.map(muted))
+            .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
+            .into_any_element()
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.

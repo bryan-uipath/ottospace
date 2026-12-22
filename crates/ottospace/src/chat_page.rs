@@ -339,6 +339,7 @@ fn row_id(row: &Row) -> u64 {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
+        Row::Message(message) => message.id,
     }
 }
 
@@ -982,6 +983,9 @@ impl Workspace {
             let kept: Vec<u32> = self.model.evidence.of(task).map(|p| p.n).collect();
             let statuses = self.model.evidence.statuses(task).map(|pieces| format!("{pieces:?}"));
             (kept, statuses).hash(&mut hasher);
+            // A message says where it is now.
+            let drafts = self.model.tasks.get(task).map(|t| t.drafts.iter().map(|d| (d.id, d.status.said())));
+            drafts.into_iter().flatten().for_each(|draft| draft.hash(&mut hasher));
         }
         Some(hasher.finish())
     }
@@ -1055,8 +1059,14 @@ impl Workspace {
             _ => {
                 let mut rows = chat_page::rows(transcript, &seen);
                 // Each `task_evidence` call's piece: its row draws as proof.
+                let mut messages = chat_page::message_rows(&self.model, subject, transcript);
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
                 for row in &mut rows {
+                    // An agent's message, sent or received: its row is the message.
+                    let id = row_id(row);
+                    if let Some(at) = messages.iter().position(|message| message.id == id) {
+                        *row = Row::Message(messages.swap_remove(at));
+                    }
                     if let Row::Call(call) = row {
                         let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
                         call.proof = proof.map(|(_, proof)| proof.clone());

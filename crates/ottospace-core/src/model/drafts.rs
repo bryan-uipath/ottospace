@@ -198,12 +198,29 @@ impl Model {
                 // As the card shows it whole: one short line, each character one that shows.
                 let name = shown(&self.row_named(&Subject::Task(from)));
                 let title = title.as_deref().map(shown);
+                // The last message delivered between the two was the other's: this answers it.
+                let last = |from: TaskId, to: TaskId| {
+                    let sent =
+                        |d: &&Draft| d.from == from && d.given.to.task() == Some(to) && d.status == Status::Delivered;
+                    self.every_draft().filter(sent).map(|d| d.id).max()
+                };
+                let answers = given.to.task().filter(|to| last(*to, from) > last(from, *to));
                 let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
                 let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
                 self.draft_next = id + 1;
                 if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == from) {
-                    task.drafts.push(Draft { id, from, name, title, dirs, given: *given, at, status: Status::Pending });
+                    task.drafts.push(Draft {
+                        id,
+                        from,
+                        name,
+                        title,
+                        answers,
+                        dirs,
+                        given: *given,
+                        at,
+                        status: Status::Pending,
+                    });
                 }
             }
             // Only the draft on show, and only while it waits.
@@ -734,5 +751,56 @@ mod tests {
         m.ending.push(Subject::Task(b));
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(RESTARTING));
         assert!(m.drafts_ready().is_empty());
+    }
+
+    /// B's own draft to A, after A's was delivered, says inside its fence what it answers; one more
+    /// from A is no answer until B wrote.
+    #[test]
+    fn a_reply_says_whose_message_it_answers() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "x");
+        send(&mut m);
+        assert_eq!(status(&m, 1), Some(Status::Delivered));
+        draft(&mut m, a, b, "y");
+        draft(&mut m, b, a, "z");
+        let answers = |m: &Model, id| m.message_draft(id).unwrap().answers;
+        assert_eq!((answers(&m, 1), answers(&m, 2), answers(&m, 3)), (None, None, Some(a)));
+        assert!(m.message_draft(3).unwrap().message().contains(&format!("\nIn reply to task {a}'s message\n")));
+    }
+
+    /// In both transcripts it is a message, never a call nor the user's words: the sender's has its
+    /// status, the recipient's has it only once delivered.
+    #[test]
+    fn both_transcripts_draw_it_as_a_message() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "the <cause>");
+        let start = |id: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: crate::drafts::TOOL.into(),
+            station: crate::activity::Station::Mcp,
+            label: String::new(),
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        let end = |id: &str, output: &str| Event::ToolEnd {
+            id: id.into(),
+            failed: false,
+            output: Some(crate::transcript::Text::new(output)),
+        };
+        events(&mut m, a, start("c1"));
+        events(&mut m, a, end("c1", r#"{"ok":true,"status":"pending","draft":1}"#));
+        let rows = |m: &Model, id| {
+            let of = Subject::Task(id);
+            crate::chat_page::message_rows(m, &of, &m.chat(&of).unwrap().transcript)
+        };
+        let sent = rows(&m, a);
+        assert_eq!((sent.len(), sent[0].status, sent[0].text.as_str()), (1, Some("Waiting for you"), "the <cause>"));
+        assert!(sent[0].who.starts_with(&format!("To task {b} ")) && rows(&m, b).is_empty());
+        send(&mut m);
+        let got = rows(&m, b);
+        assert_eq!((rows(&m, a)[0].status, got.len(), got[0].status), (Some("Delivered"), 1, None));
+        assert!(got[0].who.starts_with(&format!("From task {a} ")) && got[0].text == "the <cause>");
     }
 }
