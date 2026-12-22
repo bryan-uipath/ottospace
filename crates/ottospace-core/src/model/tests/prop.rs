@@ -9470,7 +9470,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    ensure!((count(&first), count(&last)) == (2, 2), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations.
+                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
