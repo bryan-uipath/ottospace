@@ -1684,6 +1684,9 @@ Stay awake (`awake` flag) puts ☕ at the bar's right end: lit while it keeps th
 ottospace keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
 `settings.json` there at start. Every key is optional.
 
+One ottospace runs per folder: a second start brings the running one to the front and exits.
+A run with its own `OTTOSPACE_HOME` (a branch build beside the installed one) is not held back.
+
 Open Settings (⌘,, the palette, or ottospace ▸ Open Settings) opens the file in a tab titled
 Settings, whose terminal runs `$VISUAL`, else `$EDITOR`, else `vi`, as your login shell sets them
 (an editor that must wait, as `code -w`, needs its flag). A file that is not there is made `{}`

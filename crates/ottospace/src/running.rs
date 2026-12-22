@@ -1,12 +1,17 @@
 //! `<home>/running`: the running app's pid and program path, one per line. `osi` reads it to say
 //! whether an install left the old build running. A subcommand (`ctl`, `--version`) writes none.
 
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::{fs, io};
 
 use crate::config;
 
 const NAME: &str = "running";
+/// Held (flock) for the life of the app: one ottospace per home.
+const LOCK: &str = "running.lock";
+static HELD: OnceLock<fs::File> = OnceLock::new();
 
 /// The file's text, e.g. "4242\n/Users/me/.local/bin/ottospace\n".
 fn text(pid: u32, program: &Path) -> String {
@@ -55,6 +60,27 @@ pub(crate) fn home() -> Option<&'static Path> {
         return None;
     }
     config::get().home.as_deref()
+}
+
+/// At start: takes this home's lock for the life of the app. Err: another ottospace of this home
+/// holds it, with its pid if the file names it. A test run (no home) takes none.
+pub fn hold() -> Result<(), Option<u32>> {
+    let Some(home) = home() else { return Ok(()) };
+    let lock = hold_in(home)?;
+    lock.map(|lock| HELD.set(lock));
+    Ok(())
+}
+
+/// The lock in `dir`. Ok(None): it could not be opened; the app starts anyway.
+fn hold_in(dir: &Path) -> Result<Option<fs::File>, Option<u32>> {
+    let _ = fs::create_dir_all(dir);
+    let opened = fs::OpenOptions::new().create(true).write(true).truncate(false).mode(0o600).open(dir.join(LOCK));
+    let Ok(lock) = opened else { return Ok(None) };
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(fs::TryLockError::WouldBlock) => Err(recorded(dir)),
+        Err(fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 /// At start: says this app is running.
@@ -109,6 +135,17 @@ mod tests {
         assert_eq!(read(&dir), "10\n/first/ottospace\n", "the second one's quit leaves it");
         release(&dir, 10);
         assert!(!dir.join(NAME).exists(), "the first one's quit removes it");
+    }
+
+    #[test]
+    fn a_second_holder_of_the_lock_is_refused_with_the_first_ones_pid() {
+        let dir = folder("lock");
+        let first = hold_in(&dir).unwrap().expect("opened");
+        claim(&dir, 10, Path::new("/first/ottospace"), |_| false).unwrap();
+        assert_eq!(hold_in(&dir).err(), Some(Some(10)));
+        // Released when the first one ends: the next start takes it.
+        drop(first);
+        assert!(hold_in(&dir).unwrap().is_some());
     }
 
     #[test]

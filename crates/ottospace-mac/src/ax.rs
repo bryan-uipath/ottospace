@@ -47,6 +47,12 @@ pub fn is_active(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|app| app.isActive())
 }
 
+/// Brings the app with this pid to the front. False: no such app, or AppKit refused.
+pub fn activate(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
+}
+
 /// Whether this process (or its parent terminal) has Accessibility access; optionally prompts.
 pub fn is_trusted(prompt: bool) -> bool {
     let key = CFString::from_static_str("AXTrustedCheckOptionPrompt");

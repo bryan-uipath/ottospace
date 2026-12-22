@@ -12960,6 +12960,13 @@ fn main() {
         std::process::exit(2);
     }
 
+    // One ottospace per home: a second launch brings the running one forward and exits. A test
+    // run, or a run with its own `OTTOSPACE_HOME`, is not held back.
+    if let Err(pid) = running::hold() {
+        let _ = pid.and_then(|pid| i32::try_from(pid).ok()).map(ottospace_mac::ax::activate);
+        eprintln!("ottospace is already running{}", pid.map_or(String::new(), |pid| format!(" (pid {pid})")));
+        std::process::exit(0);
+    }
     // E2E runs get no window hosting, so tests cannot move or strand the user's real windows.
     // The exception is `OTTOSPACE_HOST_ONLY=<pid>`: hosting is on for that one process only (the
     // canary the test started), which lets tests cover real window handling.
