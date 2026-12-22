@@ -1,8 +1,8 @@
 //! Agents an earlier ottospace started and left running: it ended (killed, crashed) without
 //! stopping them, so they hold their sessions with no terminal to quit them in. Each run keeps its
-//! agents' process groups (`Driver::spawn`: its own session) in `<home>/agents`; the next reads it.
+//! agents' process groups (`Driver::spawn`: its own session) in `<home>/agent-groups`; the next reads it.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,10 @@ use ottospace_core::sessions::Stray;
 use ottospace_mac::process;
 
 /// `pid started_ms` a line: each agent's group leader and when it started (a reused pid differs).
-const FILE: &str = "agents";
+const FILE: &str = "agent-groups";
+
+/// The file's name before: the saved agents' folder's too, so with either there the other failed.
+const OLD: &str = "agents";
 
 /// How often the processes are looked through while a watched conversation shows.
 const EVERY: Duration = Duration::from_secs(2);
@@ -18,8 +21,23 @@ const EVERY: Duration = Duration::from_secs(2);
 /// A group leader as recorded: its pid and start.
 type Leader = (i32, u64);
 
-fn file() -> Option<PathBuf> {
-    crate::config::get().home.as_ref().map(|home| home.join(FILE))
+/// What the record in `home` says, an old one's lines after its own.
+fn recorded(home: &Path) -> Vec<Leader> {
+    [FILE, OLD]
+        .iter()
+        .filter_map(|name| std::fs::read_to_string(home.join(name)).ok())
+        .flat_map(|t| parse(&t))
+        .collect()
+}
+
+/// Takes the old record out of the way of the agents' folder: a plain file with nothing else in it.
+fn retire(home: &Path) {
+    let old = home.join(OLD);
+    let plain = std::fs::symlink_metadata(&old).is_ok_and(|meta| meta.is_file());
+    if plain && std::fs::read_to_string(&old).is_ok_and(|text| parse(&text).len() == text.lines().count()) {
+        let _ = std::fs::remove_file(&old);
+    }
+    let _ = std::fs::remove_file(home.join(OLD).with_extension("part"));
 }
 
 fn parse(text: &str) -> Vec<Leader> {
@@ -32,8 +50,8 @@ fn parse(text: &str) -> Vec<Leader> {
 
 /// The leaders the file names, left by their ottospace (`left`). This run's are not: their parent lives.
 fn read() -> Vec<Leader> {
-    let text = file().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default();
-    parse(&text).into_iter().filter(|leader| left(*leader)).collect()
+    let home = crate::config::get().home.as_ref();
+    home.map(|home| recorded(home)).unwrap_or_default().into_iter().filter(|leader| left(*leader)).collect()
 }
 
 /// A recorded start within this of the process's is its own: a pid reused so soon is not credible.
@@ -85,12 +103,16 @@ impl Scan {
     /// left: a stray outlives another unclean end.
     pub(crate) fn note(&mut self, groups: impl Iterator<Item = i32>) {
         let ours: Vec<i32> = groups.collect();
-        let Some(file) = file().filter(|_| self.written.as_ref() != Some(&ours)) else { return };
+        let home = crate::config::get().home.as_ref();
+        let Some(home) = home.filter(|_| self.written.as_ref() != Some(&ours)) else { return };
+        let file = home.join(FILE);
         let started = ours.iter().filter_map(|pid| Some((*pid, process::started(*pid)?)));
         let text: String = started.chain(read()).map(|(pid, at)| format!("{pid} {at}\n")).collect();
         let part = file.with_extension("part");
         if std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &file)).is_ok() {
             self.written = Some(ours);
+            // Its lines are in the new one now.
+            retire(home);
         }
     }
 
@@ -152,5 +174,27 @@ mod tests {
     #[test]
     fn the_file_reads_pids_and_starts_and_nothing_else() {
         assert_eq!(parse("12 1000\nx 1\n1 5\n0 5\n-3 5\n7\n8 y\n9 2000\n"), [(12, 1000), (9, 2000)]);
+    }
+
+    /// Bug: the record was `<home>/agents`, the saved agents' folder: a new user could make no agent.
+    #[test]
+    fn an_old_record_is_read_then_leaves_the_agents_folder_its_name() {
+        let home = crate::scratch::Scratch::dir(&format!("ottospace-strays-{}", std::process::id()));
+        let old = home.join(OLD);
+        std::fs::write(&old, "12 1000\n").unwrap();
+        std::fs::write(home.join(FILE), "9 2000\n").unwrap();
+        assert_eq!(recorded(&home), [(9, 2000), (12, 1000)]);
+        retire(&home);
+        assert!(!old.exists());
+        // Not ours to remove: other words, and the folder; its failed write's `agents.part` is.
+        std::fs::write(&old, "my notes\n").unwrap();
+        retire(&home);
+        assert!(old.is_file());
+        std::fs::remove_file(&old).unwrap();
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(home.join("agents.part"), "").unwrap();
+        retire(&home);
+        assert!(old.is_dir() && !home.join("agents.part").exists());
+        assert_eq!(recorded(&home), [(9, 2000)]);
     }
 }
