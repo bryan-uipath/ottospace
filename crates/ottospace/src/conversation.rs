@@ -3151,10 +3151,12 @@ impl Workspace {
                     drop(this.dispatch(Action::SessionSendDecide { draft, choice }, this.input, window, cx));
                 }))
         };
-        let act = asks.act.map(|act| {
-            let (name, label) = if act == Choice::Copy { ("copy", "Copy") } else { ("send", "Send") };
-            button(act, name, ui::Button::Primary(label.into()))
-        });
+        // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
+        let act = match asks.act {
+            Some(Choice::Copy) => button(Choice::Copy, "copy", ui::Button::Primary("Copy".into())),
+            Some(_) => button(Choice::Send, "send", ui::Button::Primary("Send".into())),
+            None => ui::button("chat-draft-not-now", ui::Button::Secondary("Send".into()), ui::State::Disabled),
+        };
         let decline = button(Choice::Decline, "decline", ui::Button::Secondary("Decline".into()));
         div()
             .mt_2()
@@ -3165,7 +3167,7 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .child(format!("Why: “{}”", asks.why))
             .child(asks.advice)
-            .child(div().mt_1().mb_1().flex().gap_2().children(act).child(decline))
+            .child(div().mt_1().mb_1().flex().gap_2().child(act).child(decline))
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.

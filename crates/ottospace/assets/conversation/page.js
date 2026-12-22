@@ -319,8 +319,11 @@
       b.addEventListener("mousedown", e => { if (e.button === 0) e.preventDefault(); });
       b.addEventListener("click", () => post({ t: "draft", id: a.draft, do: act }));
       acts.appendChild(b);
+      return b;
     };
+    // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
     if (a.act) button(a.act, "prim", a.act === "copy" ? "Copy" : "Send");
+    else { const b = el("button", "c8-btn", "Send"); b.disabled = true; b.style.opacity = ".5"; acts.appendChild(b); }
     button("decline", "deny", "Decline");
     box.appendChild(acts);
     return box;

@@ -366,7 +366,8 @@ impl Workspace {
         let more = (count > 14 || draft.given.text.len() > 900).then(|| {
             format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
         });
-        let advice = self.model.draft_advice(draft);
+        let nothing = if way.is_err() { ". ↵ sends nothing; Esc leaves it waiting" } else { "" };
+        let advice = self.model.draft_advice(draft, way) + nothing;
         let reply = draft
             .answers
             .map(|to| div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::drafts::in_reply_to(to)));

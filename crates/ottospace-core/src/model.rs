@@ -2774,7 +2774,7 @@ pub enum Action {
         title: Option<String>,
         at: u64,
     },
-    /// ↵, N or C on draft `draft`'s card. Only the user's.
+    /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
         choice: crate::drafts::Choice,

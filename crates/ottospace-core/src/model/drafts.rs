@@ -15,6 +15,8 @@ use crate::tasks::TaskId;
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
 const RESTARTING: &str = "has an agent starting or stopping";
+/// Why its row does not send it: the same agent's one before it, to the same recipient, waits.
+const EARLIER: &str = "has your agent's message before this one: answer that first";
 
 /// What ↵ on a draft's card does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,13 +138,13 @@ impl Model {
         })
     }
 
-    /// What sending `draft` does now, or why it cannot go, for the user.
-    pub fn draft_advice(&self, draft: &Draft) -> String {
+    /// What sending `draft` does now (`way`), or why it cannot go, for the user.
+    pub fn draft_advice(&self, draft: &Draft, way: Result<Way, &'static str>) -> String {
         let named = match &draft.given.to {
             Subject::Task(id) => format!("task {id}"),
             Subject::Session { .. } => "that session".into(),
         };
-        match self.draft_way(draft) {
+        match way {
             Ok(Way::Copy) => {
                 format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
             }
@@ -155,21 +157,27 @@ impl Model {
 
     /// What `draft`'s row in its sender's conversation asks the user, while it waits.
     pub(crate) fn draft_asks(&self, draft: &Draft) -> Option<crate::chat_page::DraftAsks> {
-        let waits = draft.status == Status::Pending && self.features.on(Feature::SessionSend);
-        waits.then(|| crate::chat_page::DraftAsks {
+        if draft.status != Status::Pending || !self.features.on(Feature::SessionSend) {
+            return None;
+        }
+        // Read in the order written: a short one never passes an older one its queue has no room for.
+        let earlier = |d: &&Draft| (d.from, &d.given.to) == (draft.from, &draft.given.to) && d.id < draft.id;
+        let way = if self.drafts_pending().iter().any(earlier) { Err(EARLIER) } else { self.draft_way(draft) };
+        Some(crate::chat_page::DraftAsks {
             draft: draft.id,
             why: crate::transcript::clean(&draft.given.why),
-            advice: self.draft_advice(draft),
-            act: self.draft_way(draft).ok().map(|way| if way == Way::Copy { Choice::Copy } else { Choice::Send }),
+            advice: self.draft_advice(draft, way),
+            act: way.ok().map(|way| if way == Way::Copy { Choice::Copy } else { Choice::Send }),
         })
     }
 
-    /// The conversation shown is draft `id`'s sender's, its row in it.
-    pub(crate) fn draft_row_on_show(&self, id: u64) -> bool {
-        let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task) else { return false };
-        let Some(chat) = self.chat(subject) else { return false };
+    /// Draft `id`'s question on its row, while its sender's conversation shows it: never under a
+    /// sub-agent's calls.
+    pub(crate) fn draft_row(&self, id: u64) -> Option<crate::chat_page::DraftAsks> {
+        let subject = &self.talk.as_ref().filter(|talk| talk.open)?.task;
+        let chat = self.chat(subject).filter(|chat| chat.drilled().is_none())?;
         let asks = |item| crate::chat_page::message_row(self, subject, item)?.asks;
-        chat.transcript.items().rev().filter_map(asks).any(|asks| asks.draft == id)
+        chat.transcript.items().rev().filter_map(asks).find(|asks| asks.draft == id)
     }
 
     /// The draft to show, as its card. One card a recipient, its drafts read in order: the one on
@@ -279,10 +287,11 @@ impl Model {
                 }
             }
             // Only a draft on show, its card or its row, and only while it waits.
-            Action::SessionSendDecide { draft: id, choice }
-                if self.on_show().is_some_and(|(on, _)| on == On::Draft(id)) || self.draft_row_on_show(id) =>
-            {
+            Action::SessionSendDecide { draft: id, choice } => {
                 let card = self.on_show().is_some_and(|(on, _)| on == On::Draft(id));
+                if !card && !self.draft_row(id).is_some_and(|asks| asks.offers(choice)) {
+                    return;
+                }
                 let Some(draft) = self.message_draft(id).filter(|d| d.status == Status::Pending).cloned() else {
                     return;
                 };
@@ -936,17 +945,18 @@ mod tests {
     #[test]
     fn a_draft_is_answered_on_its_row_in_its_senders_conversation() {
         let (mut m, a, b) = two();
+        let call_of = |call: &str, tool: &str| Event::ToolStart {
+            id: call.into(),
+            parent: None,
+            tool: tool.into(),
+            station: crate::activity::Station::Shell,
+            label: String::new(),
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
         let row = |m: &mut Model, call: &str, id: u64| {
-            let start = Event::ToolStart {
-                id: call.into(),
-                parent: None,
-                tool: crate::drafts::TOOL.into(),
-                station: crate::activity::Station::Shell,
-                label: String::new(),
-                detail: Default::default(),
-                diff: None,
-                gist: None,
-            };
+            let start = call_of(call, crate::drafts::TOOL);
             let reply = crate::transcript::Text::new(&format!(r#"{{"ok":true,"status":"pending","draft":{id}}}"#));
             events(m, a, start);
             events(m, a, Event::ToolEnd { id: call.into(), failed: false, output: Some(reply) });
@@ -963,14 +973,24 @@ mod tests {
         }
         assert_eq!(
             asks(&m).iter().map(|a| (a.draft, a.act)).collect::<Vec<_>>(),
-            [(1, Some(Choice::Send)), (2, Some(Choice::Send))]
+            [(1, Some(Choice::Send)), (2, None)],
+            "in the order written"
         );
+        // Nor by a click that was on its way.
+        assert!(sends(&m.update(decide(2, Choice::Send))).is_empty());
+        assert_eq!(status(&m, 2), Some(Status::Pending));
         // Another conversation shown, or a client's: nothing.
         m.talk = Some(crate::talk::Talk { task: Subject::Task(b), ..m.talk.clone().unwrap() });
         assert!(sends(&m.update(decide(1, Choice::Send))).is_empty());
         m.talk = Some(crate::talk::Talk { task: Subject::Task(a), open: true, ..m.talk.clone().unwrap() });
         assert!(m.update(decide(1, Choice::Send).sent_by(Origin::Socket)).is_empty());
         assert_eq!(status(&m, 1), Some(Status::Pending));
+        // A sub-agent's calls shown in its place: its row is not.
+        events(&mut m, a, call_of("s1", "Agent"));
+        m.chat_mut(&Subject::Task(a)).unwrap().drilled = Some("s1".into());
+        assert!(m.chat(&Subject::Task(a)).unwrap().drilled().is_some());
+        assert!(sends(&m.update(decide(1, Choice::Send))).is_empty());
+        m.chat_mut(&Subject::Task(a)).unwrap().drilled = None;
         assert_eq!(sends(&m.update(decide(1, Choice::Send))).len(), 1);
         m.update(decide(2, Choice::Decline));
         assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Delivered), Some(Status::Declined)));
