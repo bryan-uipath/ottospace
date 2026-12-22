@@ -1312,8 +1312,10 @@ pub struct Queue {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Queued {
     pub id: u64,
-    /// Its first line.
+    /// Its first line (`Model::queued_line`).
     pub text: String,
+    /// Its ✎ shows: the user's own words, not an agent's message.
+    pub edit: bool,
 }
 
 /// The brief's readout: its LED by `state` (`needs`: amber), its words, opened its fields and links.
@@ -1558,7 +1560,7 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
         return None;
     }
     let now = send_now_tip(m.send_now_stops(&chat.subject));
-    let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
+    let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
     Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
 }
 
@@ -3118,7 +3120,11 @@ mod tests {
             draft: Some(Draft { text: "héllo 👋".into(), ..Default::default() }),
             ghost: true,
             chips: vec![Chip { text: "Yes".into(), lit: true }],
-            queue: Some(Queue { when: None, now: Some("tip"), rows: vec![Queued { id: 7, text: "q".into() }] }),
+            queue: Some(Queue {
+                when: None,
+                now: Some("tip"),
+                rows: vec![Queued { id: 7, text: "q".into(), edit: true }],
+            }),
             brief: Some(Brief {
                 state: BriefState::Ready,
                 needs: false,

@@ -2,7 +2,9 @@
 
 A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
 `window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
-`layout_undo` and `app_open` (2026-12-21). Not yet: the grants' UI, `displays`' free regions.
+`layout_undo` and `app_open` (2026-12-21), and the grants' UI: the status bar's robot, kept in
+`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
+pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on

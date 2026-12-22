@@ -4010,14 +4010,19 @@ impl Workspace {
                     .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
             };
             // One line of it: the first, cut; its actions beside it, not at the far edge.
-            let line = queued.text.lines().next().unwrap_or_default().to_string();
+            let line = self.model.queued_line(queued);
+            // An agent's words are never the user's to edit.
+            let own = queued.draft.is_none();
             div()
                 .group("queue-row")
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
-                .child(hover("queue-edit", "Edit", "Back in the composer, unsent", Action::QueueEdit { id: at }))
+                .when(own, |row| {
+                    let tip = "Back in the composer, unsent";
+                    row.child(hover("queue-edit", "Edit", tip, Action::QueueEdit { id: at }))
+                })
                 .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
         });
         let head = div()

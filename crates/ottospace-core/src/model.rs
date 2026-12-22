@@ -5333,6 +5333,13 @@ pub struct Card {
 /// What the shell must do after an update.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Draft `draft` (`session_send`) went to `status`: for the event log, by id, never its words.
+    DraftStatus {
+        draft: u64,
+        from: TaskId,
+        to: TaskId,
+        status: crate::drafts::Status,
+    },
     Opened(PaneId),
     /// The user pressed Pair (`Action::MachinesPairConfirm`): send the worker the confirm.
     WorkerPairConfirm,
@@ -5414,6 +5421,11 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
+    SaveDesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -6164,7 +6176,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
-mod drafts;
+pub mod drafts;
 mod evidence;
 mod filed;
 pub mod focus;
@@ -6802,6 +6814,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// The next draft's id (`Task::drafts`): never used twice in a run.
+    #[serde(skip)]
+    draft_next: u64,
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
@@ -6903,10 +6918,6 @@ pub struct Model {
     /// state: its words are an agent's (the card's `week` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
-    /// Agents' messages to other tasks' agents (`session_send`). Not in the state: their words are
-    /// an agent's, on their cards alone.
-    #[serde(skip)]
-    pub drafts: crate::drafts::Drafts,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7262,7 +7273,7 @@ impl Default for Model {
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
-            drafts: Default::default(),
+            draft_next: 1,
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
@@ -7799,6 +7810,18 @@ impl Model {
                     .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Snooze(_))) =>
             {
                 Some(finish::USERS_ALONE)
+            }
+            // The apps' menu grants them, as `DesktopGrant`: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_),
+                ..
+            } => Some(desktop::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_))
+                }) =>
+            {
+                Some(desktop::USERS_ALONE)
             }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
@@ -8548,7 +8571,7 @@ impl Model {
         self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
-        self.settle_drafts();
+        self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
@@ -15808,6 +15831,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.workers_reach = started.workers.clone().unwrap_or_default();
         }
@@ -15849,6 +15873,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -20003,8 +20028,11 @@ mod tests {
         let dev = open(&mut m, "https://localhost:5174/");
         assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
         assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!((m.web_bodies(dev), m.web_bodies(site)), (Some(Devtools::Local), Some(Devtools::Local)));
+        assert!(m.develops_now(dev).is_ok() && m.develops_now(site).is_err(), "and none given of a site's page");
         assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert_eq!(m.web_bodies(dev), None);
         assert!(
             m.develops(dev, "https://localhost:5174").is_err(),
             "lowered while a script ran: its result is dropped"

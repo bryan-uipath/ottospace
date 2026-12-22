@@ -202,7 +202,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool, bool)>) {}
+    pub(crate) fn records(&mut self, _panes: Vec<Recorded>) {}
 
     pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
         None
@@ -418,6 +418,15 @@ fn public_host(host: url::Host<&str>) -> bool {
 
 /// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
+
+#[cfg_attr(not(feature = "web"), allow(dead_code))] // Read by Chromium's pages alone.
+/// A web pane's page for `Pages::records`: its `Network` on, its requests kept, and where its bodies are.
+pub(crate) struct Recorded {
+    pub pane: PaneId,
+    pub on: bool,
+    pub record: bool,
+    pub bodies: Option<ottospace_core::agent_mode::Devtools>,
+}
 
 /// What `Pages::listen` keeps: the console's errors and warnings, or the script contexts. Never
 /// both: a page's 1,000 warnings would push its context out.
@@ -1635,6 +1644,17 @@ mod cef_pages {
                 let Some(browser) = browser else { return };
                 let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
+                if matches!(method.as_str(), "Page.frameNavigated" | "Page.frameDetached") {
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    NET.with_borrow_mut(|net| {
+                        match net.get_mut(&id) {
+                            Some((net, ..)) if method == "Page.frameNavigated" => net.navigated(&params),
+                            Some((net, ..)) => net.detached(&params),
+                            None => {}
+                        }
+                    });
+                    return;
+                }
                 if method.starts_with("Network.") {
                     if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
                         return;
@@ -2789,28 +2809,41 @@ mod cef_pages {
         /// requests kept while `record` (`Model::web_records`); else off and forgotten. Closing the
         /// user's DevTools turns it off (`LEFT_ON`: they share its one session), so it is turned on
         /// again; never off while they are open.
-        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool, bool)>) {
+        pub(crate) fn records(&mut self, panes: Vec<super::Recorded>) {
             let Pages::Running(pages) = self else { return };
             let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
             NET.with_borrow_mut(|net| net.retain(|id, _| live.contains(id)));
-            for (pane, on, record) in panes {
+            for super::Recorded { pane, on, record, bodies } in panes {
                 let Pages::Running(pages) = &*self else { return };
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
                 let inspected = self.inspected(pane);
+                // `Page` on while bodies are kept: it says when the page goes to another document
+                // (`Net::navigated`). Asked first, before any body is heard.
+                // On again as the user's DevTools close (one session: they may have turned it off); left on
+                // under them, it only sends events.
+                let developed = NET.with_borrow(|net| {
+                    net.get(&id).is_some_and(|(net, open, _)| net.developed() && (inspected || !open))
+                });
+                match (developed, on && bodies.is_some()) {
+                    (false, true) => drop(self.devtools(pane, "Page.enable", serde_json::json!({}))),
+                    (true, false) if !inspected => drop(self.devtools(pane, "Page.disable", serde_json::json!({}))),
+                    _ => {}
+                }
                 let was = NET.with_borrow_mut(|net| {
                     let (net, open, kept) = net.get_mut(&id)?;
                     if !record {
                         *net = ottospace_core::ax_web::Net::default();
                     }
+                    net.develop(bodies);
                     *kept = record;
                     Some(std::mem::replace(open, inspected))
                 });
                 let method = match (on, was) {
                     (true, None) => {
-                        NET.with_borrow_mut(|net| {
-                            net.insert(id, (ottospace_core::ax_web::Net::default(), inspected, record))
-                        });
+                        let mut fresh = ottospace_core::ax_web::Net::default();
+                        fresh.develop(bodies);
+                        NET.with_borrow_mut(|net| net.insert(id, (fresh, inspected, record)));
                         Some("Network.enable")
                     }
                     (true, Some(true)) if !inspected => Some("Network.enable"),
@@ -2821,7 +2854,9 @@ mod cef_pages {
                     _ => None,
                 };
                 if let Some(method) = method {
-                    drop(self.devtools(pane, method, serde_json::json!({})));
+                    // `Network.enable`'s: a request's event carries its body (off: ignored).
+                    let params = serde_json::json!({ "maxPostDataSize": ottospace_core::ax_web::NET_BODY_SENT });
+                    drop(self.devtools(pane, method, params));
                 }
             }
         }

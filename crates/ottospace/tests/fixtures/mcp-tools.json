@@ -308,7 +308,7 @@
     },
     {
       "name": "web_network",
-      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -846,7 +846,7 @@
     },
     {
       "name": "session_drafts",
-      "description": "Your drafts' statuses: pending, declined, expired, delivered, failed.",
+      "description": "Your drafts' statuses: pending, declined, expired, queued, delivered, failed.",
       "inputSchema": {
         "type": "object",
         "properties": {},

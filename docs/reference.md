@@ -839,8 +839,8 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
   tasks folder. A cancelled draft leaves nothing.
 - An agent ottospace starts for a task reads its brief with `ottospace ctl '{"cmd":"task_brief"}'`:
   it has a pass of its own, in a file whose path its environment holds (`OTTOSPACE_TASK_PASS_FILE`;
-  the file is 0600, in a 0700 folder beside the control socket), which `ottospace ctl` and the SDK
-  read and send with each request. `env` shows the path, never the pass. The pass and its file die
+  the file is 0600, in a 0700 folder beside the control socket), which `ottospace ctl` reads and
+  sends with each request. `env` shows the path, never the pass. The pass and its file die
   with the agent's process; a new start has a new one. ottospace never writes it to the state or a
   log, and a pass printed anyway reads `[hidden]` in every reply.
 - A terminal opened in a task's tab has `OTTOSPACE_TASK`, not the pass; an agent there reads the brief with
@@ -1351,7 +1351,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   copies, Esc clears. The view follows it. The state has `cursor` and `selection` (byte offsets),
   never the text.
 - **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
-  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end), ⌘V
+  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end; ⌃W the word before), ⌘V
   pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
   a paste or a cut starts another). ● after its name: unsaved. ⌘S saves: through a symlink to its
   file, its mode kept, the file replaced whole. Only yours: a socket client's keys edit nothing.
@@ -1701,6 +1701,8 @@ The Mac's load sits left of the meeting: `CPU 23% · GPU 8% · Mem 61% · 412 GB
 
 Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, grey in Auto while nothing holds, crossed out when Off; a timed On adds its time left (`3h 12m`), which goes before anything else in a narrow window. A click opens its menu above the bar: Off, Auto (with why: `1 working · on power`, `next run in 3h · on power`, `held 5 min more`, `nothing at work or due`, `paused on battery`), On for 1, 4 or 8 hours (the one on says its time left), and Keep screen unlocked; ✓ marks what is in force. Auto holds on the adapter while an agent works, or an armed routine's run or an armed Later start is due within 12 hours (none while routines are paused): a run only due stops sleep alone, the screen free to lock until its agent works with Keep screen unlocked on; held 5 minutes after the last work; On holds on battery too, then turns to Auto (a restart too). Keep screen unlocked (off by default) keeps the display on and the screen from locking while it holds; off, only sleep is stopped. Only yours: a socket client's click opens nothing and picks nothing.
 
+A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off and See. See shows agents its windows' titles in `windows`; Off hides them. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
+
 ## Settings
 
 ottospace keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
@@ -1769,7 +1771,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `default_effort` | The worker's effort level (`low`, `medium`, `high`, `xhigh`, `max`; small letters): a task on the `default_agent`'s runner with no `@agent@level`, picked level or saved agent's `effort:` starts at it. Shown beside the worker's model in Agents. Passed only where its model takes it; none: the CLI's own | none |
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
 | `agent_mode` | The level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
-| `web_profiles` | Per web profile, what agents may do with its logins: `{"default": {"agents": "act", "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents` (`off`, `see`, `act`) is the most its panes are granted, whatever the robot says; `off` also hides the profile from agents. `devtools` (`off`, `local`: pages on this Mac, `on`): where a task's `web_eval` runs script (with See and act). `reach` (`public`: the internet; `local`: also this Mac, a dev server; `network`: also the local network, another machine or a VM, and any machine that answers, a cloud host's own services included): where a task's `web_go` and `web_open` may send its pages, checked before it goes (a name looked up too, at every reach), and each step after while a task holds the page (a redirect, a script's, the task's click; never yours, but a click in a page a task ran script in): one past it is stopped and the page stays. A response from past it (a name that answered from the local network when fetched: rebinding) leaves the page for a blank one. Never at any reach: unspecified (`0.0.0.0`), multicast, broadcast, a cloud metadata service (`169.254.169.254`). `workspace` lists the reach that holds (`web_go_loopback: false`: `public`). `about`: your words, listed to agents in `workspace`. A key is a profile's name, any case; two for one profile: the stricter. Named but unreadable at start, or the file no JSON object then but naming `web_profiles`: every profile Off until fixed. Never given to a client (`settings`) | `default`: `act`, `local`; another: `act`, `off`; every `reach` `local` |
+| `web_profiles` | Per web profile, what agents may do with its logins: `{"default": {"agents": "act", "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents` (`off`, `see`, `act`) is the most its panes are granted, whatever the robot says; `off` also hides the profile from agents. `devtools` (`off`, `local`: pages on this Mac, `on`): where a task's `web_eval` runs script and `web_network` gives what a request sent, a sign-in's too (with See and act). `reach` (`public`: the internet; `local`: also this Mac, a dev server; `network`: also the local network, another machine or a VM, and any machine that answers, a cloud host's own services included): where a task's `web_go` and `web_open` may send its pages, checked before it goes (a name looked up too, at every reach), and each step after while a task holds the page (a redirect, a script's, the task's click; never yours, but a click in a page a task ran script in): one past it is stopped and the page stays. A response from past it (a name that answered from the local network when fetched: rebinding) leaves the page for a blank one. Never at any reach: unspecified (`0.0.0.0`), multicast, broadcast, a cloud metadata service (`169.254.169.254`). `workspace` lists the reach that holds (`web_go_loopback: false`: `public`). `about`: your words, listed to agents in `workspace`. A key is a profile's name, any case; two for one profile: the stricter. Named but unreadable at start, or the file no JSON object then but naming `web_profiles`: every profile Off until fixed. Never given to a client (`settings`) | `default`: `act`, `local`; another: `act`, `off`; every `reach` `local` |
+| `desktop_grants` | What each app grants agents on the desktop, by bundle id: `{"com.tinyspeck.slackmacgap": "see"}`; `see` shows agents its window titles. An app not here is Off. `act` is kept for the desktop's acts to come; none exists yet, so the menu offers Off and See. Set from the status bar's robot | none |
 | `desktop_arrange` | Whether agents may open apps and place or tile windows on the desktop, for every app; your own asks always may | `true` |
 | `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with its flag on; `parakeet`: NVIDIA's Parakeet TDT v3, 25 languages, by FluidAudio on the Neural Engine, its model 632 MB), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Once in, the model is loaded at ottospace's start; a dictation started while it loads hears you meanwhile (its label says loading) and its words come once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks; a `true` without `translate_tools: true`, given before the translator ran under your permission rules, asks once more), `translate_runner` (`claude`, run under your Claude Code permission rules as a task's agent), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
@@ -1844,7 +1847,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to an idle task (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to a task whose agent runs in ottospace (design: docs/ai/session-send.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2096,21 +2099,24 @@ model's or skill's name.
 ### Machines
 
 Machines (`workers` flag), below History, is where other machines are managed: Workers (paired
-worker machines), Remote UIs (a phone or headset) and Trusted networks. Unfinished: each part comes
-with its slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
+worker machines) and Trusted networks. Unfinished: remote UIs (a phone or headset) come with their
+slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
 
 Trusted networks lists this Mac's network interfaces (`Wi-Fi · en0  192.168.1.20`; a tailnet's
 address says `tailnet`); a click checks one or unchecks it, written to `workers.interfaces`. Under
 them, the address a worker types (`192.168.1.20:7879`) with Copy. To pair a worker: check a network
 it shares with this Mac, Pair a worker…, then on the worker pair with that address (the window's
-field, or `ottospace-worker pair <address>`), which shows a code; type it here, ↵. Both show six
-digits: when they match, allow on the worker, then Pair here. The code is good for one pairing within
+field, or `ottospace-worker pair <address>`), which shows a code; type it in the dialog (three
+groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
+dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
+it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
 two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU and memory while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. Remove forgets its key (and tells it, if connected).
+row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
+tells it, if connected).
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
 each worker's `name`, `state`, `cpu`, `memory`, `lease_left` (ms), `open` and `tasks` (a count):
@@ -2326,7 +2332,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), `web_network`
   lists the requests it made while a task held it (method, type, status, size, time; addresses
-  without their query; never a header or a body; the agent's CLI asks first), and at See
+  without their query; never a header; what each sent, at most 8 KB, only under Develop, until the page goes elsewhere or the grant changes; the agent's CLI asks first), and at See
   `web_wait` waits until a node shows or goes, or with `quiet` (See and act) until the page's requests (`requests`: those whose address holds it) have been in flight none for half a second; a WebSocket or a long poll never keeps it waiting. A task's agent's `web_open` opens its own page in its
   workspace (on show, a split beside its conversation or the focused pane, the keyboard where it was; else, or if it would take the keyboard, a tab behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
   Under Develop (See and act, and the profile's `devtools` for the page: `local`, the default
@@ -2475,8 +2481,6 @@ away and back, or a resize.
 `ottospace skill` prints every request with an example, and what the state fields mean. Fields are
 in `Request` in [`crates/ottospace/src/control.rs`](../crates/ottospace/src/control.rs). Unknown commands and
 fields are refused.
-
-A typed TypeScript client for this socket is in [`sdk/`](../sdk/README.md) (early).
 
 The `alias` above is for a source build. An installed `ottospace` is on your `PATH` already.
 

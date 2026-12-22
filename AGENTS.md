@@ -15,7 +15,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-link` | Remote workers' link (`docs/ai/remote-workers/plan.md`): frames and their limits, the Noise handshakes (`XXpsk3` to pair, `IK` after), the pairing rules and code, the wire messages. Not wired into the app yet | std, serde, serde_json, snow (no getrandom). No sockets, clock or randomness of its own: the time and every random byte are passed in |
 | `ottospace-worker-core` | A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): its policy and `Policy::decide` (origins `Local`, `Main(key)`; every policy change from a main refused), the job table its journal replays, leases, pending approvals, its control socket's messages (`control`: what its window asks and is shown). `ottospace-worker` runs on it | std, serde, `ottospace-link` (pure: its `Key`, `JobId`, `Ticket`), `ottospace-core` (pure: `paths::inside`, shared with Codex's reader). No I/O, clock or randomness of its own: the time is passed in |
 | `ottospace-worker` | The remote worker (bin, macOS and Windows; elsewhere it says so and exits): pairs at its own console, dials paired mains with `IK` (it opens no port), journals and runs their jobs through `ottospace-agents`' `Driver` under a guard (`guard.rs`; Windows: the driver's Job Object), ends a job's every process it can find (`tree.rs`), a control socket in its home for `status`, `stop`, `forget`, `policy` (Windows: a named pipe, `pipe.rs`; `client.rs`, shared with the window); `start-at-login` (a LaunchAgent in `~/Library/LaunchAgents`; Windows: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value; a test run's in its home); the screen's lock (`screen.rs`, `CGSessionCopyCurrentDictionary`; Windows `screen_windows.rs`). Its rules are `ottospace-worker-core`'s | std (TCP to the mains it paired with, a Unix socket in its 0700 home), serde, serde_json, libc, core-foundation (the lock), security-framework (its key in the Keychain; files only in a test run: `OTTOSPACE_E2E` and its own `OTTOSPACE_HOME`); on Windows windows-sys (its key sealed by DPAPI, user scope; its home `%LOCALAPPDATA%\ottospace\worker` under a protected DACL; the pipe, this user only, no remote clients), the link, worker-core, `ottospace-agents`, `ottospace-core`. Spawns the runner CLIs, each with a config folder of its own: signed in there on its own (`login`), else given the user's stored access token alone in a file there (`signin.rs`; read on macOS through a fixed `/usr/bin/security` argv, on Windows from `.credentials.json` in the user's Claude folder; a test run only `OTTOSPACE_SIGN_IN`'s made-up store), never in a job's environment; no listener, no other network |
-| `ottospace-worker-window` | The remote worker's window on its own screen (bin, macOS and Windows; elsewhere it says so and exits): pairing (the code, the six digits, Allow or Reject, what it allows), the policy editor (the local user is the only one who changes policy; the pairing screen's box for the main approving commands), start at login (a box, checked on first run), jobs with Stop and Stop all, Remove a main, the lock. Holds nothing: it asks the running worker over its control socket (the worker's `client.rs`, compiled in) | gpui (the workspace's fork), worker-core (its `control` and `policy` types), serde_json. Spawns `ottospace-worker pair`, `run`, `policy` and `start-at-login`; no network, no files beyond the worker's control socket, `worker.log` and a policy file it hands `policy` and removes |
+| `ottospace-worker-window` | The remote worker's window on its own screen (bin, macOS and Windows; elsewhere it says so and exits): pairing (the code, the six digits, Allow or Reject, what it allows), the policy editor (the local user is the only one who changes policy; the pairing screen's box for the main approving commands), start at login (a box, checked on first run), jobs with Stop and Stop all, Remove a main, the lock. Holds nothing: it asks the running worker over its control socket (the worker's `client.rs`, compiled in) | gpui (the workspace's fork), worker-core (its `control` and `policy` types), `ottospace-link` (the code's `WINDOW_MS`), serde_json. Spawns `ottospace-worker pair`, `run`, `policy` and `start-at-login`; no network, no files beyond the worker's control socket, `worker.log`, the last Mac address (`worker-window-last-mac`) and a policy file it hands `policy` and removes |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
@@ -173,6 +173,9 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_INTERFACES` (made-up JSON: `[{"name":"en0","ip":"192.0.2.10","kind":"Wi-Fi"}]`) are the
   network interfaces the Machines pane lists and workers' listener binds, read only under
   `OTTOSPACE_E2E`; a test run that names none has none (loopback alone), and never reads the Mac's.
+- `OTTOSPACE_PAIRING` (`waiting`, `compare`, `allowed` or `failed`) plays a made-up worker (`atlas`,
+  digits `482913`) through the Machines pairing dialog once it opens, for screenshots; read only
+  under `OTTOSPACE_E2E`. No worker or socket is involved.
 - `OTTOSPACE_POWER` (`{"source":"battery","level":15}`, else the adapter; `level`, the battery's charge in
   percent, optional) is what powers the Mac for Stay awake and the Curtain's battery floor,
   read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
@@ -554,18 +557,16 @@ Design note: `docs/ai/attention/plan.md`.
   -D unused -D unreachable_pub` on the seven pure crates, for Linux and again with `--target
   aarch64-apple-darwin` (no link, no Apple SDK; there `ottospace-worker` too), and for `x86_64-pc-windows-msvc` (no link; there `ottospace-worker` too, not its window, whose GPUI build needs Windows' tools) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
-  `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
-  the SDK's type check and request-fixture tests (`sdk/`, Node).
+  `cargo machete --with-metadata` (an unused dependency fails), and `cargo test` of the pure crates.
 - What `check` does not prove: that `ottospace-mac` and the shell compile (their build scripts run
   `swift build` against Apple's frameworks; GPUI's run `cc` and `bindgen` over the SDK), their
-  clippy and unit tests, `cargo e2e`, the SDK against an instance, `cargo e2e-apps`. Those run in
+  clippy and unit tests, `cargo e2e`, `cargo e2e-apps`. Those run in
   `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
   that asks.
 - `macos.yml`, one build: clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
   its unit tests and `tests/loopback.rs`: macOS only, so on `main`, not on a pull request), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
-  up to three tries, a test that passes on a retry is listed as flaky), the SDK's tests against a
-  private instance, then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
+  up to three tries, a test that passes on a retry is listed as flaky), then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests.
 - On `main`, `ci.yml` calls it on every push (a newer push cancels the older run, so a burst of
@@ -601,7 +602,8 @@ Design note: `docs/ai/attention/plan.md`.
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
   `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
   fake `claude` is `ottospace-worker-fake`) and its window, their clippy (`-D unused`); then the
-  window, beside a live worker, launched and pictured (the artifact `worker-window`); then both in
+  window, beside a live worker, launched and pictured (the artifact `worker-window`), and each
+  pairing screen from a made-up pairing (`OTTOSPACE_WORKER_WINDOW_PAIRING`, in a test run); then both in
   release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
   `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
   Never on pull requests; not in "main is red" yet.
@@ -657,8 +659,8 @@ Design note: `docs/ai/attention/plan.md`.
   `rust-version = "1.100"` checks rustc, at build only; `[resolver] incompatible-rust-versions =
   "allow"`, so it caps no update: run `cargo update` on the latest stable).
   Every cargo build, test, clippy and run in a workflow passes `--locked` (`cargo --locked e2e-apps` for an alias), so CI
-  fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
-  github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
+  fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo and
+  github-actions, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
 - `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
   named as `main-latest`'s: the zip, the DMG, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
@@ -777,13 +779,6 @@ ottospace ctl '{"cmd":"ax_tree"}'   # the focused app pane's accessibility tree,
 
 `crates/ottospace/skill/guide.md` is the agent-facing guide (`ottospace skill` prints it). When
 you add or change a request, update the guide; a unit test parses every example in it.
-
-`sdk/` is the TypeScript client for the socket: one method per `Request`, and the reply typed.
-When you add or change a request, add or change its method in `sdk/src/client.ts` and its call in
-`sdk/test/requests.test.ts`, then run `UPDATE_FIXTURE=1 npm test` in `sdk/` and commit
-`sdk/test/requests.jsonl`: a unit test parses that file with `Request` and fails on a request with
-no method. When the state gains or loses a key, change `sdk/src/types.ts` and `sdk/src/parse.ts`:
-the SDK's tests compare the typed state with a real reply. Design: `docs/ai/sdk.md`.
 
 Agents use the same socket to inspect and drive ottospace. Keep `Request` a closed set, and
 keep the socket same-user only: `type` sends keys to a terminal, which is as strong as a shell.

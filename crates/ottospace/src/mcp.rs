@@ -128,7 +128,7 @@ const TOOLS: [Tool; 44] = [
     },
     Tool {
         name: "web_network",
-        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
         cmd: Some("web_network"),
         args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
     },
@@ -283,7 +283,7 @@ const TOOLS: [Tool; 44] = [
     },
     Tool {
         name: "session_drafts",
-        about: "Your drafts' statuses: pending, declined, expired, delivered, failed.",
+        about: "Your drafts' statuses: pending, declined, expired, queued, delivered, failed.",
         cmd: Some("session_drafts"),
         args: &[],
     },
