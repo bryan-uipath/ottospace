@@ -6077,6 +6077,8 @@ impl Workspace {
                 "city_fade_frames": self.city_fade_frames(),
                 // Frames a city's first picture rising painted: none at rest or under Reduce Motion.
                 "city_rise_frames": self.city_rise_frames(),
+                // Rises started: one per folder a place shows, none under Reduce Motion.
+                "city_rises": self.city_rises(),
                 // Frames an agent's icon in the code city asked for as it glided: none at rest or under Reduce Motion.
                 "city_agent_frames": self.city_agent_frames(),
                 // Frames a busy agent's pulse in the code city asked for: none once its calls end, none under Reduce Motion.
