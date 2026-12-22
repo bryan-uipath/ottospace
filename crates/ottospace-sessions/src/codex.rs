@@ -688,7 +688,9 @@ mod tests {
         let end = |id: &str, said: &str| {
             record(
                 "response_item",
-                json!({"type": "function_call_output", "call_id": id, "output": [{"type": "text", "text": said}]}),
+                json!({"type": "function_call_output", "call_id": id, "output": [
+                    {"type": "input_text", "text": "Wall time: 0.0100 seconds\nOutput:"},
+                    {"type": "input_text", "text": said}]}),
             )
         };
         let page = r#"{"url":"https://example.com/a"}"#;

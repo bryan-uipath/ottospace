@@ -241,15 +241,15 @@ impl Gist {
     }
 }
 
-/// A tool result's text: a string, or the text of its blocks, one a line; images and the
+/// A tool result's text: a string, or the text of its blocks (Codex's file: `input_text`), one a line; images and the
 /// rest left out. At most `MAX_OUTPUT` bytes.
 pub fn output(content: &Value) -> Text {
     let mut out = String::new();
     match content {
         Value::String(text) => out.push_str(cut(text, MAX_OUTPUT)),
         Value::Array(blocks) => {
-            for text in blocks.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str())
-            {
+            let texts = blocks.iter().filter(|block| block["type"] == "text" || block["type"] == "input_text");
+            for text in texts.filter_map(|block| block["text"].as_str()) {
                 if out.len() >= MAX_OUTPUT {
                     break;
                 }
