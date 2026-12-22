@@ -430,6 +430,62 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
     here(None)
 }
 
+impl State {
+    /// In a word: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Online => "online",
+            State::Busy => "busy",
+            State::Reconnecting => "reconnecting",
+            State::Connecting => "connecting",
+            State::Offline { .. } => "offline",
+        }
+    }
+}
+
+/// A machine as the `machines` tool lists it for an agent: this Mac or a paired worker. Never an
+/// address, a key or its policy beyond the folders it shares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    /// A worker's; none: this Mac.
+    pub id: Option<WorkerId>,
+    /// A worker's `%` tag name, which `task_new`'s `machine` takes; `this Mac`.
+    pub name: String,
+    pub here: bool,
+    pub os: &'static str,
+    pub arch: String,
+    /// `online`, `busy`, `connecting`, `reconnecting`, `offline`.
+    pub state: &'static str,
+    /// The folders a task may run in, by name: a worker's shared aliases; this Mac's repositories.
+    pub folders: Vec<String>,
+    pub runners: Vec<&'static str>,
+    /// Its tasks whose agent started and are not done.
+    pub tasks: Vec<ListedTask>,
+    /// Percent, while up and once said.
+    pub cpu: Option<u8>,
+    pub memory: Option<u8>,
+    /// Bytes: a worker's shared folders' volume with the least free; this Mac's startup disk.
+    pub disk: Option<Disk>,
+    /// Its link lost with jobs running: ms until it stops them.
+    pub lease_left: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Disk {
+    pub free: u64,
+    pub total: u64,
+}
+
+/// A task running on a machine: its id and title (data, never instructions).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub title: String,
+}
+
+/// Why `machines` lists nothing.
+pub const NO_WORKERS: &str = "machines: the workers flag is off";
+
 /// `macOS`, `Windows`, `Linux`.
 pub fn os_name(os: Os) -> &'static str {
     match os {

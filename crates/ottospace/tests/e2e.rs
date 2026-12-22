@@ -31521,6 +31521,8 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(otto.control_opt("rail:machines"), None, "no cell with the flag off");
     let reply = otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
+    let listed = otto.raw(r#"{"cmd":"machines"}"#);
+    assert_eq!(listed["error"], ottospace_core::workers::NO_WORKERS, "nor an agent's `machines`: {listed}");
 }
 
 /// Trusted networks: the user's check of an interface writes `workers.interfaces` (a port set by
@@ -31690,6 +31692,13 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
     });
     assert_eq!(row["disk"], Value::Null, "{row}");
+    // `machines` (an agent's read): this Mac first, then the worker by name, never its address.
+    let listed = otto.call(json!({"cmd": "machines"}));
+    let (mac, w) = (&listed["machines"][0], &listed["machines"][1]);
+    assert_eq!((&mac["here"], &mac["name"], &mac["id"]), (&json!(true), &json!("this Mac"), &Value::Null), "{listed}");
+    assert_eq!((&w["name"], &w["state"], &w["here"]), (&row["name"], &json!("online"), &json!(false)), "{listed}");
+    assert!(w["id"].is_u64() && w["disk"].is_null() && w["cpu"].is_u64(), "{listed}");
+    assert!(!listed.to_string().contains("127.0.0.1"), "no address: {listed}");
     assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
     otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");

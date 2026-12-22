@@ -430,6 +430,7 @@ ottospace ctl '{"cmd":"session_send","to":{"task":7},"text":"The loop is a retry
 ottospace ctl '{"cmd":"session_drafts"}'
 ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
 ottospace ctl '{"cmd":"task_list"}'
+ottospace ctl '{"cmd":"machines"}'  # this Mac and each paired worker: state, folders, load
 ottospace ctl '{"cmd":"task_pop"}'
 ottospace ctl '{"cmd":"task_open","id":1}'
 ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":10800}'  # seconds optional: an hour
