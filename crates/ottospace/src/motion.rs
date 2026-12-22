@@ -189,7 +189,7 @@ mod tests {
         ("notices.rs", 1),
         ("overlays.rs", 1),
         ("scrollbar.rs", 1),
-        ("seal.rs", 2),
+        ("seal.rs", 1),
         ("viewer.rs", 2),
         ("zoom.rs", 1),
     ];

@@ -28318,7 +28318,7 @@ fn bug_the_brief_names_the_animations_just_before_its_key() {
     let otto = Otto::launch_with("bug-motion", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.call(json!({"cmd": "close"}));
-    // It rises, or on a slow GPU fades in: either is over once the trace says so.
+    // Its grid fades in, then it rises (none on a slow GPU): the one the trace says ended last.
     let ended = |o: &Otto| {
         let trace = o.call(json!({"cmd": "trace"}))["trace"].as_str()?.to_string();
         let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());

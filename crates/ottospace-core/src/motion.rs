@@ -20,7 +20,8 @@ const TOGETHER_MS: u64 = 1_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Anim {
-    /// A place's first city growing out of its grid, and its first picture fading in instead.
+    /// A place's first city growing out of its grid; its first picture (that grid's, else its
+    /// city's) fading in.
     CityRise,
     CityFade,
     /// A new task's city easing into its pane; any other ease of a city's camera.
