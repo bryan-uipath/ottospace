@@ -27,7 +27,7 @@ pub enum Page {
     File { path: String },
 }
 
-/// How large a page's picture (`picture`, pixels at `scale`) is drawn in its place (points): it
+/// How large a page's picture (`picture`, pixels, painted at `scale`) is drawn in its place (points): it
 /// fills the place once painted at its size (to a point: Chromium's sizes are whole points). Until
 /// then, its place resized, at its own size from the top left, cut or with ground beside it: never
 /// stretched. e.g. 500 wide in a place now 1000: 500.

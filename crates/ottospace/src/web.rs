@@ -499,6 +499,10 @@ mod cef_pages {
         seq: u64,
         /// `surface` is our copy (`Copier`), not Chromium's own, reused once its paint returns.
         copied: bool,
+        /// The scale `surface` was painted at: drawn at its own size on a display of another.
+        painted_scale: f32,
+        /// Paints fitted in the page's old size since the last that was not (`SKIPS`).
+        skipped: u8,
         /// The paints so far when its main frame last committed a web address (http, https): a
         /// recording takes only paints after it, never a local file's left on show. None: not on one.
         web_since: Option<u64>,
@@ -723,6 +727,9 @@ mod cef_pages {
         /// listener there: the page's events and this link's answers, to its DevTools.
         relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
+
+    /// The most paints in a row `skip` leaves out.
+    const SKIPS: u8 = 10;
 
     impl Frame {
         /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
@@ -1150,10 +1157,9 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
-                // The page at its new size fitted inside its old one, black at the sides: the last
-                // picture stays until Chromium paints at the new size.
-                let (all, page) = (&info.extra.visible_rect, &info.extra.content_rect);
-                let fitted = !popup && (page.width + 1 < all.width || page.height + 1 < all.height);
+                if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
+                    return;
+                }
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -1179,12 +1185,14 @@ mod cef_pages {
                 let copied = copy.is_some();
                 let buffer = Some(copy.unwrap_or(wrapped));
                 let mut frame = self.painter.frame.borrow_mut();
-                let fitted = fitted && frame.surface.is_some();
                 match (popup, frame.popup.as_mut()) {
-                    (false, _) if fitted => {}
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
                         frame.copied = copied;
+                        // Of an older size (asked again below), it is as the one before it.
+                        if frame.fits() || frame.painted_scale == 0. {
+                            frame.painted_scale = frame.scale;
+                        }
                         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
                     }
                     (true, Some(shown)) => shown.1 = buffer,
@@ -1219,6 +1227,34 @@ mod cef_pages {
                 super::PAINTED.ring();
             }
         }
+    }
+
+    /// Whether this paint is the page's new size fitted inside its old one, black at the sides: not
+    /// shown, the last picture stays and Chromium is asked again. Past `SKIPS` in a row it is shown:
+    /// a page is never left on an old picture.
+    fn skip(frame: &RefCell<Frame>, browser: Option<&Browser>, info: &AcceleratedPaintInfo) -> bool {
+        let (all, page) = (&info.extra.visible_rect, &info.extra.content_rect);
+        let fitted = page.width < all.width || page.height < all.height;
+        let mut frame = frame.borrow_mut();
+        frame.skipped = if fitted { frame.skipped.saturating_add(1) } else { 0 };
+        if !fitted || frame.skipped > SKIPS {
+            return false;
+        }
+        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+        let wait = frame.chat.then(|| {
+            (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
+            hold(frame.begun, REFRESH)
+        });
+        drop(frame);
+        if let Some(wait) = wait {
+            pace_at(wait);
+        }
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            resync(&host);
+            // Its size may be as it was: a resync alone then paints nothing.
+            host.invalidate(PaintElementType::default());
+        }
+        true
     }
 
     /// Copies Chromium's frames on the GPU into buffers of our own (a pool per size: the page's, a popup's).
@@ -3043,7 +3079,10 @@ mod cef_pages {
     /// `page` following its place's size; its newest frame `painted`, or none.
     fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let surface_now = {
+            let frame = page.frame.borrow();
+            frame.surface.clone().filter(|_| painted).map(|buffer| (buffer, frame.painted_scale))
+        };
         let popup =
             page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
@@ -3087,9 +3126,11 @@ mod cef_pages {
                 )
                 .size_full(),
             )
-            .when_some(surface_now, |d, buffer| {
+            .when_some(surface_now, |d, (buffer, scale)| {
                 d.child(
-                    canvas(|_, _, _| {}, move |place, _, window, _| paint(place, buffer, window)).absolute().inset_0(),
+                    canvas(|_, _, _| {}, move |place, _, window, _| paint(place, buffer, scale, window))
+                        .absolute()
+                        .inset_0(),
                 )
             })
             // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
@@ -3111,14 +3152,18 @@ mod cef_pages {
 
     /// A page's picture in its place, never stretched (`picture_size`): one of an older size on the
     /// page's own ground until Chromium paints the new one.
-    fn paint(place: gpui::Bounds<Pixels>, buffer: CVPixelBuffer, window: &mut gpui::Window) {
+    fn paint(place: gpui::Bounds<Pixels>, buffer: CVPixelBuffer, scale: f32, window: &mut gpui::Window) {
         let points = (f32::from(place.size.width), f32::from(place.size.height));
         let picture = (buffer.get_width(), buffer.get_height());
-        let (w, h) = ottospace_core::model::web::picture_size(points, picture, window.scale_factor());
+        let (w, h) = ottospace_core::model::web::picture_size(points, picture, scale);
         if (w < points.0 || h < points.1)
             && let Some(ground) = ground(&buffer)
         {
-            window.paint_quad(gpui::fill(place, ground));
+            // Beside it and below it alone: a see-through page keeps what is under it.
+            let below = gpui::size(px(w.min(points.0)), px((points.1 - h).max(0.)));
+            let beside = gpui::size(px((points.0 - w).max(0.)), place.size.height);
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(0.), px(h)), below), ground));
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(w), px(0.)), beside), ground));
         }
         window.paint_surface(gpui::Bounds::new(place.origin, gpui::size(px(w), px(h))), buffer);
     }
@@ -3137,7 +3182,9 @@ mod cef_pages {
         };
         buffer.unlock_base_address(READ);
         let [b, g, r, a] = pixel?.map(|v| f32::from(v) / 255.);
-        Some(gpui::Rgba { r, g, b, a })
+        // Its colours are multiplied by its alpha.
+        let whole = |v: f32| if a > 0. { v / a } else { 0. };
+        Some(gpui::Rgba { r: whole(r), g: whole(g), b: whole(b), a })
     }
 
     /// The main run loop's timer that does Chromium's work, made once Chromium started.
@@ -3600,6 +3647,8 @@ mod cef_pages {
             painted: None,
             scale: SCALE.get(),
             surface: None,
+            painted_scale: 0.,
+            skipped: 0,
             seq: 0,
             copied: false,
             web_since: None,
