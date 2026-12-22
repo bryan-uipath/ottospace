@@ -1624,6 +1624,8 @@ impl Workspace {
                         spread_radius: px(spread),
                     };
                     let round = gpui::Corners::all(px(1.));
+                    // Over the gutter too: at the first column it spreads both ways.
+                    let clip = Bounds::from_corners(clip.origin - point(px(GLOW_W), px(0.)), clip.bottom_right());
                     window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
                         window.paint_shadows(glow, round, &[shade(0.45, 14., 4.), shade(0.5, 3., 0.)]);
                     });
