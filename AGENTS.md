@@ -543,8 +543,8 @@ Design note: `docs/ai/attention/plan.md`.
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`
   request's events, as real input. See `docs/ai/web-conversation.md`.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
-  in Done's seal. `counts.seal_frames` and `counts.seal_spark_frames` count the frames Done's seal,
-  fold and land (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
+  in Done's seal. `counts.seal_frames` and `counts.seal_confetti_frames` count the frames of Done's
+  seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);

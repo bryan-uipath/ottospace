@@ -1803,6 +1803,12 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::model::call_rows::{Go, Opened};
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
+        }
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
+        }
         let opened = if g.rng.coin() {
             Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string(), page: g.rng.coin() }
         } else {
@@ -6741,12 +6747,14 @@ impl Run {
             ensure!(main == into, "left the overview of {was:?} for tab {main}, not {into}");
         }
         // Only the user's own act opens Decisions: ⌘J, or Done (its key, the header's, or yes to its
-        // question) that hid its workspace (#642: what needs you next shows instead).
+        // question) that hid its workspace (#642: what needs you next shows instead), or a proposed
+        // setting's row.
         let opened = !decisions_before && m.decisions.is_some();
         let done = matches!(action, Action::TaskDone { .. } | Action::TaskDoneAsked { .. })
             || (action == Action::QuitConfirm && done_asked.is_some());
         let hid = done && m.finish.offer.as_ref().is_some_and(|offer| offer.hid == Some(true));
-        let by_user = action == Action::DecisionsOpen || hid;
+        let row = matches!(action, Action::CallGo { go: crate::model::call_rows::Go::Setting { .. } });
+        let by_user = action == Action::DecisionsOpen || hid || row;
         ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
@@ -9064,7 +9072,7 @@ impl Run {
                     );
                 }
                 // The seal plays for the user's own Done, of a task now done and put away.
-                Effect::Seal { task } => {
+                Effect::Seal { task, .. } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
                         user && matches!(
@@ -10264,6 +10272,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            // What a call's pane showed, inside `go`.
+            _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
+                out += &format!("crate::model::call_rows::Opened::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()

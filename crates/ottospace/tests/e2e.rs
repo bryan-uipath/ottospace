@@ -7025,6 +7025,38 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
+/// The sidebar, pinned then unpinned, stays where it is: no frame slides it (it vanished, then slid
+/// in again). Closed while pinned it goes at once; opened floating again, it slides.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_unpinned_sidebar_stays_where_it_is() {
+    let otto = Otto::launch_with("unpin", &[]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let x = |o: &Value| o["overlays"]["sidebar"].as_array().map(|_| rect(&o["overlays"]["sidebar"])[0]);
+    let frames = |o: &Otto| o.drawn()["counts"]["overlay_frames"].clone();
+    // In place, and its slide asks for no more frames.
+    let before = otto.wait_for("it slid in", |o| {
+        let drawn = o.drawn();
+        let count = drawn["counts"]["overlay_frames"].clone();
+        (x(&drawn).is_some_and(|x| (x - 56.).abs() < 1.5) && frames(o) == count).then_some(count)
+    });
+    for pinned in [true, false, true] {
+        let reply = otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+        assert_eq!(reply["state"]["sidebar_pinned"], pinned);
+        assert!(x(&reply).is_some_and(|x| (x - 56.).abs() < 1.5), "moved, pinned {pinned}: {}", reply["overlays"]);
+        assert_eq!(frames(&otto), before, "slid, pinned {pinned}");
+    }
+    assert_eq!(x(&otto.user_key("cmd-shift-l")), None, "closed at once");
+    assert_eq!(frames(&otto), before);
+    // Unpinned while closed: the next opening slides.
+    otto.user_key("cmd-shift-l");
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.user_key("cmd-shift-l");
+    otto.wait_for("it slid back", |o| x(&o.drawn()).is_none().then_some(()));
+    assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
@@ -20891,17 +20923,16 @@ fn a_done_task_leaves_its_repo_row_and_its_workspaces_item_until_undo() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The seal, fold and land of the user's Done: frames while it plays (about 0.8 s), sparks among
-/// them, then none: at rest it asks for no frame.
+/// The seal of the user's Done: frames while it plays (0.9 s), confetti among them, then none: at rest it asks for no frame.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn dones_seal_plays_its_frames_and_stops() {
     let (root, _record, otto) = finish_launch("seal");
     let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
-    assert_eq!((&counts(&otto)["seal_frames"], &counts(&otto)["seal_spark_frames"]), (&json!(0), &json!(0)));
+    assert_eq!((&counts(&otto)["seal_frames"], &counts(&otto)["seal_confetti_frames"]), (&json!(0), &json!(0)));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
-    otto.wait_for("the seal's frames", |o| (counts(o)["seal_spark_frames"].as_u64()? > 0).then_some(()));
+    otto.wait_for("the seal's frames", |o| (counts(o)["seal_confetti_frames"].as_u64()? > 0).then_some(()));
     let done = otto.wait_for("the seal at rest", |o| {
         let before = counts(o)["seal_frames"].clone();
         std::thread::sleep(Duration::from_millis(300));
@@ -20933,18 +20964,18 @@ fn an_undo_stops_dones_seal() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// With Reduce Motion (a test run's `OTTOSPACE_REDUCE_MOTION`): the seal plays still, the drawer
-/// fades; no frame of it has sparks.
+/// With Reduce Motion (a test run's `OTTOSPACE_REDUCE_MOTION`): the ✓ shows still; no frame
+/// of it has confetti.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn dones_seal_has_no_sparks_with_reduce_motion() {
+fn dones_seal_has_no_confetti_with_reduce_motion() {
     let (root, _record, otto) = finish_launch_with("seal-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
     let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
     otto.wait_for("the seal's frames", |o| (counts(o)["seal_frames"].as_u64()? > 2).then_some(()));
     std::thread::sleep(Duration::from_millis(1000));
-    assert_eq!(counts(&otto)["seal_spark_frames"], 0, "{}", counts(&otto));
+    assert_eq!(counts(&otto)["seal_confetti_frames"], 0, "{}", counts(&otto));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21166,7 +21197,11 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     std::fs::remove_file(Path::new(&made).join("notes.md")).unwrap();
     otto.user_start();
     otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));
+    let seals = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["seal_confetti_frames"].as_u64().unwrap_or(0);
+    let sealed = seals(&otto);
     otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    // Its workspace closes with it: the seal plays all the same, over what is next.
+    otto.wait_for("the seal's confetti", |o| (seals(o) > sealed).then_some(()));
     otto.wait_for("the worktree removed", |o| {
         let gone = !Path::new(&made).exists();
         let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);
@@ -34296,6 +34331,70 @@ fn a_pane_a_call_opened_opens_again_from_its_row() {
         otto.wait_for("it closed", |o| shown(o).is_empty().then_some(()));
         otto.user_click(middle(otto.control(&row)));
         otto.wait_for("its pane again", |o| (shown(o).len() == 1).then_some(()));
+    }
+}
+
+/// A task an agent filed (`task_new`) and a setting it proposed (`settings_propose`) are rows of their
+/// own: the user's click opens the setting's card while it waits, and the task's conversation.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_a_call_filed_and_a_setting_it_proposed_open_from_their_rows() {
+    let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
+        let name = if bin.is_some() { "filed-web" } else { "filed" };
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130010";
+        let line = |kind: &str, content: Value| {
+            json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
+                .to_string()
+        };
+        let call = |id: &str, tool: &str, input: Value, reply: Value| {
+            let end =
+                json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": reply.to_string()});
+            let start =
+                json!({"type": "tool_use", "id": id, "name": format!("mcp__ottospace_task__{tool}"), "input": input});
+            [line("assistant", start), line("user", end)].join("\n")
+        };
+        let turn = [
+            call("toolu_a", "task_new", json!({"line": "second >app"}), json!({"ok": true, "task": {"id": 2}})),
+            call(
+                "toolu_b",
+                "settings_propose",
+                json!({"key": "opacity", "value": 0.8, "why": "made-up"}),
+                json!({"ok": true, "status": "pending", "revision": 1}),
+            ),
+            json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+        ]
+        .join("\n");
+        let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
+        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let otto = match &bin {
+            Some(bin) => launch_web(bin, name, &env_refs),
+            None => launch_env(name, &env),
+        };
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+        otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(1);
+        let rows = otto.wait_for("both rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 2));
+        let (task, setting) = (rows[0].0.clone(), rows[1].0.clone());
+        let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+        let decisions = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["decisions"].clone();
+        // Nothing waits: its row opens nothing.
+        otto.user_click(middle(otto.control(&setting)));
+        assert_eq!(decisions(&otto), Value::Null);
+        let ask = json!({"cmd": "settings_propose", "key": "opacity", "value": 0.8, "why": "made-up"});
+        let revision = otto.call(ask)["revision"].clone();
+        otto.click(middle(otto.control(&setting)), 1);
+        assert_eq!(decisions(&otto), Value::Null, "a client's click");
+        otto.user_click(middle(otto.control(&setting)));
+        otto.wait_for("its card", |o| (decisions(o)["week"]["setting"] == revision).then_some(()));
+        otto.user_key("escape");
+        otto.wait_for("the conversation again", |o| o.control_opt(&task));
+        otto.user_click(middle(otto.control(&task)));
+        otto.wait_for("the task's conversation", |o| {
+            (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == 2).then_some(())
+        });
     }
 }
 
