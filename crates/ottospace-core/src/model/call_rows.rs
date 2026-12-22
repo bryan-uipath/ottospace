@@ -8,7 +8,7 @@ use super::{Effect, Kind, Model, PaneId, web};
 use crate::ax_web::same_address;
 use crate::layout::Axis;
 use crate::talk::Subject;
-use crate::tasks::{State, TaskId};
+use crate::tasks::{Group, State, TaskId};
 use crate::transcript::{Call, Entry, Item, clean, cut};
 
 pub(crate) const USERS_ALONE: &str = "only the user goes where a call's row leads";
@@ -50,7 +50,7 @@ pub enum Go {
     Pane(Opened),
     /// The task it filed: its conversation.
     Task(TaskId),
-    /// The setting it proposed, as JSON text: its card in Decisions, while it waits.
+    /// The setting it proposed, as JSON text: Decisions, while a proposal of that value waits.
     Setting { key: String, value: String },
 }
 
@@ -101,8 +101,8 @@ fn page(input: &str) -> Option<Go> {
 
 /// `task_new`: the task its reply says it filed.
 fn task(reply: &str) -> Option<Go> {
-    let json: serde_json::Value = serde_json::from_str(reply).ok()?;
-    Some(Go::Task(json["task"]["id"].as_u64()?.try_into().ok()?))
+    let id = crate::evidence::in_reply(reply, &|reply| reply.get("task")?["id"].as_u64())?;
+    Some(Go::Task(id.try_into().ok()?))
 }
 
 /// `settings_propose`: a key an agent may propose, and its value.
@@ -112,14 +112,14 @@ fn setting(input: &str) -> Option<Go> {
     Some(Go::Setting { key: key.into(), value: json.get("value")?.to_string() })
 }
 
-/// A task's state as its row says it.
+/// How a task stands, by its group in the inbox.
 fn stands(state: State) -> &'static str {
-    match state {
-        State::Captured | State::Triaged => "not started",
-        State::Running => "running",
-        State::NeedsYou | State::Review => "needs you",
-        State::Stale | State::Parked => "waiting",
-        State::Done | State::Cleaned => "done",
+    match state.group() {
+        Some(Group::Captured) => "not started",
+        Some(Group::Running) => "running",
+        Some(Group::NeedsYou) => "needs you",
+        Some(Group::OnHold) => "on hold",
+        Some(Group::Done) | None => "done",
     }
 }
 
@@ -143,9 +143,9 @@ impl Model {
                 let said = if there { "open" } else { "Reopen" };
                 Link { mark: "◫", label: format!("Opened {}", opened.label(repo)), said, lit: !there }
             }
-            // One deleted since leads nowhere: an ordinary call.
+            // One dismissed since leads nowhere: an ordinary call.
             Go::Task(id) => {
-                let task = self.tasks.get(id)?;
+                let task = self.tasks.live(id)?;
                 let name = clean(task.shown_name(self.briefing.names));
                 let label = format!("Filed “{}”", cut(&name, crate::gist::MAX_LINE));
                 Link { mark: "○", label, said: stands(task.state), lit: false }
@@ -162,7 +162,7 @@ impl Model {
     pub(super) fn call_go(&mut self, go: Go, effects: &mut Vec<Effect>) {
         match go {
             Go::Pane(opened) => self.reopen(opened, effects),
-            Go::Task(id) if self.tasks.get(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
+            Go::Task(id) if self.tasks.live(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
             // Settled since: nothing to review, and Decisions would show another card.
             Go::Setting { key, value } if self.setting_asks.waits(&key, &value) => self.open_decisions(effects),
             Go::Task(_) | Go::Setting { .. } => {}
@@ -331,8 +331,11 @@ mod tests {
         assert!(m.talk.is_none(), "a client's opens nothing");
         m.update(Action::CallGo { go });
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(id)));
-        let gone = call("task_new", "{}", r#"{"ok":true,"task":{"id":99}}"#);
-        assert_eq!(m.call_link(&gone, None), None, "deleted: an ordinary call");
+        // As Codex's file has it.
+        let headed = format!("Wall time: 0.01 seconds\nOutput:\n{{\"ok\":true,\"task\":{{\"id\":{id}}}}}");
+        assert_eq!(super::go(&call("task_new", "{}", &headed)), Some(Go::Task(id)));
+        m.update(Action::TaskDismiss { id });
+        assert_eq!(m.call_link(&filed, None), None, "dismissed: an ordinary call");
     }
 
     #[test]
@@ -349,5 +352,6 @@ mod tests {
         assert_eq!(said(&m), Some(("Proposed opacity".into(), "Review")));
         m.update(go);
         assert!(m.panes.iter().any(|pane| pane.kind == Kind::Decision), "its card");
+        assert!(m.decisions.as_ref().is_some_and(|run| !run.changed), "its first key answers it");
     }
 }

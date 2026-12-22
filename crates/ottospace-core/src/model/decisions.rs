@@ -845,6 +845,7 @@ pub(super) fn answers(action: &Action) -> bool {
     matches!(
         action,
         Action::DecisionsOpen
+            | Action::CallGo { go: super::call_rows::Go::Setting { .. } }
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
             | Action::DecisionsLater { .. }
