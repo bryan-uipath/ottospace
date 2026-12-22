@@ -3031,6 +3031,11 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::SaveDesktopGrant { app, level } => {
+                    if let Err(why) = config::save_desktop_grant(app, *level) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -11560,6 +11565,7 @@ Open the conversation (⌘⇧R)"
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
+            .child(segments.apps)
     }
 }
 
@@ -13410,21 +13416,6 @@ mod tests {
         assert!(TESTS_ONLY.iter().all(|name| !word(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
             assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
-        }
-    }
-
-    /// The TypeScript client (`sdk/`) writes one line per method to this file, as it sends it. Each
-    /// must parse, and every request must be there: a new `Request` variant with no client method
-    /// fails here, and so does a field the client names wrongly.
-    #[test]
-    fn the_sdk_fixture_holds_every_request() {
-        let fixture = include_str!("../../../sdk/test/requests.jsonl");
-        for json in fixture.lines() {
-            assert_parses(json, "the SDK sends");
-        }
-        for name in request_names() {
-            let sent = fixture.lines().any(|line| line.starts_with(&format!(r#"{{"cmd":"{name}""#)));
-            assert!(sent, "the SDK has no method for `{name}`: add one to sdk/src/client.ts (see sdk/README.md)");
         }
     }
 

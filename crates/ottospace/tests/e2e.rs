@@ -21924,6 +21924,45 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
     assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
 }
 
+/// The status bar's robot lists the desktop's apps; the user's pick of See is that app's level in
+/// `windows`, and is kept in `settings.json`. A client's click opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_user_grants_an_app_from_the_status_bars_robot() {
+    let home = user_folder("desktop-grants", r#"{"repos": []}"#);
+    let otto = Otto::launch_with("desktop-grants", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let frame = json!({"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0});
+    let window = |id: u32, name: &str| {
+        let app = format!("com.example.{}", name.to_lowercase());
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "Made-up title", "front": false})
+    };
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, "Notes"), window(2, "Mail")]}));
+    let robot =
+        otto.wait_for("the robot", |o| Some(o.drawn()["status_bar"]["apps"].clone()).filter(|r| r["rect"].is_array()));
+    assert_eq!(robot["granted"], 0, "{robot}");
+    let p = at(rect(&robot["rect"]), 0.5, 0.5);
+    otto.click(p, 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client's click opened it");
+    otto.user_click(p);
+    let labels = |o: &Otto| {
+        let menu = o.drawn()["row_menu"].clone();
+        (menu["items"].as_array().unwrap().iter())
+            .filter_map(|i| i["label"].as_str().map(String::from))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
+    let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    otto.user_click(item(&otto, 1));
+    assert_eq!(labels(&otto), ["✓ Off", "See"]);
+    otto.user_click(item(&otto, 1));
+    otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
+    let listed = otto.call(json!({"cmd": "windows"}));
+    let notes = listed["windows"].as_array().unwrap().iter().find(|w| w["id"] == 1).cloned().unwrap_or_default();
+    assert_eq!(notes["level"], "see", "{listed}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved["desktop_grants"], json!({"com.example.notes": "see"}), "{saved}");
+}
+
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
 /// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
 /// `displays` says where ottospace's own window is.
@@ -26226,8 +26265,13 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert_eq!(view(&otto.user_key("cmd-z"), 2)["dirty"], Value::Null);
     assert_eq!(title(&otto).as_deref(), Some("link.rs"));
     assert_eq!(view(&otto.user_key("cmd-shift-z"), 2)["dirty"], true);
+    // ⌃W deletes the word before the caret; ⌘Z puts it back.
+    assert_eq!(view(&otto.user_key("ctrl-w"), 2)["cursor"], 10);
+    assert_eq!(view(&otto.user_key("cmd-z"), 2)["cursor"], 12);
     // A client's ⌘S is refused; the user's writes through the link.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-s"}).to_string());
+    assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "ctrl-w"}).to_string());
     assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
     // Nor does a client's letter type into it.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "q"}).to_string());

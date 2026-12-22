@@ -4822,6 +4822,7 @@ name = "ottospace-worker-window"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "ottospace-link",
  "ottospace-worker-core",
  "serde_json",
 ]
