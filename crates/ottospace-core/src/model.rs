@@ -2794,6 +2794,10 @@ pub enum Action {
     TalkModel {
         model: String,
     },
+    /// The user's act on the shown composer's `@` dropdown (`mention.rs`). Only the user's.
+    TalkMention {
+        act: mention::Mention,
+    },
     /// The shown task's agent at `effort` (none: its saved agent's, else the worker's), one its
     /// runner and model take (`talk_efforts`). Idle, its agent goes on with its session at it now;
     /// mid-turn, from its next start. Only the user's.
@@ -4370,6 +4374,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -5064,6 +5069,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -6151,6 +6157,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+pub mod mention;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -6328,6 +6335,15 @@ pub struct Model {
     known_place: Option<String>,
     #[serde(skip)]
     menu: Menu,
+    /// The conversation composer's `@` dropdown, as `menu` is the new-task box's.
+    #[serde(skip)]
+    mention: Menu,
+    /// The conversation whose last message tagged several agents: its composer says so once.
+    #[serde(skip)]
+    several: Option<crate::talk::Subject>,
+    /// The conversation `mention` was done in.
+    #[serde(skip)]
+    mention_of: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -6994,6 +7010,9 @@ impl Default for Model {
             known_typing: None,
             known_place: None,
             menu: Menu::default(),
+            mention: Menu::default(),
+            several: None,
+            mention_of: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -8004,6 +8023,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -11039,8 +11059,6 @@ impl Model {
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
-            | Action::TalkSend
-            | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
             | Action::QueueSendAll
@@ -11051,6 +11069,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -11058,6 +11077,9 @@ impl Model {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+            action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
+            action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -17169,6 +17191,7 @@ mod tests {
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
+        Action::TalkMention { .. },
         Action::TalkEffort { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
@@ -17845,6 +17868,7 @@ mod tests {
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
+            Action::TalkMention { act: mention::Mention::Close },
             Action::TalkEffort { effort: Some("high".into()) },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
@@ -17984,6 +18008,7 @@ mod tests {
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
+                | Action::TalkMention { .. }
                 | Action::TalkEffort { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
