@@ -188,7 +188,7 @@ body.calm .flip .it.leave, body.calm .flip .it.enter, body.calm .mx i.flare { an
 body.calm .flip .it.leave { opacity: 0; }
 body.calm .flip .it.enter { opacity: 1; }
 /* Reduce Motion: every state change at once. */
-body.calm, body.calm * { transition: none !important; }
+body.calm * { transition: none !important; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
