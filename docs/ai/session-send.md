@@ -16,6 +16,10 @@ the person's decision to pass it on.
 Goal: A drafts the message; the person sees it with its context and sends it in one key, or says
 no. Nothing reaches B without that key.
 
+Claude Code's own `SendMessage` goes around all of this: it writes to the other session's socket,
+with no draft and no key. ottospace cannot stop it, but draws it in the recipient's conversation
+("From another session “name”", `Event::Peer`), never as the user's words.
+
 ## Rules it answers to
 
 - **Human attention.** A draft waiting joins ⌘J's where-next list in the Decisions workspace, as

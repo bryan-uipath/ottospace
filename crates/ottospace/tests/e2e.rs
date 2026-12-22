@@ -21549,6 +21549,27 @@ fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Ott
     (root, record, otto, pass)
 }
 
+/// Another session's message by Claude Code's own `SendMessage`: its own entry between the replies,
+/// drawn as a message's card, its words never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_peers_message_is_drawn_where_it_came() {
+    let peer = json!({"type": "user", "isReplay": true, "message": {"content": "wrapped"},
+        "origin": {"kind": "peer", "name": "bright-beacon", "body": "zebracorn: add it"}});
+    let turn = [said("Pushed."), peer.to_string(), said("A follow-up then.")].join("\n");
+    let (root, _, otto, _) = two_agents("peer-message", &[("turn1.jsonl", turn)]);
+    let state = otto.wait_for("its entry", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        let kinds: Vec<&str> = entries.as_array()?.iter().filter_map(|e| e["kind"].as_str()).collect();
+        (kinds == ["user", "assistant", "peer", "assistant"]).then_some(state)
+    });
+    assert!(!state.to_string().contains("zebracorn"), "{state}");
+    otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id.starts_with("chat-message:1:")).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
 /// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
 /// and shows what was on show before. N leaves the other agent's transcript as it was.

@@ -78,8 +78,8 @@ impl Model {
         if transcript.busy() {
             return None;
         }
-        let last =
-            transcript.items().rev().find(|item| matches!(item.entry, Entry::Assistant { .. } | Entry::User { .. }));
+        let said = |entry: &Entry| matches!(entry, Entry::Assistant { .. } | Entry::User { .. } | Entry::Peer { .. });
+        let last = transcript.items().rev().find(|item| said(&item.entry));
         let Entry::Assistant { text, streaming: false } = &last?.entry else { return None };
         let mut key = DefaultHasher::new();
         (last?.id, text.text()).hash(&mut key);
@@ -168,6 +168,7 @@ impl Model {
         items.into_iter().flatten().filter_map(|item| match &item.entry {
             // Another agent's message is never the user's words (`session_send`).
             Entry::User { text, .. } if crate::drafts::from_agent(text.text()) => Some(("other-agent", text.text())),
+            Entry::Peer { text, .. } => Some(("other-agent", text.text())),
             Entry::User { text, .. } => Some(("user", text.text())),
             Entry::Assistant { text, streaming: false } => Some(("agent", text.text())),
             _ => None,

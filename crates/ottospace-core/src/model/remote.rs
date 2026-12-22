@@ -462,6 +462,8 @@ impl Model {
                     Some((_, parts)) => user_line(parts),
                     None => Line::User { text: text.text().to_string(), tags: Vec::new() },
                 }),
+                // Drawn above, by `message_row`.
+                Entry::Peer { .. } => None,
                 Entry::Assistant { text, streaming } => {
                     Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
                 }
