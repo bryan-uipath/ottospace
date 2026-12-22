@@ -625,6 +625,17 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_that_fails_while_it_closes_is_not_sent() {
+        let mut m = Model::default();
+        say(&mut m, 0);
+        system(&mut m, heard("", "open slack"));
+        assert_eq!(say(&mut m, 900), [close()]);
+        let failed = Action::DictateEnded { id: "d1".into(), why: Ended::Failed };
+        assert!(system(&mut m, failed).is_empty());
+        assert!(system(&mut m, closed()).is_empty());
+    }
+
+    #[test]
     fn say_anything_opens_ask_listening_and_asks_its_words() {
         let mut m = Model::default();
         // The kept router warmed as it listens.

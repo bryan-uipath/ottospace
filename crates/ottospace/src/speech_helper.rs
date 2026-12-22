@@ -139,8 +139,8 @@ pub(crate) struct Recogniser {
     samples: mpsc::SyncSender<Vec<u8>>,
 }
 
-/// About 4 s of 16 kHz buffers: past it the child is stuck, and samples are dropped.
-const QUEUED: usize = 64;
+/// Over 10 s of a 48 kHz mic's 1024-sample buffers: past it the child is stuck, and samples are dropped.
+const QUEUED: usize = 512;
 
 impl Recogniser {
     /// A child hearing `rate` Hz mono samples, or why not: `log` gets the code of a failed start
