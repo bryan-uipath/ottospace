@@ -23,18 +23,51 @@ impl Field {
     }
 }
 
-/// The frontmatter block of `text`: its lines' bytes, between `---` and `---`. None: it has none.
+/// The frontmatter block of `text`: its lines' bytes, between a first line `---` and the next line
+/// that starts `---`, as the agents' reader finds it (`ottospace_routines::frontmatter`). None: none.
 fn block(text: &str) -> Option<Range<usize>> {
-    let first = text.strip_prefix("---")?;
-    let start = 3 + first.find('\n').filter(|at| first[..*at].trim().is_empty())? + 1;
-    let mut at = start;
-    for line in text[start..].split_inclusive('\n') {
-        if line.trim_end() == "---" {
-            return Some(start..at);
+    text.strip_prefix("---\n")?;
+    let mut at = 4;
+    for line in text[4..].split_inclusive('\n') {
+        if line.starts_with("---") {
+            return Some(4..at);
         }
         at += line.len();
     }
     None
+}
+
+/// The keys the bar writes.
+const KEYS: [&str; 3] = ["runner", "model", "effort"];
+
+/// Whether the bar may rewrite `text`: `\n` line ends, its frontmatter closed by `---` alone, and
+/// each of its keys once on a line of its own as `key: value`, no list, comment or quoted key a
+/// line reader would misread (`model: [a, b]`, `runner: codex # fast`, `"runner": claude`).
+pub fn plain(text: &str) -> bool {
+    if text.contains('\r') {
+        return false;
+    }
+    let Some(front) = block(text) else { return !text.starts_with("---") };
+    let closed = text[front.end..].lines().next() == Some("---");
+    let mut seen = Vec::new();
+    let keys_plain = text[front.clone()].lines().all(|line| {
+        let Some((name, rest)) = line.split_once(':') else { return true };
+        let named = name.trim().trim_matches(|c| c == '"' || c == '\'');
+        let Some(key) = KEYS.iter().find(|key| **key == named) else { return true };
+        let value = rest.trim();
+        let ok = name == *key
+            && !seen.contains(key)
+            && !value.is_empty()
+            && !value.starts_with(['[', '{', '|', '>', '&', '*', '!', '#'])
+            && !value.contains(" #");
+        seen.push(*key);
+        ok
+    });
+    // A key's value on lines under it (a list) is no line of its own.
+    let alone = KEYS.iter().all(|key| {
+        entry(text, &front, key).is_none_or(|range| text[range].trim_end_matches('\n').lines().count() == 1)
+    });
+    closed && keys_plain && alone
 }
 
 /// The bytes of `key`'s entry in the block `front` of `text`: its line, and the lines under it
@@ -127,6 +160,28 @@ mod tests {
         assert_eq!(value("---\nrunner_x: codex\nrunner: 'codex'\n---\n", "runner").as_deref(), Some("codex"));
         // An unclosed block is none: the file is the body.
         assert_eq!(value("---\nrunner: codex\n", "runner"), None);
+    }
+
+    #[test]
+    fn only_plain_frontmatter_is_rewritten() {
+        assert!(plain("---\nrunner: claude\nmodel: opus\ncolor: red\n---\n\nBe Bob.\n"));
+        assert!(plain("Be Ana.\n"), "none: one is made");
+        for text in [
+            // What the agents' reader reads otherwise than a line reader would, and CRLF.
+            "---\nmodel: [claude/opus@high, codex]\n---\n",
+            "---\nrunner: claude\nmodel:\n  - claude/opus@high\n---\n",
+            "---\nrunner: codex # fast\n---\n",
+            "---\n\"runner\": claude\n---\n",
+            "---\nrunner : claude\n---\n",
+            "---\nrunner: claude\nrunner: codex\n---\n",
+            "---\r\nrunner: claude\r\n---\r\nBody\r\n",
+            // Not closed by `---` alone, or not opened by it: the reader's block is another.
+            "---\nrunner: claude\n----\n",
+            "--- \nrunner: claude\n---\n",
+            "---\nrunner: claude\n",
+        ] {
+            assert!(!plain(text), "{text:?}");
+        }
     }
 
     #[test]

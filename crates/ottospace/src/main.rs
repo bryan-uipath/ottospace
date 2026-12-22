@@ -3271,6 +3271,9 @@ impl Workspace {
                 Effect::AgentFront { path, sets } => {
                     if let Err(why) = editing::agent_front(path, sets) {
                         self.error = Some(format!("{path}: {why}"));
+                        // The core took the pick as written: what the folder says wins back.
+                        let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+                        agents.push(Action::SetSavedAgents { saved: tags::saved_agents(), dir });
                     }
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),

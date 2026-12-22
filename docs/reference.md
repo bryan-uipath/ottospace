@@ -1855,7 +1855,8 @@ then does nothing (a toast says so). A preference is a normal setting.
   A bar over the file (top right) picks its runner, model and effort, each `default` or one its runner
   takes: a pick sets its frontmatter's `runner:`, `model:` and `effort:` and keeps the rest; another
   runner drops a model or level it lacks. With the `editor` flag the change is in the text, unsaved
-  (⌘S saves, ⌘Z takes it back); else the file is written. Only your own clicks pick.
+  (⌘S saves, ⌘Z takes it back); else the file is written. Only your own clicks pick. A file whose
+  `runner:`, `model:` or `effort:` is a list or carries a comment is edited by hand.
 - The Curtain: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,
   whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and

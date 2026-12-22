@@ -15354,6 +15354,32 @@ fn the_users_app_open_of_no_size_ends_a_marks_wait() {
         Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
         Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
             .sent_by(Origin::User),
+
+/// Seed 196: a system's close of a hidden tab holding a pane of the shown chat took its keys: the
+/// tab on show was asked for before the closed tab's place was taken out of `active`.
+#[test]
+fn seed_196_a_hidden_tabs_chat_pane_closed_keeps_the_keys() {
+    let permission = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, permission], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::System),
     ])
     .unwrap();
 }

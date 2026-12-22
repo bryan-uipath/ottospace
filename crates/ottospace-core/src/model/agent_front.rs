@@ -28,11 +28,15 @@ impl Model {
     }
 
     /// The bar over viewer `pane`, if it shows an agent's file: what its text says now (with
-    /// unsaved changes, those), else what the agents folder read.
+    /// unsaved changes, those), else what the agents folder read. None while its text is not
+    /// plain (`front::plain`): a list or a comment is edited by hand.
     pub fn agent_front(&self, pane: PaneId) -> Option<FrontNow> {
         let (path, name) = self.front_file(pane)?;
         if let Some(doc) = self.doc(pane) {
             let text = doc.buffer.text();
+            if !front::plain(text) {
+                return None;
+            }
             let model = front::value(text, "model");
             let saved = crate::agents::Saved::new(name, front::value(text, "runner").as_deref(), model.as_deref(), "");
             let effort = front::value(text, "effort").filter(|level| crate::agents::is_effort(level));
@@ -91,33 +95,37 @@ impl Model {
         format!("{}{shown}", if on { "✓ " } else { "" })
     }
 
-    /// The user's pick of choice `at` of `field`'s menu over viewer `pane`: the file's frontmatter
-    /// set to it. All three keys are written whole (`model: codex/gpt@high` becomes `runner:`,
-    /// `model:` and `effort:`); another runner drops a model it lacks, a model a level it does not take.
+    /// The user's pick of choice `at` of `field`'s menu over viewer `pane`: that key of the file's
+    /// frontmatter set to it, the rest kept. Another runner drops a model it lacks; a level the
+    /// new runner or model does not take goes. A model's pick writes its runner too, as the model's
+    /// id alone names none. The value it has already: nothing.
     pub(crate) fn front_pick(&mut self, pane: PaneId, field: Field, at: u8, effects: &mut Vec<Effect>) {
         let Some(value) = self.front_choices(pane, field).into_iter().nth(usize::from(at)) else { return };
         let Some(((path, _), now)) = self.front_file(pane).zip(self.agent_front(pane)) else { return };
-        let FrontNow { mut runner, mut model, mut effort } = now;
+        let FrontNow { mut runner, mut model, mut effort } = now.clone();
         match field {
             Field::Runner => runner = value.as_deref().and_then(RunnerId::named),
-            Field::Model => model = value,
-            Field::Effort => effort = value,
+            Field::Model => model = value.clone(),
+            Field::Effort => effort = value.clone(),
         }
-        if let Some(id) = &model
-            && !runner.is_some_and(|runner| self.models.of(runner).contains(id))
-            && field == Field::Runner
+        if (runner, &model, &effort) == (now.runner, &now.model, &now.effort) {
+            return;
+        }
+        let mut sets = vec![(field, value)];
+        if field == Field::Model {
+            sets.push((Field::Runner, runner.map(|runner| runner.name().to_string())));
+        }
+        if field == Field::Runner
+            && model.as_ref().is_some_and(|id| !runner.is_some_and(|r| self.models.of(r).contains(id)))
         {
             model = None;
+            sets.push((Field::Model, None));
         }
         let takes = runner.map(|runner| self.models.levels(runner, model.as_deref())).unwrap_or_default();
-        if effort.as_ref().is_some_and(|level| !takes.contains(level)) {
+        if field != Field::Effort && effort.as_ref().is_some_and(|level| !takes.contains(level)) {
             effort = None;
+            sets.push((Field::Effort, None));
         }
-        let sets = vec![
-            (Field::Runner, runner.map(|runner| runner.name().to_string())),
-            (Field::Model, model),
-            (Field::Effort, effort),
-        ];
         // An editable viewer: into its text, unsaved, one undo step. Else the shell writes it.
         let text = self.doc(pane).filter(|_| self.viewers.get(&pane).is_some_and(|v| v.caret.is_some()));
         match text.map(|doc| doc.buffer.text().to_string()) {
@@ -129,7 +137,7 @@ impl Model {
                 // As written, until the agents folder is read again: the next pick starts from it.
                 let file = path.rsplit('/').next().unwrap_or_default();
                 if let Some(saved) = self.saved_agents.iter_mut().find(|saved| saved.file.eq_ignore_ascii_case(file)) {
-                    (saved.runner, saved.model, saved.effort) = (runner, sets[1].1.clone(), sets[2].1.clone());
+                    (saved.runner, saved.model, saved.effort) = (runner, model, effort);
                 }
                 effects.push(Effect::AgentFront { path, sets });
             }
@@ -141,7 +149,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::{Action, Origin};
-    use crate::row_menu::{Item, MenuOf};
+    use crate::row_menu::MenuOf;
 
     const BOB: &str = "/made/up/agents/bob.md";
 
@@ -181,10 +189,11 @@ mod tests {
         let wrote = pick(&mut m, pane, Field::Runner, "codex");
         // Shown as written at once: the folder is read again later.
         assert_eq!(m.front_shown(pane, Field::Runner).as_deref(), Some("codex"));
-        let sets = vec![(Field::Runner, Some("codex".into())), (Field::Model, None), (Field::Effort, None)];
+        let sets = vec![(Field::Runner, Some("codex".into()))];
         assert_eq!(wrote, [Effect::AgentFront { path: BOB.into(), sets }]);
         assert_eq!(m.row_menu().map(|(_, items)| items), None, "closed");
-        let _ = Item::Front(0);
+        // Its own runner again: nothing written.
+        assert!(!pick(&mut m, pane, Field::Runner, "codex").iter().any(|e| matches!(e, Effect::AgentFront { .. })));
     }
 
     #[test]

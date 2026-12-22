@@ -7273,14 +7273,15 @@ fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
     });
     viewer_read(&otto, pane, line_count(&bob));
     // A client's click on a chip opens nothing.
-    let runner = at_rest(&otto, "agent-front:runner");
+    let chip = |field: &str| format!("agent-front:{pane}:{field}");
+    let runner = at_rest(&otto, &chip("runner"));
     for action in ["down", "up"] {
         otto.call(json!({"cmd": "mouse", "action": action, "x": runner[0], "y": runner[1]}));
     }
     assert!(otto.call(json!({"cmd": "state"}))["row_menu"].is_null());
     // The user's: a chip, then an item by its label (`None`: the first after the default).
-    let pick = |chip: &str, label: Option<&str>| -> String {
-        otto.user_click(at_rest(&otto, chip));
+    let pick = |field: &str, label: Option<&str>| -> String {
+        otto.user_click(at_rest(&otto, &chip(field)));
         let item = otto.wait_for("its picker", |o| {
             let items = o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array()?.clone();
             let found = match label {
@@ -7298,13 +7299,13 @@ fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
         let has = has.to_string();
         o.wait_for("the file written", |_| std::fs::read_to_string(&bob).ok().filter(|text| text.contains(&has)))
     };
-    pick("agent-front:runner", Some("codex"));
+    pick("runner", Some("codex"));
     written(&otto, "runner: codex");
-    let model = pick("agent-front:model", None);
+    let model = pick("model", None);
     let text = written(&otto, "model: ");
     let id = text.lines().find_map(|line| line.strip_prefix("model: ")).unwrap().to_string();
     assert!(id.starts_with("gpt-"), "{model}: {text}");
-    pick("agent-front:effort", Some("high"));
+    pick("effort", Some("high"));
     let text = written(&otto, "effort: high");
     let want = format!("---\nrunner: codex\ndescription: made up\nmodel: {id}\neffort: high\n---\n\nMade up.\n");
     assert_eq!(text, want);

@@ -462,6 +462,16 @@ impl Workspace {
                 self.open_row_menu(row, true, window, cx);
                 None
             }
+            // A chip of the bar over an agent's file, `<pane>:<field>`: its picker.
+            ("agent-front", _) => {
+                use ottospace_core::front::Field;
+                let (pane, key) = name.split_once(':').unwrap_or_default();
+                let field = [Field::Runner, Field::Model, Field::Effort].into_iter().find(|f| f.key() == key);
+                if let (Ok(pane), Some(field)) = (pane.parse(), field) {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Front(pane, field), true, window, cx);
+                }
+                None
+            }
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None

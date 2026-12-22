@@ -26,24 +26,30 @@ pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {
     Some([modified.min(u128::from(u64::MAX)) as u64, meta.len(), meta.ino()])
 }
 
+/// `Effect::AgentFront`: agent file `path`'s frontmatter set to `sets`, the rest as it was, written
+/// as a save is (`write_safely`). A write that lands meanwhile is put back. `Err`: why not.
+pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Option<String>)]) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|err| err.to_string())?;
+    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    if !ottospace_core::front::plain(&text) {
+        return Err("its frontmatter is not plain `key: value` lines: edit it by hand".into());
+    }
+    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), || {}) {
+        Saved::Written { .. } => Ok(()),
+        Saved::Changed { .. } => Err("it changed as it was written: pick again".into()),
+        Saved::Displaced { theirs, stamp } => {
+            let _ = write_safely(path, &theirs, stamp, || {});
+            Err("it changed as it was written: that change is kept, pick again".into())
+        }
+        Saved::Failed { why } => Err(why),
+    }
+}
+
 /// Writes `text` to `path` if its file is as `expect` says (none: no file there). Through a
 /// link, the file it names is written and the link stays. Written to a temporary file beside it,
 /// its mode copied, then swapped in with `renamex_np(RENAME_SWAP)`: the file displaced is looked
 /// at, and a write that landed after the check (`between`, for a test) comes back as `Displaced`.
 /// A file with other hard links is written in place, so they all keep it.
-/// `Effect::AgentFront`: agent file `path`'s frontmatter set to `sets`, the rest as it was, written
-/// as a save is (`write_safely`): a write since the read is never lost. `Err`: why not.
-pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Option<String>)]) -> Result<(), String> {
-    let meta = fs::metadata(path).map_err(|err| err.to_string())?;
-    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
-    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), || {}) {
-        Saved::Written { .. } => Ok(()),
-        Saved::Changed { .. } => Err("it changed while being written: pick again".into()),
-        Saved::Displaced { .. } => Err("a change made at the same moment was written over".into()),
-        Saved::Failed { why } => Err(why),
-    }
-}
-
 pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between: impl FnOnce()) -> Saved {
     let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
     let real = match fs::canonicalize(path) {
@@ -299,8 +305,6 @@ impl Workspace {
         true
     }
 
-    /// Over the viewer's foot while its file and its unsaved text disagree: why, and Keep mine,
-    /// Take theirs and (for a change on disk) Show diff. A test run notes where each is.
     /// The bar over an agent's file (`Model::agent_front`): its runner, model and effort, each a
     /// chip that opens its picker. Top right, over the frontmatter's short lines.
     pub(crate) fn front_bar(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -321,11 +325,19 @@ impl Workspace {
                 .when(open == Some(field), |d| d.bg(rgb(theme::BORDER_STRONG)))
                 .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
                 .child(format!("{shown} ▾"))
-                .child(self.controls.mark(format!("agent-front:{}", field.key())))
+                .child(self.controls.mark(format!("agent-front:{id}:{}", field.key())))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_row_menu(MenuOf::Front(id, field), false, window, cx)
                 }))
+                .tooltip(move |_, cx| {
+                    let tip = match field {
+                        Field::Runner => "Runner: who runs this agent",
+                        Field::Model => "Model: default is its runner's own",
+                        Field::Effort => "Effort: default is its model's own",
+                    };
+                    gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                })
         };
         Some(
             div()
@@ -348,6 +360,8 @@ impl Workspace {
         )
     }
 
+    /// Over the viewer's foot while its file and its unsaved text disagree: why, and Keep mine,
+    /// Take theirs and (for a change on disk) Show diff. A test run notes where each is.
     pub(crate) fn conflict_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let conflict = self.model.viewer(id)?.conflict?;
         // Gone, or no longer text: nothing of theirs to take or diff.

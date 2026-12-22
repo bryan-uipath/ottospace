@@ -109,8 +109,9 @@ mediates them to one refined answer. Each agent's conversation is visible in the
 10b. `feat(agents): a bar over an agent's file picks its runner, model and effort`. Over a viewer of
     `<agents folder>/<name>.md`, three chips (`Model::agent_front`), each a row menu
     (`MenuOf::Front`): runner, its models, the levels its model takes, `default` removing the key.
-    A pick writes all three keys (`front::apply`), the rest byte for byte; another runner drops a
-    model it lacks, a model a level it does not take. Editable (`editor`): one undo step in the
+    A pick writes its key (`front::apply`; a model's, its runner too), the rest byte for byte;
+    another runner drops a model it lacks, a model a level it does not take. Only plain
+    frontmatter (`front::plain`: `key: value` lines, no list or comment on those keys, `\n` ends). Editable (`editor`): one undo step in the
     buffer, unsaved; else `Effect::AgentFront` writes the file. The user's alone.
 11. `feat(agents): @ in the conversation's composer hands the task over` (built). `@` in a running
     task's composer opens a dropdown of the model menu's agents (worker, saved agents, the other

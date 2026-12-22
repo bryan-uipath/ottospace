@@ -52,7 +52,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),
-        MenuOf::Front(_, field) => Some(format!("agent-front:{}", field.key())),
+        MenuOf::Front(pane, field) => Some(format!("agent-front:{pane}:{}", field.key())),
         _ => None,
     }
 }

@@ -9513,13 +9513,16 @@ impl Model {
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
                 self.marks.forget_tab(tab.id);
+                // The tab on show stays; it may have moved one place left. Back before the closed
+                // tab's panes go, which ask what it shows (seed 196).
+                if !was_on_show {
+                    self.active -= usize::from(index < self.active);
+                    self.unpark_active();
+                }
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
                 }
                 if !was_on_show {
-                    // The tab on show stays; it may have moved one place left.
-                    self.active -= usize::from(index < self.active);
-                    self.unpark_active();
                     return;
                 }
                 // Its right neighbour in its space takes its place, else the left one; its space
