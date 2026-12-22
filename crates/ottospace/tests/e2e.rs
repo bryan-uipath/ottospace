@@ -24229,8 +24229,8 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
 /// Bug: "why can't i continue this convo?" An earlier ottospace was killed and left its agent
 /// running: it holds the session, with no terminal to quit it in. Take over stops it (recorded in
 /// `<home>/agent-groups`, launchd's now, its own session's leader) and goes on with the session here.
-/// Once with the saved agents' folder there, once recorded where it was before: `<home>/agents`,
-/// that folder's name, which is then free.
+/// Recorded where it was before: once in `<home>/agents`, the saved agents' folder's name, which is
+/// then free; once, with that folder there, in the `agents.part` its failed write left.
 /// Both ways an agent runs: under its shell (a command of `agent_commands`), and `exec`ed by it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -24267,7 +24267,7 @@ fn stray_taken_over(exec: bool) {
             (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
         }
     };
-    let agents = home.join(if exec { "agent-groups" } else { "agents" });
+    let agents = home.join(if exec { "agents.part" } else { "agents" });
     if exec {
         std::fs::create_dir(home.join("agents")).unwrap();
     }
@@ -24320,6 +24320,12 @@ fn stray_taken_over(exec: bool) {
     assert!(!ottospace_mac::process::alive(shell), "its shell stopped with it");
     let argv = otto.wait_for("the resume", |_| std::fs::read_to_string(&record).ok());
     assert!(argv.lines().any(|line| line == id) && argv.contains("--resume"), "{argv}");
+    // This run's own agent is recorded for the next one, the folder there or not.
+    otto.wait_for("the resumed agent's record", |_| {
+        let text = std::fs::read_to_string(home.join("agent-groups")).ok()?;
+        text.lines().any(|line| !line.starts_with(&format!("{shell} "))).then_some(())
+    });
+    assert!(!home.join("agents.part").exists());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
