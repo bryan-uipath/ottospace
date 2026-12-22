@@ -500,7 +500,9 @@ impl Workspace {
         children.push(heading.into_any_element());
         // What will run, as the user wrote it: what it makes, and costs, is in it.
         if let Some(argv) = provider.create.as_ref().filter(|_| asking) {
-            children.push(hint(format!("Makes a machine: {}", argv.join(" "))));
+            let (program, args) = argv.split_first().map_or(("", &[][..]), |(p, args)| (p.as_str(), args));
+            let program = program.rsplit('/').next().unwrap_or(program);
+            children.push(hint(format!("Makes a machine: {program} {}", args.join(" "))));
             let (no, yes) = (Action::HostAsk { ask: None }, Action::HostDo { ask: create });
             let buttons = div()
                 .flex()
