@@ -80,7 +80,10 @@ impl Workspace {
             // As ‹: no press here moves or zooms the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::SpaceHistory { steps: 1 }, this.input, window, cx);
+                // Nothing forward: no move that would end a mode.
+                if this.model.history_target(1).is_some() {
+                    this.dispatch(Action::SpaceHistory { steps: 1 }, this.input, window, cx);
+                }
             }))
     }
 

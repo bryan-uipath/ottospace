@@ -407,9 +407,14 @@ fn the_forward_button_goes_forward_again() {
     let click = |id: &str| otto.user_click(at(otto.control(id), 0.5, 0.5));
     let selected =
         |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
-    let made = selected(&plus(&otto));
+    let made = new_workspace_from_home(&otto);
+    let (made, pane) = (selected(&made), made["focus"].clone());
     assert!(made.is_some());
-    assert_eq!(selected(&click("top:forward")), made, "nothing forward: it stays");
+    // Nothing forward: it stays, and the sidebar keeps the keyboard.
+    let side = otto.user_key("cmd-alt-left")["focus"].clone();
+    assert_ne!(side, pane);
+    let dead = click("top:forward");
+    assert_eq!((selected(&dead), &dead["focus"]), (made, &side));
     assert_eq!(selected(&click("top:back")), None, "back to Home");
     assert_eq!(selected(&click("top:forward")), made, "forward again");
 }
