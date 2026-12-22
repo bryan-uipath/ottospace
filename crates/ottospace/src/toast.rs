@@ -17,6 +17,8 @@ use ottospace_core::notice;
 /// How wide a card is, and the gap to the window's edge and between cards, in points.
 const WIDTH: f32 = 380.;
 const GAP: f32 = 8.;
+/// The narrowest card that holds a settings problem's two buttons beside its glyph and ×.
+pub(crate) const TWO: f32 = 320.;
 /// How far a card slides in from the right as it comes.
 const SLIDE: f32 = 24.;
 /// A card's height, and a title's line on top of it; "+N more"'s.

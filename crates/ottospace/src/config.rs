@@ -85,9 +85,10 @@ pub fn settings_text() -> Option<String> {
     fs::read_to_string(get().home.as_ref()?.join("settings.json")).ok()
 }
 
-/// The folder `settings.json` is in: `None` in a test run that named none.
+/// The folder `settings.json` is in, absolute: its fixer's agent works there. `None` in a test run
+/// that named none.
 pub fn settings_dir() -> Option<PathBuf> {
-    get().home.clone()
+    std::path::absolute(get().home.as_ref()?).ok()
 }
 
 /// Where Open Settings edits: `settings.json` in the user's folder, made `{}` if there is none

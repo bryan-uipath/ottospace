@@ -7195,6 +7195,8 @@ pub struct Model {
     /// The pane Open Settings opened (or a restore opened again), while it may still be there.
     #[serde(skip)]
     pub(crate) settings_pane: Option<PaneId>,
+    /// The task last sent to fix `settings.json` (`SettingsDispatch`).
+    settings_fix: Option<TaskId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
     /// Each file's text the shell read and what editing it keeps, by its real path
@@ -7584,6 +7586,7 @@ impl Default for Model {
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
+            settings_fix: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
@@ -8899,8 +8902,7 @@ impl Model {
                 _ => {}
             }
             if !kind.held() {
-                self.notice_hidden.retain(|hidden| hidden.kind != *kind);
-                self.notice_hidden.push(crate::notice::Notice { kind: *kind, text: text.clone() });
+                self.hide_notice(*kind, text.clone());
             }
             // A closed workspace whose offer ended goes at the next `Tick`: only time ends one.
             return vec![Effect::NoticeDismissed { kind: *kind }];
@@ -16268,19 +16270,33 @@ impl Model {
         id
     }
 
-    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it. The toast's line is put
-    /// aside, as dismissed, so a second click files no second task. Nothing wrong: no task.
+    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it; while the one sent before
+    /// still runs, that one (a fix half done says a new line). The toast's line is put aside, as
+    /// dismissed, once its agent starts. Nothing wrong: no task.
     fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
         let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
-        let kind = self.settings_kind();
-        let id = self.file("Fix settings.json".into(), 3, State::Captured);
-        let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
-        self.tasks.set_folder(id, folder);
-        self.tasks.set_body(id, Some(body));
-        self.assign(id, Assign::default());
+        let sent =
+            self.settings_fix.filter(|id| self.tasks.live(*id).is_some() && self.agent_runs(&Subject::Task(*id)));
+        let id = sent.unwrap_or_else(|| {
+            let id = self.file("Fix settings.json".into(), 3, State::Captured);
+            let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
+            self.tasks.set_folder(id, folder);
+            self.tasks.set_body(id, Some(body));
+            self.assign(id, Assign::default());
+            id
+        });
+        self.settings_fix = Some(id);
+        self.talk_to(Subject::Task(id), sent.is_none(), effects);
+        // No agent (a default one with no file): the problem stays said.
+        if self.agent_runs(&Subject::Task(id)) {
+            self.hide_notice(self.settings_kind(), line);
+        }
+    }
+
+    /// A notice that stays until fixed is not shown while it says `text`: one of a kind.
+    fn hide_notice(&mut self, kind: crate::notice::Kind, text: String) {
         self.notice_hidden.retain(|hidden| hidden.kind != kind);
-        self.notice_hidden.push(crate::notice::Notice { kind, text: line });
-        self.talk_to(Subject::Task(id), true, effects);
+        self.notice_hidden.push(crate::notice::Notice { kind, text });
     }
 
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
@@ -20177,7 +20193,7 @@ mod tests {
         // Nothing wrong: nothing to dispatch.
         read(&mut m, "{}");
         assert_eq!((m.update(dispatch()), m.tasks.list.len()), (vec![], 0));
-        read(&mut m, r#"{"editor": {"vim": true}, "opacity": "high"}"#);
+        read(&mut m, r#"{"editor": {"vim": true}, "opacity": "high", "workers": "made-up-secret"}"#);
         // An agent starts only by the user's hand.
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&dispatch(), origin), Some(SETTINGS_USERS));
@@ -20197,11 +20213,33 @@ mod tests {
         for said in ["/o/settings.json", "editor: no such setting", "opacity: "] {
             assert!(body.contains(said), "{said}: {body}");
         }
+        // A private value a problem quotes is not in the task.
+        assert!(body.contains("workers: ") && !body.contains("made-up-secret"), "{body}");
         // The line is put aside until it says something else.
         let line = m.settings_line().expect("still wrong");
         let said = crate::notice::Notice { kind: crate::notice::Kind::SettingsProblem, text: line };
         assert_eq!(m.notice_hidden, [said]);
-        read(&mut m, "{,}");
+        read(&mut m, r#"{"opacity": "high"}"#);
+        assert!(m.notice_hidden.is_empty());
+        // Its agent still at it: the same task, not a second on the same file.
+        m.update(dispatch());
+        assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 1));
+        // Ended, and still wrong: another.
+        m.update(Action::AgentExited { task: Subject::Task(task.id) }.sent_by(Origin::System));
+        m.update(dispatch());
+        assert_eq!(m.tasks.list.len(), 2);
+    }
+
+    #[test]
+    fn a_settings_problem_whose_dispatch_starts_no_agent_stays_said() {
+        let mut m = Model::default();
+        m.update(
+            Action::SettingsRead { text: r#"{"default_agent": "nobody"}"#.into(), written: false }
+                .sent_by(Origin::System),
+        );
+        m.update(Action::SettingsRead { text: "{,}".into(), written: false }.sent_by(Origin::System));
+        let effects = m.update(Action::SettingsDispatch { file: "/o/settings.json".into() });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert!(m.notice_hidden.is_empty());
     }
 

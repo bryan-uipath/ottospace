@@ -272,7 +272,7 @@ impl Workspace {
             Some(task) => [crate::config::routines_dir(), crate::config::settings_dir()]
                 .into_iter()
                 .flatten()
-                .find(|dir| task.folder.as_deref() == dir.to_str()),
+                .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());

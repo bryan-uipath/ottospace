@@ -216,12 +216,9 @@ impl Workspace {
         if drawn.kind != Kind::SettingsProblem || !self.card_there(drawn) {
             return;
         }
-        match crate::config::settings_file() {
-            Ok(file) => {
-                let file = file.to_string_lossy().into_owned();
-                self.dispatch(Action::SettingsDispatch { file }, self.input, window, cx);
-            }
-            Err(err) => self.error = Some(err),
+        if let Some(dir) = crate::config::settings_dir() {
+            let file = dir.join("settings.json").to_string_lossy().into_owned();
+            self.dispatch(Action::SettingsDispatch { file }, self.input, window, cx);
         }
         cx.notify();
     }
@@ -286,7 +283,9 @@ impl Workspace {
                     .children(label(format!("toast:{at}:new-task")))
                     .on_click(self.card_click(panel, open, cx))
             });
-            let send = (notice.kind == Kind::SettingsProblem).then(|| {
+            // Not on a card too narrow for both buttons and ×.
+            let wide = self.toast.at.get().is_none_or(|[.., room]| toast::width(room) >= toast::TWO);
+            let send = (notice.kind == Kind::SettingsProblem && wide).then(|| {
                 let drawn = notice.clone();
                 let send = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     this.dispatch_settings(&drawn, window, cx)

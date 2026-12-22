@@ -760,7 +760,8 @@ impl Settings {
             let Err(err) = Self::parse(&alone) else { return true };
             let message = err.rsplit_once(" at line ").map_or(err.as_str(), |(message, _)| message);
             // Not the 60 keys there are: the toast is a few lines. A key inside a setting still lists its own.
-            let unknown = message.starts_with("unknown field") && !descriptions().contains_key(key.as_str());
+            let unknown =
+                message.starts_with(&format!("unknown field `{key}`")) && !descriptions().contains_key(key.as_str());
             let message = if unknown { "no such setting in this build" } else { message };
             wrong.push(format!("{key}: {message}"));
             false
@@ -857,13 +858,19 @@ impl Watch {
         self.problems.len()
     }
 
-    /// What the agent sent to fix `file` is told (`Action::SettingsDispatch`): every problem, not the
-    /// first alone. `None`: nothing is wrong.
+    /// What the agent sent to fix `file` is told (`Action::SettingsDispatch`): every problem (the first
+    /// 20), a private key's without its value. `None`: nothing is wrong.
     pub(crate) fn dispatched(&self, file: &str) -> Option<String> {
         if self.problems.is_empty() {
             return None;
         }
-        let problems: Vec<String> = self.problems.iter().map(|line| format!("- {line}")).collect();
+        const TOLD: usize = 20;
+        let bare = |line: &String| redacted(line.strip_prefix("settings.json: ").unwrap_or(line));
+        let mut problems: Vec<String> =
+            self.problems.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
+        if let Some(more) = self.problems.len().checked_sub(TOLD).filter(|more| *more > 0) {
+            problems.push(format!("- and {more} more"));
+        }
         Some(format!(
             "ottospace's settings file has problems. The user asked you to fix them.\n\n\
              File: {file}\n\
@@ -874,10 +881,10 @@ impl Watch {
              ottospace reads the file again at each save: done is `wrong` empty.\n\
              - An unknown key may be a typo, or belong to another build of ottospace: say which you think it \
              is. If what the user meant is unclear, ask before removing it.\n\
-             - The file may hold secrets (`calendar_ics`, `account_switch`, `agent_commands`): never repeat \
-             their values.\n\n\
+             - These keys are private: {}. Never repeat their values.\n\n\
              End with one line on what you changed and where the copy is.",
             problems.join("\n"),
+            WITHHELD.join(", "),
         ))
     }
 
@@ -1496,6 +1503,14 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 pub const WITHHELD: [&str; 6] =
     ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers"];
 
+/// A problem's line (`key: why`), a private key's without what it says: that may quote the value.
+fn redacted(line: &str) -> String {
+    match WITHHELD.iter().find(|key| line.starts_with(&format!("{key}:"))) {
+        Some(key) => format!("{key}: not as it should be (its value is withheld)"),
+        None => line.to_string(),
+    }
+}
+
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
     let (mut keys, mut wrong) = match object(text) {
@@ -1504,9 +1519,7 @@ pub fn for_clients(text: &str) -> serde_json::Value {
     };
     let withheld: Vec<&str> = WITHHELD.into_iter().filter(|key| keys.remove(*key).is_some()).collect();
     for line in &mut wrong {
-        if let Some(key) = WITHHELD.iter().find(|key| line.starts_with(&format!("{key}:"))) {
-            *line = format!("{key}: not as it should be (its value is withheld)");
-        }
+        *line = redacted(line);
     }
     let mut catalog = descriptions();
     catalog.insert("assistant", catalog["dispatcher"]);
@@ -1740,6 +1753,10 @@ mod tests {
         assert!(kept.session_quiet_minutes.is_none() && wrong[0].starts_with("session_quiet_minutes:"), "{wrong:?}");
         let (_, wrong) = Settings::read(r#"{ "session_dirs": { "gemini": "~/.gemini" } }"#);
         assert!(wrong[0].starts_with("session_dirs: unknown field"), "{wrong:?}");
+        // No such key at all is said briefly; a key inside one, an alias too, says what it takes.
+        assert_eq!(Settings::read(r#"{"made_up": 1}"#).1, ["made_up: no such setting in this build"]);
+        let (_, wrong) = Settings::read(r#"{"assistant": {"bogus": 1}}"#);
+        assert!(wrong[0].starts_with("assistant: unknown field `bogus`"), "{wrong:?}");
         // A model that is not a name is left out and named; the others and the other keys stay.
         let text =
             r#"{ "agent_models": { "claude": ["claude-next-1", "--yolo", "a b"], "codex": [] }, "sessions": false }"#;
