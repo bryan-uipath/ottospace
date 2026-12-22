@@ -747,6 +747,14 @@ impl Start {
         }
     }
 
+    /// Its mode's arguments: `Launch::mode_args`, or the one a resume goes on in.
+    pub fn mode_args(&self) -> Vec<String> {
+        match self {
+            Start::New(launch) => launch.mode_args(),
+            Start::Resume { runner, permission, .. } => permission_args(*runner, *permission),
+        }
+    }
+
     /// Its effort's arguments (`effort_args`), for a structured run.
     pub fn effort_args(&self) -> Vec<String> {
         match self {

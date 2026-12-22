@@ -98,6 +98,8 @@ pub struct Chat {
     pub switcher: bool,
     /// The model the user picked while a turn ran: its agent is switched once the turn ends.
     pub model_next: Option<String>,
+    /// The permission mode the user picked, until its CLI says it is in it: only then kept for a resume.
+    pub mode_asked: Option<agents::Permission>,
     /// Which start of an agent its process is, counted over every conversation (`Model::runs`):
     /// its tickets start again at each, so a device's answer names both.
     pub run: u64,
@@ -192,6 +194,7 @@ impl Chat {
             drilled: None,
             switcher: false,
             model_next: None,
+            mode_asked: None,
             run: 0,
             unasked: false,
             commenting: 0,
@@ -729,9 +732,10 @@ impl Model {
     }
 
     /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
-    /// runs in a native view here. Never a worker's: its policy says what it may do.
+    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do.
     pub fn talk_modes(&self, subject: &Subject) -> bool {
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
+        let live = live && !self.is_ending(subject) && !self.is_switching(subject);
         let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
         runner.is_some_and(|runner| runner.spec().structured.set_mode)
     }
@@ -1005,6 +1009,7 @@ impl Model {
         if let Some(chat) = self.chat_mut(subject) {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
+            chat.mode_asked = None;
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
@@ -1462,6 +1467,10 @@ impl Model {
         self.views.iter_mut().for_each(|(subject, _)| rename(subject));
         self.dials.iter_mut().for_each(|(subject, _)| rename(subject));
         self.switching.iter_mut().for_each(rename);
+        if let Some(at) = self.session_permissions.iter().position(|(of, _)| of == from) {
+            let (_, mode) = self.session_permissions.remove(at);
+            self.keep_permission(to, mode);
+        }
         // A dictation into its reply follows it: an adopted session's words still go in.
         if let Some(on) = &mut self.dictation
             && let crate::dictation::Target::Reply(subject) = &mut on.target
@@ -1827,10 +1836,12 @@ impl Model {
                             | Event::Exited { .. }
                     )
                 });
-                let mode = events.iter().rev().find_map(|event| match event {
+                let modes = events.iter().filter_map(|event| match event {
                     Event::Started { mode, .. } => agents::Permission::named(mode.as_deref()?),
                     _ => None,
                 });
+                let modes: Vec<agents::Permission> = modes.collect();
+                let asked = chat.mode_asked.take_if(|asked| modes.contains(asked)).is_some();
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
                 // A turn started (the user's, a queue's): a resume chosen before it is spent.
                 if events.iter().any(|event| matches!(event, Event::TurnStarted)) {
@@ -1852,9 +1863,10 @@ impl Model {
                 chat.switcher &= !chat.transcript.faces(level.as_deref()).is_empty();
                 // A Deny's message is for the card it was written under: another one in front ends it.
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
-                // A picked mode follows the agent's own (a plan approved leaves plan), so a resume does not go back.
-                if let Some(mode) = mode.filter(|_| self.picked_permission(&subject).is_some()) {
-                    self.keep_permission(&subject, mode);
+                // A pick is kept once its CLI is in it (never one refused), then follows the agent's own
+                // (a plan approved leaves plan), so a resume does not go back.
+                if let Some(mode) = modes.last().filter(|_| asked || self.picked_permission(&subject).is_some()) {
+                    self.keep_permission(&subject, *mode);
                 }
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
                     self.switch_model_next(&subject, effects);
@@ -2174,10 +2186,10 @@ impl Model {
             }
             Action::TalkPermission { mode } => {
                 let Some(subject) = shown.filter(|subject| self.talk_modes(subject)) else { return };
-                if self.talk_mode(&subject).as_deref().and_then(agents::Permission::named) == Some(mode) {
-                    return;
+                // Sent though it reads as in it: a pick before may still be on its way.
+                if let Some(chat) = self.chat_mut(&subject) {
+                    chat.mode_asked = Some(mode);
                 }
-                self.keep_permission(&subject, mode);
                 effects.push(Effect::AgentSetPermission { task: subject, mode });
             }
             Action::TalkEffort { effort } => {
@@ -4445,8 +4457,15 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), [set(Permission::Plan)]);
         let pick = Action::TalkPermission { mode: Permission::Plan };
         assert_eq!(m.refusal(&pick, Origin::Socket), Some(super::USERS_ALONE));
+        // Kept once the CLI is in it: one refused is not a resume's.
+        assert_eq!(m.tasks.get(id).unwrap().permission, None);
         says(&mut m, "plan");
-        assert_eq!(m.update(pick), [], "in it already");
+        assert_eq!(m.tasks.get(id).unwrap().permission, Some(Permission::Plan));
+        // Taken back before its answer: sent too, and the last one is kept.
+        assert_eq!(m.update(Action::TalkPermission { mode: Permission::Auto }), [set(Permission::Auto)]);
+        assert_eq!(m.update(pick), [set(Permission::Plan)]);
+        says(&mut m, "auto");
+        says(&mut m, "plan");
         let resumes = |m: &mut Model| {
             let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
             m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
@@ -4467,6 +4486,15 @@ pub(in crate::model) mod tests {
         // One that asks nothing (a routine's) is said, never kept nor offered.
         says(&mut m, "bypassPermissions");
         assert_eq!((resumes(&mut m), m.mode_chip(&one).as_deref()), (Some(Permission::Manual), Some("bypass")));
+        // On its way out (a handover, a restart): none for the next one to start in.
+        m.switching.push(one.clone());
+        assert_eq!((m.mode_chip(&one), m.update(Action::TalkPermission { mode: Permission::Auto })), (None, vec![]));
+        m.switching.clear();
+        // An adopted session's pick is its task's.
+        let session = Subject::Session { runner: "claude".into(), id: "s".into() };
+        m.keep_permission(&session, Permission::Plan);
+        m.chat_moves(&session, &one);
+        assert_eq!((m.picked_permission(&one), m.picked_permission(&session)), (Some(Permission::Plan), None));
         // Its agent ended: nothing to switch.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!((m.mode_chip(&one), m.update(Action::TalkPermission { mode: Permission::Auto })), (None, vec![]));

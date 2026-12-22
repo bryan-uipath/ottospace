@@ -10198,6 +10198,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
+        ("permission", "agents::Permission"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
@@ -10539,6 +10540,10 @@ fn code(sent: &Envelope) -> String {
             }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            // `mode` is Stay awake's elsewhere.
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
+                out += &format!("agents::Permission::{token}")
+            }
             _ if c.is_uppercase()
                 && !(STRUCTS.contains(&token.as_str()) && text.get(end + 1) == Some(&'{'))
                 && !matches!(token.as_str(), "Some" | "None" | "Ok" | "Err") =>

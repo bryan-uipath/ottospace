@@ -707,7 +707,7 @@ impl Workspace {
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
-            Start::Resume { runner, session, model, permission, .. } => {
+            Start::Resume { runner, session, model, .. } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(subject.task(), dir)?;
@@ -716,7 +716,7 @@ impl Workspace {
                 let mut added =
                     crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 added.extend(start.effort_args());
-                added.extend(agents::permission_args(*runner, *permission));
+                added.extend(start.mode_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };

@@ -863,6 +863,9 @@ impl Wire for Claude {
                 self.limits = Some(id.clone());
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_usage", "skip_behaviors": true}})
             }
+            Input::SetPermission { .. } if !RunnerId::Claude.spec().structured.set_mode => {
+                return Err(Refused("no mode change"));
+            }
             Input::SetPermission { mode } => {
                 self.next += 1;
                 let id = format!("ottospace-{}", self.next);

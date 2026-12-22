@@ -10392,7 +10392,9 @@ impl Model {
                 }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
-                let permission = self.compose_picked.permission.filter(|_| self.compose_pickers().contains(&'?'));
+                // The user's own ↵ alone: a client's line never starts in a mode they picked.
+                let modes = self.by_user && self.compose_pickers().contains(&'?');
+                let permission = self.compose_picked.permission.filter(|_| modes);
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -24911,6 +24913,12 @@ mod tests {
         let launch = started(m.update(Action::ComposeEnter));
         assert_eq!(launch.permission, Some(agents::Permission::Plan));
         assert_eq!(m.tasks.list.last().and_then(|t| t.permission), Some(agents::Permission::Plan));
+        // Picked by the user, sent by a client: not in it.
+        let mut m = composing();
+        m.update(pick("auto"));
+        m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
+        m.update(Action::ComposeEnter.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
         // Picked, then Codex tagged: no picker, and no mode kept for it.
         let mut m = composing();
         m.update(pick("plan"));
