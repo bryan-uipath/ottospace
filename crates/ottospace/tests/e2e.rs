@@ -2133,7 +2133,8 @@ fn cmd_shift_o_opens_the_explorer_below() {
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
 /// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
 /// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
-/// the rows and hunks, never a line.
+/// the rows and hunks, never a line. With the editor (`editor`), the diff's Edit opens its after
+/// beside it to type into, which draws no Edit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
@@ -2159,7 +2160,12 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     let home = user_folder("review-diff", &settings);
     let otto = Otto::launch_with(
         "review-diff",
-        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("OTTOSPACE_FEATURES", "editor"),
+        ],
     );
     let app_path = app.to_string_lossy().into_owned();
     otto.wait_for("the checkout listed", |o| {
@@ -2212,6 +2218,16 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert!(top(&otto) > Some(0));
     otto.user_key("[ c");
     assert_eq!(top(&otto), Some(0));
+    // Edit: its after beside it, the file not its diff, focused, typed into in place: no Edit.
+    otto.user_click(at(otto.control(&format!("viewer-edit:{id}")), 0.5, 0.5));
+    let after = otto.wait_for("the after opened", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let after = s["state"]["focused"].as_u64().filter(|&f| f != id)?;
+        let view = s["state"]["viewers"][after.to_string()].clone();
+        (view["diff"] != true && view["read"]["status"] == "shown").then_some(after)
+    });
+    assert_eq!(otto.control_opt(&format!("viewer-edit:{after}")), None);
+    assert!(otto.control_opt(&format!("viewer-edit:{id}")).is_some());
 }
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a

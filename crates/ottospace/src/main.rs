@@ -10136,8 +10136,9 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit: the user's editor on its file, beside it (⌃G). None on a picture.
-        let edit = self.model.viewer_editable(id).then(|| {
+        // A viewer's Edit (⌃G): the user's editor beside it, or a diff's after in ours. None on a
+        // picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
             div()
                 .id(("edit", id))
                 .flex_none()

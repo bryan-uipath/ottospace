@@ -28,6 +28,8 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
   says where a motion goes. ⌃G or Edit: `Effect::EditFile`, the user's editor in a terminal beside
   the viewer, run as Open Settings runs it (`Terminal::edit`); none on a picture, by its name (`viewer_editable`).
+  With `editor` on, Edit is not drawn where the viewer is typed into in place (`viewer_edit_shown`);
+  a diff's Edit, or ⌃G, opens its after beside it, in the editor.
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose
   links: a chat's, judged in its repository; a viewer's, in its file's folder), with larger caps
   (`markdown::FILE`); code and text as a virtual list of lines with numbers; a picture.
