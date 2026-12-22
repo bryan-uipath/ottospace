@@ -1383,7 +1383,7 @@ pub struct Call {
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
-/// and the SDK attach it). A `pass` that is not 32 hex digits is an error, its text not repeated.
+/// attaches it). A `pass` that is not 32 hex digits is an error, its text not repeated.
 fn parse(line: &str) -> Result<(Request, Option<Pass>), String> {
     let fields = match serde_json::from_str::<serde_json::Value>(line).map_err(|err| err.to_string())? {
         serde_json::Value::Object(_) => Some(serde_json::from_str::<Fields>(line).map_err(|err| err.to_string())?.0),
