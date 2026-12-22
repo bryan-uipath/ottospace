@@ -466,7 +466,10 @@ fn tools() -> Vec<Value> {
                     "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
-                    "whom" => json!({"type":"object", "properties":{"task":{"type":"integer"}, "runner":{"type":"string"}, "session":{"type":"string"}}, "additionalProperties":false}),
+                    "whom" => json!({"anyOf": [
+                        {"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false},
+                        {"type":"object", "properties":{"runner":{"type":"string"}, "session":{"type":"string"}}, "required":["runner", "session"], "additionalProperties":false},
+                    ]}),
                     kind => json!({"type":kind}),
                 };
                 if !about.is_empty() {
@@ -566,7 +569,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
-            "whom" => serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
+            "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };
         if !typed {
@@ -819,7 +822,7 @@ mod tests {
         let session = json!({ "to": { "runner": "claude", "session": "s-1" }, "text": "x", "why": "w" });
         let calls = [
             tool(1, "session_send", given.clone()),
-            tool(2, "session_send", json!({ "to": 7, "text": "x", "why": "w" })),
+            tool(2, "session_send", json!({ "to": [7], "text": "x", "why": "w" })),
             tool(3, "session_send", json!({ "to": { "task": 7 }, "text": "x" })),
             tool(4, "session_send", json!({ "to": { "runner": "claude" }, "text": "x", "why": "w" })),
             tool(

@@ -9969,12 +9969,7 @@ fn code(sent: &Envelope) -> String {
         );
     }
     if let Action::SessionSendDraft { from, given, dirs, title, at } = &sent.action {
-        let to = match &given.to {
-            Subject::Task(id) => format!("Subject::Task({id})"),
-            Subject::Session { runner, id } => {
-                format!("Subject::Session {{ runner: {runner:?}.into(), id: {id:?}.into() }}")
-            }
-        };
+        let to = subject_code(&given.to);
         return format!(
             "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
             to,

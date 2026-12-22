@@ -164,6 +164,9 @@ pub(crate) fn restored(from: TaskId, drafts: &mut Vec<Draft>) {
     });
     drafts.retain(|d| {
         let own = d.from == from && d.id < MAX_ID && d.given.wrong().is_none();
+        // Nothing is ever written to a session: no such record is one ottospace kept.
+        let written = matches!(d.status, Status::Queued | Status::Delivered | Status::Failed);
+        let own = own && (d.given.to.task().is_some() || !written);
         waiting += usize::from(own && d.status == Status::Pending);
         own && (d.status != Status::Pending || waiting <= MAX_PENDING)
     });

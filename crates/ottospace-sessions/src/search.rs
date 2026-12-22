@@ -281,7 +281,9 @@ pub fn session_in(
     dirs: &[PathBuf],
     id: &str,
 ) -> io::Result<Option<(PathBuf, Option<String>)>> {
-    let found = reader.sessions(dirs)?.into_iter().find(|s| s.id == id && own(&s.cwd, dirs));
+    // Its real folder too: a link in the repository may lead to another's.
+    let real = |cwd: &Path| cwd.canonicalize().map_or(true, |cwd| dirs.iter().any(|dir| same_repository(&cwd, dir)));
+    let found = reader.sessions(dirs)?.into_iter().find(|s| s.id == id && own(&s.cwd, dirs) && real(&s.cwd));
     Ok(found.map(|session| (session.cwd.clone(), reader.title(&session))))
 }
 
@@ -484,6 +486,13 @@ mod tests {
             assert_eq!(of(&w.claude, id), None, "{id}");
         }
         assert_eq!(of(&w.codex, X2), None);
+        // A link in the repository to another one's folder.
+        let (other, link) = (w.repo.join("vendor/lib"), w.repo.join("shared"));
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        fs::create_dir_all(w.repo.join(".git")).unwrap();
+        let config = w._root.0.join("claude");
+        claude_session(&config, &link, "aaaaaaaa-0000-4000-8000-000000000005", "linked", "x", "");
+        assert_eq!(of(&w.claude, "aaaaaaaa-0000-4000-8000-000000000005"), None);
     }
 
     #[test]

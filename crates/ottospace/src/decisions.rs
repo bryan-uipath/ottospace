@@ -334,11 +334,7 @@ impl Workspace {
             Subject::Session { .. } => "that session".into(),
         };
         let who = |label: &'static str, subject: &Subject, name: String| {
-            let runner = match subject {
-                Subject::Task(_) => self.model.runner_of(subject),
-                Subject::Session { runner, .. } => ottospace_core::runner::RunnerId::named(runner),
-            };
-            let runner = runner.map(|r| r.spec().display).unwrap_or_default();
+            let runner = self.model.runner_of(subject).map(|r| r.spec().display).unwrap_or_default();
             let whose = match subject {
                 Subject::Task(id) => format!("task {id} “{name}”"),
                 Subject::Session { id, .. } if name.is_empty() => format!("session {id}"),

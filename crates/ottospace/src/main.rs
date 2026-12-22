@@ -2805,6 +2805,12 @@ impl Workspace {
         effects
     }
 
+    /// Tasks `from` and `to`'s folders, if one repository holds both.
+    fn draft_dirs(&self, from: TaskId, to: TaskId) -> Option<[String; 2]> {
+        let one = |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
+        self.model.draft_dirs(from, to).filter(one)
+    }
+
     /// Drafts `given` for task `from`'s agent (`session_send`): the reply.
     fn session_send(
         &mut self,
@@ -4666,10 +4672,7 @@ impl Workspace {
                     };
                     let given = ottospace_core::drafts::Given { to: self.model.draft_target(from, to), text, why };
                     let Subject::Session { runner, id } = given.to.clone() else {
-                        let one = |[a, b]: &[String; 2]| {
-                            ottospace_sessions::search::same_repository(Path::new(a), Path::new(b))
-                        };
-                        let dirs = given.to.task().and_then(|to| self.model.draft_dirs(from, to)).filter(one);
+                        let dirs = given.to.task().and_then(|to| self.draft_dirs(from, to));
                         let _ = reply.send(self.session_send(from, given, dirs, None, window, cx));
                         continue;
                     };
@@ -4697,6 +4700,14 @@ impl Workspace {
                             // Its pass may have ended meanwhile, or a task taken the session.
                             let message = match this.caller(pass.as_ref()) {
                                 Caller::Task(now) if now == from => {
+                                    let given = ottospace_core::drafts::Given {
+                                        to: this.model.draft_target(from, given.to),
+                                        ..given
+                                    };
+                                    let dirs = match given.to.task() {
+                                        Some(to) => this.draft_dirs(from, to),
+                                        None => dirs,
+                                    };
                                     this.session_send(from, given, dirs, title.flatten(), window, cx)
                                 }
                                 _ => control::error("session_send requires a live task pass"),
@@ -12992,8 +13003,8 @@ fn session_place(
     use ottospace_sessions::search;
     let home = PathBuf::from(config::user_home());
     let checkouts = search::dirs_of(Path::new(dir), Some(&home)).ok()?;
-    let readers = ottospace_sessions::readers(config);
-    let reader = readers.iter().find(|reader| reader.runner().name() == runner)?;
+    let reader =
+        ottospace_core::runner::RunnerId::named(runner).and_then(|id| ottospace_sessions::reader(id, config))?;
     let (cwd, title) = search::session_in(reader.as_ref(), &checkouts, id).ok()??;
     Some((cwd.to_str()?.to_string(), title))
 }

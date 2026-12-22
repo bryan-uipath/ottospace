@@ -812,19 +812,36 @@
         "type": "object",
         "properties": {
           "to": {
-            "type": "object",
-            "properties": {
-              "task": {
-                "type": "integer"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": false
               },
-              "runner": {
-                "type": "string"
-              },
-              "session": {
-                "type": "string"
+              {
+                "type": "object",
+                "properties": {
+                  "runner": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runner",
+                  "session"
+                ],
+                "additionalProperties": false
               }
-            },
-            "additionalProperties": false,
+            ],
             "description": "a task from tasks, or a hit's runner and session from session_search"
           },
           "text": {

@@ -13,6 +13,8 @@ use crate::tasks::TaskId;
 
 /// Why a message cannot go now: its recipient's queue is full. It stays pending.
 const FULL: &str = "has a full queue";
+/// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
+const RESTARTING: &str = "has an agent starting or stopping";
 
 /// What ↵ on a draft's card does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,14 +50,17 @@ impl Model {
     /// that task's.
     pub fn draft_target(&self, from: TaskId, to: Subject) -> Subject {
         let Subject::Session { runner, id } = &to else { return to };
-        let ran = |task: &crate::tasks::Task| task.work.iter().any(|w| w.runner == *runner && w.session == *id);
-        if self.tasks.get(from).is_some_and(ran) {
-            return Subject::Task(from);
-        }
-        match self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone()) {
-            Some(task) => Subject::Task(task.id),
-            None => to,
-        }
+        // Its link, one its agents ran before, or one its agent says it is before the link is found.
+        let has = |task: &crate::tasks::Task| {
+            let of = Subject::Task(task.id);
+            task.work.iter().any(|w| w.runner == *runner && w.session == *id)
+                || self.chat(&of).is_some_and(|chat| chat.transcript.session.as_ref() == Some(id))
+                    && self.runner_of(&of).is_some_and(|of| of.name() == runner)
+        };
+        let own = self.tasks.get(from).filter(|task| has(task));
+        let linked = || self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone());
+        let earlier = || self.tasks.list.iter().find(|task| task.undone() && has(task));
+        own.or_else(linked).or_else(earlier).map(|task| Subject::Task(task.id)).unwrap_or(to)
     }
 
     /// Why task `from`'s agent may not draft `given` now, or `None`. `given.to` is as `draft_target`
@@ -113,7 +118,12 @@ impl Model {
         let subject = &draft.given.to;
         let runs = |chat: &&super::chat::Chat| chat.transcript.live && !self.is_ending(subject);
         let Some(chat) = self.chat(subject).filter(|_| subject.task().is_some()).filter(runs) else {
-            return Ok(Way::Copy);
+            let task = subject.task();
+            let restarts = self.is_ending(subject)
+                || self.switching.contains(subject)
+                || self.starting.iter().any(|(of, _)| of == subject)
+                || task.is_some_and(|id| self.continuing.contains(&id));
+            return if task.is_some() && restarts { Err(RESTARTING) } else { Ok(Way::Copy) };
         };
         if !self.queue_room(subject, &draft.message()) {
             return Err(FULL);
@@ -197,7 +207,9 @@ impl Model {
                 }
             }
             // Only the draft on show, and only while it waits.
-            Action::SessionSendDecide { draft: id, choice } if self.on_show() == Some((On::Draft(id), 0)) => {
+            Action::SessionSendDecide { draft: id, choice }
+                if self.on_show().is_some_and(|(on, _)| on == On::Draft(id)) =>
+            {
                 let Some(draft) = self.message_draft(id).filter(|d| d.status == Status::Pending).cloned() else {
                     return;
                 };
@@ -238,11 +250,33 @@ impl Model {
         Some(id)
     }
 
+    /// A draft waiting for a session that an open task has now (the user took it over) is that
+    /// task's; its sender's own, or one whose task is in a folder nobody checked: over.
+    fn drafts_follow(&mut self, effects: &mut Vec<Effect>) {
+        let waits = |d: &&Draft| d.status == Status::Pending && d.given.to.task().is_none();
+        let held: Vec<(u64, TaskId, TaskId)> = (self.every_draft().filter(waits))
+            .filter_map(|d| Some((d.id, d.from, self.draft_target(d.from, d.given.to.clone()).task()?)))
+            .collect();
+        for (id, from, to) in held {
+            let dirs = self.draft_dirs(from, to).filter(|_| from != to);
+            let draft = self.tasks.list.iter_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
+            let Some(draft) = draft else { continue };
+            match dirs {
+                // One of the two folders the shell checked.
+                Some(dirs) if dirs[0] == draft.dirs[0] && draft.dirs.contains(&dirs[1]) => {
+                    (draft.given.to, draft.dirs) = (Subject::Task(to), dirs);
+                }
+                _ => self.draft_set(Some(id), Status::Expired, effects),
+            }
+        }
+    }
+
     /// After every step: a draft waits no more once its sender's or its recipient's task ended or
     /// moved to a folder the shell did not check, or after a day; one the user took off its
     /// recipient's queue failed. One already approved goes on after a day or its sender's end, but
     /// never to a recipient that moved: it leaves that queue, failed.
     pub(super) fn settle_drafts(&mut self, effects: &mut Vec<Effect>) {
+        self.drafts_follow(effects);
         let moved: Vec<u64> = self
             .every_draft()
             .filter(|d| {
@@ -659,5 +693,46 @@ mod tests {
         let mut back = crate::tasks::Tasks::default();
         back.restore(tasks, 0);
         assert_eq!(back.list.iter().map(|t| t.drafts.len()).collect::<Vec<_>>(), [1, 0]);
+    }
+
+    /// A session the user takes over while a draft waits for it: Send, to its task. A key pressed on
+    /// the card as it was drawn before does nothing.
+    #[test]
+    fn a_session_taken_over_is_sent_to_and_a_key_on_the_old_card_is_not_taken() {
+        let (mut m, a, b) = two();
+        let to = Subject::Session { runner: "claude".into(), id: "s-c".into() };
+        let given = Box::new(Given { to, text: "x".into(), why: "w".into() });
+        let dirs = Some(["/code/app".into(), "/code/app".into()]);
+        m.update(Action::SessionSendDraft { from: a, given, dirs, title: None, at: 9 }.sent_by(Origin::Socket));
+        m.update(Action::DecisionsOpen);
+        let drawn = m.on_show();
+        m.tasks.list[1].session =
+            Some(crate::sessions::Link { runner: "claude".into(), id: "s-c".into(), state: None });
+        m.settle_drafts(&mut Vec::new());
+        assert_eq!(m.message_draft(1).unwrap().given.to, Subject::Task(b));
+        assert!(!matches!(m.week_click("enter", 10, drawn), Key::Act(_)), "↵ on a card that said Copy");
+        assert_eq!(sends(&key(&mut m, "enter"))[0].0, Subject::Task(b));
+    }
+
+    /// A session an open task's agent ran before its link moved on, or says it is with no link yet,
+    /// is that task's; the sender's own is refused so.
+    #[test]
+    fn a_tasks_earlier_or_unlinked_session_is_its_own() {
+        let (mut m, a, b) = two();
+        let session = |id: &str| Subject::Session { runner: "claude".into(), id: id.into() };
+        for (task, id) in [(a, "live-a"), (b, "live-b")] {
+            m.chat_mut(&Subject::Task(task)).unwrap().transcript.session = Some(id.into());
+            assert_eq!(m.draft_target(a, session(id)), Subject::Task(task));
+        }
+    }
+
+    /// Its agent stopping to start again with another effort: neither Send nor Copy, until it runs.
+    #[test]
+    fn a_restarting_agent_is_no_reason_to_copy() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "x");
+        m.ending.push(Subject::Task(b));
+        assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(RESTARTING));
+        assert!(m.drafts_ready().is_empty());
     }
 }

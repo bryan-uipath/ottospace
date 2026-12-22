@@ -311,7 +311,12 @@ impl Model {
                 super::focus::WeekCard::Proposal(revision) => (On::Week, revision),
                 super::focus::WeekCard::Carry => (On::Week, 0),
                 super::focus::WeekCard::Setting(revision) => (On::Setting, revision),
-                super::focus::WeekCard::Draft(id) => (On::Draft(id), 0),
+                super::focus::WeekCard::Draft(id) => {
+                    // Send or Copy: a key pressed on the one drawn before does not do the other.
+                    let copy =
+                        self.message_draft(id).is_some_and(|d| self.draft_way(d) == Ok(super::drafts::Way::Copy));
+                    (On::Draft(id), copy.into())
+                }
             });
         }
         if let Some(sort) = &run.sort {
