@@ -2405,6 +2405,11 @@ function machineNetwork(value: unknown, at: string): MachineNetwork {
   };
 }
 
+function machineDisk(value: unknown, at: string): { free: number; total: number } {
+  const o = fields(value, at);
+  return { free: num(o.free, `${at}.free`), total: num(o.total, `${at}.total`) };
+}
+
 function machineRow(value: unknown, at: string): MachineRow {
   const o = fields(value, at);
   return {
@@ -2412,6 +2417,7 @@ function machineRow(value: unknown, at: string): MachineRow {
     state: oneOf(MACHINE_STATES, "a worker's state")(o.state, `${at}.state`),
     cpu: orNull(num)(o.cpu, `${at}.cpu`),
     memory: orNull(num)(o.memory, `${at}.memory`),
+    disk: orNull(machineDisk)(o.disk, `${at}.disk`),
     lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
     open: bool(o.open, `${at}.open`),
     tasks: num(o.tasks, `${at}.tasks`),

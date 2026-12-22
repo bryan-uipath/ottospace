@@ -514,7 +514,8 @@ impl Gen<'_> {
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
-            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
         }
     }
 
@@ -4322,6 +4323,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+        // A disk said has a size and no more free than it.
+        let disk = w.vitals.and_then(|v| v.disk);
+        ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {

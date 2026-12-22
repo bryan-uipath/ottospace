@@ -1181,7 +1181,7 @@ impl Worker<'_> {
         let v = msg::Vitals {
             cpu: cpu(),
             memory: memory(),
-            disk: disk(self.home),
+            disk: shared_disk(self.home, &self.policy),
             on_battery: false,
             locked: self.host.locked,
             jobs,
@@ -1482,10 +1482,22 @@ fn memory() -> u8 {
     if got == 0 { (100 - level.clamp(0, 100)) as u8 } else { 0 }
 }
 
-/// Free and total bytes of the worker's own disk.
+/// Free and total bytes where the shared folders are: the volume with the least free, as the
+/// one a job may fill first. No folder shared: the worker's own disk.
+fn shared_disk(home: &Home, policy: &Policy) -> (u64, u64) {
+    let read = policy.folders.iter().map(|f| disk(Path::new(&f.path)));
+    tightest(read).unwrap_or_else(|| disk(&home.path("")))
+}
+
+/// The reading with the least free bytes; one not read (`(0, 0)`) is skipped.
+fn tightest(read: impl Iterator<Item = (u64, u64)>) -> Option<(u64, u64)> {
+    read.filter(|(_, total)| *total > 0).min_by_key(|(free, _)| *free)
+}
+
+/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
 #[cfg(unix)]
-fn disk(home: &Home) -> (u64, u64) {
-    let Ok(path) = std::ffi::CString::new(home.path("").as_os_str().as_encoded_bytes()) else { return (0, 0) };
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
     // SAFETY: a zeroed struct `statvfs` fills.
     unsafe {
         let mut s: libc::statvfs = std::mem::zeroed();
@@ -1533,11 +1545,11 @@ fn memory() -> u8 {
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { 0 } else { m.dwMemoryLoad.min(100) as u8 }
 }
 
-/// Free (to this user) and total bytes of the worker's own disk.
+/// Free (to this user) and total bytes of the volume `path` is on; `(0, 0)`: not read.
 #[cfg(windows)]
-fn disk(home: &Home) -> (u64, u64) {
+fn disk(path: &Path) -> (u64, u64) {
     let (mut free, mut total) = (0u64, 0u64);
-    let path = crate::win::wide(home.path(""));
+    let path = crate::win::wide(path);
     // SAFETY: a NUL-terminated path and two u64s it fills.
     let ok = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -1589,6 +1601,17 @@ mod tests {
 
     fn screen() -> bool {
         LOCKED.load(Ordering::SeqCst)
+    }
+
+    /// The shared folders' volume with the least free is the one said; one not read is skipped.
+    #[test]
+    fn the_disk_said_is_the_shared_volume_with_the_least_free() {
+        let read = [(500, 1_000), (0, 0), (20, 2_000), (900, 1_000)];
+        assert_eq!(tightest(read.into_iter()), Some((20, 2_000)));
+        assert_eq!(tightest([(0, 0)].into_iter()), None);
+        // A real folder reads its volume: something free, never more than its size.
+        let (free, total) = disk(&std::env::temp_dir());
+        assert!(total > 0 && free <= total, "{free} of {total}");
     }
 
     /// An app approval answered after the screen locked, before any poll saw it: refused, as the

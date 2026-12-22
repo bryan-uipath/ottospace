@@ -31618,11 +31618,14 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // Its run dials with its pinned key and says hello: online.
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    // Its load comes every few seconds; a click on its row shows its tasks (none), the user's alone.
+    // Its load comes every few seconds, its disk too (no folder shared: its own); a click on its
+    // row shows its tasks (none), the user's alone.
     let row = otto.wait_for("its load", |o| {
         let w = o.drawn()["machines"]["workers"][0].clone();
         (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
     });
+    let (free, total) = (row["disk"]["free"].as_u64().unwrap_or(0), row["disk"]["total"].as_u64().unwrap_or(0));
+    assert!(total > 0 && free <= total, "its disk: {}", row["disk"]);
     assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
     otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");

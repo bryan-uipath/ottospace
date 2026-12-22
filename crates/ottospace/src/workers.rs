@@ -756,6 +756,7 @@ impl Workspace {
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
                 memory: v.memory.min(100),
+                disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
                 at: now_ms(),
@@ -1108,6 +1109,7 @@ impl Workspace {
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
                     "memory": up.map(|v| v.memory),
+                    "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,

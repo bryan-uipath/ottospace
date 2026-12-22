@@ -187,11 +187,13 @@ pub enum Rejection {
     Policy,
 }
 
-/// The worker's reading of itself. Percentages; `disk`: free and total bytes.
+/// The worker's reading of itself. Percentages; `disk`: free and total bytes of its shared
+/// folders' volume with the least free (`(0, 0)`, also absent: not read).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vitals {
     pub cpu: u8,
     pub memory: u8,
+    #[serde(default)]
     pub disk: (u64, u64),
     pub on_battery: bool,
     pub locked: bool,

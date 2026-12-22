@@ -1470,6 +1470,8 @@ export interface MachineRow {
   /** Percent, while up and once it said. */
   cpu: number | null;
   memory: number | null;
+  /** Bytes of its shared folders' volume with the least free, while up and once it said. */
+  disk: { free: number; total: number } | null;
   /** Its link lost with jobs running: ms until it stops them. Null: no lease runs. */
   lease_left: number | null;
   /** The user opened its row: its tasks show under it. */
