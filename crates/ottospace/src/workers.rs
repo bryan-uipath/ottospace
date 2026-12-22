@@ -997,17 +997,21 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
-                hosts::News::At(host, stage) => Action::HostStepped { host, step: Step::At(stage) },
-                hosts::News::Failed(host, why) => Action::HostStepped { host, step: Step::Failed { why } },
-                hosts::News::Joined(joined) => {
-                    let host = joined.host.id.clone();
-                    // Given up meanwhile (the flag off): no pin is kept.
-                    if self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host) {
+                hosts::News::SetUp(host, ssh, news) => {
+                    // Given up meanwhile (the flag off, its settings changed): no pin is kept.
+                    let now = self.model.workers_reach.providers.get(&host.provider);
+                    if now.is_none_or(|p| p.ssh != ssh)
+                        || self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host)
+                    {
                         continue;
                     }
-                    let step = match self.host_joined(*joined) {
-                        Ok(worker) => Step::Joined { worker },
-                        Err(why) => Step::Failed { why },
+                    let step = match news {
+                        hosts::SetUp::At(stage) => Step::At(stage),
+                        hosts::SetUp::Failed(why) => Step::Failed { why },
+                        hosts::SetUp::Joined(joined) => match self.host_joined(*joined) {
+                            Ok(worker) => Step::Joined { worker },
+                            Err(why) => Step::Failed { why },
+                        },
                     };
                     Action::HostStepped { host, step }
                 }

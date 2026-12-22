@@ -704,6 +704,26 @@ impl Settings {
                 wrong.push(format!("{key}: each runner's command as text: {{ \"claude\": \"{example}\" }}"));
             }
         }
+        // A provider that is wrong goes by itself, its commands unsaid: the port and the others stay.
+        if let Some(workers) = keys.get_mut("workers").and_then(serde_json::Value::as_object_mut) {
+            match workers.get_mut("providers") {
+                Some(serde_json::Value::Object(providers)) => providers.retain(|key, value| {
+                    let why = match serde_json::from_value::<Provider>(value.clone()) {
+                        Ok(provider) => provider.wrong(key),
+                        Err(_) => Some(format!(
+                            "{key:?} needs `list` and `ssh`, each [\"program\", \"argument\"], and has only a provider's keys"
+                        )),
+                    };
+                    wrong.extend(why.as_ref().map(|why| format!("workers: providers: {why}")));
+                    why.is_none()
+                }),
+                Some(_) => {
+                    workers.remove("providers");
+                    wrong.push("workers: providers: each by a key of yours: { \"lab\": { \"list\": [..], .. } }".into());
+                }
+                None => {}
+            }
+        }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
         // warned of (`retired_flags`): it is no mistake.
         if let Some(flags) = keys.get_mut("features").and_then(serde_json::Value::as_object_mut) {
@@ -1996,6 +2016,18 @@ mod tests {
             let given = for_clients(&text);
             assert!(!given.to_string().contains("s3cret") && given["withheld"][0] == "workers", "{given}");
         }
+        // Nor does what is said of a wrong one; the port and the right one stay.
+        for bad in [r#"{"list": "s3cret"}"#, r#"{"list": ["x"], "ssh": ["s3cret"]}"#] {
+            let text = format!(
+                r#"{{"workers": {{"port": 9000, "providers": {{"bad": {bad}, "lab": {{"list": ["x"], {ssh}}}}}}}}}"#
+            );
+            let (read, wrong) = Settings::read(&text);
+            let workers = read.workers.unwrap();
+            assert!(workers.port == Some(9000) && workers.providers.keys().eq(["lab"]), "{workers:?}");
+            assert!(wrong.len() == 1 && wrong[0].contains("bad") && !wrong[0].contains("s3cret"), "{wrong:?}");
+        }
+        let (_, wrong) = Settings::read(r#"{"workers": {"providers": "s3cret"}}"#);
+        assert!(wrong.len() == 1 && !wrong[0].contains("s3cret"), "{wrong:?}");
         // The interfaces' boxes write beside it.
         let text = r#"{"workers": {"providers": {"lab": {"list": ["x"]}}}}"#;
         assert!(with_workers_interfaces(text, &["en0".into()]).unwrap().contains("\"lab\""));

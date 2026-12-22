@@ -49,9 +49,14 @@ const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
-    At(HostId, Stage),
+    /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
+    SetUp(HostId, Vec<String>, SetUp),
+}
+
+pub(crate) enum SetUp {
+    At(Stage),
     Joined(Box<Joined>),
-    Failed(HostId, String),
+    Failed(String),
 }
 
 /// A machine set up: what its worker said of itself, and the pairing both sides now hold.
@@ -105,16 +110,15 @@ impl Machines {
     pub(crate) fn connect(&self, setup: Setup) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let id = setup.host.id.clone();
-            let at = |stage| {
-                let _ = tx.send(News::At(id.clone(), stage));
+            let (id, ssh) = (setup.host.id.clone(), setup.provider.ssh.clone());
+            let say = |news| {
+                let _ = tx.send(News::SetUp(id.clone(), ssh.clone(), news));
                 ottospace_mac::wake::post();
             };
-            let _ = tx.send(match set_up(setup, at) {
-                Ok(joined) => News::Joined(Box::new(joined)),
-                Err(why) => News::Failed(id, why),
+            say(match set_up(setup, |stage| say(SetUp::At(stage))) {
+                Ok(joined) => SetUp::Joined(Box::new(joined)),
+                Err(why) => SetUp::Failed(why),
             });
-            ottospace_mac::wake::post();
         });
     }
 
