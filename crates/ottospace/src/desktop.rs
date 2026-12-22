@@ -108,20 +108,18 @@ impl Workspace {
         let Some(moves) = self.desktop.queue.pop_front() else { return };
         self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
-            let mut placed = Vec::new();
-            for m in moves {
-                match ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
-                    Ok(()) => placed.push(m),
-                    Err(why) => crate::event_log::event(
+            for m in &moves {
+                if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
+                    crate::event_log::event(
                         "window_move_failed",
                         serde_json::json!({ "window": m.window, "why": why }),
-                    ),
+                    );
                 }
             }
-            // The app replies before the window server lists the new frame: the read that follows
-            // would take the old one for the user's own move, and refuse an undo.
+            // The window server lists a move late, even one whose call timed out: read before then, the
+            // old frame would pass for the user's own move, and refuse an undo.
             let until = Instant::now() + SHOWN_WITHIN;
-            while !shown(&placed) && Instant::now() < until {
+            while !shown(&moves) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
             }
         });
@@ -197,14 +195,7 @@ impl Workspace {
         if front == known {
             return;
         }
-        let mut windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
-        // Mid-move, only the front is news: each frame stays where the core sent it.
-        if self.desktop.moving {
-            for w in &mut windows {
-                let known = self.model.desktop().windows().iter().find(|known| known.id == w.id);
-                w.frame = known.map_or(w.frame, |known| known.frame);
-            }
-        }
+        let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
         self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
     }
 
