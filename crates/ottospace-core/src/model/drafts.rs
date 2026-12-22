@@ -547,6 +547,8 @@ mod tests {
         let (task, text) = sends(&effects).remove(0);
         m.update(Action::AgentSendFailed { task, text, images: Vec::new() }.sent_by(Origin::System));
         assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Failed), vec![Some(1)]));
+        let listed = crate::drafts::listed(&m.tasks.list[0].drafts);
+        assert!(listed.is_sorted_by_key(|d| d["draft"].as_u64()), "by id, not by change: {listed:?}");
     }
 
     /// Approved and still queued as its recipient moves to a folder nobody checked: it never goes.

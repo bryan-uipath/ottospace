@@ -103,7 +103,14 @@ impl Draft {
 /// A task's drafts in the state: each as `Draft::seen`, never its words. Its file has them whole
 /// (`Task::file_json`).
 pub(crate) fn seen<S: serde::Serializer>(drafts: &[Draft], serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(drafts.iter().map(Draft::seen))
+    serializer.collect_seq(listed(drafts))
+}
+
+/// Each of `drafts` as `Draft::seen`, in the order they were made.
+pub fn listed(drafts: &[Draft]) -> Vec<serde_json::Value> {
+    let mut drafts: Vec<&Draft> = drafts.iter().collect();
+    drafts.sort_by_key(|d| d.id);
+    drafts.into_iter().map(Draft::seen).collect()
 }
 
 /// `drafts` with the first decided gone past `KEPT`: a waiting or queued one never goes. A draft

@@ -4649,7 +4649,7 @@ impl Workspace {
                         None => {
                             let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
                             self.dispatch(draft, Origin::Socket, window, cx);
-                            let id = self.model.tasks.get(from).and_then(|t| t.drafts.last()).map(|d| d.id);
+                            let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
                             serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
                         }
                     };
@@ -4663,7 +4663,7 @@ impl Workspace {
                         }
                         Caller::Task(from) => {
                             let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
-                            let drafts: Vec<_> = drafts.iter().map(|d| d.seen()).collect();
+                            let drafts = ottospace_core::drafts::listed(drafts);
                             serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
                         }
                         _ => control::error("session_drafts requires a live task pass"),
