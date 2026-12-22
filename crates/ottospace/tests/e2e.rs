@@ -7034,15 +7034,13 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let x = |o: &Value| o["overlays"]["sidebar"].as_array().map(|_| rect(&o["overlays"]["sidebar"])[0]);
-    let rest = |what: &str| {
-        otto.wait_for(what, |o| {
-            let drawn = o.drawn();
-            x(&drawn).filter(|x| (x - 56.).abs() < 1.5).map(|_| drawn)
-        })
-    };
-    rest("it slid in");
     let frames = |o: &Otto| o.drawn()["counts"]["overlay_frames"].clone();
-    let before = frames(&otto);
+    // In place, and its slide asks for no more frames.
+    let before = otto.wait_for("it slid in", |o| {
+        let drawn = o.drawn();
+        let count = drawn["counts"]["overlay_frames"].clone();
+        (x(&drawn).is_some_and(|x| (x - 56.).abs() < 1.5) && frames(o) == count).then_some(count)
+    });
     for pinned in [true, false, true] {
         let reply = otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
         assert_eq!(reply["state"]["sidebar_pinned"], pinned);
