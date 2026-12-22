@@ -44,12 +44,13 @@ pub(crate) fn common_dir(root: &Path) -> Option<PathBuf> {
     }
     // A worktree's `.git` is a file: `gitdir: <common>/worktrees/<name>`, absolute or relative to
     // the worktree. In that folder `commondir` says `../..`.
-    let pointer = text(&dot_git)?;
+    let pointer = text(&dot_git).filter(|_| !dot_git.is_symlink())?;
     let admin = root.join(pointer.trim().strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
     let common = admin.join(text(&admin.join("commondir"))?.trim()).canonicalize().ok()?;
-    let back = admin.join(text(&admin.join("gitdir"))?.trim()).canonicalize().ok()?;
-    // This folder's own `.git`, by its place: a link to a worktree's is not it.
-    let own = admin.parent() == Some(&common.join("worktrees")) && back == root.canonicalize().ok()?.join(".git");
+    // The folder it names is this one, `.git` itself never followed: a link in either is not it.
+    let back = admin.join(text(&admin.join("gitdir"))?.trim());
+    let named = back.file_name()? == ".git" && back.parent()?.canonicalize().ok()? == root.canonicalize().ok()?;
+    let own = admin.parent() == Some(&common.join("worktrees")) && named;
     own.then_some(common)
 }
 

@@ -548,7 +548,14 @@ mod tests {
         fs::copy(wt.join(".git"), file.join(".git")).unwrap();
         std::os::unix::fs::symlink(app.join(".git"), link.join(".git")).unwrap();
         std::os::unix::fs::symlink(wt.join(".git"), wt_link.join(".git")).unwrap();
-        for dir in [file, link, wt_link] {
+        // Its own entry's folder, gone, now links to it: the entry still names another folder.
+        fs::copy(admin.join("wt/commondir"), admin.join("gone/commondir")).unwrap();
+        let old = root.0.join("old");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(admin.join("gone/gitdir"), old.join(".git").display().to_string()).unwrap();
+        fs::write(file.join(".git"), format!("gitdir: {}\n", admin.join("gone").display())).unwrap();
+        std::os::unix::fs::symlink(file.join(".git"), old.join(".git")).unwrap();
+        for dir in [file, link, wt_link, old] {
             assert!(!same_repository(&app, &dir) && !same_repository(&wt, &dir), "{dir:?}");
             assert_eq!(dirs_of(&dir, Some(&home)).unwrap(), [dir]);
         }

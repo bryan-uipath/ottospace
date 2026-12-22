@@ -336,7 +336,8 @@ impl Workspace {
                 .gap_2()
                 .child(div().w(px(36.)).flex_none().text_xs().text_color(rgb(theme::MUTED)).child(label))
                 .children(self.task_badge(id, 18.))
-                .child(div().flex_1().min_w_0().child(crate::cut_text(format!("task {id} “{name}”"))))
+                // Whole, on more lines if need be: the sender's is said to the other agent.
+                .child(div().flex_1().min_w_0().child(format!("task {id} “{name}”")))
                 .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(runner))
         };
         let colour = theme::identity(self.model.tasks.get(from).and_then(|t| t.colour));
