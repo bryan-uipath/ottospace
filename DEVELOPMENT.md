@@ -300,10 +300,6 @@ fixture before attributing it to a key or sidebar.
 jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE_HOME:-$HOME/.ottospace}/log"
 ```
 
-## Crates
-
-What each crate does and may use: [ARCHITECTURE.md](ARCHITECTURE.md).
-
 ## CI
 
 - `.github/workflows/ci.yml`'s `check`, on pull requests, the merge queue and pushes to `main`, on

@@ -6,7 +6,8 @@ is the map; the rules every change follows, in full, are in [AGENTS.md](AGENTS.m
 
 ## Functional core, imperative shell
 
-All state and every decision live in one pure crate, `ottospace-core`:
+The workspace's state and every decision about it live in one pure crate, `ottospace-core`
+(a remote worker's rules have their own, `ottospace-worker-core`):
 
 ```
 Model::update(Envelope { action, origin }) -> Vec<Effect>
@@ -15,17 +16,20 @@ Model::update(Envelope { action, origin }) -> Vec<Effect>
 - **Actions** say what happened: a key, a click, a socket request, a timer, a shell that exited.
   Time, randomness and system data come in on the action; the core never reads a clock or a file.
 - **Origin** says who sent it: `User` (the person's keys and clicks), `Socket` (a control-socket
-  client, often an agent) or `System`. Rules about what may interrupt the person ask the origin.
+  client, often an agent), `System` (timers, exits), and behind their flags `Remote` (a device: only
+  what its grants name) and `Worker` (a paired worker: its own status alone). Rules about what may
+  interrupt the person ask the origin.
 - **Effects** say what the shell must do: spawn a terminal, move a window, draw, write a file.
 
 The shell (`ottospace`) only translates: input becomes an `Action`, and each `Effect` becomes a
-system call or a draw. Every state change goes through `Workspace::dispatch`; the shell keeps no
-second copy of model state. So which pane gets focus, where a split goes and what a close takes are
+system call or a draw. Every state change is the core's `Model::update`, which the shell reaches
+through `Workspace::dispatch`; the shell keeps no second copy of model state. So which pane gets focus, where a split goes and what a close takes are
 unit tests in the core, and the property tests send every action from every origin and check the
 model's invariants after each step.
 
-Agents differ by data, not code: what separates Claude Code from Codex is a field of its
-`RunnerSpec` (`ottospace-core::runner`), asked by capability, never a `match` on a name.
+Decisions about agents ask what a runner can do, not which it is: what separates Claude Code from
+Codex in the core is a field of its `RunnerSpec` (`ottospace-core::runner`), never a `match` on a
+name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per runner.
 
 ## Crates
 
@@ -41,7 +45,7 @@ Agents differ by data, not code: what separates Claude Code from Codex is a fiel
 | `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; `ottospace-worker` runs on it. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
 | `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
-| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
+| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. Network: see [Trust boundaries](#trust-boundaries) |
 | `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
 | `docs/` | Design notes |
@@ -49,19 +53,22 @@ Agents differ by data, not code: what separates Claude Code from Codex is a fiel
 ## Trust boundaries
 
 - **Control socket**: a Unix socket, mode 0600, same user only. One JSON request per line, a closed
-  set (`Request` in `crates/ottospace/src/control.rs`), one reply with the full state. `type` writes
+  set (`Request` in `crates/ottospace/src/control.rs`), one reply each: the full state, or a request's
+  own answer (`capture`, `ax_tree`, `settings`, `trace`, …). `type` writes
   to a terminal, so the socket is as strong as a shell. Test-only requests answer only under
   `OTTOSPACE_E2E` (`control::test_refusal`).
-- **Agents**: each task's agent gets a pass and an MCP server for that run (`ottospace mcp`). What it
+- **Agents**: each task's agent ottospace starts on this Mac gets a pass and an MCP server for that
+  run (`ottospace mcp`); one on a remote worker runs under that worker's policy. What it
   may do in an app or web pane is that pane's level (Off, See, See and act), set by the person alone.
   Window titles, page text, captures and transcripts reach agents labelled untrusted: data, never
   instructions.
 - **The person's acts**: some actions are the user's alone (starting a capture, a bug report, a
   sneak label in another app); the core refuses them from any other origin.
 - **Network**: the core has none. The shell reaches out only for named reasons: the calendar feed
-  and model downloads through `/usr/bin/curl` (`https:` only, checksummed), pull requests and clones
-  through the user's own `gh` (fixed argv), a 127.0.0.1 listener for a web pane's DevTools, and,
-  behind the `remote` flag, the remote-device listener. The full list is AGENTS.md's crate table.
+  and model downloads through `/usr/bin/curl` (`https:` only; each model's SHA-256 checked), pull
+  requests and clones through the user's own `gh` (fixed argv), a 127.0.0.1 listener for a web
+  pane's DevTools, and behind their flags the remote-device listener (`remote`) and the paired
+  workers' listener (`workers`), each on loopback and the interfaces the user named.
 
 ## How it is tested
 

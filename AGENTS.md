@@ -820,7 +820,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 
 - `README.md` is the front page: the pitch, install, setup and links. Keep it short. Detail lives in
   `docs/reference.md` (status tables and roadmap, keys, panes, settings, `ottospace ctl`, hosting, the list
-  of design docs), `docs/install.md` (`osi`, other builds, the app bundle) `DEVELOPMENT.md`
+  of design docs), `docs/install.md` (`osi`, other builds, the app bundle), `DEVELOPMENT.md`
   (building, tests, CI, releasing) and `ARCHITECTURE.md` (core and shell, crates, trust boundaries). A new key, setting or capability goes in `docs/reference.md`.
 - `site/` is the static site (`index.html`, `docs.html`, `shots/`), deployed to GitHub Pages by
   `.github/workflows/pages.yml`. Keep it in step with README's claims: when one changes, change the
