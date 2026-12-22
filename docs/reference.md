@@ -807,7 +807,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
   seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
   quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`; `Not
-  remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file.
+  remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file (the Worker
+  row's: its untagged tasks', the saved `default_agent`'s if one is set).
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A
