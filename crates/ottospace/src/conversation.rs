@@ -3728,8 +3728,6 @@ impl Workspace {
         let (placeholder, hint): (&'static str, &'static str) = match () {
             _ if editing && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
             _ if editing => ("", "⌃G back to the editor"),
-            // Its last message tagged several agents: sent as typed; a call of them comes later.
-            _ if let Some(several) = self.model.mention_hint(subject) => ("Message", several),
             // ↵ meanwhile: sent once the session is gone on with, after the process is gone.
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
@@ -3752,6 +3750,8 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // Its last message tagged several agents: sent as typed; a call of them comes later.
+        let hint = self.model.mention_hint(subject).filter(|_| !editing && !card).unwrap_or(hint);
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
@@ -3901,7 +3901,7 @@ impl Workspace {
             .left_3()
             .bottom_full()
             .mb_1()
-            .w(px(280.))
+            .w(px(340.))
             .py_1()
             .flex()
             .flex_col()

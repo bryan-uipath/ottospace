@@ -67,7 +67,12 @@ impl Model {
         let subject = self.shown_draft_chat()?.subject.clone();
         let candidates = self.talk_agents(&subject).into_iter().map(|to| {
             let name = word(&to).to_string();
-            let detail = if to.name.eq_ignore_ascii_case(&name) { self.agent_kind(&to.tag) } else { to.name };
+            // The worker says what it runs; a saved agent its kind; a model its runner's name for it.
+            let detail = match () {
+                _ if to.key == super::personas::WORKER => format!("default · {}", to.tag),
+                _ if to.name.eq_ignore_ascii_case(&name) => self.agent_kind(&to.tag),
+                _ => to.name,
+            };
             Candidate { name, kind: "agent", detail }
         });
         let (start, mark, typed) = key.clone();
