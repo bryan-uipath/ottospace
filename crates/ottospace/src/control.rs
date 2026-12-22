@@ -796,7 +796,8 @@ pub enum Request {
         profile: Option<String>,
     },
     /// A task's agent's (its pass): a new terminal in its workspace, the keyboard where it was
-    /// (`Model::terminal_open_check`). The reply is `{"ok":true,"pane":5,"task":2}`.
+    /// (`Model::terminal_open_check`), in the folder the task works in. The reply is
+    /// `{"ok":true,"pane":5,"task":2,"cwd":"/src/app"}`.
     TerminalOpen,
     /// A task's agent's (its pass): `text` (at most 4000 characters; a newline is Return) typed into a
     /// terminal it opened by `terminal_open`, no other. The reply is `{"ok":true,"pane":5,"task":2}`.

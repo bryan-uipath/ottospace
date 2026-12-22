@@ -22095,7 +22095,9 @@ fn a_tasks_agent_runs_a_command_in_a_terminal_it_opened() {
     otto.user_click(at(otto.bounds(&[users])[0], 0.5, 0.5));
     let opened = otto.call(json!({"cmd": "terminal_open", "pass": pass}));
     let pane = opened["pane"].as_u64().expect("a pane");
-    assert_eq!(opened, json!({"ok": true, "pane": pane, "task": 1}), "never the state");
+    let cwd = opened["cwd"].as_str().expect("the task's folder").to_string();
+    assert_eq!(opened, json!({"ok": true, "pane": pane, "task": 1, "cwd": cwd}), "never the state");
+    assert!(cwd.ends_with("/app"), "{cwd}");
     let s = otto.call(json!({"cmd": "state"}));
     assert_eq!((&s["state"]["focused"], &s["mode"]), (&json!(users), &json!("normal")), "the keyboard stays");
     let typed = json!({"cmd": "terminal_type", "pane": pane, "text": "echo ran-$((6*7))\n", "pass": pass});

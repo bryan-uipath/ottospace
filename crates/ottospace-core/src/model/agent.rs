@@ -306,8 +306,21 @@ impl Model {
         }
     }
 
-    /// Whether task `task`'s agent may open one more terminal (`terminal_open`).
+    /// The task whose agent asks for a terminal of its own; no one else has one.
+    pub fn terminal_caller(caller: Caller) -> Result<TaskId, String> {
+        match caller {
+            Caller::Task(task) => Ok(task),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Anyone => Err(agent_mode::NO_PASS_TERMINAL.into()),
+        }
+    }
+
+    /// Whether task `task`'s agent may open one more terminal (`terminal_open`): not as the first pane of
+    /// its workspace while the user is there and nothing else has their keys, which it would take.
     pub fn terminal_open_check(&self, task: TaskId) -> Result<(), String> {
+        if self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task) {
+            return Err(agent_mode::TAKES_KEYS.into());
+        }
         let most = agent_mode::TERMINALS_MOST;
         let open = self.agent.terminals.values().filter(|by| **by == task).count();
         (open < most).then_some(()).ok_or_else(|| {
@@ -325,17 +338,19 @@ impl Model {
             && let Some(id) = self.open_beside_talk(task, Kind::Terminal, effects)
         {
             self.agent.terminals.insert(id, task);
+            // Where the task works, not its workspace's default: another task's may be that.
+            let dir = self.task_worktree(task).map(str::to_string);
+            let dir = dir.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.cwd = dir;
+            }
         }
     }
 
     /// Whether `caller` may type into `pane` by `terminal_type`: a task's agent, into a terminal it opened
     /// itself, still in its workspace. Never one the user or another agent opened.
     pub fn terminal_type_access(&self, pane: PaneId, caller: Caller) -> Result<TaskId, String> {
-        let task = match caller {
-            Caller::Task(task) => task,
-            Caller::Unknown => return Err(STALE_PASS.into()),
-            Caller::Anyone => return Err(agent_mode::NO_PASS_TERMINAL.into()),
-        };
+        let task = Self::terminal_caller(caller)?;
         self.pane_access(pane, caller)?;
         (self.agent.terminals.get(&pane) == Some(&task))
             .then_some(task)

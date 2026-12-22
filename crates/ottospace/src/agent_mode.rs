@@ -793,11 +793,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let task = match caller {
-            Caller::Task(task) => task,
-            Caller::Unknown => return Err(ottospace_core::model::STALE_PASS.into()),
-            Caller::Anyone => return Err(agent_mode::NO_PASS_TERMINAL.into()),
-        };
+        let task = ottospace_core::Model::terminal_caller(caller)?;
         self.model.terminal_open_check(task)?;
         let action = Action::TerminalOpen { task };
         if let Some(why) = self.model.refusal(&action, Origin::Socket) {
@@ -808,9 +804,13 @@ impl Workspace {
         let opened = self.model.agent.terminals.keys().find(|pane| !before.contains_key(pane)).copied();
         let pane = opened.ok_or("no terminal opened: its workspace is gone")?;
         if !self.terminals.contains_key(&pane) {
-            return Err(self.error.clone().unwrap_or("the shell did not start".into()));
+            // A pane with no shell: closed, or it would count as one of the task's.
+            let why = self.error.clone().unwrap_or("the shell did not start".into());
+            self.dispatch(Action::Close { pane: Some(pane) }, Origin::Socket, window, cx);
+            return Err(why);
         }
-        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string())
+        let cwd = self.model.pane(pane).and_then(|pane| pane.cwd.clone());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task, "cwd": cwd }).to_string())
     }
 
     /// `terminal_type`: `text` into a terminal the task's agent opened. A newline is Return, as a key sends it.

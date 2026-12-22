@@ -288,8 +288,9 @@ ottospace ctl '{"cmd":"terminal_open"}'
 ottospace ctl '{"cmd":"terminal_type","pane":3,"text":"cargo test\n"}'
 ```
 
-`terminal_open` replies `{"ok":true,"pane":3,"task":7}`, not the state: a new terminal in its workspace, the
-keyboard where it was, at most five open. `terminal_type` types up to 4000 characters into one of those
+`terminal_open` replies `{"ok":true,"pane":3,"task":7,"cwd":"/Users/me/code/app"}`, not the state: a new
+terminal in its workspace, in the folder the task works in, the keyboard where it was, at most five open.
+Refused while the user is in that workspace with no pane open: it would take their keyboard. `terminal_type` types up to 4000 characters into one of those
 and no other terminal; a newline is Return.
 
 `type` goes to the focused pane unless `pane` is given; give it. It fails if that pane is not a

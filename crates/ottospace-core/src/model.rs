@@ -20185,6 +20185,26 @@ mod tests {
         assert_eq!(m.refusal(&Action::TerminalOpen { task }, Origin::System), Some(AGENTS_TERMINAL));
     }
 
+    /// A task's agent's terminal starts where the task works, though another task's checkout is its
+    /// workspace's default; and is refused where the user's next key would go to it.
+    #[test]
+    fn a_tasks_agents_terminal_starts_in_its_folder_and_takes_no_ones_keys() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "fix login", State::Running);
+        m.tasks.list[0].folder = Some("/notes".into());
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        m.talk = None;
+        assert_eq!((m.focused, m.keys_to_pane()), (None, true));
+        assert_eq!(m.terminal_open_check(task), Err(crate::agent_mode::TAKES_KEYS.into()));
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        assert!(m.agent.terminals.is_empty() && m.keyboard_terminal().is_none());
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&pane, _) = m.agent.terminals.first_key_value().expect("opened");
+        assert_eq!(m.pane(pane).and_then(|pane| pane.cwd.as_deref()), Some("/notes"));
+    }
+
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
     /// every profile Off; readable beside a wrong key, they apply.
     #[test]

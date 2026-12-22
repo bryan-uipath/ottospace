@@ -229,6 +229,10 @@ pub const NO_PASS_TERMINAL: &str = "only a task's agent has terminals of its own
 /// Why a `TerminalOpen` is refused from the system: it is a task's agent's request, on the socket.
 pub const AGENTS_TERMINAL: &str = "terminal_open is a task's agent's request";
 
+/// Why `terminal_open` waits: the user's next key would go to the new shell.
+pub const TAKES_KEYS: &str =
+    "the user is in your workspace with no pane open: a terminal would take their keyboard. Try again later";
+
 /// The most terminals a task's agent keeps open by `terminal_open`: one more is refused.
 pub const TERMINALS_MOST: usize = 5;
 

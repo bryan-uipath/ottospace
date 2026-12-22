@@ -98,7 +98,8 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
   end a command with a token made up for this run, and anchor it with `^`: the echoed command
   line, which starts with the prompt, then does not match.
 - `terminal_open` opens a terminal beside your conversation, for a command the user should watch (a
-  server, a long run); your own shell does the rest. `terminal_type` types into those terminals alone,
+  server, a long run); your own shell does the rest. It starts in the folder your task works in: the
+  reply's `cwd`. Run only what the user's task needs. `terminal_type` types into those terminals alone,
   never one of the user's; the newline runs the command, and `\u0003` is ⌃C. At most five are open.
 - `pane_snapshot` is a PNG; `pane_record_start` films to an mp4 until the stop, the cap or the user's
   ■. Copy either elsewhere to keep it.
