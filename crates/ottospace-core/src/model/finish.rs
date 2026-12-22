@@ -303,7 +303,7 @@ impl Model {
     /// True if it was done: its session is gone on with.
     pub(super) fn revive(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let away = self.put_away(id);
-        self.finish.away.retain(|task| *task != id);
+        self.unput(id);
         let Some(state) = self.tasks.live(id).map(|t| t.state) else { return false };
         let done = state == State::Done;
         if done || (away && state == State::Parked) {
@@ -314,10 +314,15 @@ impl Model {
             self.finish.resume.push(id);
             return false;
         }
+        done
+    }
+
+    /// Task `id` is put away no more, its state as it was; its Done's Undo offer ends with it.
+    pub(super) fn unput(&mut self, id: TaskId) {
+        self.finish.away.retain(|task| *task != id);
         if self.finish.offer.as_ref().is_some_and(|offer| offer.task == id) {
             self.finish.offer = None;
         }
-        done
     }
 
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
