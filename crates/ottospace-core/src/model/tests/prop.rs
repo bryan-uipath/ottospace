@@ -7225,7 +7225,7 @@ impl Run {
         // someone else wrote is never a draft's title.
         if let (Some(before), Some(draft), false) = (&drafted, &m.capture, origin == Origin::User) {
             // What the user's own editor saved (⌃G) is their title.
-            let saved = matches!(action, Action::EditorDone { .. });
+            let saved = origin == Origin::System && matches!(action, Action::EditorDone { .. });
             let title = if saved { before.0.clone() } else { m.compose_line().cloned() };
             let now = (title, draft.materials.iter().map(drawn).collect());
             ensure!(*before == now, "a draft's title or drawings changed, and not by the user: {before:?}");
@@ -15357,7 +15357,7 @@ fn seed_870_a_continue_on_a_done_task_starts_nothing() {
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 1, state: State::Running, tab: None, assign }
             .sent_by(Origin::User),
-        Action::TaskDoneAsked { id: 1, running: vec![] }.sent_by(Origin::User),
+        Action::TaskDone { id: 1 }.sent_by(Origin::User),
         Action::TaskHandoff { id: 1, given: Box::new(given), at: 0 }.sent_by(Origin::User),
         Action::HandoffContinue { id: 1, agent: None }.sent_by(Origin::User),
     ])

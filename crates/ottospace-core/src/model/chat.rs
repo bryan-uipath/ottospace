@@ -444,7 +444,8 @@ impl Model {
     /// Task `id` may go on from its handoff now: it has one, its agent is not being stopped, and
     /// its session is not at work or held elsewhere. One writer at a time.
     fn handoff_ready(&self, id: crate::tasks::TaskId) -> bool {
-        let saved = self.tasks.live(id).is_some_and(|task| task.handoff.is_some());
+        // A done task is gone on with by nobody.
+        let saved = self.tasks.get(id).is_some_and(|task| task.undone() && task.handoff.is_some());
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
@@ -550,10 +551,6 @@ impl Model {
         agent: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
-        // A done task starts no agent.
-        if self.tasks.get(id).is_none_or(|task| task.state == State::Done) {
-            return;
-        }
         // The other runner, now; or one picked in the model menu, at the user's next message.
         let tag = match agent {
             None => self.handoff_next(id).map(|next| next.spec().name.to_string()),
@@ -3593,6 +3590,10 @@ pub(in crate::model) mod tests {
         let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
         m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
         assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
+        // Done, it offers no Continue.
+        let was = std::mem::replace(&mut m.tasks.list[1].state, State::Done);
+        assert_eq!(m.handoff_next(id), None);
+        m.tasks.list[1].state = was;
         assert_eq!(
             m.update(Action::HandoffContinue { id, agent: None }.sent_by(Origin::Socket)),
             [],

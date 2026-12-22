@@ -8470,8 +8470,10 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        // What the user's editor saved (⌃G) is theirs, as dictated words are.
-        let dictated = matches!(sent.action, Action::DictateClosed { .. } | Action::EditorDone { .. });
+        // What the user's editor saved (⌃G) is theirs, as dictated words are, unless it was given a client's.
+        let edited = self.editing.as_ref().is_some_and(|editing| !editing.untrusted);
+        let dictated = matches!(sent.action, Action::DictateClosed { .. })
+            || (edited && matches!(sent.action, Action::EditorDone { .. }));
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
