@@ -2790,6 +2790,10 @@ pub enum Action {
     TalkModel {
         model: String,
     },
+    /// The user's act on the shown composer's `@` dropdown (`mention.rs`). Only the user's.
+    TalkMention {
+        act: mention::Mention,
+    },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
     TalkView {
@@ -4360,6 +4364,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -5053,6 +5058,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -6139,6 +6145,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+pub mod mention;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -6316,6 +6323,12 @@ pub struct Model {
     known_place: Option<String>,
     #[serde(skip)]
     menu: Menu,
+    /// The conversation composer's `@` dropdown, as `menu` is the new-task box's.
+    #[serde(skip)]
+    mention: Menu,
+    /// The conversation whose last message tagged several agents: its composer says so once.
+    #[serde(skip)]
+    several: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -6979,6 +6992,8 @@ impl Default for Model {
             known_typing: None,
             known_place: None,
             menu: Menu::default(),
+            mention: Menu::default(),
+            several: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -7984,6 +7999,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
@@ -11027,6 +11043,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -17074,6 +17091,7 @@ mod tests {
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
+        Action::TalkMention { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
         Action::TalkResume { .. },
@@ -17743,6 +17761,7 @@ mod tests {
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
+            Action::TalkMention { act: mention::Mention::Close },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
             Action::TalkResume { on: true },
@@ -17881,6 +17900,7 @@ mod tests {
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
+                | Action::TalkMention { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
                 | Action::TalkResume { .. }

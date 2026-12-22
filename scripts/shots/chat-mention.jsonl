@@ -1,0 +1,23 @@
+# `@` in a running conversation's composer: the model menu's agents, each in its colour. Two tags
+# are sent as typed, and the hint says a call of several agents comes later.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n","first":true}
+{"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n","first":true}
+{"write":"repos/app/README.md","text":"# app\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a made-up cache to the login service >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"settle":1500}
+{"keys_typed":"@"}
+{"settle":500}
+{"shot":"list"}
+{"keys_typed":"b"}
+{"settle":300}
+{"shot":"typed"}
+{"cmd":"key","keys":"backspace backspace","as":"user"}
+{"keys_typed":"@bob and @ana, compare"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":800}
+{"shot":"several"}

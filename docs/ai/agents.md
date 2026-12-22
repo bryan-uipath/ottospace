@@ -106,11 +106,23 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     task's agent asked to save a handoff (`task_handoff`); once saved and its turn over, it ends,
     the one picked starts told the checkpoint, then gets the message. Its own agent's row takes the
     pick back. A long native menu scrolls. The new-task picker's default row says `worker`.
-11. `feat(agents): @ in the conversation's composer`. The new-task box's `@` picker in the composer;
-    one tag sends that turn to that agent.
-12. Several agents: a call. Proposed, to settle before code:
-    - Two or more tags on a message (`@bob @ana`) start a call. The task's agent (step 10's pick)
-      is its mediator; each tagged agent a member.
+11. `feat(agents): @ in the conversation's composer hands the task over` (built). `@` in a running
+    task's composer opens a dropdown of the model menu's agents (worker, saved agents, the other
+    runner's models; never the dispatcher or the briefer), each in its colour; ↑ ↓ move, ↵ ⇥ or a
+    click take one, Esc closes it (`model/mention.rs`, `Action::TalkMention`). On the user's ↵:
+    - One tag, not the task's own agent: step 10's handover, as the menu's pick. The message is
+      held, the agent saves a handoff, the tagged one starts from it and gets the message; a tag
+      that leads the message is dropped (`@bob fix it` → `fix it`), one mid-sentence kept.
+    - Its own agent's tag: a message as any.
+    - Two tags or more: no handover yet. Sent as typed; the composer's hint says, until the next
+      key, that a call of several agents comes later (step 12).
+    A client's ↵ hands nothing over: `HandoffContinue` is the user's.
+12. Several agents: a call. Decided (task 467): only a message that tags two or more agents is
+    special; one tag is step 11's handover. Proposed, to settle before code:
+    - Two or more tags on a message (`@bob @ana`) start a call. The mediator is the agent selected
+      in the picker: the new-task box's agent for a new task, the task's own agent (step 10's pick)
+      in a running conversation. Each tagged agent is a worker: they iterate and cross-talk until
+      the mediator comes up with the result.
     - Round 0, apart: each member gets the question and the task's brief, in its own session, and
       answers without seeing the others (no anchoring).
     - Cross-talk, at most 2 rounds: a board (a task-scoped channel) through the task's MCP server:
@@ -133,7 +145,7 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     - At most 4 members a call (decided). Open: a cap on turns per round, for cost; whether the
       board outlives the call (proposal: kept in the task, read with `board_read`).
     - A post shares `session_send`'s message record, fence and look (`docs/ai/session-send.md`
-      §5); its gate (a member of the active call, in a cross-talk round) and its delivery (stored,
+      §5, #1339); its gate (a member of the active call, in a cross-talk round) and its delivery (stored,
       pulled with `board_read`, turns started by `CallRound` alone) are the board's own.
 13. Later: a call view, as a video call's: every agent of a task in one place, a tile each in its
     colour (what it does now, its last words), and one line that talks to them all at once, or to

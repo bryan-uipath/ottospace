@@ -322,7 +322,7 @@ impl Model {
         chat.transcript.live || (native && !chat.transcript.watched && self.resumes(subject).is_some())
     }
 
-    fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
+    pub(super) fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
         let subject = self.shown_draft_chat()?.subject.clone();
         self.chat_mut(&subject)
     }
@@ -397,6 +397,7 @@ impl Model {
 
     /// An edit of `talk_draft`. Words typed on "Other…" pick it.
     pub(super) fn talk_edit(&mut self, edit: crate::edit::Edit) {
+        self.several = None;
         let Some(chat) = self.shown_draft_chat_mut() else { return };
         if chat.deny {
             return drop(chat.note.apply(edit));
@@ -1585,6 +1586,12 @@ impl Model {
 
     pub(crate) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
+        // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+        let plain = shown.as_ref().is_some_and(|subject| !self.edits(subject) && !self.is_ending(subject));
+        let commenting = self.shown_chat().is_some_and(|chat| chat.commenting > 0);
+        if matches!(action, Action::TalkSend | Action::TalkSendNow) && self.by_user && plain && !commenting {
+            self.mention_send(effects);
+        }
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
             Action::AgentEvents { .. } if self.by_user => {}
@@ -1958,6 +1965,7 @@ impl Model {
                     effects.push(Effect::AgentInterrupt { task: subject });
                 }
             }
+            Action::TalkMention { act } => self.mention_act(act),
             Action::TalkModel { model } => {
                 let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
                 let Some(chat) = self.chat_mut(&subject) else { return };
@@ -2269,20 +2277,20 @@ pub(in crate::model) mod tests {
         Subject::Task(m.tasks.list[0].id)
     }
 
-    fn second(m: &Model) -> Subject {
+    pub(in crate::model) fn second(m: &Model) -> Subject {
         Subject::Task(m.tasks.list[1].id)
     }
 
-    fn events(m: &mut Model, subject: &Subject, events: Vec<Event>) -> Vec<Effect> {
+    pub(in crate::model) fn events(m: &mut Model, subject: &Subject, events: Vec<Event>) -> Vec<Effect> {
         m.update(Action::AgentEvents { task: subject.clone(), events, at: 5 }.sent_by(Origin::System))
     }
 
     /// The words of `subject`'s queued messages, in order.
-    fn texts(m: &Model, subject: &Subject) -> Vec<String> {
+    pub(in crate::model) fn texts(m: &Model, subject: &Subject) -> Vec<String> {
         m.queue_of(subject).iter().map(|queued| queued.text.clone()).collect()
     }
 
-    fn typed(m: &mut Model, text: &str) {
+    pub(in crate::model) fn typed(m: &mut Model, text: &str) {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: text.into() } });
     }
 

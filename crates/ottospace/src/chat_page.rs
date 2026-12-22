@@ -909,6 +909,7 @@ impl Workspace {
             unread,
             unread_open,
             task: None,
+            mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
     }
 
@@ -1861,6 +1862,10 @@ impl Workspace {
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
+            Ask::Mention(index) => {
+                let act = ottospace_core::model::mention::Mention::Take { index };
+                drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
+            }
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
