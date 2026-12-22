@@ -17,6 +17,19 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-20:** three-way merge of unsaved text with an agent's write is deferred;
   the conflict foot (Keep mine / Take theirs / Show diff) stands.
 
+- **The owner, 2026-12-22:** comments are drawn in an *inset*: the document opens between two lines
+  onto a lower floor, shadowed by both edges, tight (half a row above and below), the gutter going on
+  through it (`comments-mockup.html`). Code lenses use the same inset later.
+  A bracket in the gutter runs beside the lines a comment is for and turns into it. No header row:
+  who sees it and its state sit at the right of its first line, its actions on the reply's row.
+- **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
+  `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
+- **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull
+  request, to GitHub. Every thread names who sees it (Agent, Only me, PR #n), fixed once shared. ⌘↵
+  sends the agent's alone; a PR's are posted only by Submit review, which asks first.
+- **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
+  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
+
 ## Proposed (owner to confirm)
 
 1. Review keys (`j k V c ]c ]n`) stay in read-only diff views. An editable file, insert mode, uses

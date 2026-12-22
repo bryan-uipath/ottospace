@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Editor: comment threads under the document (mockup)</title>
+<style>
+  :root { --bg:#111114; --floor:#1b1b20; --raised:#18181b; --sel:#27272a; --border:#27272a; --border2:#3f3f46;
+    --text:#fafafa; --muted:#9f9fa9; --dim:#5c5c66; --primary:#00b8db; --pink:#e5488f; --row:20px;
+    --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
+  .page { max-width:1180px; margin:0 auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 4px; } p { color:var(--muted); margin:0 0 14px; }
+  kbd { font:11px var(--mono); background:var(--sel); border-radius:3px; padding:1px 5px; color:var(--text); }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; align-items:start; }
+  .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; }
+  .bar { white-space:nowrap; height:32px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; }
+  .bar b { color:var(--text); font-weight:500; } .bar .sp { flex:1; }
+  .mode { background:var(--pink); color:#fff; border-radius:3px; padding:0 6px; font-size:11px; line-height:16px; font-weight:600; }
+  .doc { height:640px; overflow:auto; position:relative; padding:6px 0 60px; }
+
+  .ln { height:var(--row); display:flex; font:12.5px/20px var(--mono); white-space:pre; position:relative; }
+  .ln .no { text-align:right; color:var(--dim); flex:none; }
+  .ln.on::before { content:""; position:absolute; left:45px; top:0; bottom:0; width:8px; border-left:2px solid var(--c); }
+  .ln.on.first::before { top:4px; border-top:2px solid var(--c); border-top-left-radius:4px; }
+  .ln.pick { background:#0c3a4488; } .ln.cur .no { color:var(--text); }
+  .ln .car { background:var(--text); color:#000; }
+  .chip { margin-left:18px; font:11px/16px var(--ui); height:16px; margin-top:2px; padding:0 7px; border-radius:8px; background:var(--sel); color:var(--c); cursor:pointer; }
+  .kw{color:#c792ea}.st{color:#a5d6a7}.fn{color:#82aaff}.cm{color:#6b7280}
+
+  /* The opening: the page parts, and the floor under it shows. Its lips are the page's edges, their
+     shadows fall on the floor. Always a whole number of rows. */
+  .gap { height:0; overflow:hidden; position:relative; background:var(--floor); transition:height .22s cubic-bezier(.2,.9,.3,1); }
+  .gap::before, .gap::after { content:""; position:absolute; left:0; right:0; pointer-events:none; z-index:1; }
+  .gap::before { top:0; height:10px; background:linear-gradient(#000c,#0005 35%,transparent); border-top:1px solid #000; }
+  .gap::after { bottom:0; height:7px; background:linear-gradient(transparent,#0009); }
+  .in { padding:10px 16px 10px 58px; position:relative; }
+  .ln .no, .gut { border-right:1px solid #26262c; margin-right:12px; }
+  .ln .no { width:46px; padding-right:8px; }
+  .gut { position:absolute; left:0; top:0; bottom:0; width:46px; margin:0; padding:10px 8px 0 0; text-align:right; font:11px/20px var(--mono); color:var(--c); }
+  .gap:not(.lens) .in::before { content:""; position:absolute; left:45px; top:0; height:21px; width:8px; border:solid var(--c); border-width:0 0 2px 2px; border-bottom-left-radius:4px; z-index:2; }
+  .gap.focus .in::after { content:""; position:absolute; left:45px; top:16px; bottom:10px; width:2px; background:var(--c); }
+  .th { display:flex; gap:8px; align-items:center; font-size:11px; color:var(--muted); }
+  .turn { color:var(--c); font-weight:600; } .th .sp { flex:1; }
+  .msg { display:grid; grid-template-columns:44px minmax(0,1fr); }
+  .msg .th { float:right; height:20px; padding-left:16px; } .th { height:20px; white-space:nowrap; } .hint { overflow:hidden; text-overflow:ellipsis; } .msg .who { color:var(--muted); }
+  .state.you { color:var(--text); font-weight:600; } .state.you::before { content:"● "; color:var(--c); }
+  .btn { cursor:pointer; margin-right:14px; } .btn b { color:var(--c); } .btn:hover { color:var(--text); }
+  .hint { font-size:11px; color:var(--muted); }
+  .gap textarea { width:100%; max-width:760px; height:20px; display:block; resize:none; overflow:hidden; background:var(--bg); color:var(--text);
+    border:0; box-shadow:0 0 0 1px var(--c); border-radius:3px; font:13px/20px var(--ui); padding:0 6px; outline:none; margin:0; }
+  .gap textarea, .gap textarea + .th { margin-left:44px; } .gap textarea { width:calc(100% - 44px); }
+  .act { font-size:11px; color:var(--muted); cursor:pointer; } .act:hover { color:var(--text); } .act kbd { font-size:10px; padding:0 4px; margin-left:3px; }
+  .msg .th { position:relative; } .gap .quick { visibility:hidden; position:absolute; right:calc(100% - 12px); padding-left:8px; background:var(--floor); } .gap:hover .quick { visibility:visible; }
+  .foot { display:flex; gap:12px; margin-left:44px; white-space:nowrap; }
+  .box { flex:1; height:20px; padding:0 6px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); background:var(--bg); box-shadow:0 0 0 1px var(--border2); border-radius:3px; cursor:text; }
+  .box:hover { box-shadow:0 0 0 1px var(--c); }
+  .to { color:var(--muted); margin-right:6px; cursor:pointer; } .to:hover { color:var(--text); }
+  .to.sel { color:var(--c); font-weight:600; }
+  .lens .in { font-size:12px; color:var(--muted); }
+  .lens b { color:var(--text); font-weight:500; }
+  .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
+  .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
+  .side h2 { font-size:12px; margin:0 0 4px; } .dot { display:inline-block; width:8px; height:8px; border-radius:4px; margin-right:6px; }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
+  @media (prefers-reduced-motion: reduce) { .gap { transition:none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Comment threads, under the document</h1>
+  <p>Click the editor, then use the keys. Made-up code and words; the agent's reply is staged. Click “your changes” to see a review of someone else's PR.</p>
+  <div class="cols">
+    <div class="win" tabindex="0" id="win">
+      <div class="bar"><b>src/store.rs</b><span class="btn" id="whose"></span><span class="sp"></span><span id="count"></span></div>
+      <div class="doc" id="doc"></div>
+      <div class="bar"><span id="foot"></span><span class="sp"></span><span id="pend"></span><span class="mode" id="mode">NORMAL</span></div>
+    </div>
+    <div class="side">
+      <h2>In the text</h2>
+      <table>
+        <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>move; pass over threads</td></tr>
+        <tr><td><kbd>V</kbd></td><td>select lines</td></tr>
+        <tr><td><kbd>gm</kbd></td><td>new comment here</td></tr>
+        <tr><td><kbd>]n</kbd> <kbd>[n</kbd></td><td>next, previous thread</td></tr>
+        <tr><td><kbd>za</kbd></td><td>collapse this one, or open it</td></tr>
+        <tr><td><kbd>zM</kbd> <kbd>zR</kbd></td><td>collapse all, open all</td></tr>
+        <tr><td>a number</td><td>click: relative or absolute</td></tr>
+        <tr><td><kbd>gl</kbd></td><td>a code lens in the same opening (later)</td></tr>
+      </table>
+      <h2>On a thread</h2>
+      <table>
+        <tr><td><kbd>r</kbd></td><td>reply</td></tr>
+        <tr><td><kbd>x</kbd></td><td>close; a click on its chip reopens it</td></tr>
+        <tr><td><kbd>⇥</kbd></td><td>agent, only me, PR; fixed once shared</td></tr>
+        <tr><td><kbd>esc</kbd></td><td>back to the text</td></tr>
+      </table>
+      <h2>Writing</h2>
+      <table>
+        <tr><td><kbd>↵</kbd></td><td>keep it (⇧↵ a new line)</td></tr>
+        <tr><td><kbd>⇥</kbd></td><td>agent, only me, or the PR</td></tr>
+        <tr><td><kbd>⌘↵</kbd></td><td>send every draft to the agent</td></tr>
+        <tr><td><kbd>esc</kbd></td><td>drop it</td></tr>
+      </table>
+      <h2>Who sees it</h2>
+      <table id="legend"></table>
+    </div>
+  </div>
+</div>
+<script>
+const CODE = `use std::collections::HashMap;
+
+/// Retries a request until it lands.
+pub struct Retry {
+    limit: u32,
+    seen: HashMap<String, u32>,
+}
+
+impl Retry {
+    pub fn new(limit: u32) -> Self {
+        Retry { limit, seen: HashMap::new() }
+    }
+
+    pub fn again(&mut self, key: &str) -> bool {
+        let tries = self.seen.entry(key.into()).or_insert(0);
+        *tries += 1;
+        *tries < self.limit
+    }
+
+    pub fn wait(&self, tries: u32) -> u64 {
+        // Doubles each time.
+        100 * 2u64.pow(tries)
+    }
+
+    pub fn forget(&mut self, key: &str) {
+        self.seen.remove(key);
+    }
+}`.split('\n')
+// Who sees it: its colour, its name everywhere, and what the composer says. Fixed once shared.
+const FOR = {
+  agent: ['#00b8db', 'Agent', 'your agent, with ⌘↵', '⌘↵ sends'],
+  me:    ['#e0b040', 'Only me', 'nobody else; never sent', 'never sent'],
+  pr:    ['#a78bfa', 'PR #1380', 'everyone on GitHub, once you submit the review', 'public once you submit the review'],
+}
+const STATE = { draft: 'draft', sent: 'sent', you: 'your turn' }
+let threads = [
+  { id:1, rows:[16,16], for:'agent', state:'you', shared:true, msgs:[['You','Off by one? A limit of 3 gives 2 retries.'],['Agent','Yes. `<=` gives 3, but callers in sync.rs pass limit + 1 already. Fix both, or rename it to max_attempts?']] },
+  { id:2, rows:[19,22], for:'me', msgs:[['You','Check what the real server does with Retry-After before I merge.']] },
+  { id:3, rows:[4,4], for:'pr', state:'you', shared:true, msgs:[['maya','Can this be zero? Then nothing is ever tried.']] },
+]
+let cur = 13, anchor = null, focus = null, keys = '', mine = true, writing = null, asking = false, lens = false, next = 4, relative = true
+const $ = id => document.getElementById(id), doc = $('doc'), gaps = new Map()
+const el = (cls, text, tag = 'div') => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e }
+const colour = t => t.closed ? '#5c5c66' : FOR[t.for][0]
+const rows = CODE.map((text, i) => { const e = el('ln'); e.onmousedown = () => { cur = i; focus = anchor = null; draw() }; doc.append(e); return e })
+const paint = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/(\/\/.*)|\b(use|pub|struct|impl|fn|let|mut|self|Self)\b|\b(\w+)(?=\()/g, (m,c,k,f) => `<span class="${c?'cm':k?'kw':'fn'}">${m}</span>`)
+const picked = () => anchor == null ? [cur, cur] : [Math.min(anchor, cur), Math.max(anchor, cur)]
+const order = () => [...threads].sort((a, b) => a.rows[1] - b.rows[1] || a.id - b.id)
+const open = t => !t.closed && !t.folded || writing?.id === t.id
+
+function gap(key, row) {
+  let g = gaps.get(key)
+  if (!g) { g = el('gap'); g.append(el('in')); gaps.set(key, g); let at = rows[row]; while (at.nextSibling?.classList.contains('gap')) at = at.nextSibling; at.after(g); g.offsetHeight }
+  return g
+}
+const size = (g, shown) => g.style.height = shown ? Math.ceil(g.firstChild.offsetHeight / 20) * 20 + 'px' : '0'
+function drop(key) { const g = gaps.get(key); if (g) { gaps.delete(key); g.style.height = 0; setTimeout(() => g.remove(), 240) } }
+function act(word, key, go) { const a = el('act', word, 'span'); a.append(el('', key, 'kbd')); a.onmousedown = e => { e.stopPropagation(); e.preventDefault(); $('win').focus({ preventScroll: true }); go() }; return a }
+function pickTo(to) {
+  const bar = el('th')
+  const t = threads.find(t => t.id === writing.id)
+  for (const k of t.shared ? [to] : Object.keys(FOR)) {
+    const b = el('to' + (to === k ? ' sel' : ''), FOR[k][1], 'span'); b.style.setProperty('--c', FOR[k][0])
+    b.onmousedown = e => { e.preventDefault(); writing.to = k; draw() }; bar.append(b)
+  }
+  bar.append(el('hint', `${t.shared ? '' : '⇥ switches · '}↵ keeps · ${FOR[to][3]}`, 'span')); return bar
+}
+function draw() {
+  const [a, b] = picked()
+  rows.forEach((e, i) => {
+    e.innerHTML = `<span class="no">${relative && i !== cur ? Math.abs(i - cur) : i + 1}</span>`
+    e.firstChild.onmousedown = ev => { ev.stopPropagation(); ev.preventDefault(); $('win').focus(); relative = !relative; draw() }
+    const text = el('', null, 'span')
+    if (i === cur && !focus && !writing) { const s = CODE[i] || ' ', at = s.search(/\S|$/) % s.length; text.innerHTML = paint(s.slice(0, at)) + `<span class="car">${paint(s[at])}</span>` + paint(s.slice(at + 1)) }
+    else text.innerHTML = paint(CODE[i])
+    e.append(text)
+    const on = threads.find(t => !t.closed && t.rows[0] <= i && i <= t.rows[1])
+    e.className = 'ln' + (on ? ' on' : '') + (on?.rows[0] === i ? ' first' : '') + (i === cur ? ' cur' : '') + (anchor != null && a <= i && i <= b ? ' pick' : '')
+    if (on) e.style.setProperty('--c', colour(on))
+    for (const t of threads.filter(t => t.rows[1] === i && !open(t))) {
+      const c = el('chip', `${FOR[t.for][1]} · ${t.closed ? 'closed' : STATE[t.state] || 'note'} · ${t.msgs.length}`, 'span'); c.style.setProperty('--c', colour(t))
+      c.onmousedown = ev => { ev.stopPropagation(); ev.preventDefault(); $('win').focus(); t.folded = false; focus = t.id; cur = i; if (t.closed) t.closed = false; draw() }; e.append(c)
+    }
+  })
+  for (const t of threads) {
+    const g = gap(t.id, t.rows[1]), body = g.firstChild, here = writing?.id === t.id
+    g.className = 'gap' + (focus === t.id ? ' focus' : ''); g.style.setProperty('--c', here ? FOR[writing.to][0] : colour(t))
+    g.onmousedown = e => { if (e.target.tagName !== 'TEXTAREA' && !writing) { focus = t.id; cur = t.rows[1]; draw() } }
+    const field = body.querySelector('textarea'); body.replaceChildren(el('gut', t.rows[0] === t.rows[1] ? t.rows[0] + 1 : `${t.rows[0] + 1}–${t.rows[1] + 1}`))
+    t.msgs.forEach(([who, said], n) => {
+      const m = el('msg'); const words = el('', said, 'span'); m.append(el('who', who, 'span'), words); body.append(m)
+      if (n) return
+      // Its state, and its keys while it has them, on the first line: no row of their own.
+      const h = el('th', null, 'span')
+      // Reply under the pointer; with the keys, all of them on the reply's row.
+      if (focus !== t.id && !writing) { const q = act('Reply', 'r', () => write(t)); q.classList.add('quick'); h.append(q) }
+      h.append(el('turn', FOR[t.for][1], 'span')); if (t.state) h.append(el('state ' + t.state, STATE[t.state], 'span')); words.prepend(h)
+    })
+    if (focus === t.id && !writing) { const b = el('box', 'Reply'); b.append(el('', 'r', 'kbd')); b.onmousedown = e => { e.stopPropagation(); e.preventDefault(); write(t) }
+      const f = el('foot'); f.append(b, act('Collapse', 'za', () => { t.folded = true; focus = null; draw() }), act(t.for === 'pr' ? 'Resolve' : 'Close', 'x', () => { t.closed = true; focus = null; draw() })); body.append(f) }
+    if (here) { const f = field || el('', null, 'textarea'); f.placeholder = t.msgs.length ? 'Reply' : 'Comment'; f.onkeydown = type; f.oninput = () => { f.style.height = '20px'; f.style.height = Math.round(f.scrollHeight / 20) * 20 + 'px'; size(g, true) }; body.append(f, pickTo(writing.to)); setTimeout(() => f.focus({ preventScroll: true })) }
+    size(g, open(t))
+  }
+  if (lens) { const g = gap('lens', 13); g.className = 'gap lens'; g.firstChild.innerHTML = '<span class="gut"></span><b>3 callers</b> · sync.rs:41 · fetch.rs:88 · tests/retry.rs:12'; size(g, true) } else drop('lens')
+  const n = (who, state) => threads.filter(t => !t.closed && (!who || t.for === who) && (!state || t.state === state)).length
+  $('count').textContent = `${n(null, 'you')} your turn · ${n('me')} only me`
+  $('foot').replaceChildren(); const a1 = n('agent', 'draft'), p1 = n('pr', 'draft')
+  const btn = (k, text, go) => { const e = el('btn', null, 'span'), w = el('', FOR[k][1], 'b'); e.style.setProperty('--c', FOR[k][0]); e.append(w, text); e.onmousedown = ev => { ev.preventDefault(); $('win').focus({ preventScroll: true }); go() }; $('foot').append(e) }
+  if (asking) { btn('pr', `: post ${p1} comment${p1 > 1 ? 's' : ''} publicly?  ↵ posts`, submit); btn('pr', '  esc keeps them here', () => { asking = false; draw() }) }
+  else { if (a1) btn('agent', ` · ${a1} to send ⌘↵`, send); if (p1) btn('pr', ` · ${p1} to post · Submit review…`, () => { asking = true; draw() }) }
+  $('whose').textContent = mine ? 'your changes ⇄' : 'reviewing maya’s PR #1391 ⇄'
+  $('pend').textContent = keys; $('mode').textContent = writing ? 'INSERT' : focus ? 'THREAD' : anchor != null ? 'V-LINE' : 'NORMAL'
+  const at = focus && gaps.get(focus) || rows[cur], top = at.offsetTop
+  if (top < doc.scrollTop + 40) doc.scrollTop = top - 60; else if (top + 120 > doc.scrollTop + doc.clientHeight) doc.scrollTop = top - doc.clientHeight + 180
+}
+const turnOf = k => { const all = Object.keys(FOR); return all[(all.indexOf(k) + 1) % all.length] }
+const flip = () => { if (!threads.find(t => t.id === writing.id).shared) writing.to = turnOf(writing.to); draw() }
+function submit() { asking = false; threads.filter(t => t.for === 'pr' && t.state === 'draft' && !t.closed).forEach(t => { t.state = 'sent'; t.shared = true }); draw() }
+function write(t) { writing = { id: t.id, to: t.for }; focus = t.id; anchor = null; draw() }
+function send() {
+  const sent = threads.filter(t => t.for === 'agent' && t.state === 'draft' && !t.closed); sent.forEach(t => { t.state = 'sent'; t.shared = true }); draw()
+  setTimeout(() => { sent.filter(t => threads.includes(t) && t.state === 'sent').forEach(t => { t.msgs.push(['Agent', 'Done: changed here, and its test with it.']); t.state = 'you' }); draw() }, 2500)
+}
+function type(e) {
+  e.stopPropagation(); const t = threads.find(t => t.id === writing.id)
+  if (e.key === 'Tab') { e.preventDefault(); return flip() }
+  if (e.key !== 'Escape' && (e.key !== 'Enter' || e.shiftKey || e.isComposing)) return
+  e.preventDefault(); const said = e.target.value.trim(), keep = e.key === 'Enter' && said
+  if (keep) { t.msgs.push(['You', said]); t.for = writing.to; t.state = t.for === 'me' ? null : 'draft'; t.closed = t.folded = false }
+  writing = null
+  if (!t.msgs.length) { threads = threads.filter(o => o !== t); drop(t.id); focus = null }
+  $('win').focus({ preventScroll: true }); if (keep && e.metaKey && t.for === 'agent') send(); else draw()
+}
+function step(way) {
+  const list = order().filter(t => !t.closed); if (!list.length) return
+  const i = list.findIndex(t => t.id === focus)
+  const to = i >= 0 ? list[(i + way + list.length) % list.length]
+    : way > 0 ? list.find(t => t.rows[1] >= cur) || list[0] : [...list].reverse().find(t => t.rows[1] < cur) || list.at(-1)
+  focus = to.id; to.folded = false; cur = to.rows[1]; anchor = null
+}
+$('win').onkeydown = e => {
+  if (e.metaKey && e.key === 'Enter') { e.preventDefault(); return send() }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key === 'Shift') return
+  if (asking && ['Enter', 'Escape'].includes(e.key)) { e.preventDefault(); if (e.key === 'Enter') return submit(); asking = false; return draw() }
+  e.preventDefault(); const k = keys + e.key, t = threads.find(t => t.id === focus); keys = ''
+  if (['g', 'z', ']', '['].includes(k)) { keys = k; return draw() }
+  const here = t || order().find(t => !t.closed && t.rows[0] <= cur && cur <= t.rows[1])
+  if (k === 'j' || k === 'k') { cur = Math.max(0, Math.min(CODE.length - 1, cur + (k === 'j' ? 1 : -1))); focus = null }
+  else if (k === 'V') { anchor = anchor == null ? cur : null; focus = null }
+  else if (k === 'Escape') focus = anchor = null
+  else if (k === ']n') step(1)
+  else if (k === '[n') step(-1)
+  else if (k === 'gm') { const n = { id: next++, rows: picked(), for: mine ? 'agent' : 'pr', state: 'draft', msgs: [] }; cur = n.rows[1]; threads.push(n); return write(n) }
+  else if (k === 'gl') lens = !lens
+  else if (k === 'za' && here) { here.folded = !here.folded; focus = null }
+  else if (k === 'zM') { threads.forEach(t => t.folded = true); focus = null }
+  else if (k === 'zR') threads.forEach(t => t.folded = false)
+  else if (k === 'r' && t && !t.closed) return write(t)
+  else if (k === 'x' && t) { t.closed = !t.closed; t.folded = false; if (t.closed) focus = null }
+  else if (k === 'Tab' && t && !t.shared) { t.for = turnOf(t.for); t.state = t.for === 'me' ? null : 'draft' }
+  draw()
+}
+for (const [c, word, why] of Object.values(FOR)) { const r = el('', null, 'tr'), a = el('', word, 'td'); a.style.color = c; r.append(a, el('', why, 'td')); $('legend').append(r) }
+// Whose change it is sets where a new comment goes: yours, the agent; another's PR, GitHub.
+$('whose').onmousedown = e => { e.preventDefault(); if (writing) return; mine = !mine; FOR.pr[1] = mine ? 'PR #1380' : 'PR #1391'; $('win').focus({ preventScroll: true }); draw() }
+draw(); $('win').focus({ preventScroll: true })
+</script>
+</body>
+</html>
