@@ -1724,6 +1724,7 @@ const MAKERS: &[Make] = &[
         let urls = ["https://example.com/a", "http://127.0.0.1:5174/", "file:///etc/hosts"];
         Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
     },
+    |g| Action::TerminalOpen { task: g.task() },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -4607,6 +4608,8 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
+        let terminal = |pane: &PaneId| m.pane(*pane).is_some_and(|pane| pane.kind == Kind::Terminal);
+        ensure!(m.agent.terminals.keys().all(terminal), "an agent's terminal is none: {:?}", m.agent.terminals);
         // A pick is kept only for a pane with a grant; a restored one waits only in an empty pane.
         ensure!(m.agent.chosen.keys().all(|pane| known.contains(pane)), "a pick {:?} of no app pane", m.agent.chosen);
         let waits =

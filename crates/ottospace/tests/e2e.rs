@@ -22075,6 +22075,43 @@ fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
     drop(otto);
 }
 
+/// A task's agent's `terminal_open`: a terminal in its workspace, the user's keyboard left where it was;
+/// `terminal_type` runs a command there, and types into no terminal the user opened. No pass: refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_runs_a_command_in_a_terminal_it_opened() {
+    let (_root, record, env) = native_setup("terminal-open", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("terminal-open", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let s = otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    let users: u64 = s["terminals"].as_object().unwrap().keys().next().unwrap().parse().unwrap();
+    otto.user_click(at(otto.bounds(&[users])[0], 0.5, 0.5));
+    let opened = otto.call(json!({"cmd": "terminal_open", "pass": pass}));
+    let pane = opened["pane"].as_u64().expect("a pane");
+    assert_eq!(opened, json!({"ok": true, "pane": pane, "task": 1}), "never the state");
+    let s = otto.call(json!({"cmd": "state"}));
+    assert_eq!((&s["state"]["focused"], &s["mode"]), (&json!(users), &json!("normal")), "the keyboard stays");
+    let typed = json!({"cmd": "terminal_type", "pane": pane, "text": "echo ran-$((6*7))\n", "pass": pass});
+    assert_eq!(otto.call(typed), json!({"ok": true, "pane": pane, "task": 1}));
+    otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^ran-42$", "timeout_ms": 40000, "pass": pass}));
+    let refused = |request: Value, why: &str| {
+        let reply = otto.raw(&request.to_string());
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains(why)), "{request}: {reply}");
+    };
+    refused(json!({"cmd": "terminal_type", "pane": users, "text": "x", "pass": pass}), "not a terminal you opened");
+    refused(json!({"cmd": "terminal_type", "pane": pane, "text": "x".repeat(4001), "pass": pass}), "at most 4000");
+    refused(json!({"cmd": "terminal_type", "pane": pane, "text": "x"}), "task");
+    refused(json!({"cmd": "terminal_open"}), "task");
+    drop(otto);
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]

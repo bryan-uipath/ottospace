@@ -281,6 +281,17 @@ ottospace ctl '{"cmd":"type","text":"cargo test\r"}'
 ottospace ctl '{"cmd":"type","pane":3,"text":"q"}'
 ```
 
+A task's agent has a terminal of its own (its pass; the MCP tools `terminal_open` and `terminal_type`):
+
+```sh
+ottospace ctl '{"cmd":"terminal_open"}'
+ottospace ctl '{"cmd":"terminal_type","pane":3,"text":"cargo test\n"}'
+```
+
+`terminal_open` replies `{"ok":true,"pane":3,"task":7}`, not the state: a new terminal in its workspace, the
+keyboard where it was, at most five open. `terminal_type` types up to 4000 characters into one of those
+and no other terminal; a newline is Return.
+
 `type` goes to the focused pane unless `pane` is given; give it. It fails if that pane is not a
 terminal. Pane ids are never reused.
 

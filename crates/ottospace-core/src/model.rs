@@ -1277,6 +1277,11 @@ pub enum Action {
         url: String,
         profile: Option<String>,
     },
+    /// Task `task`'s agent opens a terminal in its own workspace, the keyboard left where it was
+    /// (`Model::terminal_open_check`).
+    TerminalOpen {
+        task: TaskId,
+    },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
     WebProfile {
@@ -4179,6 +4184,7 @@ impl Action {
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
+            | Action::TerminalOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
@@ -4927,6 +4933,7 @@ impl Action {
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::TerminalOpen { .. }
             | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -7574,6 +7581,7 @@ impl Model {
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+            Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
             }
@@ -9332,6 +9340,7 @@ impl Model {
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebOpen { task, url, profile } => self.web_open(task, url, profile, effects),
+            Action::TerminalOpen { task } => self.terminal_open(task, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             Action::CookieImportListed { id, sources, source, sites, pane_site } => {
                 self.cookie_import_listed(id, sources, source, sites, pane_site)
@@ -17050,6 +17059,7 @@ mod tests {
         Action::CitySmall { .. },
         Action::PrOpen { .. },
         Action::WebOpen { .. },
+        Action::TerminalOpen { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
@@ -17696,6 +17706,7 @@ mod tests {
             Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text(), browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
+            Action::TerminalOpen { task: 1 },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -19156,6 +19167,7 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }
@@ -20134,6 +20146,43 @@ mod tests {
         let page = m.agent.opened.iter().find(|(_, t)| **t == third).map(|(p, _)| *p);
         assert!(page.is_some());
         assert_eq!((m.keyboard_web(), m.active), (None, active));
+    }
+
+    /// A task's agent's `terminal_open`: in its own workspace, the keyboard where it was, at most
+    /// `TERMINALS_MOST`; `terminal_type` reaches those alone, never the user's terminal beside them.
+    #[test]
+    fn a_tasks_agent_types_only_into_the_terminals_it_opened() {
+        use crate::agent_mode::{AGENTS_TERMINAL, NO_PASS_TERMINAL, TERMINALS_MOST};
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let users = m.focused.expect("the user's terminal");
+        let open = |m: &mut Model, task| m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        open(&mut m, task);
+        let (&pane, _) = m.agent.terminals.first_key_value().expect("opened");
+        assert_eq!((m.focused, m.pane_access(pane, Caller::Task(task))), (Some(users), Ok(())), "the keyboard stays");
+        assert_eq!(m.terminal_type_access(pane, Caller::Task(task)), Ok(task));
+        assert!(m.terminal_type_access(users, Caller::Task(task)).is_err_and(|why| why.contains("you opened")));
+        assert!(m.terminal_type_access(pane, Caller::Task(other)).is_err_and(|why| why.contains("not in task")));
+        assert_eq!(m.terminal_type_access(pane, Caller::Anyone), Err(NO_PASS_TERMINAL.into()));
+        assert_eq!(m.terminal_type_access(pane, Caller::Unknown), Err(STALE_PASS.into()));
+        // Another task's, off screen: behind, the user left where they are.
+        let active = m.active;
+        open(&mut m, other);
+        assert_eq!((m.focused, m.active), (Some(users), active));
+        assert!(m.agent.terminals.values().any(|by| *by == other));
+        for _ in 0..TERMINALS_MOST {
+            open(&mut m, task);
+        }
+        assert_eq!(m.agent.terminals.values().filter(|by| **by == task).count(), TERMINALS_MOST);
+        assert!(m.terminal_open_check(task).is_err());
+        // Closed: forgotten, and one more may open. Only an agent sends it: the user's opens nothing.
+        m.update(Action::Close { pane: Some(pane) });
+        assert!(!m.agent.terminals.contains_key(&pane) && m.terminal_open_check(task).is_ok());
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::User));
+        assert!(m.terminal_open_check(task).is_ok());
+        assert_eq!(m.refusal(&Action::TerminalOpen { task }, Origin::System), Some(AGENTS_TERMINAL));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
@@ -29727,6 +29776,7 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }

@@ -4915,6 +4915,16 @@ impl Workspace {
                     self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
                     continue;
                 }
+                Request::TerminalOpen => {
+                    let answer = self.terminal_open(caller, window, cx);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+                    continue;
+                }
+                Request::TerminalType { pane, text } => {
+                    let answer = self.terminal_type(pane, &text, caller);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+                    continue;
+                }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
                 Request::WebClick { pane, node } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);

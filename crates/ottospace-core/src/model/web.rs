@@ -384,9 +384,17 @@ impl Model {
             return;
         }
         let kind = Kind::Web { url, profile };
+        if let Some(id) = self.open_beside_talk(task, kind, effects) {
+            self.agent.opened.insert(id, task);
+        }
+    }
+
+    /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the
+    /// keyboard; `None`: its workspace is gone.
+    pub(super) fn open_beside_talk(&mut self, task: TaskId, kind: Kind, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let right = crate::layout::Axis::Right;
-        let id = match self.owner_place(task, None) {
-            None => return,
+        Some(match self.owner_place(task, None) {
+            None => return None,
             Some(super::spaces::Place::Behind(at, from)) => {
                 self.open_in_background(at, kind, right, from, false, effects)
             }
@@ -406,8 +414,7 @@ impl Model {
                 effects.push(Effect::Opened(id));
                 id
             }
-        };
-        self.agent.opened.insert(id, task);
+        })
     }
 
     /// The user's choice of web pane `pane`'s profile (none: the default); a name only as

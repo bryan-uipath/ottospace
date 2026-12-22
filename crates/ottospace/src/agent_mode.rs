@@ -786,6 +786,45 @@ impl Workspace {
         .detach();
     }
 
+    /// `terminal_open`: a task's agent's terminal in its workspace, its pane id the reply.
+    pub(crate) fn terminal_open(
+        &mut self,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let task = match caller {
+            Caller::Task(task) => task,
+            Caller::Unknown => return Err(ottospace_core::model::STALE_PASS.into()),
+            Caller::Anyone => return Err(agent_mode::NO_PASS_TERMINAL.into()),
+        };
+        self.model.terminal_open_check(task)?;
+        let action = Action::TerminalOpen { task };
+        if let Some(why) = self.model.refusal(&action, Origin::Socket) {
+            return Err(why.into());
+        }
+        let before = self.model.agent.terminals.clone();
+        self.dispatch(action, Origin::Socket, window, cx);
+        let opened = self.model.agent.terminals.keys().find(|pane| !before.contains_key(pane)).copied();
+        let pane = opened.ok_or("no terminal opened: its workspace is gone")?;
+        if !self.terminals.contains_key(&pane) {
+            return Err(self.error.clone().unwrap_or("the shell did not start".into()));
+        }
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string())
+    }
+
+    /// `terminal_type`: `text` into a terminal the task's agent opened. A newline is Return, as a key sends it.
+    pub(crate) fn terminal_type(&self, pane: PaneId, text: &str, caller: Caller) -> Result<String, String> {
+        let task = self.model.terminal_type_access(pane, caller)?;
+        let most = agent_mode::TYPED_MOST;
+        if text.chars().count() > most {
+            return Err(format!("text: at most {most} characters"));
+        }
+        let terminal = self.terminals.get(&pane).ok_or("that terminal has ended")?;
+        terminal.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string())
+    }
+
     /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
     /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
     pub(crate) fn serve_web_open(

@@ -2584,7 +2584,9 @@ dropped; a message tagging two or more is sent as typed: calls of several agents
 conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (`session_send` flag: a message to another task's agent or a session, its card under ⌘J, sent only by your ↵, or copied by your C where ottospace does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
-a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), `terminal_open` and `terminal_type` (a terminal of
+the agent's own beside its conversation, your keyboard left where it was, and text typed into it: never
+into a terminal you or another agent opened; your CLI asks before each, as its permission mode says), and `task_rename` (a task's
 name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its title back; the reply is `ok`, not the
 state), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and

@@ -223,6 +223,18 @@ pub const AGENTS_OPEN: &str = "web_open is a task's agent's request";
 /// The most web panes a task's agent keeps open by `web_open`: one more is refused.
 pub const OPENED_MOST: usize = 5;
 
+/// Why `terminal_open` and `terminal_type` are refused with no pass.
+pub const NO_PASS_TERMINAL: &str = "only a task's agent has terminals of its own (its pass): use split and type";
+
+/// Why a `TerminalOpen` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_TERMINAL: &str = "terminal_open is a task's agent's request";
+
+/// The most terminals a task's agent keeps open by `terminal_open`: one more is refused.
+pub const TERMINALS_MOST: usize = 5;
+
+/// The most characters one `terminal_type` types.
+pub const TYPED_MOST: usize = 4000;
+
 /// Why `web_open` names a profile it may not use: the same for one at `off` and one not there, so
 /// the reply says nothing of a profile kept from agents.
 pub const NO_SUCH_PROFILE: &str = "no profile agents may use by that name: see `profiles` in `workspace`";
@@ -358,6 +370,10 @@ pub struct AgentMode {
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
+    /// The terminals a task's agent opened (`terminal_open`), by the task: the only ones it types into
+    /// with `terminal_type`.
+    #[serde(skip)]
+    pub terminals: BTreeMap<PaneId, TaskId>,
     /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
@@ -379,6 +395,7 @@ impl Default for AgentMode {
             profiles_unread: false,
             public_only: false,
             opened: BTreeMap::new(),
+            terminals: BTreeMap::new(),
             landed: BTreeMap::new(),
         }
     }

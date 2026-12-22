@@ -76,6 +76,8 @@ workspace {}
 capture {"pane":3}
 capture {"pane":3,"history":true}
 wait {"pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":60000}
+terminal_open {}
+terminal_type {"pane":3,"text":"cargo test; echo done-7f3a-$?\n"}
 pane_snapshot {"pane":3}
 pane_record_start {"pane":3,"max_s":30}
 pane_record_stop {}
@@ -94,6 +96,9 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
 - `wait` replies with the first line that matches `pattern`, each line alone, the history too. So
   end a command with a token made up for this run, and anchor it with `^`: the echoed command
   line, which starts with the prompt, then does not match.
+- `terminal_open` opens a terminal beside your conversation, for a command the user should watch (a
+  server, a long run); your own shell does the rest. `terminal_type` types into those terminals alone,
+  never one of the user's; the newline runs the command, and `\u0003` is ⌃C. At most five are open.
 - `pane_snapshot` is a PNG; `pane_record_start` films to an mp4 until the stop, the cap or the user's
   ■. Copy either elsewhere to keep it.
 - `open_file` shows the user a file in a pane beside your conversation, the keyboard left where it
@@ -235,13 +240,16 @@ city_focus {"pane":2,"path":"src","trail":"src/app.rs\nsrc/view.rs"}
 
 ## Recipes
 
-Read what a command in one of your workspace's terminals said, once it ends:
+Run a command where the user can watch it, and read what it said:
 
 ```
-workspace {}
+terminal_open {}
+terminal_type {"pane":3,"text":"cargo test; echo done-7f3a-$?\n"}
 wait {"pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":600000}
 capture {"pane":3,"history":true}
 ```
+
+`7f3a` is a token made up for this run; the number after it is the command's exit status.
 
 Check a change in a web page:
 

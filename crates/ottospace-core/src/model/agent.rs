@@ -38,6 +38,9 @@ impl Model {
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
         self.agent.opened.retain(|pane, _| apps.contains(pane));
+        let terminals = std::mem::take(&mut self.agent.terminals);
+        let is_terminal = |pane: PaneId| self.pane(pane).is_some_and(|pane| pane.kind == Kind::Terminal);
+        self.agent.terminals = terminals.into_iter().filter(|(pane, _)| is_terminal(*pane)).collect();
         self.agent.landed.retain(|pane, _| apps.contains(pane));
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
@@ -301,6 +304,42 @@ impl Model {
                 })
             }
         }
+    }
+
+    /// Whether task `task`'s agent may open one more terminal (`terminal_open`).
+    pub fn terminal_open_check(&self, task: TaskId) -> Result<(), String> {
+        let most = agent_mode::TERMINALS_MOST;
+        let open = self.agent.terminals.values().filter(|by| **by == task).count();
+        (open < most).then_some(()).ok_or_else(|| {
+            format!(
+                "your task has {most} terminals open by terminal_open: use one of them, or ask the user to close one"
+            )
+        })
+    }
+
+    /// `TerminalOpen`: a terminal in the task's workspace, as `web_open`'s page: the keyboard stays.
+    pub(crate) fn terminal_open(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        // The user splits with their own keys: this is an agent's.
+        if !self.by_user
+            && self.terminal_open_check(task).is_ok()
+            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, effects)
+        {
+            self.agent.terminals.insert(id, task);
+        }
+    }
+
+    /// Whether `caller` may type into `pane` by `terminal_type`: a task's agent, into a terminal it opened
+    /// itself, still in its workspace. Never one the user or another agent opened.
+    pub fn terminal_type_access(&self, pane: PaneId, caller: Caller) -> Result<TaskId, String> {
+        let task = match caller {
+            Caller::Task(task) => task,
+            Caller::Unknown => return Err(STALE_PASS.into()),
+            Caller::Anyone => return Err(agent_mode::NO_PASS_TERMINAL.into()),
+        };
+        self.pane_access(pane, caller)?;
+        (self.agent.terminals.get(&pane) == Some(&task))
+            .then_some(task)
+            .ok_or_else(|| format!("pane {pane} is not a terminal you opened: terminal_open one, and type there"))
     }
 
     /// Whether `caller` may close the tab at `index` (`close_tab`; none: the one on show), as `pane_access`.

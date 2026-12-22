@@ -6,8 +6,8 @@
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
 //! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
-//! user asked for: no `type` to a terminal, no keys
-//! to ottospace, nothing that closes.
+//! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
+//! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 45] = [
+const TOOLS: [Tool; 47] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -242,6 +242,18 @@ const TOOLS: [Tool; 45] = [
             ("pattern", "string", "regex", true),
             ("timeout_ms", "integer", "default 10000, max 600000", false),
         ],
+    },
+    Tool {
+        name: "terminal_open",
+        about: "Open a terminal in your workspace, beside your conversation; its pane id. The user watches it.",
+        cmd: Some("terminal_open"),
+        args: &[],
+    },
+    Tool {
+        name: "terminal_type",
+        about: "Type into a terminal you opened with terminal_open, as the user's shell. End a command with a newline.",
+        cmd: Some("terminal_type"),
+        args: &[PANE, ("text", "string", "max 4000 chars", true)],
     },
     Tool {
         name: "pane_focus",
