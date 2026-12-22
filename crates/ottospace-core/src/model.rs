@@ -15974,8 +15974,7 @@ impl Model {
 
     /// The task working in `path` that is not done, the one started last (else filed last): its row's badge.
     pub fn repo_task(&self, path: &str) -> Option<TaskId> {
-        let there = self.tasks.list.iter().filter(|task| task.undone() && self.task_checkout(task) == Some(path));
-        there.max_by_key(|task| (task.started_at, task.created, task.id)).map(|task| task.id)
+        self.task_in(path, &self.placed())
     }
 
     /// True if `path` is a repository or worktree in the Repos list.

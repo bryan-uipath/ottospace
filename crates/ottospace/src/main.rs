@@ -41,6 +41,7 @@ use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::marks::{Field, MarkInput, MarkOf, MarkRef, letter};
 use ottospace_core::model::reorder::ReorderItem;
+use ottospace_core::model::repo_dots::{Look, Looks};
 use ottospace_core::model::zones::RailFocus;
 use ottospace_core::model::{CONFIRM_UP, Glyph, Owner, Space, TabAt, repo_dots};
 use ottospace_core::notice::{self, Notice};
@@ -5390,17 +5391,16 @@ impl Workspace {
     fn repos_bar(&self) -> Vec<serde_json::Value> {
         let marks = self.marks.borrow();
         let drawn = |mark: Mark| marks.get(&mark).copied().map(rect);
-        let (mut index, now) = (0, now_ms());
+        let (mut index, looks) = (0, self.model.repo_looks(now_ms()));
         let group = |(n, repo): (usize, &Repo)| {
             let row = |checkout: Checkout| {
-                let dot = self.model.checkout_dot(&checkout.path, now);
+                let Look { dot, done, .. } = looks.rows[index];
                 // Its pull request by numbers and kinds: no title, name or link.
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
                 row["merged"] = serde_json::json!(self.model.checkout_merged(&checkout.path).map(|pr| pr.number));
                 // Ready to delete (`worktree_done`): × in its dot's place.
-                let done = self.model.worktree_done(&checkout.path);
                 row["done"] = done.into();
                 let drawn = drawn(Mark::Checkout(index));
                 // A folded row draws no dot, nor one with ×: no pulse plays on it.
@@ -5414,7 +5414,7 @@ impl Workspace {
             let at = marks.get(&Mark::Repo(n)).copied();
             let (header, folded) = (at.map(rect), self.model.repo_folded(repo));
             // Its name's dot while folded: null while unfolded or every checkout is idle.
-            let dot = self.model.repo_dot(repo).map(|dot| dot.activity);
+            let dot = looks.names[n].map(|dot| dot.activity);
             // Test runs only: its name's box and shaped width (`cut_text`).
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
@@ -8596,7 +8596,7 @@ impl Workspace {
 
     /// The bar's header, the same for every section: its name, + where the section can add
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
-    fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
         let add = match section {
@@ -8620,7 +8620,7 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
             .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
-            .children((section == Section::Repos).then(|| self.repos_clean_button(cx)).flatten())
+            .children((section == Section::Repos).then(|| self.repos_clean_button(looks, cx)).flatten())
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
@@ -8634,8 +8634,8 @@ impl Workspace {
 
     /// Repos' header, while any worktree is ready to delete (`done_worktrees`): `3 done`, which
     /// asks to delete them all (Delete Done Worktrees…). None: nothing drawn.
-    fn repos_clean_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let n = self.model.done_worktrees().len();
+    fn repos_clean_button(&self, looks: &Looks, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let n = looks.rows.iter().filter(|look| look.done).count();
         let tip = format!(
             "Delete the {n} done worktree{}…: merged at their commit, or their task done",
             if n == 1 { "" } else { "s" }
@@ -8916,9 +8916,11 @@ impl Workspace {
     /// Secondary bar: the open section's list. Closable.
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
-        let header = self.bar_header(section, cx);
+        // What each Repos row says, found once for the frame.
+        let looks = if section == Section::Repos { self.model.repo_looks(now_ms()) } else { Looks::default() };
+        let header = self.bar_header(section, &looks, cx);
         let body = ui::reveal_scope(&self.list_focus, || match section {
-            Section::Repos => self.render_repos(cx).into_any_element(),
+            Section::Repos => self.render_repos(&looks, cx).into_any_element(),
             Section::Tasks => self.render_tasks(cx).into_any_element(),
             Section::Marks => self.render_marks(cx).into_any_element(),
             Section::Calendar => self.render_calendar(cx).into_any_element(),
@@ -9606,19 +9608,19 @@ impl Workspace {
 
     /// Repositories, each with its worktrees under it. A click opens a terminal there: it fills
     /// the focused pane if that is empty, else splits it (right, or down with shift).
-    fn render_repos(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_repos(&self, looks: &Looks, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // One checkout, on one line: its dot (what happens there), its branch, cut short before
         // the marks at its end; the path is in the tooltip.
-        let (now, pulsing) = (now_ms(), Rc::new(Cell::new(false)));
+        let pulsing = Rc::new(Cell::new(false));
         let row = move |this: &Self,
                         index: usize,
                         at: usize,
-                        checkout: Checkout,
+                        (checkout, look): (Checkout, Look),
                         pulsing: &Cell<bool>,
                         cx: &mut Context<Self>| {
             let selected = this.model.list == Some(at);
             // The task working there: its badge; a click selects it, and a word opens a terminal anyway.
-            let task = this.model.repo_task(&checkout.path);
+            let Look { task, dot, done } = look;
             let terminal = task.map(|_| {
                 let path = checkout.path.clone();
                 let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
@@ -9633,10 +9635,8 @@ impl Workspace {
                 ))
             });
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
-            let dot = this.model.checkout_dot(&checkout.path, now);
             let badge = dot.task.or(task).and_then(|id| this.task_badge_plain(id, 16.));
             // Ready to delete: × in the dot's place, so no pulse.
-            let done = this.model.worktree_done(&checkout.path);
             let pulse = dot.pulse.is_some() && !done && !pulsing.replace(true);
             if pulse {
                 this.repo_pulse_frames.set(this.repo_pulse_frames.get() + 1);
@@ -9728,7 +9728,9 @@ impl Workspace {
                 index += checkouts.len();
                 continue;
             }
-            let heading = self.repo_heading(n, at, repo, folded, checkouts.len(), cx).children(line(&repo.path));
+            let heading = self
+                .repo_heading((n, at), repo, (folded, looks.names[n]), checkouts.len(), cx)
+                .children(line(&repo.path));
             items.push(heading.into_any_element());
             at += 1;
             let typing =
@@ -9741,9 +9743,9 @@ impl Workspace {
             let mut group = Vec::new();
             for checkout in checkouts {
                 if !folded {
-                    let pulsing = pulsing.clone();
+                    let (pulsing, look) = (pulsing.clone(), looks.rows[index]);
                     group.push(self.virtual_row(Some(at), Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
-                        row(this, index, at, checkout, &pulsing, cx)
+                        row(this, index, at, (checkout, look), &pulsing, cx)
                     }));
                     at += 1;
                 }
@@ -9983,10 +9985,9 @@ impl Workspace {
     /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
-        n: usize,
-        at: usize,
+        (n, at): (usize, usize),
         repo: &Repo,
-        folded: bool,
+        (folded, dot): (bool, Option<repo_dots::Dot>),
         count: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -10017,7 +10018,7 @@ impl Workspace {
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
-        let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
+        let dot = dot.map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
