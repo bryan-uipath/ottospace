@@ -4,6 +4,7 @@
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
 //! shows beside the agent's while its runner and model take effort levels: `@claude@high` in the line.
+//! Then the permission mode's (`?`), while its runner takes one: never typed, the user's alone.
 
 use serde::Serialize;
 
@@ -29,6 +30,8 @@ pub struct Choices {
     pub default: bool,
     /// The effort's picker, while it shows: `high effort`, `effort` (the CLI's own).
     pub effort: Option<String>,
+    /// The permission mode's picker, while it shows: `plan`, `mode` (the CLI's own).
+    pub permission: Option<String>,
     /// The clock's words: `now`, `at 22:00`. None: this instance keeps no `later.json` (another
     /// one read it).
     pub when: Option<String>,
@@ -55,11 +58,18 @@ impl Model {
         let shown = |mark: &char| match mark {
             '%' => machine,
             '!' => !self.compose_efforts().is_empty(),
+            '?' => self.compose_modes(),
             // A time only where it can be kept: this instance holds later.json.
             '~' => self.later.read,
             _ => true,
         };
-        ['#', '>', '%', '@', '!', '~'].into_iter().filter(shown).collect()
+        ['#', '>', '%', '@', '!', '?', '~'].into_iter().filter(shown).collect()
+    }
+
+    /// The box's agent starts in a permission mode the user can pick. A worker's task: its `Start` carries none.
+    fn compose_modes(&self) -> bool {
+        let runner = self.compose_plan().filter(|_| !self.box_sends()).and_then(|plan| self.agent(&plan.agent).runner);
+        runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
@@ -95,7 +105,12 @@ impl Model {
         });
         let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
         let machine = self.compose_pickers().contains(&'%').then_some(machine);
-        Some(Choices { project: draft.project, place, machine, agent: plan.agent, default, effort, when })
+        let permission = self.compose_pickers().contains(&'?').then(|| match self.compose_picked.permission {
+            Some(mode) => mode.label().into(),
+            None => "mode".into(),
+        });
+        let (project, agent) = (draft.project, plan.agent);
+        Some(Choices { project, place, machine, agent, default, effort, permission, when })
     }
 
     /// The box offers a project dropdown once some task has a project (a typed new one alone is none).
@@ -114,6 +129,7 @@ impl Model {
             '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
+            '?' => self.compose_picked.permission.map(|mode| mode.label().into()),
             // Now is the none row.
             '~' => Some(self.compose_picked.when).filter(|when| *when != Clock::Now).map(|when| when.name().into()),
             _ => Some(draft.and_then(|draft| draft.agent.clone()).unwrap_or_else(|| self.default_agent().into())),
@@ -162,6 +178,10 @@ impl Model {
                 let own = own.map_or_else(|| "default effort".into(), |level| format!("default · {level}"));
                 let levels = self.compose_efforts().into_iter().map(|level| row("effort", level, String::new()));
                 std::iter::once(none(&own)).chain(levels).collect()
+            }
+            '?' => {
+                let modes = agents::Permission::ALL.map(|mode| row("mode", mode.label().into(), String::new()));
+                std::iter::once(none("default mode")).chain(modes).collect()
             }
             // Now, then each time still ahead with its local time.
             '~' => {

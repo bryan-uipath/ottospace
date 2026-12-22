@@ -126,10 +126,18 @@ impl Workspace {
         let picks = choices.map_or_else(Vec::new, |c| {
             let project = m.compose_offers_project().then(|| c.project.unwrap_or_else(|| "no project".into()));
             let place = Some(c.place.unwrap_or_else(|| "no repository".into()));
-            [('>', place), ('%', c.machine), ('@', Some(c.agent)), ('!', c.effort), ('~', c.when), ('#', project)]
-                .into_iter()
-                .filter_map(|(mark, label)| Some(BoxPick { mark, label: label? }))
-                .collect()
+            [
+                ('>', place),
+                ('%', c.machine),
+                ('@', Some(c.agent)),
+                ('!', c.effort),
+                ('?', c.permission),
+                ('~', c.when),
+                ('#', project),
+            ]
+            .into_iter()
+            .filter_map(|(mark, label)| Some(BoxPick { mark, label: label? }))
+            .collect()
         });
         Foot {
             draft,

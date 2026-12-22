@@ -437,6 +437,8 @@ pub(crate) struct Picked {
     pub(crate) agent: Option<String>,
     /// The effort's picker's level: `None`, the agent's own.
     pub(crate) effort: Option<String>,
+    /// The permission mode's picker's: `None`, the CLI's own.
+    pub(crate) permission: Option<agents::Permission>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -2951,6 +2953,11 @@ pub enum Action {
     TalkEffort {
         effort: Option<String>,
     },
+    /// The shown conversation's agent goes on in permission mode `mode`, at once, also mid-turn
+    /// (`structured.set_mode`); a resume keeps it. Only the user's.
+    TalkPermission {
+        mode: agents::Permission,
+    },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
     TalkView {
@@ -4597,6 +4604,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -5313,6 +5321,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -6379,6 +6388,11 @@ pub enum Effect {
     AgentReadLimits {
         task: Subject,
     },
+    /// A native agent goes on in permission mode `mode`, from now.
+    AgentSetPermission {
+        task: Subject,
+        mode: agents::Permission,
+    },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
     OpenEditor {
@@ -7164,6 +7178,9 @@ pub struct Model {
     /// The model the user last picked for a session no task owns (`TalkModel`): its resume runs on it.
     #[serde(skip)]
     session_models: Vec<(Subject, String)>,
+    /// As `session_models`, the permission mode picked (`TalkPermission`).
+    #[serde(skip)]
+    session_permissions: Vec<(Subject, agents::Permission)>,
     /// Conversations whose agent was asked to stop and has not ended yet: nothing starts on
     /// its session until its process is gone (the shell says `AgentExited` only then).
     #[serde(skip)]
@@ -7604,6 +7621,7 @@ impl Default for Model {
             conversation_view: crate::settings::DEFAULT_VIEW,
             switching: Vec::new(),
             session_models: Vec::new(),
+            session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
             divider: None,
@@ -8189,13 +8207,14 @@ impl Model {
                 row:
                     crate::row_menu::MenuOf::Model(_)
                     | crate::row_menu::MenuOf::Effort(_)
+                    | crate::row_menu::MenuOf::Permission(_)
                     | crate::row_menu::MenuOf::Start(..),
                 ..
             } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
                     use crate::row_menu::MenuOf;
-                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Start(..))
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_) | MenuOf::Start(..))
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -8561,6 +8580,7 @@ impl Model {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
@@ -10372,6 +10392,7 @@ impl Model {
                 }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
+                let permission = self.compose_picked.permission.filter(|_| self.compose_pickers().contains(&'?'));
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -10383,6 +10404,7 @@ impl Model {
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
                     }
+                    self.tasks.set_permission(id, permission);
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
@@ -11713,6 +11735,7 @@ impl Model {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -12433,7 +12456,10 @@ impl Model {
             Subject::Session { runner, id } => {
                 let session = self.facts(runner, id).flatten().filter(|s| !self.in_use(s));
                 let session = session.filter(|_| !self.tasks.adopted(runner, id))?;
-                Some((resume(runner, id, self.picked_model(subject), None)?, Some(self.resume_dir(session)?)))
+                Some((
+                    resume(runner, id, self.picked_model(subject), None, self.picked_permission(subject))?,
+                    Some(self.resume_dir(session)?),
+                ))
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
@@ -12473,7 +12499,8 @@ impl Model {
                         // Its effort, on the runner it was tagged for.
                         let (runner, effort) = self.task_effort(task);
                         let effort = effort.filter(|_| runner == RunnerId::named(&link.runner));
-                        resume(&link.runner, &link.id, self.picked_model(subject), effort).map(|r| (r, cwd))
+                        let (model, mode) = (self.picked_model(subject), self.picked_permission(subject));
+                        resume(&link.runner, &link.id, model, effort, mode).map(|r| (r, cwd))
                     }
                     None => {
                         let default = self.default_agent();
@@ -12517,7 +12544,8 @@ impl Model {
                         let launch = launch.map(|launch| {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
-                            agents::Launch { skills, body, images, bypass, instructions, effort, ..launch }
+                            let permission = task.permission;
+                            agents::Launch { skills, body, images, bypass, instructions, effort, permission, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
@@ -12548,17 +12576,23 @@ impl Model {
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
-    fn resume_start(runner: &str, id: &str, model: Option<String>, effort: Option<String>) -> Option<agents::Start> {
+    fn resume_start(
+        runner: &str,
+        id: &str,
+        model: Option<String>,
+        effort: Option<String>,
+        permission: Option<agents::Permission>,
+    ) -> Option<agents::Start> {
         let runner = RunnerId::named(runner).filter(|_| agents::is_uuid(id))?;
         let takes = runner.spec().attach.take_over_when_idle == Support::Yes;
-        takes.then(|| agents::Start::Resume { runner, session: id.into(), model, effort })
+        takes.then(|| agents::Start::Resume { runner, session: id.into(), model, effort, permission })
     }
 
     /// A session's conversation not listed (the Tasks section is closed) nor read yet: a resume
     /// reads it first (`ReadSession`), then goes on with it if it can.
     fn session_unread(&self, subject: &Subject) -> bool {
         let Subject::Session { runner, id } = subject else { return false };
-        let can = Self::resume_start(runner, id, None, None).is_some() && !self.tasks.adopted(runner, id);
+        let can = Self::resume_start(runner, id, None, None, None).is_some() && !self.tasks.adopted(runner, id);
         can && self.facts(runner, id).is_none()
     }
 
@@ -13540,7 +13574,7 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
         // Only the user sends work to another machine, and says which folder, agent and effort it has there.
@@ -13558,6 +13592,14 @@ impl Model {
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
             self.compose_picked.when = clock.unwrap_or_default();
+            return;
+        }
+        // Nor the permission mode's, and what an agent may do unasked is the user's alone.
+        if mark == '?' {
+            if self.by_user {
+                let mode = agents::Permission::ALL.into_iter().find(|mode| name.as_deref() == Some(mode.label()));
+                self.compose_picked.permission = mode;
+            }
             return;
         }
         self.compose_picked.theirs |= !self.by_user;
@@ -18032,6 +18074,7 @@ mod tests {
         Action::TalkModel { .. },
         Action::TalkMention { .. },
         Action::TalkEffort { .. },
+        Action::TalkPermission { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
         Action::TalkResume { .. },
@@ -18773,6 +18816,7 @@ mod tests {
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkMention { act: mention::Mention::Close },
             Action::TalkEffort { effort: Some("high".into()) },
+            Action::TalkPermission { mode: agents::Permission::Plan },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
             Action::TalkResume { on: true },
@@ -18915,6 +18959,7 @@ mod tests {
                 | Action::TalkModel { .. }
                 | Action::TalkMention { .. }
                 | Action::TalkEffort { .. }
+                | Action::TalkPermission { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
                 | Action::TalkResume { .. }
@@ -24789,7 +24834,7 @@ mod tests {
         let choices = |m: &Model| m.compose_choices().expect("pickers");
         let c = choices(&m);
         assert_eq!((c.project, c.place, c.agent.as_str(), c.default), (None, None, "claude", true));
-        assert_eq!(m.compose_pickers(), ['#', '>', '@', '!', '~']);
+        assert_eq!(m.compose_pickers(), ['#', '>', '@', '!', '?', '~']);
         // A typed tag fills its picker, and the picker's list opens on it.
         keys(&mut m, "fix zoom >app #canvas ");
         let c = choices(&m);
@@ -24841,6 +24886,37 @@ mod tests {
         assert_eq!((m.quick.is_some(), m.picker_menu()), (true, None));
         m.update(Action::CloseCompose);
         assert_eq!(m.compose_choices(), None);
+    }
+
+    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    #[test]
+    fn the_boxs_permission_mode_starts_the_task_in_it() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("mode"));
+        m.update(Action::ComposePicker { mark: Some('?') });
+        let rows: Vec<String> = m.picker_menu().expect("open").rows.into_iter().map(|row| row.name).collect();
+        assert_eq!(rows, ["default mode", "manual", "accept edits", "plan", "auto"]);
+        let pick = |name: &str| Action::ComposePick { mark: '?', name: Some(name.into()) };
+        m.update(pick("auto").sent_by(Origin::Socket));
+        m.update(pick("bypass"));
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("mode"));
+        m.update(pick("plan"));
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("plan"));
+        assert_eq!(line(&m), "fix zoom");
+        let started = |effects: Vec<Effect>| match effects.into_iter().next() {
+            Some(Effect::StartAgent { start: agents::Start::New(launch), .. }) => launch,
+            other => panic!("{other:?}"),
+        };
+        let launch = started(m.update(Action::ComposeEnter));
+        assert_eq!(launch.permission, Some(agents::Permission::Plan));
+        assert_eq!(m.tasks.list.last().and_then(|t| t.permission), Some(agents::Permission::Plan));
+        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        let mut m = composing();
+        m.update(pick("plan"));
+        keys(&mut m, "fix zoom @codex");
+        assert!(!m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker
@@ -24904,6 +24980,8 @@ mod tests {
         // To the agent's: ⇧Tab from the line goes to the last, the clock's, the effort's, then the agent's.
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('~'));
+        m.update(Action::ComposePickerStep { delta: -1 });
+        assert_eq!(open(&m), Some('?'));
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('!'));
         m.update(Action::ComposePickerStep { delta: -1 });
@@ -25790,6 +25868,7 @@ mod tests {
             session: id.into(),
             model: None,
             effort: None,
+            permission: None,
         };
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
@@ -27921,6 +28000,7 @@ mod tests {
                 bypass: false,
                 instructions: None,
                 effort: None,
+                permission: None,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -27974,8 +28054,13 @@ mod tests {
         assert_eq!(m.followed_sessions(), [("claude".to_string(), UUID.to_string())]);
         // Its terminal gone, a click goes on with that session: nothing of the task is sent again.
         system(&mut m, Action::AgentExited { task: Subject::Task(2) });
-        let resume =
-            agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into(), model: None, effort: None };
+        let resume = agents::Start::Resume {
+            runner: RunnerId::Claude,
+            session: UUID.into(),
+            model: None,
+            effort: None,
+            permission: None,
+        };
         let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: false };
         assert_eq!(started(&mut m, Action::TaskTalk { id: 2 }), [read]);
         let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past: Vec::new() };
@@ -28006,6 +28091,7 @@ mod tests {
             bypass: false,
             instructions: Some("Be Ana.".into()),
             effort: None,
+            permission: None,
         });
         assert_eq!(started(&mut m, Action::TaskTalk { id: 3 }), [asked(3, told, None)]);
         system(&mut m, Action::AgentExited { task: Subject::Task(3) });
@@ -28322,6 +28408,7 @@ mod tests {
             bypass: false,
             instructions: None,
             effort: None,
+            permission: None,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {

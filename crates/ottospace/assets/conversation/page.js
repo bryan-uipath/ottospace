@@ -1101,7 +1101,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
+  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -1159,7 +1159,7 @@
       const p = ctl(el("span", "pick" + cls), id);
       // The clock's mark is a clock, never typed.
       if (mark === "~") p.appendChild(icon("clock", "m ti"));
-      else if (mark && mark !== "!") p.appendChild(el("span", "m " + TAG[mark], mark));
+      else if (TAG[mark]) p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
@@ -1237,10 +1237,10 @@
       b.dataset.act = p.id; b.title = p.tip;
       cf.appendChild(b);
     }
-    const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
+    const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort", pOn = menu && menu.head === "Mode";
     if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
-    if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
+    if (f.mode) { const p = el("span", "chip" + (f.mode_switch ? " switch" : "") + (f.bypass ? " warn" : "") + (pOn ? " c8-on" : ""), f.mode + (f.mode_switch ? (pOn ? " ▴" : " ▾") : "")); if (f.mode_switch) { ctl(p, "talk:talk-mode"); p.dataset.act = "mode"; p.title = "Change permission mode"; } cf.appendChild(p); }
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
     return c;

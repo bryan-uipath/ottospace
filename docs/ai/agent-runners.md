@@ -219,6 +219,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | asks the user | Some("AskUserQuestion") | Some("async questions") |
 | side question (btw) | true | false |
 | model set mid-flight | true | false |
+| permission mode set mid-flight | true | false |
 | effort | Some(Flag("--effort")) | Some(Config { flag: "-c", key: "model_reasoning_effort" }) |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |

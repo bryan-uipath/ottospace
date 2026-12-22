@@ -467,6 +467,7 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Permission(Subject::Task(self.task())),
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
@@ -1135,6 +1136,7 @@ impl Gen<'_> {
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
+            permission: self.rng.coin().then(|| self.rng.pick(&agents::Permission::ALL)),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
@@ -1991,7 +1993,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
     |g| Action::ComposePicker {
-        mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('!'), Some('~'), Some('/')]),
+        mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('!'), Some('?'), Some('~'), Some('/')]),
     },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
@@ -2016,9 +2018,21 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
-        let names =
-            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '?', '~']);
+        let names = [
+            "app",
+            "claude",
+            "codex-gpt-6-astra",
+            "ana",
+            "--yolo",
+            "tonight",
+            "in 1 hour",
+            "high",
+            "max",
+            "atlas",
+            "plan",
+            "auto",
+        ];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -3036,6 +3050,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkEffort { effort: g.effort() },
+    |g| Action::TalkPermission { mode: g.rng.pick(&agents::Permission::ALL) },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
@@ -5623,6 +5638,10 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Start(id, _) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
             }
+            // The shown conversation's agent takes a permission mode.
+            MenuOf::Permission(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_modes(subject)
+            }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
             // A pane's ⋯: on show, an app pane, a slot or a web pane.
@@ -7744,6 +7763,7 @@ impl Run {
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
                     | Effect::AgentSetModel { .. }
+                    | Effect::AgentSetPermission { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -8698,7 +8718,7 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, None),
-                        agents::Start::Resume { runner, session, model, effort } => {
+                        agents::Start::Resume { runner, session, model, effort, .. } => {
                             agents::resume(*runner, session, model.as_deref(), effort.as_deref(), Vec::new())
                         }
                     };
@@ -8791,7 +8811,8 @@ impl Run {
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
                 | Effect::AgentInterrupt { task }
-                | Effect::AgentSetModel { task, .. } => {
+                | Effect::AgentSetModel { task, .. }
+                | Effect::AgentSetPermission { task, .. } => {
                     let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }

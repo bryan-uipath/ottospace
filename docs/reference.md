@@ -769,6 +769,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
   it at once, a running one from its next start.
+- **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
+  the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
+  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. Codex and a worker's task (`%`) have none.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:

@@ -659,6 +659,7 @@ impl Model {
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
         self.tasks.set_effort(id, None);
+        self.tasks.set_permission(id, None);
         self.file_persona(id, tag);
     }
 
@@ -724,6 +725,47 @@ impl Model {
         match self.runner_of(subject).filter(|runner| live && runner.spec().structured.set_model) {
             Some(runner) => self.models.of(runner),
             None => &[],
+        }
+    }
+
+    /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
+    /// runs in a native view here. Never a worker's: its policy says what it may do.
+    pub fn talk_modes(&self, subject: &Subject) -> bool {
+        let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
+        let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
+        runner.is_some_and(|runner| runner.spec().structured.set_mode)
+    }
+
+    /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
+    pub(crate) fn talk_mode(&self, subject: &Subject) -> Option<String> {
+        let said = self.chat(subject).and_then(|chat| chat.transcript.mode.clone());
+        said.or_else(|| self.picked_permission(subject).map(|mode| mode.id().into()))
+    }
+
+    /// The permission mode's chip, while it opens a menu (`talk_modes`): `auto`, `manual`, `mode` (not known yet).
+    pub fn mode_chip(&self, subject: &Subject) -> Option<String> {
+        self.talk_modes(subject).then(|| {
+            let Some(mode) = self.talk_mode(subject) else { return "mode".into() };
+            let known = agents::Permission::named(&mode).map(agents::Permission::label);
+            known.or_else(|| crate::talk::unasked(&mode)).map_or(mode.clone(), str::to_string)
+        })
+    }
+
+    /// The permission mode `subject`'s resume starts in: the user's pick. None: the CLI's own.
+    pub(super) fn picked_permission(&self, subject: &Subject) -> Option<agents::Permission> {
+        match subject {
+            Subject::Session { .. } => self.session_permissions.iter().find(|(of, _)| of == subject).map(|(_, m)| *m),
+            Subject::Task(id) => self.tasks.get(*id)?.permission,
+        }
+    }
+
+    fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
+        match subject {
+            Subject::Task(id) => self.tasks.set_permission(*id, Some(mode)),
+            Subject::Session { .. } => {
+                self.session_permissions.retain(|(of, _)| of != subject);
+                self.session_permissions.push((subject.clone(), mode));
+            }
         }
     }
 
@@ -1785,6 +1827,10 @@ impl Model {
                             | Event::Exited { .. }
                     )
                 });
+                let mode = events.iter().rev().find_map(|event| match event {
+                    Event::Started { mode, .. } => agents::Permission::named(mode.as_deref()?),
+                    _ => None,
+                });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
                 // A turn started (the user's, a queue's): a resume chosen before it is spent.
                 if events.iter().any(|event| matches!(event, Event::TurnStarted)) {
@@ -1806,6 +1852,10 @@ impl Model {
                 chat.switcher &= !chat.transcript.faces(level.as_deref()).is_empty();
                 // A Deny's message is for the card it was written under: another one in front ends it.
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
+                // A picked mode follows the agent's own (a plan approved leaves plan), so a resume does not go back.
+                if let Some(mode) = mode.filter(|_| self.picked_permission(&subject).is_some()) {
+                    self.keep_permission(&subject, mode);
+                }
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
                     self.switch_model_next(&subject, effects);
                 }
@@ -2121,6 +2171,14 @@ impl Model {
                 }
                 self.keep_model(&subject, &model);
                 effects.push(Effect::AgentSetModel { task: subject, model });
+            }
+            Action::TalkPermission { mode } => {
+                let Some(subject) = shown.filter(|subject| self.talk_modes(subject)) else { return };
+                if self.talk_mode(&subject).as_deref().and_then(agents::Permission::named) == Some(mode) {
+                    return;
+                }
+                self.keep_permission(&subject, mode);
+                effects.push(Effect::AgentSetPermission { task: subject, mode });
             }
             Action::TalkEffort { effort } => {
                 let Some(subject) = shown.filter(|subject| subject.task().is_some()) else { return };
@@ -4348,12 +4406,70 @@ pub(in crate::model) mod tests {
             session,
             model: Some("claude-haiku-5-5".into()),
             effort: None,
+            permission: None,
         };
         assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
         // Ended: no model to switch in place; the handovers alone.
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
         assert!(!items.is_empty() && items.iter().all(|item| matches!(item, Item::Persona(_))), "{items:?}");
+    }
+
+    /// The mode chip's menu switches the agent at once, also mid-turn; the pick, or the mode the agent
+    /// went on to after it, is what a resume starts in. Never `bypass`, never a client's.
+    #[test]
+    fn the_mode_menu_switches_the_agent_now_and_a_resume_keeps_it() {
+        use crate::agents::Permission;
+        use crate::row_menu::{Item, MenuOf};
+        let mut m = two_live();
+        let one = first(&m);
+        let id = m.tasks.list[0].id;
+        let says = |m: &mut Model, mode: &str| {
+            events(m, &one, vec![Event::Started { session: None, model: None, mode: Some(mode.into()) }]);
+        };
+        assert_eq!(m.mode_chip(&one).as_deref(), Some("mode"), "not said yet");
+        says(&mut m, "auto");
+        assert_eq!((m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission), (Some("auto"), None));
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        let open = Action::RowMenu { row: MenuOf::Permission(one.clone()), dots: None, keys: true };
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(super::USERS_ALONE));
+        m.update(open);
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, (0..4).map(Item::Permission).collect::<Vec<_>>());
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["manual", "accept edits", "plan", "✓ auto"]);
+        let page = crate::chat_page::model_menu(&m, &one).expect("the page's menu");
+        assert_eq!((page.head, page.rows[3].name.as_str(), page.rows[3].on), ("Mode", "auto", true));
+        // Mid-turn: at once.
+        let set = |mode| Effect::AgentSetPermission { task: one.clone(), mode };
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), [set(Permission::Plan)]);
+        let pick = Action::TalkPermission { mode: Permission::Plan };
+        assert_eq!(m.refusal(&pick, Origin::Socket), Some(super::USERS_ALONE));
+        says(&mut m, "plan");
+        assert_eq!(m.update(pick), [], "in it already");
+        let resumes = |m: &mut Model| {
+            let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+            m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+            match m.agent_start(&one) {
+                Some((crate::agents::Start::Resume { permission, .. }, _)) => permission,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(resumes(&mut m), Some(Permission::Plan));
+        // The plan approved, the agent leaves plan: a resume does not go back to it.
+        says(&mut m, "acceptEdits");
+        assert_eq!(
+            (resumes(&mut m), m.mode_chip(&one).as_deref()),
+            (Some(Permission::AcceptEdits), Some("accept edits"))
+        );
+        says(&mut m, "default");
+        assert_eq!((resumes(&mut m), m.mode_chip(&one).as_deref()), (Some(Permission::Manual), Some("manual")));
+        // One that asks nothing (a routine's) is said, never kept nor offered.
+        says(&mut m, "bypassPermissions");
+        assert_eq!((resumes(&mut m), m.mode_chip(&one).as_deref()), (Some(Permission::Manual), Some("bypass")));
+        // Its agent ended: nothing to switch.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!((m.mode_chip(&one), m.update(Action::TalkPermission { mode: Permission::Auto })), (None, vec![]));
     }
 
     /// The owner: "specify effort in ottospace". The effort menu beside the model's: the task keeps

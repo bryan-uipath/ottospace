@@ -446,6 +446,9 @@ pub struct Task {
     /// agent's, else the worker's (`Model::task_effort`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Its agent's permission mode, the user's pick or what it went on to after one. `None`: the CLI's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<crate::agents::Permission>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -1174,6 +1177,7 @@ impl Tasks {
             agent,
             persona: None,
             effort,
+            permission: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -1402,6 +1406,13 @@ impl Tasks {
     pub fn set_effort(&mut self, id: TaskId, effort: Option<String>) {
         if let Some(task) = self.get_mut(id) {
             task.effort = effort.filter(|level| crate::agents::is_effort(level));
+        }
+    }
+
+    /// Its agent's permission mode: `None`, the CLI's own.
+    pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.permission = permission;
         }
     }
 
@@ -1888,6 +1899,7 @@ mod tests {
             agent: None,
             persona: None,
             effort: None,
+            permission: None,
             machine: None,
             suggested: None,
             alias: None,
