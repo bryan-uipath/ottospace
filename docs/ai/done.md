@@ -89,7 +89,7 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
 - `Effect::Seal { task, closed }`: the user's Done of the conversation on show (the core says it
   plays), once. The same whether its workspace stays or closed (`closed`: over all the panes, else
   where the conversation was). What is next is live under it from the first frame. Where each part is
-  at `t` ms is `seal::frame(t, confetti, calm)` (pure, tested): the ground lifts off 0-180, the ring
+  at `t` ms is `seal::frame(t, done, calm)` (pure, tested): the ground lifts off 0-180, the ring
   and ✓ draw 0-240 and are gone by 600, 16 pieces of confetti fall 120-900, then `None`. Calm: the ✓
   still, no confetti. The shell (`seal.rs`) starts its clock at the first frame drawn, ends it on
   Undo or when another workspace shows, and asks for frames only while it plays. An answered

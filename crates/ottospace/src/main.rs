@@ -12664,7 +12664,7 @@ impl Render for Workspace {
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
-        let seal = self.render_seal(window, cx);
+        let seal = self.render_seal(window);
         let fly = self.render_fly(window, cx);
         self.bars.begin();
         self.move_toast(window);

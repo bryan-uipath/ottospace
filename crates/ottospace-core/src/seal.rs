@@ -4,25 +4,24 @@
 //! answered decision plays the ✓ alone. Under Reduce Motion (`calm`): a still ✓ that fades.
 
 /// What is on show now comes in from the ground over this long.
-pub const VEIL_MS: f32 = 180.;
+const VEIL_MS: f32 = 180.;
 /// The ✓ has drawn itself by then, holds, and is gone at `MARK_MS`.
 const DRAWN_MS: f32 = 240.;
 const HELD_MS: f32 = 440.;
-pub const MARK_MS: f32 = 600.;
+const MARK_MS: f32 = 600.;
 /// The confetti flies from `BURST_MS`, as the ✓ is drawn, to the end.
 const BURST_MS: f32 = 120.;
-pub const END_MS: f32 = 900.;
+const END_MS: f32 = 900.;
 /// How many pieces: a small celebration.
-pub const PIECES: usize = 16;
+const PIECES: usize = 16;
 
-/// A piece of confetti now: from the ✓'s middle in points, how far it has turned (radians), its
-/// place in the list (the shell's colour), and how much of it shows.
+/// A piece of confetti now: from the ✓'s middle in points, how far it has turned (radians), and
+/// how much of it shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub dx: f32,
     pub dy: f32,
     pub turn: f32,
-    pub n: usize,
     pub alpha: f32,
 }
 
@@ -73,14 +72,13 @@ fn piece(n: usize, x: f32) -> Piece {
     let out = ease_out(x);
     let (dx, up) = (side * 120. * far * out, (96. - 44. * side.abs()) * far * out);
     let turn = (n as f32) * 0.9 + x * if n.is_multiple_of(2) { 5. } else { -5. };
-    Piece { dx, dy: 120. * x * x - up, turn, n, alpha: keys(x, &[(0., 0.), (0.08, 1.), (0.6, 1.), (1., 0.)]) }
+    Piece { dx, dy: 120. * x * x - up, turn, alpha: keys(x, &[(0., 0.), (0.08, 1.), (0.6, 1.), (1., 0.)]) }
 }
 
-/// The frame `t` ms after the click; `None` once over: at rest, nothing to draw. `confetti`: a
-/// Done's, not an answer's.
-pub fn frame(t: f32, confetti: bool, calm: bool) -> Option<Frame> {
-    let confetti = confetti && !calm;
-    let end = if confetti { END_MS } else { MARK_MS };
+/// The frame `t` ms after the click; `None` once over: at rest, nothing to draw. `done`: a
+/// Done's, with the ground and the confetti; an answer's is the ✓ alone.
+pub fn frame(t: f32, done: bool, calm: bool) -> Option<Frame> {
+    let end = if done && !calm { END_MS } else { MARK_MS };
     if !(0. ..end).contains(&t) {
         return None;
     }
@@ -90,8 +88,8 @@ pub fn frame(t: f32, confetti: bool, calm: bool) -> Option<Frame> {
     }
     let ring = keys(part(t, 0., DRAWN_MS), &[(0., 0.7), (0.5, 1.06), (1., 1.)]);
     let flown = part(t, BURST_MS, END_MS);
-    let confetti = if confetti && t >= BURST_MS { (0..PIECES).map(|n| piece(n, flown)).collect() } else { Vec::new() };
-    let veil = 1. - ease_out(part(t, 0., VEIL_MS));
+    let confetti = if done && t >= BURST_MS { (0..PIECES).map(|n| piece(n, flown)).collect() } else { Vec::new() };
+    let veil = if done { 1. - ease_out(part(t, 0., VEIL_MS)) } else { 0. };
     Some(Frame { veil, ring, tick: ease_out(part(t, 40., DRAWN_MS)), alpha, confetti })
 }
 
@@ -133,8 +131,8 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_has_no_confetti_and_reduce_motion_a_still_tick_alone() {
-        assert!((0..600).all(|t| frame(t as f32, false, false).is_some_and(|f| f.confetti.is_empty())));
+    fn an_answer_has_the_tick_alone_and_reduce_motion_a_still_tick_alone() {
+        assert!((0..600).all(|t| frame(t as f32, false, false).is_some_and(|f| f.veil == 0. && f.confetti.is_empty())));
         assert_eq!(frame(MARK_MS, false, false), None);
         for t in [0., 100., 300., 599.] {
             let f = frame(t, true, true).expect("playing");

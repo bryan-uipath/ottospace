@@ -4,13 +4,14 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, fill, point, prelude::*, px};
+use gpui::{AnyElement, Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, fill, point, prelude::*, px};
 use ottospace_core::model::{Owner, PaneId};
 use ottospace_core::seal::{self, Frame};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::theme;
 
 use crate::Workspace;
+use crate::city::fill_face;
 use crate::dial::{arc, colour, disc, stroke};
 use crate::finish::DONE;
 
@@ -29,10 +30,10 @@ struct Sealing {
     over: Owner,
 }
 
-/// The seal playing, if one is, and the frames it asked for (`counts`, test runs).
+/// The seals playing (a Done's, an answer's: neither ends the other), and the frames it asked for (`counts`, test runs).
 #[derive(Default)]
 pub(crate) struct Seals {
-    now: Option<Sealing>,
+    now: Vec<Sealing>,
     pub(crate) frames: u64,
     /// Of those, the frames with confetti: none under Reduce Motion.
     pub(crate) confetti_frames: u64,
@@ -53,30 +54,38 @@ impl Workspace {
 
     fn seal_over(&mut self, task: Option<TaskId>, at: Option<Bounds<Pixels>>) {
         let over = self.model.space().clone();
-        self.seals.now = at.map(|at| Sealing { task, since: None, at, over });
+        let Some(at) = at else { return };
+        self.seals.now.retain(|playing| playing.task.is_some() != task.is_some());
+        self.seals.now.push(Sealing { task, since: None, at, over });
     }
 
-    /// The seal's frame now, over everything; none at rest. Asks for the next while it plays.
-    pub(crate) fn render_seal(&mut self, window: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
-        let sealing = self.seals.now.as_mut()?;
-        // Its clock starts at its first frame: a slow one (a workspace closing) uses up none of it.
-        let since = *sealing.since.get_or_insert_with(Instant::now);
-        let (task, at) = (sealing.task, sealing.at);
-        // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
-        let plays = sealing.over == *self.model.space() && task.is_none_or(|task| self.model.seal_plays(task));
-        let t = since.elapsed().as_secs_f32() * 1000.;
-        let Some(frame) = seal::frame(t, task.is_some(), crate::dial::calm()).filter(|_| plays) else {
-            self.seals.now = None;
-            return None;
-        };
-        self.seals.frames += 1;
-        self.seals.confetti_frames += u64::from(!frame.confetti.is_empty());
-        window.request_animation_frame();
-        let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
-            paint_seal(&frame, bounds, window)
-        };
-        let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
-        Some(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element())
+    /// The seals' frame now, over everything; none at rest. Asks for the next while one plays.
+    pub(crate) fn render_seal(&mut self, window: &mut Window) -> Vec<AnyElement> {
+        let mut drawn = Vec::new();
+        let Seals { now, frames, confetti_frames } = &mut self.seals;
+        let model = &self.model;
+        now.retain_mut(|sealing| {
+            // Its clock starts at its first frame: a slow one (a workspace closing) uses up none of it.
+            let t = sealing.since.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.;
+            let (task, at) = (sealing.task, sealing.at);
+            // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
+            let plays = sealing.over == *model.space() && task.is_none_or(|task| model.seal_plays(task));
+            let Some(frame) = seal::frame(t, task.is_some(), crate::dial::calm()).filter(|_| plays) else {
+                return false;
+            };
+            *frames += 1;
+            *confetti_frames += u64::from(!frame.confetti.is_empty());
+            let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+                paint_seal(&frame, bounds, window)
+            };
+            let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
+            drawn.push(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element());
+            true
+        });
+        if !drawn.is_empty() {
+            window.request_animation_frame();
+        }
+        drawn
     }
 }
 
@@ -107,22 +116,17 @@ fn paint_seal(frame: &Frame, bounds: Bounds<Pixels>, window: &mut Window) {
         tick.line_to(a + point((b.x - a.x) * along, (b.y - a.y) * along));
         left -= len;
     }
-    if frame.tick > 0. {
+    if frame.tick > 0. && frame.alpha > 0. {
         stroke(window, tick, green.opacity(frame.alpha));
     }
     let hues: [Hsla; 4] = [colour(theme::PRIMARY), colour(theme::SNEAK), green, colour(theme::APP)];
-    for piece in &frame.confetti {
+    for (n, piece) in frame.confetti.iter().enumerate() {
         let (sin, cos) = piece.turn.sin_cos();
         // It tumbles: seen edge on, then flat again.
         let (w, h) = (PIECE.0 / 2., PIECE.1 / 2. * (piece.turn * 1.7).cos().abs().max(0.25));
         let corner = |x: f32, y: f32| c + point(px(piece.dx + x * cos - y * sin), px(piece.dy + x * sin + y * cos));
-        let mut path = PathBuilder::fill();
-        path.move_to(corner(-w, -h));
-        for (x, y) in [(w, -h), (w, h), (-w, h)] {
-            path.line_to(corner(x, y));
-        }
-        path.close();
-        stroke(window, path, hues[piece.n % hues.len()].opacity(piece.alpha));
+        let corners = [corner(-w, -h), corner(w, -h), corner(w, h), corner(-w, h)];
+        fill_face(&corners, hues[n % hues.len()].opacity(piece.alpha), window);
     }
 }
 
