@@ -1,0 +1,9 @@
+# A GIF past the pixels the viewer keeps decoded (960 × 872, 160 frames): it plays, decoded as it
+# goes; then a picture too large for the viewer, with its Open in browser.
+{"cmd":"open_file","path":"{ROOT}/clip.gif"}
+{"sleep_ms":9000}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"long"}
+{"cmd":"open_file","path":"{ROOT}/huge.bmp"}
+{"sleep_ms":1500}
+{"shot":"too-large"}

@@ -1332,7 +1332,7 @@ pub enum Action {
     /// Esc or Cancel in the dialog. Only the user's.
     CookieImportClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
-    /// (`Effect::OpenWeb`), the pane kept.
+    /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
         pane: PaneId,
     },
@@ -5949,8 +5949,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
-    /// a web pane's ↗ on a local file).
+    /// Open the HTML file or picture at `path` in the default browser: the user's own act (its
+    /// title menu, a web pane's ↗ on a local file, the button of a picture the viewer cannot show).
     OpenFileInBrowser {
         path: String,
     },
@@ -9296,6 +9296,9 @@ impl Model {
                 }
                 Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
                     effects.push(Effect::OpenFileInBrowser { path })
+                }
+                Some(Kind::File { path }) if crate::viewer::shows(path) == crate::viewer::Shows::Image => {
+                    effects.push(Effect::OpenFileInBrowser { path: path.clone() })
                 }
                 _ => {}
             },

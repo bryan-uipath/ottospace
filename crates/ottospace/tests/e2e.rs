@@ -27028,7 +27028,7 @@ fn made_up_gif(path: &Path, frames: u8, side: u32) {
     {
         let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
         for at in 0..frames {
-            let buffer = image::RgbaImage::from_pixel(side, side, image::Rgba([at * 60, 120, 200, 255]));
+            let buffer = image::RgbaImage::from_pixel(side, side, image::Rgba([at.wrapping_mul(60), 120, 200, 255]));
             let frame = image::Frame::from_parts(buffer, 0, 0, image::Delay::from_numer_denom_ms(60, 1));
             encoder.encode_frame(frame).unwrap();
         }
@@ -27092,11 +27092,38 @@ fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
     std::fs::write(&huge, &bmp).unwrap();
     let cut = dir.join("cut.gif");
     std::fs::write(&cut, b"GIF89a\x10\x00").unwrap();
-    for (path, said) in [(huge, "too_many_pixels"), (cut, "broken")] {
+    let not = dir.join("not.gif");
+    std::fs::write(&not, b"GI").unwrap();
+    for (n, (path, said)) in [(huge, "too_many_pixels"), (cut, "broken"), (not, "binary")].into_iter().enumerate() {
         let reply = otto.call(json!({"cmd": "open_file", "path": path}));
         let id = pane_ids(&reply).into_iter().max().unwrap();
         otto.wait_for(said, |o| (state(o)["state"]["viewers"][id.to_string()]["read"]["status"] == said).then_some(()));
+        // Its way out: the user's click opens it in the browser (counted here, never opened).
+        let button = otto.wait_for("the button", |o| o.control_opt(&format!("viewer-browser:{id}")));
+        otto.user_click(at(button, 0.5, 0.5));
+        assert_eq!(state(&otto)["counts"]["browser_opens"], n + 1);
+        // Each would split the one before: too narrow for its button.
+        otto.call(json!({"cmd": "close", "pane": id}));
     }
+}
+
+/// A GIF past the pixels kept decoded (1,000 × 1,000, 60 frames) plays: decoded as it goes, it
+/// passes the frames that would have been kept, loops, then says how many it has.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_gif_streams_past_the_pixels_kept_and_loops() {
+    let dir = support::temp(&format!("ottospace-e2e-picture-long-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gif = std::fs::canonicalize(&dir).unwrap().join("long.gif");
+    made_up_gif(&gif, 60, 1000);
+    let otto = Otto::launch("picture-long");
+    let reply = otto.call(json!({"cmd": "open_file", "path": gif}));
+    let id = pane_ids(&reply).into_iter().max().unwrap().to_string();
+    let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["viewers"][&id].clone();
+    otto.wait_for("the gif playing", |o| (drawn(o)["streams"] == true).then_some(()));
+    otto.wait_for("a frame past those kept", |o| (drawn(o)["frame"].as_u64() > Some(45)).then_some(()));
+    otto.wait_for("it loops", |o| (drawn(o)["frame"].as_u64() < Some(30)).then_some(()));
+    assert_eq!(drawn(&otto)["frames"], 60);
 }
 
 /// Under Reduce Motion an animated GIF stands on its first frame: no frame moves on.
