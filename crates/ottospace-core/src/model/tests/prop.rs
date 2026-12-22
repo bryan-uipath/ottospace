@@ -6622,8 +6622,8 @@ impl Run {
         // No draft is sent or declined but by the user's key on it.
         for was in drafts_before.iter().filter(|d| d.status == crate::drafts::Status::Pending) {
             use crate::drafts::Status;
-            // Its sender's task gone, it went with it.
-            if m.tasks.get(was.from).is_none() {
+            // Its sender's task gone, it went with it; or the tasks read back from disk, drafts kept with them.
+            if m.tasks.get(was.from).is_none() || matches!(action, Action::RestoreTasks { .. }) {
                 continue;
             }
             let now = m.message_draft(was.id).map(|d| d.status);
@@ -10574,6 +10574,25 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
+/// machine suggestion's makers).
+#[test]
+fn tasks_read_back_take_their_drafts_with_them() {
+    let task = r#"[{"id":7,"title":"zoom","state":"triaged","priority":3,"dismissed":false,"project":null,"agent":null,"paths":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
+    let given = crate::drafts::Given {
+        to: Subject::Session { runner: "claude".into(), id: "none".into() },
+        text: "the cause is X".into(),
+        why: "it helps".into(),
+    };
+    replay(&[
+        restore_tasks(task, 5).sent_by(Origin::User),
+        Action::SessionSendDraft { from: 7, given: Box::new(given), dirs: None, title: None, at: 60000 }
+            .sent_by(Origin::System),
+        restore_tasks(task, 0).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// The user's app open with a rect of no size is refused, and keeps the inspector's filter (seed
 /// 598, with the machine suggestion's makers).
