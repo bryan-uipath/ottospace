@@ -597,6 +597,8 @@ mod cef_pages {
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
             // A frame within the page is never the user's: they navigate the page, not its frames.
             let users = main && users_hop(redirect, self.users, gesture && !self.scripted, lately);
+            // Their click in a page a task scripted: checked, but its form goes to a name not checked yet.
+            let clicked = main && !redirect && users_hop(false, false, gesture, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
             if main && self.left.is_some() && url == "about:blank" {
                 return 0;
@@ -635,6 +637,9 @@ mod cef_pages {
                             self.look(url, host, frame);
                             return 1;
                         }
+                        // The user's sign-in: stopped, it would be a dead button. Its response's address
+                        // is checked (`came`); the script could have sent the form itself.
+                        (false, false) if clicked && !get => None,
                         (false, false) => Some(UNCHECKED),
                     }
                 }

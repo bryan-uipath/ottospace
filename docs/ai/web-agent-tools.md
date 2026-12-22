@@ -89,7 +89,7 @@ sends requests as the signed-in user. So it is never implied by act.
 - Each step of a page a task holds (a grant, or its `web_open`) is checked at its profile's
   `reach` (`on_before_browse`, `web::Guard`): a redirect, a script's, the task's click. The user's
   own is not: a new navigation within 2 s of their address or ‹ › ↻, or of a click or key Chromium
-  marks as its gesture, after the task's last act, and its redirects; a frame's step never is. A
+  marks as its gesture (not in a page a task ran script in, below), after the task's last act, and its redirects; a frame's step never is. A
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
   loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
@@ -98,7 +98,8 @@ sends requests as the signed-in user. So it is never implied by act.
   checked, even just after the user's ↻. From then on a click in that pane is no longer
   the user's word (the script may have changed what it does, there or in a page Back brings
   back): while a task holds it, a link past the reach is stopped, and the user types its address
-  instead. Left: a script's timer navigates unchecked within 2 s of the
+  instead. A form they send from there to a name not checked yet still goes, its response's address
+  checked as any. Left: a script's timer navigates unchecked within 2 s of the
   user's address or ‹ › ↻ there, before their page loads.
 - Rebinding (4b): while a task holds a page, `Network` is on and each response to a page that is
   held (never one the user went to, nor a pane's first page but a task's `web_open`'s: a restored

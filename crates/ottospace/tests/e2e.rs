@@ -17320,12 +17320,18 @@ fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium(
     let robot = otto.control(&format!("agent:{page}"));
     let left = otto.bounds(&[page])[0][0];
     let before = loads();
+    let mut pressed = Instant::now();
     let found = (1..20).any(|step| {
+        // Before the click before: a load may be seen one step late.
+        let last = pressed;
+        pressed = Instant::now();
         otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
         std::thread::sleep(Duration::from_millis(250));
-        loads() > before
+        loads() > before && {
+            pressed = last;
+            true
+        }
     });
-    let pressed = Instant::now();
     assert!(found, "no ↻ in the header");
     otto.wait_for("nothing stopped since", |o| {
         Some(o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string()))
@@ -17333,7 +17339,7 @@ fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium(
     });
     // Within the 2 s a navigation is the user's: later, the step is checked anyway.
     eval("location = 'http://10.255.255.1/made-up'; 1");
-    assert!(pressed.elapsed() < Duration::from_millis(1700), "too late to tell: {:?}", pressed.elapsed());
+    assert!(pressed.elapsed() < Duration::from_millis(1950), "too late to tell: {:?}", pressed.elapsed());
     stopped("the script's step stopped");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
