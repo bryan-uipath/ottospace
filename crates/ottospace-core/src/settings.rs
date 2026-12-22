@@ -213,6 +213,10 @@ pub struct Settings {
     /// at start, taken out at quit (`caps_return`). Default: false. Only this file sets it.
     #[serde(default)]
     pub return_caps_lock: Option<bool>,
+    /// The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, the user's own
+    /// values put back at quit, or at the next start after a crash (`dock`). Default: false.
+    #[serde(default)]
+    pub hide_dock: Option<bool>,
     /// Capture options keep_images and ax control image storage and accessibility reads. Both default to true.
     #[serde(default)]
     pub capture: Capture,
@@ -1049,6 +1053,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         capture_key,
         return_double_cmd,
         return_caps_lock,
+        hide_dock,
         capture: _,
         workbook_scrollback_lines: _,
         restore_layout,
@@ -1097,6 +1102,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("capture_key", *capture_key != started.capture_key),
         ("return_double_cmd", *return_double_cmd != started.return_double_cmd),
         ("return_caps_lock", *return_caps_lock != started.return_caps_lock),
+        ("hide_dock", *hide_dock != started.hide_dock),
         ("restore_layout", *restore_layout != started.restore_layout),
         ("restore_apps", *restore_apps != started.restore_apps),
         ("calendar_ics", *calendar_ics != started.calendar_ics),

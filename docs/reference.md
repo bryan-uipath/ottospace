@@ -1762,6 +1762,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
 | `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)); with `ask` on, it says anything instead. `false`: no ⌘⌘, only F18. Read at start | `true` |
 | `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
+| `hide_dock` | The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, so it never shows. Your own Dock settings are kept in `dock.json` and put back at quit, or at the next start after a crash. Restarts the Dock at start and quit. Read at start | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.display_sync` | Sync the main window to display refresh. Set to `false` to try lower typing latency. Frames may tear or skip. Applies at once | `true` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
@@ -2488,7 +2489,10 @@ replaces the last, is kept in the task's file over a restart, and is read back w
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
 row, Handoff, its runner, age and count, and your click opens its parts; its Continue with Codex (or Claude Code)
 ends the task's agent and starts the other runner on it, a new session told the checkpoint, fenced and labelled
-another agent's), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
+another agent's; the model menu under the conversation lists the worker and your saved agents
+first, each in its colour, then every runner's models, each named with its runner (`codex · gpt-6-astra`): another runner's
+model or an agent waits for your next message, when the task's agent is asked to save a handoff, then ends, and the one
+picked starts from it, then gets your message; its own agent's row takes the pick back), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
