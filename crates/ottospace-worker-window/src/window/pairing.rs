@@ -22,6 +22,8 @@ pub(crate) struct Pairing {
     pub(crate) allows: Vec<String>,
     pub(crate) main: Option<String>,
     pub(crate) digits: Option<String>,
+    /// Why it can't reach the Mac's pairing yet, as `pair` last said; gone once the Mac answers.
+    pub(crate) waiting: Option<String>,
     pub(crate) answered: bool,
     /// The box beside `SHELL_BY_MAIN`: unchecked, Allow first turns it off.
     pub(crate) shell_by_main: bool,
@@ -65,6 +67,7 @@ impl Pairing {
             allows: Vec::new(),
             main: None,
             digits: None,
+            waiting: None,
             answered: false,
             shell_by_main: true,
             outcome: None,
@@ -107,8 +110,10 @@ impl Pairing {
             self.code = Some(code.trim().into());
         } else if let Some(allow) = line.strip_prefix("  ") {
             self.allows.push(allow.into());
+        } else if let Some(why) = line.strip_prefix("Waiting: ") {
+            self.waiting = Some(why.into());
         } else if let Some(main) = line.strip_prefix("Main: ") {
-            self.main = Some(main.into());
+            (self.main, self.waiting) = (Some(main.into()), None);
         } else if let Some(digits) = line.strip_prefix("Digits: ") {
             self.digits = digits.split_whitespace().next().map(str::to_string);
         } else if let Some(rest) = line.strip_prefix("Paired with ") {
@@ -154,6 +159,7 @@ mod tests {
             "Type it on the main (Add worker). This worker will allow:",
             "  folder app: /work (read only)",
             "  shell: ask (no local prompt yet: refused)",
+            "Waiting: 192.168.1.20:7879 refused the connection",
             "Main: bryans-mac",
             "Digits: 482913  (the main shows the same six?)",
         ] {
@@ -162,6 +168,7 @@ mod tests {
         assert_eq!(p.code.as_deref(), Some("4F7K-Q2MZ-8XHC"));
         assert_eq!(p.allows, ["folder app: /work (read only)", "shell: ask (no local prompt yet: refused)"]);
         assert_eq!((p.main.as_deref(), p.digits.as_deref()), (Some("bryans-mac"), Some("482913")));
+        assert_eq!(p.waiting, None, "the Mac answered: no longer waiting");
         p.read("Allow? [y/N] Paired with bryans-mac. A running worker dials it now; else: ottospace-worker run");
         assert_eq!(p.paired.as_deref(), Some("bryans-mac"));
         assert!(p.outcome.is_none(), "paired once `pair` exits 0, not on a line");
