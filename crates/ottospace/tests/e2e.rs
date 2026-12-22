@@ -17188,6 +17188,164 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: under Develop (See and act, the default profile's `devtools: local`, a page on
+/// this Mac) a task's `web_eval` runs once in the page: its result by value, what it threw, a result
+/// over 32 KB refused (`Workspace::serve_web_eval`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server("<title>made-up title</title><h1>made-up eval page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let eval = |expression: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        otto.raw(&json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression}).to_string())
+    };
+    let title = otto.wait_for("the title read", |_| {
+        let reply = eval("document.title");
+        (reply["captured"]["value"] == "made-up title").then_some(reply)
+    });
+    assert_eq!(
+        (title["captured"]["type"].as_str(), title["captured"]["untrusted"].as_bool()),
+        (Some("string"), Some(true))
+    );
+    // Awaited, by value.
+    let status = eval("await fetch('/made-up-missing').then(r => r.status)");
+    assert_eq!(status["captured"]["value"], 404, "{status}");
+    let object = eval("({flags: ['made-up'], n: 2})");
+    assert_eq!(object["captured"]["value"], json!({"flags": ["made-up"], "n": 2}), "{object}");
+    // Thrown: what it threw.
+    let thrown = eval("throw new Error('made-up failure')");
+    assert!(thrown["captured"]["threw"].as_str().unwrap_or_default().contains("made-up failure"), "{thrown}");
+    // Over 32 KB: refused, return less.
+    let big = eval("'x'.repeat(40000)");
+    assert!(big["error"].as_str().unwrap_or_default().contains("over 32 KB"), "{big}");
+    // A thrown string: itself, not "Uncaught".
+    let thrown = eval("throw 'made-up expired'");
+    assert_eq!(thrown["captured"]["threw"], "made-up expired", "{thrown}");
+    let thrown = eval("throw {code: 401}");
+    assert_eq!(thrown["captured"]["threw"], "Object", "{thrown}");
+    // A page with more errors than Chromium keeps (1,000, sent again at each read) still runs one.
+    eval("for (let i = 0; i < 1200; i++) console.error('made-up ' + i)");
+    let noisy = eval("1 + 1");
+    assert_eq!(noisy["captured"]["value"], 2, "{noisy}");
+    // No result in time: it may have run, never said not to have.
+    let late = eval("await new Promise(done => setTimeout(done, 7000))");
+    assert!(late["error"].as_str().unwrap_or_default().contains("may have run"), "{late}");
+    // Off while it runs: its result goes nowhere.
+    let (marks, seen) = page_server_seen("");
+    let robot = otto.control(&format!("agent:{page}"));
+    let dropped = std::thread::scope(|scope| {
+        let script = format!(
+            "fetch('http://127.0.0.1:{marks}/ran', {{mode: 'no-cors'}}); \
+             await new Promise(done => setTimeout(done, 4000)), 'made-up secret'"
+        );
+        let ran = scope.spawn(move || eval(&script));
+        // Off only once it runs: its result is what is dropped, not the script refused.
+        otto.wait_for("the script running", |_| seen.lock().unwrap().iter().any(|path| path == "/ran").then_some(()));
+        // One at a time.
+        let second = eval("1");
+        assert!(second["error"].as_str().unwrap_or_default().contains("still runs"), "{second}");
+        otto.user_click(at(robot, 0.5, 0.5));
+        otto.user_click(at(otto.control("agent-item:0"), 0.5, 0.5));
+        ran.join().unwrap()
+    });
+    assert!(dropped["error"].as_str().unwrap_or_default().contains("no longer See and act"), "{dropped}");
+    assert!(!dropped.to_string().contains("made-up secret"), "{dropped}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle: a script a task runs just after the user's ↻ navigates as the task, never as
+/// the user: a step past its reach (local, the default) is stopped (`web::Pages::scripted`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let (port, seen) = page_server_seen("<h1>made-up reload page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval-reach", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval-reach", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = |o: &Otto| {
+        std::thread::sleep(Duration::from_millis(1100));
+        o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string())
+    };
+    let first = otto.wait_for("the page", |o| Some(read(o)).filter(|r| r["ok"] == true));
+    assert!(first["captured"]["stopped"].is_null(), "{first}");
+    // A click the script took over: the user's click past the reach is stopped too.
+    let eval = |expression: &str| {
+        otto.wait_for("the script run", |o| {
+            std::thread::sleep(Duration::from_millis(320));
+            let ask = json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression});
+            Some(o.raw(&ask.to_string())).filter(|r| r["captured"]["value"] == 1)
+        })
+    };
+    let stopped = |what: &str| {
+        let reply = otto.wait_for(what, |o| Some(read(o)).filter(|r| r["captured"]["stopped"].as_str().is_some()));
+        assert_eq!(reply["captured"]["url"], url, "the page stays: {reply}");
+    };
+    eval("addEventListener('click', () => location = 'http://10.255.255.1/made-up'); 1");
+    std::thread::sleep(Duration::from_millis(500));
+    otto.user_click(at(otto.bounds(&[page])[0], 0.5, 0.5));
+    stopped("the click's step stopped");
+    // ↻ has no control of its own: found along the header, by the load it makes.
+    let loads = || seen.lock().unwrap().iter().filter(|path| *path == "/").count();
+    let robot = otto.control(&format!("agent:{page}"));
+    let left = otto.bounds(&[page])[0][0];
+    let before = loads();
+    let mut pressed = Instant::now();
+    let found = (1..20).any(|step| {
+        // Before the click before: a load may be seen one step late.
+        let last = pressed;
+        pressed = Instant::now();
+        otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
+        std::thread::sleep(Duration::from_millis(250));
+        loads() > before && {
+            pressed = last;
+            true
+        }
+    });
+    assert!(found, "no ↻ in the header");
+    otto.wait_for("nothing stopped since", |o| {
+        Some(o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string()))
+            .filter(|r| r["ok"] == true && r["captured"]["stopped"].is_null())
+    });
+    // Within the 2 s a navigation is the user's: later, the step is checked anyway.
+    eval("location = 'http://10.255.255.1/made-up'; 1");
+    assert!(pressed.elapsed() < Duration::from_millis(1950), "too late to tell: {:?}", pressed.elapsed());
+    stopped("the script's step stopped");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle: a task's `web_wait` with `quiet` returns once the page's requests (those
 /// `requests` names) have been in flight none for `quiet_ms`; a long poll stops counting 5 s after
 /// the wait first saw it, and a timeout names what is still in flight (`ax_web::Quiet`).

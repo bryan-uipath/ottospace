@@ -108,6 +108,8 @@ import type {
   NetRequest,
   WebWaitReply,
   WebWaitQuietReply,
+  WebEvalReply,
+  EvalResult,
   WebOpenReply,
   WebProfile,
   ConsoleLine,
@@ -4401,6 +4403,16 @@ function netRequest(value: unknown, at: string): NetRequest {
     bytes: orNull(num)(o.bytes, `${at}.bytes`),
     ms: orNull(num)(o.ms, `${at}.ms`),
   };
+}
+
+export function webEvalReply(value: unknown): WebEvalReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const out: EvalResult = { ...untrusted(captured, "captured") };
+  if (typeof captured.type === "string") out.type = captured.type;
+  if ("value" in captured) out.value = captured.value;
+  if (typeof captured.threw === "string") out.threw = captured.threw;
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), captured: out };
 }
 
 export function webNetworkReply(value: unknown): WebNetworkReply {

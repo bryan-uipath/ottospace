@@ -3905,6 +3905,17 @@ export interface WebNetworkReply {
   captured: Untrusted & { total: number; requests: NetRequest[] };
 }
 
+/** What `webEval`'s expression gave: its result by value, or what it threw. */
+export type EvalResult = Untrusted & { type?: string; value?: unknown; threw?: string };
+
+/** `webEval`: the expression's result. */
+export interface WebEvalReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: EvalResult;
+}
+
 /** `appLook`: where the picture of the pane was written. */
 /** A task's recording of a terminal: its task and when its cap stops it (ms, the model's clock). */
 export interface Recording {

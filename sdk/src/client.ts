@@ -17,6 +17,7 @@ import {
   movesReply,
   webConsoleReply,
   webNetworkReply,
+  webEvalReply,
   webWaitReply,
   webWaitQuietReply,
   webOpenReply,
@@ -73,6 +74,7 @@ import type {
   WebWaitArgs,
   WebWaitReply,
   WebWaitQuietReply,
+  WebEvalReply,
   WebOpenReply,
   AppReadArgs,
   AppReadReply,
@@ -776,6 +778,10 @@ export class Client {
    */
   async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
     return webNetworkReply(await this.send({ cmd: "web_network", ...args }));
+  }
+  /** Under Develop: `expression` run once in the page; its result by value (at most 32 KB). */
+  async webEval(args: { pane: number; expression: string }): Promise<WebEvalReply> {
+    return webEvalReply(await this.send({ cmd: "web_eval", ...args }));
   }
   /**
    * At See on a web pane (`web_devtools` flag): waits until a node shows (`root` or `query`), its

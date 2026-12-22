@@ -19714,6 +19714,42 @@ mod tests {
         }
     }
 
+    /// Script in a page (`web_eval`) is Develop: See and act, the flag, and the profile's `devtools`
+    /// for the page's address (`local`, the default's: only a page on this Mac).
+    #[test]
+    fn script_runs_in_a_page_only_under_develop() {
+        use crate::agent_mode::{AppUse, Devtools, Level, ProfileRule};
+        use crate::ax_web::{DEVTOOLS_LOCAL, DEVTOOLS_OFF};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "check the portal", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        let open = |m: &mut Model, url: &str| {
+            m.update(Action::LinkOpen { url: url.into(), pane: None, browser: false });
+            m.focused.unwrap_or_default()
+        };
+        let site = open(&mut m, "https://made-up.example/a");
+        assert_eq!(m.app_access(site, Caller::Task(task), AppUse::Eval, 0), Err(DEVTOOLS_LOCAL.into()));
+        let dev = open(&mut m, "https://localhost:5174/");
+        assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
+        assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
+        m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert!(
+            m.develops(dev, "https://localhost:5174").is_err(),
+            "lowered while a script ran: its result is dropped"
+        );
+        assert!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0).is_err_and(|why| why.contains("is at See")));
+        m.update(Action::AgentLevel { pane: Some(dev), level: Level::Act });
+        let off = ProfileRule { devtools: Some(Devtools::Off), ..Default::default() };
+        m.agent.profiles = [(crate::agent_mode::DEFAULT_PROFILE.to_string(), off)].into();
+        assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Err(DEVTOOLS_OFF.into()));
+        let on = ProfileRule { devtools: Some(Devtools::On), ..Default::default() };
+        m.agent.profiles = [(crate::agent_mode::DEFAULT_PROFILE.to_string(), on)].into();
+        assert_eq!(m.app_access(site, Caller::Task(task), AppUse::Eval, 0), Ok(task));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert_eq!(m.app_access(site, Caller::Task(task), AppUse::Eval, 0), Err("feature off: web_devtools".into()));
+    }
+
     /// Agent mode on a web page: it starts at the default for every task, as an app pane.
     #[test]
     fn agent_mode_grants_a_web_page_as_an_app_pane() {

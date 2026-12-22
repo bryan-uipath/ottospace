@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Deserialize;
 
-use crate::agent_mode::WebReach;
+use crate::agent_mode::{Devtools, WebReach};
 use crate::ax::{Limits, Node, Tree, Truncated};
 
 /// One node of `Accessibility.getFullAXTree`'s `nodes`: only the fields read here.
@@ -332,11 +332,89 @@ fn host_of(url: &str) -> String {
     host.strip_suffix('.').unwrap_or(&host).to_string()
 }
 
+/// Why a page at `url` takes no Develop tools (`web_eval`) under its profile's `devtools`: `off`,
+/// none; `local`, only a page on this Mac (by name, never a DNS answer); `on`, any web page. The
+/// profile is never named: an `off` one's name is the user's data.
+pub fn develops(url: &str, devtools: Devtools) -> Result<(), &'static str> {
+    match devtools {
+        Devtools::Off => Err(DEVTOOLS_OFF),
+        Devtools::Local if !on_this_mac(url) => Err(DEVTOOLS_LOCAL),
+        Devtools::On if !is_web(url) => Err(DEVTOOLS_WEB),
+        _ => Ok(()),
+    }
+}
+
+/// Whether an address is `http:` or `https:`, in any case.
+fn is_web(url: &str) -> bool {
+    ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)))
+}
+
+pub const DEVTOOLS_OFF: &str =
+    "this page's profile takes no script (its `devtools` is off): ask the user to set it in `web_profiles`";
+pub const DEVTOOLS_LOCAL: &str = "this page's profile takes script only on a page on this Mac (`devtools: local`): \
+     run it on a localhost page, or ask the user to set `devtools: on` in `web_profiles`";
+pub const DEVTOOLS_WEB: &str = "this page has no web address of its own (http, https): no script runs in it";
+
+/// The longest `web_eval` expression, and result (its JSON).
+pub const EVAL_MOST: usize = 32 * 1024;
+
+/// What a task's script gave, from `Runtime.evaluate`'s answer: its `type` and `value`, or what it
+/// `threw`. e.g. `throw "expired"` is `{"threw": "expired"}`. Err: a value over `EVAL_MOST`.
+pub fn evaled(ran: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let thrown = &ran["exceptionDetails"];
+    if !thrown.is_null() {
+        // An Error says itself in its description; a thrown string or number is a value; a plain object is only `Object`.
+        let exception = &thrown["exception"];
+        let said = match (exception["description"].as_str(), &exception["value"]) {
+            (Some(text), _) => text.to_string(),
+            (None, serde_json::Value::String(text)) => text.clone(),
+            (None, serde_json::Value::Null) => thrown["text"].as_str().unwrap_or("it threw").to_string(),
+            (None, value) => value.to_string(),
+        };
+        return Ok(serde_json::json!({ "threw": said.chars().take(2000).collect::<String>() }));
+    }
+    let result = &ran["result"];
+    let mut captured = serde_json::json!({ "type": result["type"] });
+    // `NaN`, `-0`, a BigInt: no JSON of their own, given as text.
+    if let Some(value) = result.get("unserializableValue").or(result.get("value")) {
+        if value.to_string().len() > EVAL_MOST {
+            return Err(eval_over());
+        }
+        captured["value"] = value.clone();
+    }
+    Ok(captured)
+}
+
+pub fn eval_over() -> String {
+    format!("the script ran, but its result is over {} KB: return less", EVAL_MOST / 1024)
+}
+
+/// Why a script gave no result, from DevTools' error (none: no answer in time), and whether it
+/// may have run. Only a document gone before it started is sure not to have run it: a task told so
+/// runs it again, and a script that posts would post twice.
+pub fn eval_failed(error: Option<&str>) -> (bool, &'static str) {
+    match error {
+        Some(why) if why.contains("uniqueContextId not found") => {
+            (false, "the page changed before the script ran: run it again")
+        }
+        Some(why) if why.contains("returned by value") || why.contains("reference chain") => {
+            (true, "the script ran, but its result is not JSON: return what you need from it")
+        }
+        Some(_) => (
+            true,
+            "the page gave no result (it changed, or the script was stopped): the script may have run, check the page before running it again",
+        ),
+        None => (
+            true,
+            "no result in 5 s: the script may have run, and may still be running, check the page before running it again",
+        ),
+    }
+}
+
 /// Whether a page's address is on this Mac (`localhost`, `*.localhost`, `127.x`, `::1`), as a
 /// browser reads it. e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
 fn on_this_mac(url: &str) -> bool {
-    let web = ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)));
-    web && reach(&host_of(url)).0 == Reach::Loopback
+    is_web(url) && reach(&host_of(url)).0 == Reach::Loopback
 }
 
 /// An address's scheme, host and port, lower case: `HTTPS://LocalHost:5174/a` is `https://localhost:5174`.
@@ -1283,6 +1361,58 @@ mod tests {
     }
 
     #[test]
+    fn script_runs_only_where_a_profiles_devtools_lets_it() {
+        assert_eq!(develops("https://localhost:5174/", Devtools::Local), Ok(()));
+        assert_eq!(develops("http://127.0.0.1:8080/x", Devtools::Local), Ok(()));
+        assert_eq!(develops("http://app.localhost/", Devtools::Local), Ok(()));
+        assert_eq!(develops("https://made-up.example/", Devtools::Local), Err(DEVTOOLS_LOCAL));
+        assert_eq!(
+            develops("https://10.0.0.5/", Devtools::Local),
+            Err(DEVTOOLS_LOCAL),
+            "the local network is not this Mac"
+        );
+        assert_eq!(develops("https://localhost:5174/", Devtools::Off), Err(DEVTOOLS_OFF));
+        assert_eq!(develops("https://made-up.example/", Devtools::On), Ok(()));
+        assert_eq!(develops("file:///Users/made-up/a.html", Devtools::On), Err(DEVTOOLS_WEB));
+        assert_eq!(develops("null", Devtools::On), Err(DEVTOOLS_WEB), "a sandboxed page's origin");
+        assert_eq!(develops("about:blank", Devtools::Local), Err(DEVTOOLS_LOCAL));
+    }
+
+    #[test]
+    fn a_scripts_result_is_its_value_or_what_it_threw() {
+        use serde_json::json;
+        assert_eq!(
+            evaled(&json!({"result": {"type": "number", "value": 2}})),
+            Ok(json!({"type": "number", "value": 2}))
+        );
+        assert_eq!(evaled(&json!({"result": {"type": "undefined"}})), Ok(json!({"type": "undefined"})));
+        let nan = json!({"result": {"type": "number", "unserializableValue": "NaN"}});
+        assert_eq!(evaled(&nan), Ok(json!({"type": "number", "value": "NaN"})));
+        let big = json!({"result": {"type": "string", "value": "x".repeat(EVAL_MOST)}});
+        assert!(evaled(&big).is_err_and(|why| why.contains("over 32 KB")));
+        let threw = |exception| evaled(&json!({"exceptionDetails": {"text": "Uncaught", "exception": exception}}));
+        assert_eq!(threw(json!({"description": "Error: made-up"})), Ok(json!({"threw": "Error: made-up"})));
+        assert_eq!(threw(json!({"type": "string", "value": "expired"})), Ok(json!({"threw": "expired"})));
+        assert_eq!(threw(json!({"type": "number", "value": 401})), Ok(json!({"threw": "401"})));
+        assert_eq!(threw(json!({"type": "undefined"})), Ok(json!({"threw": "Uncaught"})));
+    }
+
+    /// Only a script sure not to have run is one to run again.
+    #[test]
+    fn a_script_that_may_have_run_is_never_said_not_to_have() {
+        assert!(!eval_failed(Some("uniqueContextId not found")).0);
+        for error in [
+            None,
+            Some("Promise was collected"),
+            Some("Cannot find context with specified id"),
+            Some("Object reference chain is too long"),
+        ] {
+            assert!(eval_failed(error).0, "{error:?}");
+        }
+        assert!(eval_failed(None).1.contains("may have run"));
+    }
+
+    #[test]
     fn a_pages_network_is_quiet_once_nothing_counted_is_in_flight() {
         let sent = |id: &str, url: &str, kind: &str, at: f64| {
             let params = serde_json::json!({"requestId": id, "timestamp": at, "type": kind, "request": {"url": url, "method": "GET"}});
@@ -1428,6 +1558,10 @@ mod tests {
         assert!(!users_hop(false, false, false, input(s(300), None)), "no gesture: the page's timer");
         assert!(!users_hop(false, false, true, input(s(2500), None)), "too long ago: a page's own");
         assert!(users_hop(false, false, false, Lately { ui: s(50), ..Lately::default() }), "their address");
+        assert!(
+            !users_hop(false, false, false, Lately { ui: s(300), task: s(100), input: None }),
+            "a task's script since"
+        );
         assert!(!users_hop(false, false, true, Lately::default()));
         assert!(users_hop(true, true, false, input(None, s(1))), "a redirect is its navigation's");
         assert!(!users_hop(true, false, true, input(s(1), None)));

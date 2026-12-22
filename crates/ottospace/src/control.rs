@@ -742,6 +742,15 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Under Develop, on a web pane (`web_devtools` flag): `expression` run once in the page's main
+    /// world, its result by value (JSON, at most 32 KB). Develop is See and act and the profile's
+    /// `devtools` for the page's address (`local`: a page on this Mac). The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","type":"string",
+    /// "value":".."}}` (thrown: `threw`), not the state.
+    WebEval {
+        pane: PaneId,
+        expression: String,
+    },
     /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
     /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
     /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of

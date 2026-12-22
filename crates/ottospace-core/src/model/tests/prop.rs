@@ -3457,6 +3457,7 @@ const MAKERS: &[Make] = &[
             AppUse::Wait,
             AppUse::Open,
             AppUse::Network,
+            AppUse::Eval,
         ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
