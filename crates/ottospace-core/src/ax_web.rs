@@ -1683,7 +1683,7 @@ mod tests {
         net.navigated(&went("inner", Some("top"), "L1a"));
         assert!(body(&net, "b").is_some());
         net.navigated(&went("top", None, "L2"));
-        let row = net.list(Some("example/b"), None).0.remove(0);
+        let row = net.list(Some("example/b"), None).0.remove(1);
         assert_eq!((row.body, row.body_cut), (None, true), "it had one");
         // The last page's beacon, or its redirect, heard late: not kept. The page's own and its frames' are.
         net.heard(send, &posted("beacon", DEV, "L1", json!("late")));
