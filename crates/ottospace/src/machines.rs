@@ -2,14 +2,57 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
-use ottospace_core::workers::{Pairing, State, Worker, os_name};
-use ottospace_core::{Action, progress, theme};
+use ottospace_core::status_bar::bytes_text;
+use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
+use ottospace_core::{Action, Origin, progress, theme};
+use ottospace_worker_core::policy::folds;
 
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
 
+use ottospace_link::code::{GROUP as CODE_GROUP, LEN as CODE_LEN};
+
 fn ghost_label(text: &'static str) -> ui::Button {
     ui::Button::Ghost(ui::Face::Label(text.into()))
+}
+
+/// Connect, Compare, Done: the pairing's steps, `at` lit.
+fn pair_steps(at: usize) -> gpui::Div {
+    let step = |i: usize, name: &'static str| {
+        let colour = if i == at { theme::TEXT } else { theme::MUTED };
+        div()
+            .text_size(px(theme::TEXT_XS))
+            .text_color(rgb(colour))
+            .when(i == at, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(name)
+    };
+    let arrow = || div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child("→");
+    div()
+        .flex()
+        .gap(px(theme::SPACE_2))
+        .child(step(0, "Connect"))
+        .child(arrow())
+        .child(step(1, "Compare"))
+        .child(arrow())
+        .child(step(2, "Done"))
+}
+
+/// What a machine is, as a person says it: `Windows PC`, `Mac`.
+fn machine_kind(os: Os) -> &'static str {
+    match os {
+        Os::Mac => "Mac",
+        Os::Windows => "Windows PC",
+        Os::Linux => "Linux PC",
+    }
+}
+
+/// A worker's dot: green up, amber connecting or back soon, grey offline. Its word says it too.
+fn state_colour(worker: &Worker, now: u64) -> u32 {
+    match worker.state(now) {
+        State::Online | State::Busy => theme::PICK,
+        State::Connecting | State::Reconnecting => theme::SNEAK,
+        State::Offline { .. } => theme::MUTED,
+    }
 }
 
 /// A muted line under a heading: what is there when nothing is.
@@ -26,10 +69,10 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// Its OS, then its load while up (`Windows x86_64 · CPU 12% · memory 40%`), or how long its jobs
+/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% · memory 40% · 120 GB free`), or how long its jobs
 /// go on without this Mac.
 fn detail_line(worker: &Worker, now: u64) -> String {
-    let os = format!("{} {}", os_name(worker.os), worker.arch);
+    let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
     if let Some(left) = worker.lease_left(now) {
         return match left {
             0 => format!("{os} · past its offline limit: its jobs are being stopped"),
@@ -45,7 +88,8 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     match worker.vitals.filter(|_| up) {
         Some(v) => {
             let battery = if v.on_battery { " · on battery" } else { "" };
-            format!("{os} · CPU {}% · memory {}%{battery}", v.cpu, v.memory)
+            let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
+            format!("{os} · CPU {}% · memory {}%{disk}{battery}", v.cpu, v.memory)
         }
         None => os,
     }
@@ -65,7 +109,12 @@ pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
 impl Workspace {
     /// A heading, marked for tests (`machines:workers`), its count after it.
     fn machines_heading(&self, id: &'static str, label: &'static str, n: usize) -> gpui::AnyElement {
-        div().child(sub_heading(label, n)).child(self.controls.mark(id)).into_any_element()
+        // None: the label alone, never `· 0`.
+        let heading = match n {
+            0 => div().px_2().pt_1().text_xs().text_color(rgb(theme::MUTED)).child(label).into_any_element(),
+            n => sub_heading(label, n).into_any_element(),
+        };
+        div().child(heading).child(self.controls.mark(id)).into_any_element()
     }
 
     /// A button of the pane: its click is the user's act, refused in the core from anyone else.
@@ -84,83 +133,265 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The pairing under way: the code field, the wait, the digits with Pair, or why it failed.
-    fn render_pairing(&self, pairing: &Pairing, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let line = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+    /// Pairing…, under way while the dialog lost the keys (a pane took them): back to it.
+    fn pairing_resume(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let resume = ui::Button::Ghost(ui::Face::Label("Pairing… show it".into()));
+        self.machines_button("machines:resume", resume, Action::FocusList, cx)
+    }
+
+    /// A button of the pairing dialog, its `keys` as caps: its click is the user's act.
+    fn pair_action(
+        &self,
+        id: &'static str,
+        kind: ui::Button,
+        keys: &[&'static str],
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        ui::dialog::action(id, kind, keys, ui::State::Rest)
+            .child(self.controls.mark(id))
+            .on_click(
+                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The code as typed, in three groups of seven, each a box of dots (never the characters: the
+    /// code stays out of pictures), the group being typed lit.
+    fn code_groups(&self) -> gpui::Div {
+        let typed = self.workers.code.len();
+        let at = (typed / CODE_GROUP).min(2);
+        let group = |g: usize| {
+            let n = typed.saturating_sub(g * CODE_GROUP).min(CODE_GROUP);
+            let dots: String = "•".repeat(n) + &"·".repeat(CODE_GROUP - n);
+            div()
+                .flex_1()
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::RADIUS_MD))
+                .border_1()
+                .border_color(rgb(if g == at { theme::PRIMARY } else { theme::BORDER_STRONG }))
+                .bg(rgb(theme::WELL))
+                .text_size(px(theme::TEXT_SM))
+                .text_color(rgb(if n > 0 { theme::TEXT } else { theme::MUTED }))
+                .child(dots)
+        };
+        div().flex().gap(px(theme::SPACE_2)).children((0..3).map(group))
+    }
+
+    /// The digits to compare, large, a space between the halves.
+    fn pair_digits(&self) -> gpui::Div {
+        let digits = self.workers.digits.clone().unwrap_or_default();
+        let (a, b) = digits.split_at(digits.len() / 2);
+        div()
+            .py(px(theme::SPACE_3))
+            .flex()
+            .justify_center()
+            .rounded(px(theme::RADIUS_MD))
+            .bg(rgb(theme::WELL))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .text_size(px(40.))
+            .child(format!("{a} {b}"))
+    }
+
+    /// What Allow there grants: a grant to run or write (or a line not known) always; the rest
+    /// behind the disclosure.
+    fn pair_allows(&self, peer: &Peer, cx: &mut Context<Self>) -> gpui::Div {
+        let line = |text: &String, colour: u32| {
+            div().text_size(px(theme::TEXT_XS)).text_color(rgb(colour)).child(text.clone())
+        };
+        let kept = peer.policy.iter().filter(|l| !folds(l));
+        let open = self.workers.details;
+        let toggle = div()
+            .id("machines:allows")
+            .child(self.controls.mark("machines:allows"))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_1))
+            .text_size(px(theme::TEXT_XS))
+            .text_color(rgb(theme::MUTED))
+            .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
+            .child("Everything else it allows")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.workers.details = !this.workers.details;
+                cx.notify();
+            }));
+        let folded = peer.policy.iter().filter(|l| folds(l)).map(|l| line(l, theme::MUTED).pl_4());
+        // Its own scroll: however many folders it shares, the digits and Pair stay in the window.
+        let grants = div()
+            .id("machines:grants")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_1))
+            .children(kept.map(|l| line(l, theme::TEXT)))
+            .child(toggle)
+            .children(open.then_some(folded).into_iter().flatten());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_1))
+            .child(ui::dialog::summary(format!("If you allow, {} lets this Mac:", peer.name)))
+            .child(grants)
+    }
+
+    /// The pairing, centred over the window while Machines shows: Connect (the address, the code),
+    /// Compare (the digits, what it allows, Pair once the worker allowed), Done; or why not.
+    pub(crate) fn render_pairing_dialog(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let pairing = self.model.pairing.as_ref()?;
+        // Only while it has the keys: never over a terminal that takes the code typed.
+        if !self.pairing_has_keys() {
+            return None;
+        }
         let ghost = |text: &str| ui::Button::Ghost(ui::Face::Label(SharedString::from(text.to_string())));
-        let buttons = |children: Vec<gpui::AnyElement>| div().flex().gap_1().pt_1().children(children);
-        let body = div().flex().flex_col().gap_1().px_2().py_1();
+        let cancel = self.pair_action("machines:cancel", ghost("Cancel"), &["esc"], Action::MachinesPairCancel, cx);
         let reach = self.workers.reach(&self.model.workers_reach);
-        let body = match pairing {
+        let muted = |text: String| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(text);
+        let col = || div().flex().flex_col().gap(px(theme::SPACE_3));
+        // (step: Connect, Compare, Done; or none when it failed), title, purpose, body, left, status, buttons.
+        type Parts = (
+            Option<usize>,
+            String,
+            Option<SharedString>,
+            gpui::Div,
+            Option<gpui::AnyElement>,
+            Option<SharedString>,
+            Vec<gpui::AnyElement>,
+        );
+        let parts: Parts = match pairing {
             Pairing::Code { error } => {
-                // Dots, never the characters: the code stays out of the window's pictures too.
                 let typed = self.workers.code.len();
-                let dots: String = (0..typed).map(|i| if i > 0 && i % 7 == 0 { "-•" } else { "•" }).collect();
-                let field = div()
-                    .px_2()
-                    .h(px(theme::CONTROL))
-                    .flex()
-                    .items_center()
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(rgb(theme::PRIMARY))
-                    .bg(rgb(theme::BACKGROUND))
-                    .when(typed == 0, |d| d.text_color(rgb(theme::MUTED)))
-                    .child(if typed == 0 { "Type the code the worker shows".to_string() } else { dots });
-                let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(self.reach_line("machines:copy-pair", &reach, cx))
-                    .child(field)
-                    .children(error.clone().map(|e| div().text_xs().text_color(rgb(theme::ERROR)).child(e)))
-                    .child(buttons(vec![cancel]))
+                // Continue: the code tried (a typo is said, the text kept), never sent by itself.
+                let go = ui::dialog::action(
+                    "machines:continue",
+                    ui::Button::Primary("Continue".into()),
+                    &["↵"],
+                    ui::State::Rest,
+                )
+                .child(self.controls.mark("machines:continue"))
+                .on_click(cx.listener(|this, _, window, cx| this.pair_code_enter(window, cx)))
+                .into_any_element();
+                let body = col().child(self.reach_line("machines:copy-pair", &reach, cx)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_1_5))
+                        .child(muted("The code the worker shows".into()))
+                        .child(self.code_groups())
+                        .children(
+                            error
+                                .clone()
+                                .map(|e| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::ERROR)).child(e)),
+                        ),
+                );
+                let purpose = "On the worker: open ottospace worker, pair with this Mac's address, then type the code it shows here.";
+                (
+                    Some(0),
+                    "Pair a worker".into(),
+                    Some(purpose.into()),
+                    body,
+                    None,
+                    Some(format!("{typed} of {CODE_LEN}").into()),
+                    vec![cancel, go],
+                )
             }
             Pairing::Waiting { .. } => {
-                let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(line("Waiting for the worker…".into()))
+                let body = col()
                     .child(self.reach_line("machines:copy-pair", &reach, cx))
-                    .child(buttons(vec![cancel]))
+                    .child(muted("Its window connects to this Mac; then both show six digits.".into()));
+                (Some(0), "Waiting for the worker…".into(), None, body, None, None, vec![cancel])
             }
             Pairing::Compare { peer, allowed, .. } => {
-                let digits = self.workers.digits.clone().unwrap_or_default();
-                let (a, b) = digits.split_at(digits.len() / 2);
-                let pair = match allowed {
-                    true => self.machines_button(
-                        "machines:pair",
-                        ui::Button::Primary("Pair".into()),
-                        Action::MachinesPairConfirm,
-                        cx,
-                    ),
-                    false => ui::button("machines:pair", ui::Button::Primary("Pair".into()), ui::State::Disabled)
-                        .into_any_element(),
-                };
-                let reject = self.machines_button(
+                let reject = self.pair_action(
                     "machines:reject",
-                    ui::Button::Danger("Reject".into()),
+                    ghost("Doesn't match"),
+                    &["esc"],
                     Action::MachinesPairCancel,
                     cx,
                 );
-                body.child(div().text_sm().child(format!("{} · {} {}", peer.name, os_name(peer.os), peer.arch)))
-                    .children(peer.policy.iter().map(|p| line(p.clone())))
-                    .child(div().text_size(px(22.)).child(format!("{a} {b}")))
-                    .child(line(match allowed {
-                        true => "Same digits on both screens? Pair.".into(),
-                        false => "Same digits? Allow on the worker first.".into(),
-                    }))
-                    .child(buttons(vec![pair, reject]))
+                // No Pair before the worker's Allow: said instead. Then Pair, clicked: no key.
+                let (status, buttons) = match allowed {
+                    false => (format!("Waiting for Allow on {}…", peer.name), Vec::new()),
+                    true => (
+                        format!("✓ Allowed on {}", peer.name),
+                        vec![self.pair_action(
+                            "machines:pair",
+                            ui::Button::Primary("Pair".into()),
+                            &[],
+                            Action::MachinesPairConfirm,
+                            cx,
+                        )],
+                    ),
+                };
+                let body = col().child(self.pair_digits()).child(self.pair_allows(peer, cx));
+                let purpose =
+                    format!("{} · {}. Pair only if it shows the same six digits.", machine_kind(peer.os), peer.arch);
+                (
+                    Some(1),
+                    format!("Does {} show these digits?", peer.name),
+                    Some(purpose.into()),
+                    body,
+                    Some(reject),
+                    Some(status.into()),
+                    buttons,
+                )
             }
-            Pairing::Confirmed { peer, .. } => body.child(line(format!("Pairing {}…", peer.name))),
+            Pairing::Confirmed { peer } => {
+                let body = col().child(self.pair_digits()).child(muted("Saving its key on both…".into()));
+                (Some(2), format!("Pairing {}…", peer.name), None, body, None, None, Vec::new())
+            }
             Pairing::Failed { why } => {
-                let again = self.machines_button(
+                let close =
+                    self.pair_action("machines:close", ghost("Close"), &["esc"], Action::MachinesPairCancel, cx);
+                let again = self.pair_action(
                     "machines:again",
-                    ui::Button::Secondary("Pair again".into()),
+                    ui::Button::Primary("Pair again".into()),
+                    &["↵"],
                     Action::MachinesPair,
                     cx,
                 );
-                let close = self.machines_button("machines:close", ghost("Close"), Action::MachinesPairCancel, cx);
-                body.child(div().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()))
-                    .child(buttons(vec![again, close]))
+                let body =
+                    col().child(div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::ERROR)).child(why.clone()));
+                (None, "Not paired".into(), None, body, None, None, vec![close, again])
             }
         };
-        ui::well(body).into_any_element()
+        let (step, title, purpose, body, left, status, buttons) = parts;
+        // Pair pressed, both are saving the key: no ×, a cancel then would leave it paired.
+        let saving = matches!(pairing, Pairing::Confirmed { .. });
+        let close = match saving {
+            true => div().into_any_element(),
+            false => ui::dialog::close("machines:dismiss", ui::State::Rest)
+                .child(self.controls.mark("machines:dismiss"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    drop(this.dispatch(Action::MachinesPairCancel, this.input, window, cx))
+                }))
+                .into_any_element(),
+        };
+        let body = col().children(step.map(pair_steps)).child(body);
+        let panel = ui::dialog::frame(
+            ui::dialog::FORM,
+            title,
+            purpose,
+            close,
+            Some(body),
+            ui::dialog::actions(left, status, buttons),
+        );
+        // A click beside it does nothing: a stray one never ends a pairing.
+        let dim = div().id("machines-pair-backdrop").absolute().top_0().left_0().size_full();
+        Some(
+            dim.bg(gpui::black().opacity(ui::dialog::DIM))
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(panel)
+                .into_any_element(),
+        )
     }
 
     /// The address a worker types, with Copy; none checked, where to check one.
@@ -239,22 +470,49 @@ impl Workspace {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for (at, worker) in workers.iter().enumerate() {
             let id = worker.id;
-            let remove = ui::button(
-                ("machine-remove", at),
-                ui::Button::Ghost(ui::Face::Label("Remove".into())),
-                ui::State::Rest,
-            )
-            .child(self.controls.mark(format!("machine-remove:{at}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
-            }));
+            // ⋯, then Remove to confirm (or Keep): never removed by one stray click.
+            let ghost = |label: &'static str| ui::Button::Ghost(ui::Face::Label(label.into()));
+            let removing = self.workers.removing == Some(id);
+            let ends: Vec<gpui::AnyElement> = match removing {
+                false => vec![
+                    ui::button(("machine-more", at), ghost("⋯"), ui::State::Rest)
+                        .child(self.controls.mark(format!("machine-more:{at}")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if this.input == Origin::User {
+                                this.workers.removing = Some(id);
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element(),
+                ],
+                true => vec![
+                    ui::button(("machine-keep", at), ghost("Keep"), ui::State::Rest)
+                        .child(self.controls.mark(format!("machine-keep:{at}")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.workers.removing = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    ui::button(("machine-remove", at), ui::Button::Danger("Remove".into()), ui::State::Rest)
+                        .child(self.controls.mark(format!("machine-remove:{at}")))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.workers.removing = None;
+                            drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+                        }))
+                        .into_any_element(),
+                ],
+            };
             // A click opens its tasks under it, or closes them.
             let row = sidebar_row(("machine", at), false)
                 .child(self.controls.mark(format!("machine:{at}")))
+                .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
-                .child(row_meta(state_text(worker, now)))
-                .child(remove)
+                // Confirming, the state gives way so the name and both buttons fit.
+                .when(!removing, |r| r.child(row_meta(state_text(worker, now))))
+                .children(ends)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
@@ -283,23 +541,47 @@ impl Workspace {
                 }
             }
         }
-        let add = ui::Button::Ghost(ui::Face::Label("Pair a worker…".into()));
+        // None paired: one card says what this is for, with Pair a worker…; else the heading's.
+        let idle = rows.is_empty();
+        let label = if idle { "Pair a worker…" } else { "Pair another…" };
+        let add = match idle {
+            true => ui::Button::Primary(label.into()),
+            false => ui::Button::Ghost(ui::Face::Label(label.into())),
+        };
         let pair =
             (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
-        let heading = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(self.machines_heading("machines:workers", "Workers", workers.len()))
-            .children(pair);
-        let mut children = vec![heading.into_any_element()];
-        children.extend(self.model.pairing.as_ref().map(|p| self.render_pairing(p, cx)));
-        if rows.is_empty() && self.model.pairing.is_none() {
-            children.push(hint("None paired yet."));
+        let mut children = Vec::new();
+        match idle {
+            true => {
+                children.push(self.machines_heading("machines:workers", "Workers", 0));
+                let card = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_2))
+                    .p(px(theme::SPACE_3))
+                    .child(div().text_sm().child("Run tasks on another computer"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child("Pair a Windows PC or Mac: its tasks run there, in folders it shares."),
+                    )
+                    .children(pair.map(|b| div().flex().child(b)))
+                    .children(self.model.pairing.is_some().then(|| self.pairing_resume(cx)));
+                children.push(ui::well(card).into_any_element());
+            }
+            false => {
+                let heading = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(self.machines_heading("machines:workers", "Workers", workers.len()))
+                    .children(pair);
+                children.push(heading.into_any_element());
+                children.extend(well(rows, 0.));
+            }
         }
-        children.extend(well(rows, 0.));
-        children.push(self.machines_heading("machines:remote", "Remote UIs", 0));
-        children.push(hint("None yet."));
+        // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(children);

@@ -179,7 +179,7 @@ pub struct Grant {
     pub level: Level,
 }
 
-/// Whether a web profile's pages take the Develop tools (`web_eval`): `local`, only a page on this
+/// Whether a web profile's pages take the Develop tools (`web_eval`, `web_network`'s bodies): `local`, only a page on this
 /// Mac (`ax_web`'s loopback test, by name); `on`, any page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -8,7 +8,7 @@ use crate::model::{Action, Origin};
 use crate::runner::RunnerId;
 
 /// A paired worker, by its pinned key: the shell derives it, so it is the same after a restart.
-/// Below 2^53: the SDK reads it as a JavaScript number.
+/// Below 2^53: a JavaScript client reads it as a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkerId(pub u64);
@@ -26,6 +26,8 @@ pub struct Vitals {
     /// Percent.
     pub cpu: u8,
     pub memory: u8,
+    /// Free and total bytes of its shared folders' volume with the least free; `None`: not said.
+    pub disk: Option<(u64, u64)>,
     pub on_battery: bool,
     /// Jobs running there: any makes it busy.
     pub jobs: u32,
@@ -465,7 +467,7 @@ mod tests {
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
-        w.vitals = Some(Vitals { cpu: 5, memory: 40, on_battery: false, jobs: 1, at: 0 });
+        w.vitals = Some(Vitals { cpu: 5, memory: 40, disk: None, on_battery: false, jobs: 1, at: 0 });
         assert_eq!(w.state(0), State::Busy);
         w.link = Link::Lost { since: 1_000 };
         assert_eq!(w.state(1_000 + RECONNECTING - 1), State::Reconnecting);
@@ -555,7 +557,7 @@ mod tests {
     #[test]
     fn a_worker_says_only_its_own_status_and_only_the_user_pairs_removes_or_assigns() {
         let w = WorkerId(7);
-        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, on_battery: false, jobs: 0, at: 0 });
+        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, disk: None, on_battery: false, jobs: 0, at: 0 });
         let own = Action::WorkerSaid { worker: w, said: vitals.clone() };
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));

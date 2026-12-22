@@ -1868,6 +1868,10 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
+        // An agent's message, sent or received: neither a call nor the user's words.
+        if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
+            return self.message(subject, key, message);
+        }
         match &item.entry {
             Entry::User { text, images } => {
                 let copy = text.text().to_string();
@@ -1928,9 +1932,17 @@ impl Workspace {
                 let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
                 let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
-                let row = match gist {
-                    Some(gist) => {
-                        let repo = self.repo_of(subject);
+                // A save to the agent's memory: what and where, its note's words when open.
+                let repo = self.repo_of(subject);
+                let memory = (tool == ottospace_core::memory::TOOL)
+                    .then(|| {
+                        let place = repo.as_deref().and_then(|repo| self.model.memory_place(repo));
+                        ottospace_core::memory::row(detail.text(), *state, place)
+                    })
+                    .flatten();
+                let row = match (memory, gist) {
+                    (Some((line, words)), _) => self.row(subject, key, id, mark, line, &words, time, cx),
+                    (None, Some(gist)) => {
                         let line = gist.line(repo.as_deref());
                         let words = match gist.kind {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
@@ -1996,7 +2008,7 @@ impl Workspace {
                         });
                         self.gist_row(subject, key, id, mark, head, body, time, cx)
                     }
-                    None => {
+                    (None, None) => {
                         let line = ottospace_core::chat_page::tool_line(tool, label);
                         self.row(subject, key, id, mark, line, detail.text(), time, cx)
                     }
@@ -3075,6 +3087,30 @@ impl Workspace {
             .children(stale)
     }
 
+    /// A message between agents: who, its status, and its words beside the sender's colour. Plain
+    /// text: data, never followed.
+    fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+        div()
+            .relative()
+            .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
+            .pl_2()
+            .border_l_2()
+            .border_color(rgb(colour))
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(muted(row.who).flex_1().min_w_0())
+                    .children(row.status.map(|status| muted(status.into()).flex_none())),
+            )
+            .children(row.reply.map(muted))
+            .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
+            .into_any_element()
+    }
+
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
     pub(crate) fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
         let (task, t) = (subject.task()?, self.model.kept_transcript(subject)?);
@@ -4002,14 +4038,19 @@ impl Workspace {
                     .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
             };
             // One line of it: the first, cut; its actions beside it, not at the far edge.
-            let line = queued.text.lines().next().unwrap_or_default().to_string();
+            let line = self.model.queued_line(queued);
+            // An agent's words are never the user's to edit.
+            let own = queued.draft.is_none();
             div()
                 .group("queue-row")
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
-                .child(hover("queue-edit", "Edit", "Back in the composer, unsent", Action::QueueEdit { id: at }))
+                .when(own, |row| {
+                    let tip = "Back in the composer, unsent";
+                    row.child(hover("queue-edit", "Edit", tip, Action::QueueEdit { id: at }))
+                })
                 .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
         });
         let head = div()
@@ -4087,6 +4128,15 @@ impl Workspace {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
+                    }
+                    // A test run's: a memory row's act once done, never its words or where.
+                    if let Entry::Tool { tool, detail, state: state @ ottospace_core::transcript::Call::Done, .. } =
+                        &item.entry
+                        && test_run
+                        && tool == ottospace_core::memory::TOOL
+                        && let Some((line, _)) = ottospace_core::memory::row(detail.text(), *state, None)
+                    {
+                        entry["memory"] = line.split(' ').next().unwrap_or_default().to_lowercase().into();
                     }
                     if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
                         entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });

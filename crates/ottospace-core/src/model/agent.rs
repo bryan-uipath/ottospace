@@ -91,6 +91,25 @@ impl Model {
         Ok(crate::ax_web::develops(url, self.profile_rule(&profile).1)?)
     }
 
+    /// `develops` at `pane`'s page's address.
+    pub fn develops_now(&self, pane: PaneId) -> Result<(), String> {
+        let url = match self.pane(pane).map(|pane| &pane.kind) {
+            Some(Kind::Web { url, .. }) => url.as_str(),
+            _ => "",
+        };
+        self.develops(pane, url)
+    }
+
+    /// Where `pane`'s page's request bodies are kept (`Net::develop`): its profile's `devtools`, each
+    /// document's address held to it; none below See and act.
+    pub fn web_bodies(&self, pane: PaneId) -> Option<agent_mode::Devtools> {
+        let profile = self.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
+        let devtools = self.profile_rule(&profile).1;
+        let kept =
+            self.web_records(pane) && self.agent.level(pane) >= Level::Act && devtools != agent_mode::Devtools::Off;
+        kept.then_some(devtools)
+    }
+
     /// Whether `pane`'s page's requests are recorded (`web_network`): a web page with the
     /// `web_devtools` flag, granted above Off (a `web_open` pane the user set Off is not), showing
     /// no file the user opened (`FILES_USERS`).
@@ -250,11 +269,7 @@ impl Model {
         }
         // Develop: the profile's `devtools` for the page's address (the shell asks again at the page's own).
         if what == AppUse::Eval {
-            let url = match self.pane(pane).map(|pane| &pane.kind) {
-                Some(Kind::Web { url, .. }) => url.as_str(),
-                _ => "",
-            };
-            self.develops(pane, url)?;
+            self.develops_now(pane)?;
         }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
         if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {

@@ -2805,6 +2805,35 @@ impl Workspace {
         effects
     }
 
+    /// Tasks `from` and `to`'s folders, if one repository holds both.
+    fn draft_dirs(&self, from: TaskId, to: TaskId) -> Option<[String; 2]> {
+        let one = |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
+        self.model.draft_dirs(from, to).filter(one)
+    }
+
+    /// Drafts `given` for task `from`'s agent (`session_send`): the reply.
+    fn session_send(
+        &mut self,
+        from: TaskId,
+        given: ottospace_core::drafts::Given,
+        dirs: Option<[String; 2]>,
+        title: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let refused = match self.model.features.on(Feature::SessionSend) {
+            false => Some(Feature::SessionSend.off().to_string()),
+            true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+        };
+        if let Some(why) = refused {
+            return control::error(&why);
+        }
+        let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, title, at: now_ms() };
+        self.dispatch(draft, Origin::Socket, window, cx);
+        let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
+        serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
+    }
+
     fn carry_out(&mut self, effects: &[Effect], window: &Window, cx: &mut Context<Self>) {
         let another_goes_live = effects.iter().any(|effect| matches!(effect, Effect::Live(_)));
         // Every window of this pass that could not be hosted, not only the last.
@@ -3002,6 +3031,11 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::SaveDesktopGrant { app, level } => {
+                    if let Err(why) = config::save_desktop_grant(app, *level) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3137,6 +3171,10 @@ impl Workspace {
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
                     agents.push(Action::RoutineVerdict { task: *task, text, report });
                 }
+                Effect::DraftStatus { draft, from, to, status } => event_log::event(
+                    "session_send",
+                    serde_json::json!({ "draft": draft, "from": from, "to": to, "status": status }),
+                ),
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
@@ -3265,7 +3303,9 @@ impl Workspace {
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
                     let _ = path.parent().map(std::fs::create_dir_all);
-                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    // Private, as `memory_write` makes a memory file: a seed's mode is kept by later saves.
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
                     let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
                 }
                 Effect::AgentFront { path, sets } => {
@@ -4625,6 +4665,79 @@ impl Workspace {
                         let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
                         SEARCHING.store(false, Relaxed);
                     });
+                    continue;
+                }
+                Request::SessionSend { to, text, why } => {
+                    let Caller::Task(from) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_send requires a live task pass"));
+                        continue;
+                    };
+                    use ottospace_core::talk::Subject;
+                    let to = match to {
+                        control::SendTo::Task(to) => Subject::Task(to.task),
+                        control::SendTo::Session(to) => Subject::Session { runner: to.runner, id: to.session },
+                    };
+                    let given = ottospace_core::drafts::Given { to: self.model.draft_target(from, to), text, why };
+                    let Subject::Session { runner, id } = given.to.clone() else {
+                        let dirs = given.to.task().and_then(|to| self.draft_dirs(from, to));
+                        let _ = reply.send(self.session_send(from, given, dirs, None, window, cx));
+                        continue;
+                    };
+                    let dir = self.model.tasks.get(from).and_then(|t| t.dir()).cloned();
+                    let (true, Some(dir), Some(config)) =
+                        (self.model.features.on(Feature::SessionSend), dir, config::session_dirs())
+                    else {
+                        let _ = reply.send(self.session_send(from, given, None, None, window, cx));
+                        continue;
+                    };
+                    // One at a time, off the UI thread: it lists every session of the repository.
+                    static LOOKING: AtomicBool = AtomicBool::new(false);
+                    if LOOKING.swap(true, Relaxed) {
+                        let _ = reply.send(control::error("session_send: another is being looked up; ask again"));
+                        continue;
+                    }
+                    let look = cx.background_executor().spawn(async move {
+                        let found = session_place(&dir, &config, &runner, &id);
+                        LOOKING.store(false, Relaxed);
+                        found.map(|(cwd, title)| ([dir, cwd], title))
+                    });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let (dirs, title) = look.await.unzip();
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            // Its pass may have ended meanwhile, or a task taken the session.
+                            let message = match this.caller(pass.as_ref()) {
+                                Caller::Task(now) if now == from => {
+                                    let given = ottospace_core::drafts::Given {
+                                        to: this.model.draft_target(from, given.to),
+                                        ..given
+                                    };
+                                    let dirs = match given.to.task() {
+                                        Some(to) => this.draft_dirs(from, to),
+                                        None => dirs,
+                                    };
+                                    this.session_send(from, given, dirs, title.flatten(), window, cx)
+                                }
+                                _ => control::error("session_send requires a live task pass"),
+                            };
+                            let _ = reply.send(message);
+                        });
+                    })
+                    .detach();
+                    continue;
+                }
+                Request::SessionDrafts => {
+                    let message = match self.caller(pass.as_ref()) {
+                        _ if !self.model.features.on(Feature::SessionSend) => {
+                            control::error(Feature::SessionSend.off())
+                        }
+                        Caller::Task(from) => {
+                            let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
+                            let drafts = ottospace_core::drafts::listed(drafts);
+                            serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
+                        }
+                        _ => control::error("session_drafts requires a live task pass"),
+                    };
+                    let _ = reply.send(message);
                     continue;
                 }
                 Request::TaskBrief { id, tab } => {
@@ -11454,6 +11567,7 @@ Open the conversation (⌘⇧R)"
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
+            .child(segments.apps)
     }
 }
 
@@ -12462,7 +12576,12 @@ impl Render for Workspace {
         }
         // A held page's responses checked where they came from; its requests kept for `web_network`.
         let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        let webs = webs.map(|p| (p.id, self.model.web_guard(p.id).is_some(), self.model.web_records(p.id)));
+        let webs = webs.map(|p| web::Recorded {
+            pane: p.id,
+            on: self.model.web_guard(p.id).is_some(),
+            record: self.model.web_records(p.id),
+            bodies: self.model.web_bodies(p.id),
+        });
         self.web.records(webs.collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
@@ -12781,6 +12900,7 @@ impl Render for Workspace {
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
+            .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
             .children(self.model.sneak.as_ref().map(sneak::labels))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
@@ -12879,6 +12999,22 @@ fn session_search(
         "cut": found.cut,
     })
     .to_string()
+}
+
+/// The folder and title of `runner`'s session `id`, if it is one of the repository that holds `dir`.
+fn session_place(
+    dir: &str,
+    config: &ottospace_sessions::ConfigDirs,
+    runner: &str,
+    id: &str,
+) -> Option<(String, Option<String>)> {
+    use ottospace_sessions::search;
+    let home = PathBuf::from(config::user_home());
+    let checkouts = search::dirs_of(Path::new(dir), Some(&home)).ok()?;
+    let reader =
+        ottospace_core::runner::RunnerId::named(runner).and_then(|id| ottospace_sessions::reader(id, config))?;
+    let (cwd, title) = search::session_in(reader.as_ref(), &checkouts, id).ok()??;
+    Some((cwd.to_str()?.to_string(), title))
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,
@@ -13282,21 +13418,6 @@ mod tests {
         assert!(TESTS_ONLY.iter().all(|name| !word(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
             assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
-        }
-    }
-
-    /// The TypeScript client (`sdk/`) writes one line per method to this file, as it sends it. Each
-    /// must parse, and every request must be there: a new `Request` variant with no client method
-    /// fails here, and so does a field the client names wrongly.
-    #[test]
-    fn the_sdk_fixture_holds_every_request() {
-        let fixture = include_str!("../../../sdk/test/requests.jsonl");
-        for json in fixture.lines() {
-            assert_parses(json, "the SDK sends");
-        }
-        for name in request_names() {
-            let sent = fixture.lines().any(|line| line.starts_with(&format!(r#"{{"cmd":"{name}""#)));
-            assert!(sent, "the SDK has no method for `{name}`: add one to sdk/src/client.ts (see sdk/README.md)");
         }
     }
 

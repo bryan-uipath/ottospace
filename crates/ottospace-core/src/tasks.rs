@@ -483,14 +483,22 @@ pub struct Task {
     /// the state, the inbox); only its file has them (`file_json`).
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "texts")]
     pub queued: Vec<Queued>,
-    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
-    /// gone, then removed (`Model::settle_images`). The state has their count.
+    /// Messages its agent drafted for others' agents (`session_send`), oldest first: kept over a
+    /// restart. The state has each one's id, ends, status and time; its words are in its file alone.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        serialize_with = "count",
-        deserialize_with = "valid_images"
+        serialize_with = "crate::drafts::seen",
+        deserialize_with = "valid_each"
     )]
+    pub drafts: Vec<crate::drafts::Draft>,
+    /// Tasks whose message was the last delivered between them and this one: its next to one of them
+    /// is a reply.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub to_answer: std::collections::BTreeSet<TaskId>,
+    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
+    /// gone, then removed (`Model::settle_images`). The state has their count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// When it was filed (milliseconds since 1970). `None`: filed before this was kept.
     #[serde(default)]
@@ -646,6 +654,9 @@ impl Task {
         let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
+        }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.drafts.is_empty()) {
+            fields.insert("drafts".into(), serde_json::to_value(&self.drafts).unwrap_or_default());
         }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.images.is_empty()) {
             fields.insert("images".into(), serde_json::to_value(&self.images).unwrap_or_default());
@@ -825,12 +836,16 @@ pub struct Queued {
     pub id: u64,
     pub text: String,
     /// The images pasted with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// Queued by a remote device without `control`: never sent by itself to an agent that asks
     /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub device: bool,
+    /// The draft it is (`drafts::Draft::id`), an agent's message the user approved: its words are
+    /// not the user's, so it goes alone and is never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<u64>,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -904,9 +919,13 @@ impl Pasted {
     }
 }
 
-/// Pasted images read back from a file: each one that is not a name ottospace makes is left out,
-/// never the task or the message it is in.
-fn valid_images<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Pasted>, D::Error> {
+/// Pasted images or drafts read back from a file: each one that is not as ottospace writes it (an
+/// image's name, the state's copy of a draft) is left out, never the task or the message it is in.
+fn valid_each<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Kept {
@@ -983,8 +1002,12 @@ impl Tasks {
         tasks.retain(|task| (1..=MAX_ID).contains(&task.id));
         tasks.sort_by_key(|task| task.id);
         tasks.dedup_by_key(|task| task.id);
+        // A draft's id is one of all tasks': of two files' drafts with one id the first is kept.
+        let mut drafts = std::collections::BTreeSet::new();
         for task in &mut tasks {
             task.priority = task.priority.clamp(1, 9);
+            crate::drafts::restored(task.id, &mut task.drafts);
+            task.drafts.retain(|draft| drafts.insert(draft.id));
             // A file from before snoozes were a Later: its `snoozed_until` comes back as one. Beside
             // a time to start (the build before kept both), the start stays, as it did there.
             if let Some(until) = task.old_snooze.take() {
@@ -1050,6 +1073,8 @@ impl Tasks {
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -1690,6 +1715,8 @@ mod tests {
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,

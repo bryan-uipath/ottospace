@@ -8,6 +8,7 @@ use super::{Action, Effect, Model};
 use crate::activity::Pulse;
 use crate::agents;
 use crate::ask::{self, Act, Form};
+use crate::drafts::Status as DraftStatus;
 use crate::edit::Field;
 use crate::runner::{RunnerId, Status, Support};
 use crate::talk::{self, Chip, Subject};
@@ -516,7 +517,7 @@ impl Model {
 
     /// True if `subject`'s queue waits for a handover: a message sent since the pick, or a switch
     /// under way (the outgoing agent gets none of it).
-    fn handover_holds(&self, subject: &Subject) -> bool {
+    pub(super) fn handover_holds(&self, subject: &Subject) -> bool {
         let Some(id) = subject.task() else { return false };
         self.handing(id).is_some_and(|handing| handing.armed)
             || self.switching.contains(subject)
@@ -1063,6 +1064,8 @@ impl Model {
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
         }
+        // Before the write: one that fails says so after it (`AgentSendFailed`).
+        self.draft_set(next.draft, DraftStatus::Delivered, effects);
         effects.push(sent(subject, next.text, next.images));
         self.chat_state(subject);
     }
@@ -1124,6 +1127,16 @@ impl Model {
         subject.task().and_then(|id| self.tasks.get(id)).map_or(&[], |task| &task.queued)
     }
 
+    /// A queued message's row: its first line. e.g. "Task 12's message: the cause is a retry".
+    pub fn queued_line(&self, queued: &Queued) -> String {
+        let first = |text: &str| text.lines().next().unwrap_or_default().to_string();
+        match (queued.draft, queued.draft.and_then(|id| self.message_draft(id))) {
+            (_, Some(draft)) => format!("Task {}'s message: {}", draft.from, first(draft.given.text.trim())),
+            (Some(_), None) => "Another agent's message".into(),
+            _ => first(&queued.text),
+        }
+    }
+
     pub(super) fn queue_mut(&mut self, subject: &Subject) -> Option<&mut Vec<Queued>> {
         let id = subject.task()?;
         self.tasks.list.iter_mut().find(|task| task.id == id).map(|task| &mut task.queued)
@@ -1181,8 +1194,7 @@ impl Model {
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
     /// (the box says so); the words stay where they are.
     fn enqueue(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
-        let used: usize = self.queue_of(subject).iter().map(|queued| queued.text.chars().count()).sum();
-        if used + text.chars().count() > MAX_QUEUE {
+        if !self.queue_room(subject, &text) {
             effects.push(Effect::Notice { text: QUEUE_FULL.into() });
             return false;
         }
@@ -1190,13 +1202,19 @@ impl Model {
         self.queue_mut(subject).map(|queue| queue.push(queued)).is_some()
     }
 
+    /// `subject`'s queue has room for `text`.
+    pub(super) fn queue_room(&self, subject: &Subject, text: &str) -> bool {
+        let used: usize = self.queue_of(subject).iter().map(|queued| queued.text.chars().count()).sum();
+        used + text.chars().count() <= MAX_QUEUE
+    }
+
     /// `text` as a queued message, with an id no other has had in this run, nor in the tasks read
     /// back.
-    fn queued(&mut self, text: String, images: Vec<Pasted>) -> Queued {
+    pub(super) fn queued(&mut self, text: String, images: Vec<Pasted>) -> Queued {
         let kept = self.tasks.list.iter().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
         let id = self.queue_next.max(kept.map_or(1, |id| id + 1));
         self.queue_next = id + 1;
-        Queued { id, text, images, device: false }
+        Queued { id, text, images, device: false, draft: None }
     }
 
     /// The queue's Send now sends now: its agent runs, no card waits and it does not end. Else
@@ -1206,7 +1224,7 @@ impl Model {
         ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty() && !self.handover_holds(subject)
     }
 
-    /// ↑ in the shown composer while it is empty: the last queued message back
+    /// ↑ in the shown composer while it is empty: the last queued message of the user's back
     /// in it, as its ✎, as in a shell. `None`: ↑ does what it did.
     pub fn queue_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
         if key != "up" || mods != crate::keys::Mods::default() {
@@ -1216,7 +1234,8 @@ impl Model {
         let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
         let free = chat.transcript.cards.is_empty() && !chat.deny && !btw && !self.edits(&chat.subject);
         let empty = chat.draft.text().is_empty() && chat.images.is_empty();
-        let last = self.queue_of(&chat.subject).last().filter(|_| free && empty)?;
+        let own = self.queue_of(&chat.subject).iter().rfind(|queued| queued.draft.is_none());
+        let last = own.filter(|_| free && empty)?;
         Some(Action::QueueEdit { id: last.id })
     }
 
@@ -1238,6 +1257,7 @@ impl Model {
 
     /// `subject`'s whole queue now, one message, as `send_now` sends a draft: from the front,
     /// as many as fit `MAX_IMAGES` images ("a" and "b" go as "a\n\nb"); the rest stay queued.
+    /// An agent's message goes alone: its words are never joined to the user's.
     /// `device`: asked by a device without `control`; what is queued again stays marked its own.
     pub(super) fn queue_send_all(&mut self, subject: &Subject, device: bool, effects: &mut Vec<Effect>) {
         if !self.queue_sends(subject) {
@@ -1245,28 +1265,34 @@ impl Model {
         }
         let (mut taken, mut pictures) = (0, 0);
         for queued in self.queue_of(subject) {
-            if taken > 0 && pictures + queued.images.len() > MAX_IMAGES {
+            let agents = queued.draft.is_some();
+            if taken > 0 && (agents || pictures + queued.images.len() > MAX_IMAGES) {
                 break;
             }
             (taken, pictures) = (taken + 1, pictures + queued.images.len());
+            if agents {
+                break;
+            }
         }
         let Some(queue) = self.queue_mut(subject).filter(|_| taken > 0) else { return };
         let sent: Vec<Queued> = queue.drain(..taken).collect();
         let text = sent.iter().map(|queued| queued.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        let draft = sent.first().and_then(|queued| queued.draft);
         let images = sent.into_iter().flat_map(|queued| queued.images).collect();
-        self.send_now(subject.clone(), text, images, device, effects);
+        self.send_now(subject.clone(), text, images, (device, draft), effects);
     }
 
     /// `text` now, in `subject`'s conversation: into its turn where its runner takes
     /// that; else first in the queue, and the turn stopped (it goes once the turn has ended).
     /// Idle, it is simply sent.
     /// A card waits (a question first), or the agent stops: it goes first in the queue instead.
+    /// `device`, `draft`: whose it is, as `Queued`'s.
     fn send_now(
         &mut self,
         subject: Subject,
         text: String,
         images: Vec<Pasted>,
-        device: bool,
+        (device, draft): (bool, Option<u64>),
         effects: &mut Vec<Effect>,
     ) {
         let (now, stops, ending) = (self.now, self.send_now_stops(&subject), self.is_ending(&subject));
@@ -1276,13 +1302,14 @@ impl Model {
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
             chat.transcript.send_with(&text, images.clone(), now);
+            self.draft_set(draft, DraftStatus::Delivered, effects);
             effects.push(sent(&subject, text, images));
         } else if !owned {
             // No task to queue it: back in the composer, never lost.
             (chat.draft, chat.images) = (Field::lines_of(&text, MAX_DRAFT), images);
             return self.chat_state(&subject);
         } else {
-            let queued = Queued { device, ..self.queued(text, images) };
+            let queued = Queued { device, draft, ..self.queued(text, images) };
             if let Some(queue) = self.queue_mut(&subject) {
                 queue.insert(0, queued);
             }
@@ -1853,14 +1880,16 @@ impl Model {
                     return self.chat_act(Action::QueueSendAll, effects);
                 }
                 // Messages queued: the words join them, last, and all go as one, as Send now; only
-                // if all fit one message (`MAX_IMAGES`, `MAX_QUEUE`), else the words alone go now.
+                // if all fit one message (`MAX_IMAGES`, `MAX_QUEUE`) and none is an agent's, else the
+                // words alone go now.
                 let subject = chat.subject.clone();
                 let images = self.draft_images(&subject);
                 let queue = self.queue_of(&subject);
                 let pictures = images.len() + queue.iter().map(|queued| queued.images.len()).sum::<usize>();
                 let chars =
                     text.chars().count() + queue.iter().map(|queued| queued.text.chars().count() + 2).sum::<usize>();
-                if self.queue_sends(&subject) && pictures <= MAX_IMAGES && chars <= MAX_QUEUE {
+                let own = queue.iter().all(|queued| queued.draft.is_none());
+                if own && self.queue_sends(&subject) && pictures <= MAX_IMAGES && chars <= MAX_QUEUE {
                     let queued = self.queued(text, images);
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.push(queued);
@@ -1871,7 +1900,7 @@ impl Model {
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 chat.draft = Field::lines(MAX_DRAFT);
                 let images = std::mem::take(&mut chat.images);
-                self.send_now(subject, text, images, false, effects);
+                self.send_now(subject, text, images, (false, None), effects);
             }
             // Not while the user's editor has the draft: an edit would be written over by its save.
             Action::QueueEdit { .. } if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
@@ -1887,8 +1916,10 @@ impl Model {
             act @ (Action::QueueRemove { id } | Action::QueueEdit { id }) => {
                 let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
                 let Some(index) = self.queue_of(&subject).iter().position(|queued| queued.id == id) else { return };
-                let Queued { text, images, .. } = self.queue_of(&subject)[index].clone();
+                let Queued { text, images, draft, .. } = self.queue_of(&subject)[index].clone();
                 match act {
+                    // An agent's words never become the user's.
+                    Action::QueueEdit { .. } if draft.is_some() => {}
                     // Back in the composer, after what is written there; if all of it fits. Hidden
                     // from the state as a btw answer is: it may have been one.
                     Action::QueueEdit { .. } => {
@@ -1917,8 +1948,9 @@ impl Model {
             // (its row says so; no notice: the shell's news interrupts nobody).
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
+                let draft = self.draft_failed(&subject, &text, effects);
                 if subject.task().is_some() {
-                    let queued = self.queued(text, images);
+                    let queued = Queued { draft, ..self.queued(text, images) };
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.insert(0, queued);
                     }
@@ -3204,7 +3236,8 @@ pub(in crate::model) mod tests {
         let one = first(&m);
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
         if let Some(queue) = m.queue_mut(&one) {
-            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)], device: false }];
+            *queue =
+                vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)], device: false, draft: None }];
         }
         m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
         assert!(m.holds_image(&image(1)));
@@ -3252,7 +3285,13 @@ pub(in crate::model) mod tests {
         let mut m = two_live();
         let one = first(&m);
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
-        let queued = |id: u64, text: &str, images: Vec<Pasted>| Queued { id, text: text.into(), images, device: false };
+        let queued = |id: u64, text: &str, images: Vec<Pasted>| Queued {
+            id,
+            text: text.into(),
+            images,
+            device: false,
+            draft: None,
+        };
         let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
         if let Some(queue) = m.queue_mut(&one) {
             *queue = vec![queued(1, "a", three(1)), queued(2, "b", vec![]), queued(3, "c", three(4))];
@@ -3274,7 +3313,7 @@ pub(in crate::model) mod tests {
             *queue = ["a", "b"]
                 .iter()
                 .zip(1..)
-                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![], device: false })
+                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![], device: false, draft: None })
                 .collect();
         }
         assert!(m.talk_sends(), "an empty box with a queue: ⌘↵ sends it");
@@ -3284,7 +3323,7 @@ pub(in crate::model) mod tests {
         assert_eq!(texts(&m, &one), ["a", "b"], "not merged while a card waits");
         let mut gone = two_live();
         if let Some(queue) = gone.queue_mut(&one) {
-            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![], device: false }];
+            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![], device: false, draft: None }];
         }
         gone.chat_exited(&one);
         assert!(!gone.talk_sends());
@@ -3297,7 +3336,8 @@ pub(in crate::model) mod tests {
     fn send_now_with_words_takes_the_queue_while_all_fit() {
         use crate::tasks::{Pasted, Queued};
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
-        let queued = |text: &str, images: Vec<Pasted>| Queued { id: 1, text: text.into(), images, device: false };
+        let queued =
+            |text: &str, images: Vec<Pasted>| Queued { id: 1, text: text.into(), images, device: false, draft: None };
         let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
         let setup = |text: &str, images: Vec<Pasted>| {
             let mut m = two_live();

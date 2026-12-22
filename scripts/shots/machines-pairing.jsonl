@@ -1,0 +1,16 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+# Machines (`workers` flag), none paired: the idle card; Pair a worker…: the dialog's code
+# field, empty, then 12 of 21 typed, then ↵: a typo, said, the text kept.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"settle": 300}
+{"shot": "idle"}
+{"click": "machines:add"}
+{"settle": 300}
+{"shot": "code"}
+{"keys_typed": "4F7KQ2MZX8HC"}
+{"settle": 300}
+{"shot": "code-typed"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 300}
+{"shot": "typo"}

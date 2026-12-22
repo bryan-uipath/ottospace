@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 pub(crate) enum Line {
-    Out(String),
+    /// A line, and when it was read: the code's expiry counts from then.
+    Out(String, std::time::Instant),
     Err(String),
     Done,
 }
@@ -19,10 +20,16 @@ pub(crate) struct Pairing {
     pub(crate) id: u64,
     pub(crate) addr: String,
     pub(crate) code: Option<String>,
+    /// When the code was made: it is spent `WINDOW_MS` later.
+    pub(crate) code_at: Option<std::time::Instant>,
     pub(crate) allows: Vec<String>,
     pub(crate) main: Option<String>,
     pub(crate) digits: Option<String>,
+    /// Why it can't reach the Mac's pairing yet, as `pair` last said; gone once the Mac answers.
+    pub(crate) waiting: Option<String>,
     pub(crate) answered: bool,
+    /// Answered Allow: the digits stay, and the Mac's Pair is next.
+    pub(crate) allowed: bool,
     /// The box beside `SHELL_BY_MAIN`: unchecked, Allow first turns it off.
     pub(crate) shell_by_main: bool,
     /// Paired (`true`), or why not.
@@ -62,10 +69,13 @@ impl Pairing {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             addr: addr.into(),
             code: None,
+            code_at: None,
             allows: Vec::new(),
             main: None,
             digits: None,
+            waiting: None,
             answered: false,
+            allowed: false,
             shell_by_main: true,
             outcome: None,
             child: None,
@@ -82,7 +92,7 @@ impl Pairing {
         let Some(lines) = self.lines.take() else { return };
         for line in lines.try_iter() {
             match line {
-                Line::Out(text) => self.read(&text),
+                Line::Out(text, at) => self.read_at(&text, at),
                 Line::Err(text) => self.error = Some(text.trim_start_matches("ottospace-worker: ").to_string()),
                 Line::Done => self.closed += 1,
             }
@@ -99,16 +109,25 @@ impl Pairing {
         }
     }
 
+    fn read_at(&mut self, line: &str, at: std::time::Instant) {
+        self.read(line);
+        if line.starts_with("Pairing code: ") {
+            self.code_at = Some(at);
+        }
+    }
+
     /// One line of `pair`'s output.
     fn read(&mut self, line: &str) {
         // The prompt has no newline: the next line follows it.
         let line = line.trim_start_matches("Allow? [y/N] ");
         if let Some(code) = line.strip_prefix("Pairing code: ") {
-            self.code = Some(code.trim().into());
+            (self.code, self.code_at) = (Some(code.trim().into()), Some(std::time::Instant::now()));
         } else if let Some(allow) = line.strip_prefix("  ") {
             self.allows.push(allow.into());
+        } else if let Some(why) = line.strip_prefix("Waiting: ") {
+            self.waiting = Some(why.into());
         } else if let Some(main) = line.strip_prefix("Main: ") {
-            self.main = Some(main.into());
+            (self.main, self.waiting) = (Some(main.into()), None);
         } else if let Some(digits) = line.strip_prefix("Digits: ") {
             self.digits = digits.split_whitespace().next().map(str::to_string);
         } else if let Some(rest) = line.strip_prefix("Paired with ") {
@@ -122,10 +141,32 @@ impl Pairing {
     }
 
     pub(crate) fn answer(&mut self, allow: bool) {
-        self.answered = true;
+        // Once: an Allow after Doesn't match (or twice) is no answer.
+        if self.answered {
+            return;
+        }
+        (self.answered, self.allowed) = (true, allow);
         if let Some(stdin) = &mut self.stdin {
             let _ = stdin.write_all(if allow { b"y\n" } else { b"n\n" });
         }
+    }
+
+    /// A test run's pairing, no worker run: `pair`'s lines, then `=allowed`, `=paired <name>` or
+    /// `=failed <why>`. Pictures each screen (`windows.yml`).
+    pub(crate) fn fixture(addr: &str, script: &str) -> Self {
+        let mut p = Self::new(addr);
+        for line in script.lines() {
+            match line.split_once(' ').unwrap_or((line, "")) {
+                ("=allowed", _) => (p.answered, p.allowed) = (true, true),
+                ("=paired", name) => (p.answered, p.allowed, p.paired) = (true, true, Some(name.into())),
+                ("=failed", why) => p.outcome = Some((false, why.into())),
+                _ => p.read(line),
+            }
+        }
+        if let Some(name) = &p.paired {
+            p.outcome = Some((true, format!("Paired with {name}.")));
+        }
+        p
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -154,6 +195,7 @@ mod tests {
             "Type it on the main (Add worker). This worker will allow:",
             "  folder app: /work (read only)",
             "  shell: ask (no local prompt yet: refused)",
+            "Waiting: 192.168.1.20:7879 refused the connection",
             "Main: bryans-mac",
             "Digits: 482913  (the main shows the same six?)",
         ] {
@@ -162,11 +204,22 @@ mod tests {
         assert_eq!(p.code.as_deref(), Some("4F7K-Q2MZ-8XHC"));
         assert_eq!(p.allows, ["folder app: /work (read only)", "shell: ask (no local prompt yet: refused)"]);
         assert_eq!((p.main.as_deref(), p.digits.as_deref()), (Some("bryans-mac"), Some("482913")));
+        assert_eq!(p.waiting, None, "the Mac answered: no longer waiting");
         p.read("Allow? [y/N] Paired with bryans-mac. A running worker dials it now; else: ottospace-worker run");
         assert_eq!(p.paired.as_deref(), Some("bryans-mac"));
         assert!(p.outcome.is_none(), "paired once `pair` exits 0, not on a line");
         assert!(p.open(), "open: no policy saved until it ends");
         p.outcome = Some((false, "rejected".into()));
         assert!(!p.open());
+    }
+
+    #[test]
+    fn a_fixture_draws_each_screen_without_a_worker() {
+        let p = Pairing::fixture("192.0.2.10:7879", "Pairing code: A-B-C\nMain: studio-mac\nDigits: 482913\n=allowed");
+        assert!(p.code_at.is_some() && p.allowed && p.child.is_none());
+        let p = Pairing::fixture("a", "Main: studio-mac\n=paired studio-mac");
+        assert_eq!(p.outcome, Some((true, "Paired with studio-mac.".into())));
+        let p = Pairing::fixture("a", "=failed no answer");
+        assert_eq!(p.outcome, Some((false, "no answer".into())));
     }
 }

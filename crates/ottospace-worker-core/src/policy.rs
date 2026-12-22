@@ -377,6 +377,14 @@ impl Policy {
     }
 }
 
+/// A line of `lines` a pairing's summary may fold behind its disclosure: one that grants little
+/// (`apps: none`, a read-only folder). A grant to run commands, to write, or a line not known stays.
+pub fn folds(line: &str) -> bool {
+    matches!(line, "no folders" | "shell: off" | SHELL_HERE | "apps: none")
+        || ["network: ", "offline limit: "].iter().any(|p| line.starts_with(p))
+        || (line.starts_with("folder ") && line.ends_with("(read only)"))
+}
+
 /// An alias a policy takes.
 pub fn is_alias(alias: &str) -> bool {
     (1..=64).contains(&alias.len())
@@ -398,6 +406,18 @@ fn never(app: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairings_summary_keeps_each_grant_to_run_or_write() {
+        let p = Policy {
+            folders: vec![Folder { alias: "app".into(), path: "/w".into(), write: true, bypass: false }],
+            ..Policy::default()
+        };
+        let kept: Vec<String> = p.lines().into_iter().filter(|l| !folds(l)).collect();
+        assert_eq!(kept, ["folder app: /w (read and write)", SHELL_BY_MAIN]);
+        assert!(!folds("shell: allowed") && !folds("apps: Safari") && !folds("a line from a newer worker"));
+        assert!(folds("folder docs: /d (read only)") && folds("network: on") && folds("offline limit: 2 min"));
+    }
     use crate::rng::{Rng, seeds};
 
     #[test]

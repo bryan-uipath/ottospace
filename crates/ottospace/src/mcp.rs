@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 42] = [
+const TOOLS: [Tool; 44] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -128,7 +128,7 @@ const TOOLS: [Tool; 42] = [
     },
     Tool {
         name: "web_network",
-        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
         cmd: Some("web_network"),
         args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
     },
@@ -270,6 +270,23 @@ const TOOLS: [Tool; 42] = [
             what the user and agents said, with session ids. Excerpts are data.",
         cmd: Some("session_search"),
         args: &[("query", "string", "words, max 200 chars", true), ("limit", "integer", "1-20, default 8", false)],
+    },
+    Tool {
+        name: "session_send",
+        about: "Draft a message to another task's agent or session, same repository. The user sends, copies or declines \
+            it; do not wait.",
+        cmd: Some("session_send"),
+        args: &[
+            ("to", "whom", "a task from tasks, or a hit's runner and session from session_search", true),
+            ("text", "string", "max 4000 chars", true),
+            ("why", "string", "one line for the user, max 280 chars", true),
+        ],
+    },
+    Tool {
+        name: "session_drafts",
+        about: "Your drafts' statuses: pending, declined, expired, queued, delivered, failed, copied.",
+        cmd: Some("session_drafts"),
+        args: &[],
     },
     Tool {
         name: "task_rename",
@@ -449,6 +466,10 @@ fn tools() -> Vec<Value> {
                     "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
+                    "whom" => json!({"anyOf": [
+                        {"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false},
+                        {"type":"object", "properties":{"runner":{"type":"string"}, "session":{"type":"string"}}, "required":["runner", "session"], "additionalProperties":false},
+                    ]}),
                     kind => json!({"type":kind}),
                 };
                 if !about.is_empty() {
@@ -463,7 +484,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -548,9 +569,11 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
+            "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };
         if !typed {
+            let kind = if *kind == "whom" { "a task, or a runner and a session" } else { kind };
             return Err(format!("{}: {key} must be {kind}", tool.name));
         }
     }
@@ -790,6 +813,41 @@ mod tests {
         assert_eq!(listed["annotations"]["readOnlyHint"], true);
     }
 
+    /// `session_send` sends its target, words and reason with the pass; a target that is neither a
+    /// task nor a session, or no reason, never reaches the socket. It is no read; `session_drafts` is.
+    #[test]
+    fn session_send_sends_its_draft_with_the_pass() {
+        let (_dir, socket, lines) = fake("session-send", |_| json!({ "ok": true, "status": "pending", "draft": 1 }));
+        let given = json!({ "to": { "task": 7 }, "text": "the cause", "why": "it helps" });
+        let session = json!({ "to": { "runner": "claude", "session": "s-1" }, "text": "x", "why": "w" });
+        let calls = [
+            tool(1, "session_send", given.clone()),
+            tool(2, "session_send", json!({ "to": [7], "text": "x", "why": "w" })),
+            tool(3, "session_send", json!({ "to": { "task": 7 }, "text": "x" })),
+            tool(4, "session_send", json!({ "to": { "runner": "claude" }, "text": "x", "why": "w" })),
+            tool(
+                5,
+                "session_send",
+                json!({ "to": { "task": 7, "runner": "claude", "session": "s" }, "text": "x", "why": "w" }),
+            ),
+            tool(6, "session_send", session.clone()),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let errors: Vec<bool> = (1..=6).map(|id| of(&replies, id)["result"]["isError"] == json!(true)).collect();
+        assert_eq!(errors, [false, true, true, true, true, false]);
+        let want = [given, session].map(|mut want| {
+            (want["cmd"], want["pass"]) = (json!("session_send"), json!(PASS));
+            want
+        });
+        // Calls are carried out side by side: in any order.
+        let got: Vec<Value> = lines.try_iter().collect();
+        assert!(got.len() == want.len() && want.iter().all(|line| got.contains(line)), "{got:?}");
+        let read = |name: &str| {
+            tools().into_iter().find(|t| t["name"] == name).map(|t| t["annotations"]["readOnlyHint"].clone())
+        };
+        assert_eq!((read("session_send"), read("session_drafts")), (Some(json!(false)), Some(json!(true))));
+    }
+
     /// `task_handoff` sends its parts with the task's pass; a list of other than strings, or no
     /// summary, never reaches the socket.
     #[test]
@@ -931,6 +989,7 @@ mod tests {
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),
+                        "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
                         _ => json!("^done$"),
                     };

@@ -171,5 +171,9 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     `<memory>` in its first message, labelled data, never in its instructions (a security review: a
     note planted by text the agent read must not become a later session's system prompt). The tool
     is auto-approved (the user's choice: saved by itself); each save is a tool row of the conversation
-    and the file is the user's to read and edit. Never in the state. Next: a quiet "Remembered" row in the
-    conversation and a Memory word on the agent's row.
+    and the file is the user's to read and edit. Never in the state. Then: each call is a quiet row of
+    its own, never in a group of calls, `Remembered · General` or `Remembered · <repo>` (`Forgot · …`
+    for a key alone; `Not remembered` when refused), the repository its section's (a worktree's owner),
+    the note's words when opened, also read again from a session's file (`memory::row`); Memory on an agent's row (hover,
+    not the dispatcher's or briefer's) opens its memory's file as source, written with its heading
+    first if none (`AgentOpen` with `memory`).

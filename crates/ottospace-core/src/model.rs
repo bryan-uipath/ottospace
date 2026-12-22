@@ -2708,6 +2708,21 @@ pub enum Action {
     SettingDecline {
         revision: u32,
     },
+    /// Task `from`'s agent drafts a message to another task's (`session_send`): a card for the user.
+    SessionSendDraft {
+        from: TaskId,
+        given: Box<crate::drafts::Given>,
+        /// The sender's folder and the recipient's, if the shell found one repository holds both.
+        dirs: Option<[String; 2]>,
+        /// A session's title, as the shell read it.
+        title: Option<String>,
+        at: u64,
+    },
+    /// ↵, N or C on draft `draft`'s card. Only the user's.
+    SessionSendDecide {
+        draft: u64,
+        choice: crate::drafts::Choice,
+    },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
     ZoomOut,
@@ -3245,9 +3260,11 @@ pub enum Action {
     /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
-    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
     AgentOpen {
         name: String,
+        memory: bool,
     },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
@@ -4550,6 +4567,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::SessionSendDraft { .. }
+            | Action::SessionSendDecide { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
@@ -4619,6 +4638,7 @@ impl Action {
             | Action::TaskJob { .. }
             | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5316,6 +5336,13 @@ pub struct Card {
 /// What the shell must do after an update.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Draft `draft` (`session_send`) went to `status`: for the event log, by id, never its words.
+    DraftStatus {
+        draft: u64,
+        from: TaskId,
+        to: talk::Subject,
+        status: crate::drafts::Status,
+    },
     Opened(PaneId),
     /// The user pressed Pair (`Action::MachinesPairConfirm`): send the worker the confirm.
     WorkerPairConfirm,
@@ -5397,6 +5424,11 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
+    SaveDesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -6147,6 +6179,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
+pub mod drafts;
 mod evidence;
 mod filed;
 pub mod focus;
@@ -6784,6 +6817,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// The next draft's id (`Task::drafts`): never used twice in a run.
+    #[serde(skip)]
+    draft_next: u64,
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
@@ -7240,6 +7276,7 @@ impl Default for Model {
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
+            draft_next: 1,
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
@@ -7777,6 +7814,18 @@ impl Model {
             {
                 Some(finish::USERS_ALONE)
             }
+            // The apps' menu grants them, as `DesktopGrant`: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_),
+                ..
+            } => Some(desktop::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_))
+                }) =>
+            {
+                Some(desktop::USERS_ALONE)
+            }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
@@ -7976,6 +8025,7 @@ impl Model {
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+            Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -8524,6 +8574,7 @@ impl Model {
         self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
+        self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
@@ -9165,7 +9216,7 @@ impl Model {
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
-            Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
             Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
@@ -11176,6 +11227,9 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
+                self.drafts_act(action, effects)
+            }
             Action::ZoomOut => self.zoom_toggle(effects),
             Action::ZoomMove { dir } => self.zoom_move(dir),
             Action::ZoomCamera { step } => self.zoom_camera(step),
@@ -15793,6 +15847,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.workers_reach = started.workers.clone().unwrap_or_default();
         }
@@ -15834,6 +15889,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -17283,6 +17339,8 @@ mod tests {
         Action::SettingPropose { .. },
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
+        Action::SessionSendDraft { .. },
+        Action::SessionSendDecide { .. },
         Action::ZoomOut,
         Action::ZoomMove { .. },
         Action::ZoomEnter { .. },
@@ -17518,7 +17576,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
-            Action::AgentOpen { name: text() },
+            Action::AgentOpen { name: text(), memory: false },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
@@ -17892,6 +17950,7 @@ mod tests {
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
                     memory: 1,
+                    disk: None,
                     on_battery: false,
                     jobs: 0,
                     at: 0,
@@ -17972,6 +18031,14 @@ mod tests {
             Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
+            Action::SessionSendDraft {
+                from: 1,
+                given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
+                dirs: None,
+                title: None,
+                at: 0,
+            },
+            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -18919,6 +18986,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -19978,8 +20046,11 @@ mod tests {
         let dev = open(&mut m, "https://localhost:5174/");
         assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
         assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!((m.web_bodies(dev), m.web_bodies(site)), (Some(Devtools::Local), Some(Devtools::Local)));
+        assert!(m.develops_now(dev).is_ok() && m.develops_now(site).is_err(), "and none given of a site's page");
         assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert_eq!(m.web_bodies(dev), None);
         assert!(
             m.develops(dev, "https://localhost:5174").is_err(),
             "lowered while a script ran: its result is dropped"
@@ -29467,6 +29538,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

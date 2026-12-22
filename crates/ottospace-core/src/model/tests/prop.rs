@@ -396,6 +396,7 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
             9 => MenuOf::Effort(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
             6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
@@ -513,7 +514,8 @@ impl Gen<'_> {
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
-            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
         }
     }
 
@@ -1110,6 +1112,8 @@ impl Gen<'_> {
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -2849,6 +2853,30 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
+    |g| {
+        let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
+        let from = g.task();
+        // A task's agent, or a session: a task's, or one no task has.
+        let to = if g.rng.one_in(4) {
+            let id = g.rng.pick(&["s1", "s2", "none"]).to_string();
+            g.m.draft_target(from, Subject::Session { runner: "claude".into(), id })
+        } else {
+            Subject::Task(g.task())
+        };
+        let dirs = match to.task() {
+            Some(to) => g.m.draft_dirs(from, to),
+            None => g.m.draft_dirs(from, from),
+        };
+        let dirs = dirs.filter(|_| !g.rng.one_in(4));
+        let given = Box::new(crate::drafts::Given { to, text, why: "it helps".into() });
+        Action::SessionSendDraft { from, given, dirs, title: None, at: g.time() }
+    },
+    |g| {
+        let waiting = g.m.drafts_pending().first().map(|d| d.id).filter(|_| !g.rng.one_in(4));
+        let choice =
+            g.rng.pick(&[crate::drafts::Choice::Send, crate::drafts::Choice::Decline, crate::drafts::Choice::Copy]);
+        Action::SessionSendDecide { draft: waiting.unwrap_or(1), choice }
+    },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -3197,7 +3225,10 @@ const MAKERS: &[Make] = &[
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
     },
-    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
+    |g| Action::AgentOpen {
+        name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into(),
+        memory: g.rng.coin(),
+    },
     |g| Action::AgentFold {
         name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),
@@ -4309,6 +4340,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+        // A disk said has a size and no more free than it.
+        let disk = w.vitals.and_then(|v| v.disk);
+        ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -4998,6 +5032,22 @@ fn check(m: &Model) -> Result<(), String> {
     // A picker's list and the tag's dropdown never both; a list only of a picker the box shows.
     ensure!(m.picker_menu().is_none() || m.dropdown().is_none(), "a picker's list and the dropdown at once");
     ensure!(m.picker_menu().is_none_or(|menu| m.compose_pickers().contains(&menu.mark)), "a list of no picker");
+    // A draft waits in its recipient's queue exactly while it is `queued`; its id is its alone.
+    let mut ids = std::collections::BTreeSet::new();
+    for draft in m.every_draft() {
+        use crate::drafts::Status;
+        ensure!(ids.insert(draft.id), "two drafts are {}", draft.id);
+        let queue = m.queue_of(&draft.given.to);
+        let entries = queue.iter().filter(|q| q.draft == Some(draft.id)).count();
+        let most = usize::from(matches!(draft.status, Status::Queued | Status::Failed));
+        ensure!(
+            entries <= most && (draft.status != Status::Queued || entries == 1),
+            "draft {} is {:?}, {entries} times in its queue",
+            draft.id,
+            draft.status
+        );
+        ensure!(queue.iter().all(|q| q.draft != Some(draft.id) || q.text == draft.message()), "its words changed");
+    }
     // A queued message is never empty, and a queue stays small enough for its task's file.
     for task in &m.tasks.list {
         ensure!(task.queued.iter().all(|q| !q.text.trim().is_empty()), "an empty message queued in task {}", task.id);
@@ -5376,6 +5426,8 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => true,
+            MenuOf::DesktopApps => !items.is_empty(),
+            MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_switch(subject)
@@ -6512,6 +6564,8 @@ impl Run {
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
         let setting_before_card = m.setting_asks.pending.clone();
+        let all_drafts = |m: &Model| m.every_draft().cloned().collect::<Vec<_>>();
+        let drafts_before = all_drafts(m);
         let effects = m.update(sent);
         check(m)?;
         // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
@@ -6550,12 +6604,30 @@ impl Run {
                 {
                     Some((On::Setting, *revision))
                 }
+                Action::SessionSendDecide { draft, .. } if all_drafts(m) != drafts_before => {
+                    Some((On::Draft(*draft), 0))
+                }
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
             ensure!(
                 target.is_none() || target == on_show_before,
                 "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
+            );
+        }
+        // No draft is sent or declined but by the user's key on it.
+        for was in drafts_before.iter().filter(|d| d.status == crate::drafts::Status::Pending) {
+            use crate::drafts::Status;
+            // Its sender's task gone, it went with it.
+            if m.tasks.get(was.from).is_none() {
+                continue;
+            }
+            let now = m.message_draft(was.id).map(|d| d.status);
+            let named = matches!(action, Action::SessionSendDecide { draft, .. } if draft == was.id);
+            ensure!(
+                matches!(now, Some(Status::Pending | Status::Expired)) || (named && origin == Origin::User),
+                "{origin:?}'s {action:?} took draft {} to {now:?}",
+                was.id
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
@@ -7792,6 +7864,15 @@ impl Run {
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
+                // A draft's news is what the model holds; approved or declined, by the user's key alone.
+                Effect::DraftStatus { draft, to, status, .. } => {
+                    use crate::drafts::Status;
+                    let decided = matches!(status, Status::Declined | Status::Queued | Status::Copied);
+                    ensure!(!decided || user, "{origin:?}'s {action:?} took draft {draft} to {status:?}");
+                    // A session is copied by the user, never written to.
+                    let written = matches!(status, Status::Queued | Status::Delivered | Status::Failed);
+                    ensure!(!written || to.task().is_some(), "draft {draft} to {to:?} is {status:?}");
+                }
                 // A pairing's confirm, end, or a worker forgotten: the user's own act, or the flag off.
                 Effect::WorkerPairConfirm => {
                     ensure!(origin == Origin::User, "{origin:?}'s {action:?} confirmed a pairing");
@@ -8435,6 +8516,10 @@ impl Run {
                     let shown = open_on(&m.talk) || (decisions_before && open_on(&talk_before));
                     // Or the Decisions card's, answered there.
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
+                    // Or ↵ on the card of an agent's message to it.
+                    let decided = decided
+                        || matches!(&action, Action::SessionSendDecide { draft, choice: crate::drafts::Choice::Send }
+                            if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
                     // Or its stop of the turn, or its queue sent now.
@@ -8928,6 +9013,11 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                // Only the user's level from the apps' menu.
+                Effect::SaveDesktopGrant { .. } => ensure!(
+                    user && matches!(action, Action::RowMenuChoose { .. } | Action::DesktopGrant { .. }),
+                    "{origin:?}'s {action:?} wrote desktop_grants"
                 ),
                 // Said once, as the Curtain is drawn with its note.
                 Effect::SaveCurtainNoted => ensure!(
@@ -9908,6 +9998,17 @@ fn code(sent: &Envelope) -> String {
         return format!(
             "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
             memories.join(", "),
+            sent.origin
+        );
+    }
+    if let Action::SessionSendDraft { from, given, dirs, title, at } = &sent.action {
+        let to = subject_code(&given.to);
+        return format!(
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
+            to,
+            given.text,
+            given.why,
+            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
             sent.origin
         );
     }

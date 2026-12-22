@@ -308,7 +308,7 @@
     },
     {
       "name": "web_network",
-      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -799,6 +799,78 @@
         "required": [
           "query"
         ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "session_send",
+      "description": "Draft a message to another task's agent or session, same repository. The user sends, copies or declines it; do not wait.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "runner": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runner",
+                  "session"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "a task from tasks, or a hit's runner and session from session_search"
+          },
+          "text": {
+            "type": "string",
+            "description": "max 4000 chars"
+          },
+          "why": {
+            "type": "string",
+            "description": "one line for the user, max 280 chars"
+          }
+        },
+        "required": [
+          "to",
+          "text",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "session_drafts",
+      "description": "Your drafts' statuses: pending, declined, expired, queued, delivered, failed, copied.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
         "additionalProperties": false
       },
       "annotations": {

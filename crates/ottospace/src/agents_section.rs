@@ -58,8 +58,8 @@ impl Workspace {
     }
 
     /// An agent's row, as a routine's: a chevron that folds its tasks (a click anywhere on the row
-    /// does), its colour, its name and how many tasks, what it runs (red when it runs nothing); ✎
-    /// and ⋯ (its colour) over that on hover.
+    /// does), its colour, its name and how many tasks, what it runs (red when it runs nothing);
+    /// Memory, ✎ and ⋯ (its colour) over that on hover.
     fn persona_row(&self, persona: &Persona, at: usize, menu_open: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.model.list == Some(at);
         let key = persona.key();
@@ -79,9 +79,18 @@ impl Workspace {
             let key = key.clone();
             let control = format!("agent-edit:{key}");
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                this.agent_draft(Action::AgentOpen { name: key.clone() }, window, cx);
+                this.agent_draft(Action::AgentOpen { name: key.clone(), memory: false }, window, cx);
             };
             self.icon_word(control, ("icons/pen.svg", "Customize"), click, cx)
+        });
+        // Memory: its memory's file in a viewer (`AgentOpen` with `memory`). The dispatcher and the
+        // briefer keep none.
+        let memory = self.model.memory_of_row(&key).is_some().then(|| {
+            let (control, key) = (format!("agent-memory:{key}"), key.clone());
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                this.agent_draft(Action::AgentOpen { name: key.clone(), memory: true }, window, cx);
+            };
+            self.word(control, ("Memory", "Its memory"), click, cx)
         });
         // ⋯: its colour, one of the tasks' palette.
         let menu = {
@@ -92,7 +101,13 @@ impl Workspace {
             self.word(control, ("⋯", "Colour"), click, cx)
         };
         let inline = selected || menu_open || self.model.sneak.is_some();
-        let hovered = words::words("agent-row", inline).top_0().bottom_0().items_center().children(edit).child(menu);
+        let hovered = words::words("agent-row", inline)
+            .top_0()
+            .bottom_0()
+            .items_center()
+            .children(memory)
+            .children(edit)
+            .child(menu);
         let fold_key = key.clone();
         sidebar_row(("agent-head", at), selected)
             .group("agent-row")
