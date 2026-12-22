@@ -389,6 +389,7 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             let kept = if keep { kept_images(images) } else { Vec::new() };
             vec![Event::UserText { text: text.clone(), images: kept }]
         }
+        What::Peer { name, text } => vec![Event::Peer { name: name.clone(), text: text.clone() }],
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
@@ -1907,6 +1908,8 @@ impl Workspace {
                     .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
                 self.with_copy(key, id, body, copy.clone(), copy, cx)
             }
+            // Drawn above, by `message_row`.
+            Entry::Peer { .. } => div().into_any_element(),
             Entry::Assistant { text, streaming } => {
                 let blocks =
                     self.drawer.looks.get(subject).and_then(|look| look.parsed.get(&id)).map(|(_, b)| b.clone());
@@ -4404,6 +4407,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
         Said::Note { text: t } => Event::Note { text: text(&t) },
+        Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },
         Said::AutoDenied { tool, label, reason, detail } => {

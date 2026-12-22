@@ -519,6 +519,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
+        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1084,6 +1085,19 @@ pub struct MessageRow {
     pub status: Option<&'static str>,
 }
 
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
+/// A message another session sent by the runner's own tool: no task's colour, no status here.
+fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+    let who = from_session(name.text());
+    let colour = format!("#{:06x}", crate::theme::identity(None));
+    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+}
+
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
 /// received, as its text says, or one it drafted, by the draft its call's reply names. One whose
 /// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
@@ -1097,6 +1111,7 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
             Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
         }
+        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let id = drafts::reply_id(output.text())?;
             let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;

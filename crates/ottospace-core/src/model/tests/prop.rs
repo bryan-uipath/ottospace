@@ -613,6 +613,7 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
+                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -10432,6 +10433,7 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
+        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()

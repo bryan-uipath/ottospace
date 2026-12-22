@@ -891,6 +891,7 @@ impl Model {
             matches!(
                 entry,
                 Entry::User { .. }
+                    | Entry::Peer { .. }
                     | Entry::Assistant { .. }
                     | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. })
             )

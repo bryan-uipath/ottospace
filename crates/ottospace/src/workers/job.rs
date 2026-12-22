@@ -580,7 +580,8 @@ fn event_of(event: msg::Event) -> Option<Event> {
             status: Status::named(Some(&status)),
             summary: detail(&summary),
         },
-        E::Note { text: t } => Event::Note { text: detail(&t) },
+        // Another session's message comes as one: whole, as a reply is.
+        E::Note { text: t } => Event::Note { text: text(&t) },
         E::DeniedBy { tool, by } => Event::DeniedBy { tool: station::tool_label(&tool), by: By::named(&by) },
         E::ModelFallback { from, to } => Event::ModelFallback { from: model(from), to: model(Some(to))? },
         // Its request comes whole as `Pending`; its closing is `closed`'s.
