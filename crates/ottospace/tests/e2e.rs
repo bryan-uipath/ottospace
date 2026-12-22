@@ -7284,7 +7284,9 @@ fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
         let item = otto.wait_for("its picker", |o| {
             let items = o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array()?.clone();
             let found = match label {
-                Some(label) => items.iter().find(|i| i["label"].as_str()?.trim_start_matches("✓ ") == label)?,
+                Some(label) => {
+                    items.iter().find(|i| i["label"].as_str().map(|l| l.trim_start_matches("✓ ")) == Some(label))?
+                }
                 None => items.get(1)?,
             };
             found["rect"].is_array().then(|| found.clone())
