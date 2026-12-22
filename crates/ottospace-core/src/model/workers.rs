@@ -202,16 +202,18 @@ impl Model {
             disk: disk(here.disk),
             lease_left: None,
         };
-        let worker = |w: &Worker| {
+        // A job the worker has, or may (a `Start` unanswered): not one refused, gone or stopped.
+        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
+        let worker = |(at, w): (usize, &Worker)| {
             // Its load while up only: the last reading is stale once its link is lost.
             let up = w.vitals.filter(|_| w.link == Link::Up);
-            let started = self.worker_tasks(w.id).into_iter().filter(|t| self.task_started(t.id));
+            let started = self.worker_tasks(w.id).into_iter().filter(running);
             Listed {
-                id: Some(w.id),
+                id: Some(at + 1),
                 name: w.name.clone(),
                 here: false,
                 os: workers::os_name(w.os),
-                arch: w.arch.clone(),
+                arch: workers::arch_word(&w.arch),
                 state: w.state(now).word(),
                 folders: w.aliases.clone(),
                 runners: w.runners.iter().map(|r| r.name()).collect(),
@@ -222,7 +224,7 @@ impl Model {
                 lease_left: w.lease_left(now),
             }
         };
-        Ok(std::iter::once(mac).chain(self.workers.iter().map(worker)).collect())
+        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
     }
 
     /// The tasks on `worker` not done, oldest first: what its row shows open.
@@ -370,14 +372,19 @@ mod tests {
         m.update(
             Action::WorkerSaid { worker: WorkerId(9), said: Said::Vitals(vitals) }.sent_by(Origin::Worker(WorkerId(9))),
         );
-        let (ran, waits) = (
+        let (ran, waits, refused) = (
             m.file("ran".into(), 3, crate::tasks::State::Captured),
             m.file("waits".into(), 3, crate::tasks::State::Captured),
+            m.file("refused".into(), 3, crate::tasks::State::Captured),
         );
-        for id in [ran, waits] {
+        for id in [ran, waits, refused] {
             m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         }
-        m.tasks.started(ran, Some(1_000));
+        // Listed: a job the worker has. Not: none sent, or one it refused.
+        m.update(Action::TaskJob { task: ran, job: kept(crate::workers::JobState::Running) }.sent_by(Origin::System));
+        m.update(Action::TaskJob { task: refused, job: kept(crate::workers::JobState::Gone) }.sent_by(Origin::System));
+        // A worker's arch is its own text: a sentence or an address is not passed on.
+        m.workers[0].arch = "10.0.0.7".into();
         let here = crate::status_bar::Usage { cpu: Some(3), gpu: None, memory: Some(70), disk: Some((9, 10)) };
         let listed = m.machines_listed(6, &here).expect("the flag is on");
         let json = serde_json::to_value(&listed).unwrap_or_default();
@@ -398,13 +405,14 @@ mod tests {
         let atlas = &json[1];
         assert_eq!(
             (&atlas["id"], &atlas["name"], &atlas["state"]),
-            (&serde_json::json!(9), &serde_json::json!("atlas"), &serde_json::json!("busy"))
+            (&serde_json::json!(1), &serde_json::json!("atlas"), &serde_json::json!("busy"))
         );
+        assert_eq!(atlas["arch"], "unknown");
         assert_eq!(
             (&atlas["folders"], &atlas["runners"]),
             (&serde_json::json!(["app"]), &serde_json::json!(["claude"]))
         );
-        assert_eq!(atlas["tasks"], serde_json::json!([{"id": ran, "title": "ran"}]), "started ones only");
+        assert_eq!(atlas["tasks"], serde_json::json!([{"id": ran, "title": "ran"}]), "running ones only");
         assert_eq!(
             (&atlas["cpu"], &atlas["memory"], &atlas["disk"]),
             (&serde_json::json!(12), &serde_json::json!(50), &serde_json::json!({"free": 40, "total": 100}))

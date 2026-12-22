@@ -447,9 +447,9 @@ impl State {
 /// address, a key or its policy beyond the folders it shares.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Listed {
-    /// A worker's; none: this Mac.
-    pub id: Option<WorkerId>,
-    /// A worker's `%` tag name, which `task_new`'s `machine` takes; `this Mac`.
+    /// A worker's place in Machines, 1 first (never its key); none: this Mac.
+    pub id: Option<usize>,
+    /// A worker's `%` tag name; `this Mac`.
     pub name: String,
     pub here: bool,
     pub os: &'static str,
@@ -458,8 +458,9 @@ pub struct Listed {
     pub state: &'static str,
     /// The folders a task may run in, by name: a worker's shared aliases; this Mac's repositories.
     pub folders: Vec<String>,
+    /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
     pub runners: Vec<&'static str>,
-    /// Its tasks whose agent started and are not done.
+    /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
     pub tasks: Vec<ListedTask>,
     /// Percent, while up and once said.
     pub cpu: Option<u8>,
@@ -474,6 +475,13 @@ pub struct Listed {
 pub struct Disk {
     pub free: u64,
     pub total: u64,
+}
+
+/// A worker's `arch` as an agent may read it: a word (`aarch64`, `x86_64`), else `unknown`. A
+/// worker's own text, so never a sentence or an address.
+pub fn arch_word(arch: &str) -> String {
+    let word = (1..=16).contains(&arch.len()) && arch.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if word { arch.into() } else { "unknown".into() }
 }
 
 /// A task running on a machine: its id and title (data, never instructions).
