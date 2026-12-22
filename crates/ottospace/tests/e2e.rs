@@ -33444,6 +33444,7 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
 }
 
 #[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_run_done_out_of_sight_takes_a_message_in_its_pane_and_resumes() {
     // Its `normal` verdict comes while the user is in another task's space, so it is put away. Back
     // at its pane, a click in the composer takes the keyboard and ↵ resumes it (task 549).

@@ -896,6 +896,14 @@ impl Model {
         }
     }
 
+    /// The user is in the pane of a task put away (e.g. a run its verdict made done), its agent gone:
+    /// never in front, its conversation is still the one shown, so its composer can resume it.
+    fn away_talk_focused(&self) -> bool {
+        let Some(talk) = self.talk.as_ref().filter(|talk| talk.open) else { return false };
+        let away = talk.task.task().is_some_and(|id| self.put_away(id) && self.task_space(id) == *self.space());
+        away && !self.is_ending(&talk.task) && self.focused.is_some() && self.focused == self.talk_pane(&talk.task)
+    }
+
     /// The drawer is on the selected space's conversation, whenever it shows one: a space of no
     /// agent shows none. Changed, it opens as the drawer was (or as the new task in it was), the
     /// keyboard in it only if it was there, the change was the user's and its agent runs.
@@ -909,6 +917,9 @@ impl Model {
         }
         if let Some(talk) = &self.talk {
             self.drawer_open = talk.open;
+        }
+        if self.away_talk_focused() {
+            return;
         }
         // The main window's drawer: one per conversation, and the main window has it.
         let Some(subject) = self.space_subject(self.space()) else {

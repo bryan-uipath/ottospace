@@ -303,7 +303,7 @@ impl Model {
     /// True if it was done: its session is gone on with.
     pub(super) fn revive(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let away = self.put_away(id);
-        self.unput(id);
+        self.finish.away.retain(|task| *task != id);
         let Some(state) = self.tasks.live(id).map(|t| t.state) else { return false };
         let done = state == State::Done;
         if done || (away && state == State::Parked) {
@@ -314,15 +314,10 @@ impl Model {
             self.finish.resume.push(id);
             return false;
         }
-        done
-    }
-
-    /// Task `id` is put away no more, its state as it was; its Done's Undo offer ends with it.
-    pub(super) fn unput(&mut self, id: TaskId) {
-        self.finish.away.retain(|task| *task != id);
         if self.finish.offer.as_ref().is_some_and(|offer| offer.task == id) {
             self.finish.offer = None;
         }
+        done
     }
 
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
@@ -1186,6 +1181,24 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
+    }
+
+    /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its
+    /// composer takes the keys. Its Undo stays offered, and it stays put away.
+    #[test]
+    fn a_click_in_a_done_tasks_pane_keeps_its_undo_and_gives_the_composer_the_keys() {
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::Focus { pane });
+        assert!(!m.talk_typing(), "its agent stops still");
+        events(&mut m, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing());
+        assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
+        m.update(Action::DoneUndo);
+        assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::NeedsYou), false));
     }
 
     /// A state anyone reports since is news: the task is back on the rail.

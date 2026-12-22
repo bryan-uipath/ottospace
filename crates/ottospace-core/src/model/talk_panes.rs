@@ -294,12 +294,7 @@ impl Model {
         }
         // Its conversation is the space's: in front, or a session looked at over it.
         match &subject {
-            Subject::Task(task) => {
-                // Put away (e.g. a run its verdict made done), it is never in front, and its composer
-                // would take no keys: on show again, its state as it was.
-                self.unput(*task);
-                self.set_front(*task);
-            }
+            Subject::Task(task) => self.set_front(*task),
             Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
                 self.glance = Some((self.space().clone(), subject.clone()));
             }

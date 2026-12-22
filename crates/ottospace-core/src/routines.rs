@@ -1765,6 +1765,7 @@ mod tests {
         m.update(Action::Focus { pane });
         assert!(m.talk_typing(), "the composer takes keys");
         assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Done), "a click resumes nothing");
+        assert!(m.put_away(id), "nor brings it back");
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("file the second one".into()) });
         let effects = m.update(Action::TalkSend);
         assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
