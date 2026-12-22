@@ -1329,7 +1329,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   copies, Esc clears. The view follows it. The state has `cursor` and `selection` (byte offsets),
   never the text.
 - **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
-  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end), ⌘V
+  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end; ⌃W the word before), ⌘V
   pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
   a paste or a cut starts another). ● after its name: unsaved. ⌘S saves: through a symlink to its
   file, its mode kept, the file replaced whole. Only yours: a socket client's keys edit nothing.

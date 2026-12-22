@@ -25697,6 +25697,9 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert_eq!(view(&otto.user_key("cmd-z"), 2)["dirty"], Value::Null);
     assert_eq!(title(&otto).as_deref(), Some("link.rs"));
     assert_eq!(view(&otto.user_key("cmd-shift-z"), 2)["dirty"], true);
+    // ⌃W deletes the word before the caret; ⌘Z puts it back.
+    assert!(view(&otto.user_key("ctrl-w"), 2)["cursor"].as_u64() < Some(12));
+    assert_eq!(view(&otto.user_key("cmd-z"), 2)["cursor"], 12);
     // A client's ⌘S is refused; the user's writes through the link.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-s"}).to_string());
     assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
