@@ -550,6 +550,10 @@ impl Model {
         agent: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
+        // A done task starts no agent.
+        if self.tasks.get(id).is_none_or(|task| task.state == State::Done) {
+            return;
+        }
         // The other runner, now; or one picked in the model menu, at the user's next message.
         let tag = match agent {
             None => self.handoff_next(id).map(|next| next.spec().name.to_string()),

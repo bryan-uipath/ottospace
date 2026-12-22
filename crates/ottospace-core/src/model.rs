@@ -8470,7 +8470,8 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        // What the user's editor saved (⌃G) is theirs, as dictated words are.
+        let dictated = matches!(sent.action, Action::DictateClosed { .. } | Action::EditorDone { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
@@ -8581,7 +8582,7 @@ impl Model {
         // Last: a step above may have closed its box or conversation.
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
-        // are the user's own.
+        // and their editor's are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
