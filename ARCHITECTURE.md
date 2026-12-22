@@ -46,7 +46,6 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
 | `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
 | `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
 | `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. Network: see [Trust boundaries](#trust-boundaries) |
-| `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
 | `docs/` | Design notes |
 
