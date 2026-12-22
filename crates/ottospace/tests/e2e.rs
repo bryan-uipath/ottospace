@@ -27067,6 +27067,8 @@ fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
         let button = otto.wait_for("the button", |o| o.control_opt(&format!("viewer-browser:{id}")));
         otto.user_click(at(button, 0.5, 0.5));
         assert_eq!(state(&otto)["counts"]["browser_opens"], n + 1);
+        // Each would split the one before: too narrow for its button.
+        otto.call(json!({"cmd": "close", "pane": id}));
     }
 }
 
