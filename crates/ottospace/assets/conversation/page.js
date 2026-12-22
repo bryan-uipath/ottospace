@@ -809,7 +809,7 @@
       const chips = el("div", "olds");
       s.stale.forEach(p => {
         const c = ctl(el("span", "old"), "talk:proof:" + p.n);
-        c.dataset.brief = "proof"; c.dataset.n = p.n; c.title = p.tip;
+        c.dataset.brief = "proof"; c.dataset.n = p.n;
         c.appendChild(el("span", "at", p.glyph));
         c.appendChild(el("span", "label", p.label));
         if (p.commit) c.appendChild(el("span", "at", p.commit));

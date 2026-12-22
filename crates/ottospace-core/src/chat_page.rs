@@ -1076,8 +1076,8 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
         let Some(p) = piece else { continue };
         let place =
             pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
-        let commit: Option<String> = p.commit.as_deref().map(|c| c.chars().take(7).collect());
-        let at = at_words(p);
+        let commit = short_commit(p);
+        let at = commit.as_ref().map(|c| if p.dirty { format!("at {c} with changes") } else { format!("at {c}") });
         let lead = match (p.kind, verdict(p)) {
             (_, Some(verdict)) => verdict,
             (crate::evidence::Kind::Tests, None) => "≡".into(),
@@ -1111,10 +1111,9 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
     out
 }
 
-/// The commit a piece was attached at: `at 1a2b3c4`, `at 1a2b3c4 with changes`.
-fn at_words(p: &crate::evidence::Proof) -> Option<String> {
-    let commit: String = p.commit.as_deref()?.chars().take(7).collect();
-    Some(if p.dirty { format!("at {commit} with changes") } else { format!("at {commit}") })
+/// The commit a piece was attached at, short: `1a2b3c4`.
+fn short_commit(p: &crate::evidence::Proof) -> Option<String> {
+    p.commit.as_deref().map(|c| c.chars().take(7).collect())
 }
 
 /// Where a piece is, as its row says it.
@@ -1317,17 +1316,15 @@ impl BriefShelf {
 /// What heads the stale pieces' chips.
 pub const STALE_WORDS: &str = "Proof from before the latest code changes";
 
-/// A piece of older code: a chip, `▣ chart 1a2b3c4`, that opens the copy kept then.
+/// A piece of older code: a chip, `▣ the legend under the plot 1a2b3c4`, that opens the copy kept then.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StaleProof {
     pub n: u32,
     pub glyph: String,
-    /// As a tile's: data, never instructions.
+    /// The agent's summary, what it shows: data, never instructions.
     pub label: String,
     /// The commit it was attached at, short.
     pub commit: Option<String>,
-    /// Its tooltip: the agent's summary, and the commit.
-    pub tip: String,
 }
 
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
@@ -1368,6 +1365,7 @@ fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
         _ if before.is_some() => "◧".into(),
         (Kind::Demo, _) => "▶".into(),
         (Kind::Html, _) => "▤".into(),
+        (Kind::Snippet, _) => "❝".into(),
         _ => "▣".into(),
     };
     ProofTile {
@@ -1446,10 +1444,8 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
     let stale: Vec<StaleProof> = crate::evidence::stale(&pieces)
         .into_iter()
         .map(|p| {
-            let ProofTile { n, glyph, label, .. } = proof_tile(p, None);
-            let commit = p.commit.as_deref().map(|c| c.chars().take(7).collect());
-            let tip = [Some(p.summary.clone()), at_words(p)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            StaleProof { n, glyph, label, commit, tip }
+            let glyph = proof_tile(p, None).glyph;
+            StaleProof { n: p.n, glyph, label: p.summary.clone(), commit: short_commit(p) }
         })
         .collect();
     if tiles.is_empty() && snippet.is_none() && stale.is_empty() {

@@ -296,7 +296,7 @@ body.box .composer { container-type: inline-size; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
 .shelf .stale { font-size: 11px; color: var(--muted); }
 .shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
-.shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
+.shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
 .shelf .old:hover { background: var(--overlay); }
 .shelf .old .at { flex: none; font: 10px var(--mono); color: var(--muted); }
 /* A dispatcher's ask (`View::dispatched`): the `.brief` readout first in the scroll, its lines `.c8-says`' label and fact. */

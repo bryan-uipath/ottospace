@@ -32715,8 +32715,12 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
     use std::os::unix::fs::PermissionsExt;
-    let line = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"8f14e45f-ceea-467f-a8d3-0242ac130007","result":"Made-up fix done.","total_cost_usd":0.01}"#;
-    let (root, _, mut env) = native_setup("old-proof", &[("turn1.jsonl", line.to_string())], &[]);
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130007""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up fix done."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("old-proof", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
     // A real checkout: a piece is of the tracked files as they were.
     let app = root.join("repos/app");
     git(&app, &["init", "-q"]);
@@ -32751,10 +32755,12 @@ fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
         viewers.values().map(|v| v["shows"].clone()).collect()
     };
     let r = otto.control("talk:proof:1");
-    let at = [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-    otto.click(at, 1);
+    otto.click([r[0] + r[2] / 2., r[1] + r[3] / 2.], 1);
     assert!(viewers(&otto).is_empty(), "a client's click");
-    otto.user_click(at);
+    // Its sneak label, typed by the user, is its click.
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:proof:1").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
     otto.wait_for("the old picture beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
 }
 

@@ -872,7 +872,7 @@ before/after or a diagram.
   attach says where it landed (`shown`, `held`, `hidden`, `stale`). The task's brief draws it
   (`summarize.task_summaries`): open, its tiles (a pair's two pictures, a run's `✓ 812` or `✗ 3 of 812`, a
   page), the snippet and, under "Proof from before the latest code changes", a chip for each stale
-  piece (`▣ chart 1a2b3c4`: what it is of, the commit it was attached at); folded, a glyph each after its words (`◧ ✗3 ▤`). A
+  piece (`▣ the legend under the plot 1a2b3c4`: what it shows, the commit it was attached at); folded, a glyph each after its words (`◧ ✗3 ▤`). A
   click opens a piece beside: a picture or a log in a viewer, a page as a page. Checked again as a
   turn ends. In the transcript each `task_evidence` call is a proof row, never folded in a run of
   calls: the piece's picture or verdict, its summary, its commit and where it is now (`on the

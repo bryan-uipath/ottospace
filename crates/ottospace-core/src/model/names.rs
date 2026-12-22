@@ -307,10 +307,7 @@ impl Model {
         use crate::summary::{Act, Row};
         // The shelf's own: drawn with the brief, its piece opens while on it, an older code's too.
         if let Act::Proof(n) = act {
-            let drawn = self.evidence.statuses(id).is_some_and(|pieces| {
-                crate::evidence::shelf(&pieces).shows(n) || crate::evidence::stale(&pieces).iter().any(|p| p.n == n)
-            });
-            if drawn {
+            if self.evidence.statuses(id).is_some_and(|pieces| crate::evidence::on_brief(&pieces, n)) {
                 effects.push(Effect::OpenEvidence { task: id, n });
             }
             return;

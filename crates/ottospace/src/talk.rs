@@ -466,6 +466,10 @@ impl Workspace {
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
             }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())

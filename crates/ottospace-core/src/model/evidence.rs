@@ -246,16 +246,18 @@ mod tests {
         let shelf = crate::chat_page::brief_shelf(&m, id).expect("the stale");
         assert!(shelf.tiles.is_empty() && shelf.snippet.is_none());
         let stale: Vec<_> = shelf.stale.iter().map(|s| (s.n, s.glyph.as_str(), s.label.as_str())).collect();
-        assert_eq!(stale, [(3, "✗3", "cargo test"), (2, "▣", "chart")]);
-        assert_eq!(
-            (shelf.stale[1].commit.as_deref(), shelf.stale[1].tip.as_str()),
-            (Some("abc"), "the chart · at abc")
-        );
+        assert_eq!(stale, [(3, "✗3", "cargo test"), (2, "▣", "the chart")]);
+        assert_eq!(shelf.stale[1].commit.as_deref(), Some("abc"));
         assert_eq!(shelf.glyphs, "◌2");
         assert!(shelf.opens(2) && !shelf.opens(1) && !shelf.opens(4), "the named alone");
         assert!(open(&mut m, 2, Origin::Socket).is_empty());
         assert!(open(&mut m, 4, Origin::User).is_empty(), "its copy gone");
         assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2 }]);
+        // The snippet's copy there again: named as text, not a picture.
+        let back = Action::EvidenceChecked { task: id, check: 4, tree: Some("new".into()), gone: Vec::new() };
+        m.update(back.sent_by(Origin::System));
+        let shelf = crate::chat_page::brief_shelf(&m, id).expect("the stale");
+        assert_eq!((shelf.stale[0].n, shelf.stale[0].glyph.as_str()), (4, "❝"));
     }
 
     /// Each `task_evidence` call is a proof row of the piece it attached, by what it named, the

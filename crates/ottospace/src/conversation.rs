@@ -3054,7 +3054,7 @@ impl Workspace {
             .stale
             .into_iter()
             .map(|s| {
-                let (n, tip) = (s.n, gpui::SharedString::from(s.tip));
+                let n = s.n;
                 div()
                     .id(ElementId::Name(format!("talk:proof:{n}").into()))
                     .flex()
@@ -3068,9 +3068,8 @@ impl Workspace {
                     .cursor_pointer()
                     .child(self.controls.mark(format!("talk:proof:{n}")))
                     .child(div().text_color(rgb(theme::MUTED)).child(s.glyph))
-                    .child(crate::cut_text(s.label).max_w(px(200.)))
+                    .child(crate::cut_text(s.label).max_w(px(260.)))
                     .children(s.commit.map(|commit| div().text_color(rgb(theme::MUTED)).child(commit)))
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)),
                     )
