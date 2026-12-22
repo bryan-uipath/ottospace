@@ -270,7 +270,7 @@ come first.
    only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
    Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
    message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
-   why. A proposal whose own task was dismissed, or any with Ask off, shows none (its Send is gone).
+   why. A proposal whose own task was dismissed shows none (its Send is gone).
    Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
    ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold); the

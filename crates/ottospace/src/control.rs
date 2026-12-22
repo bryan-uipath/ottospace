@@ -925,8 +925,8 @@ pub enum Request {
         by: Option<By>,
     },
     /// For tests (`test_refusal`): modifier changes, as the listener for ⌘⌘ would see them in
-    /// another app (`double_cmd::Flags`); a double tap returns as the return key does
-    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘ returns.
+    /// another app (`double_cmd::Flags`); a double tap says anything (Ask, `SayToggle`)
+    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘⌘ opens Ask.
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
@@ -1313,7 +1313,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
         Request::ModifierFlags { .. } => {
-            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
+            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ opens Ask")
         }
         Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::InputMethod { .. } => {

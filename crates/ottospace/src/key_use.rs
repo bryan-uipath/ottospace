@@ -54,7 +54,7 @@ pub fn first_stroke(keymap: &Keymap, action: &dyn gpui::Action) -> Option<Keystr
 }
 
 /// A binding's keys as the key reference shows them, from the keymap: `⌘⌥←→↑↓`, `⌘] ⌘[`.
-/// `None`: it has no key in this run (an unset return key). `ask`: ⌘⌘ says anything.
+/// `None`: it has no key in this run (an unset return key).
 pub fn keys_text(keymap: &Keymap, binding: Binding) -> Option<String> {
     if let Some(keys) = binding.keys() {
         return Some(keys.into());

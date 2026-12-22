@@ -1322,7 +1322,7 @@ struct Workspace {
     /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
     origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
-    /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
+    /// Where ⌘⌘ has got to, and the double taps heard (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
     /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
@@ -6110,7 +6110,7 @@ impl Workspace {
                 // How often GPUI's own handlers were kicked to draw again (`stall`): after a change
                 // of the displays, or frames that stopped.
                 "redraws": self.redraws,
-                // ⌘⌘ double taps that returned (`modifier_flags`).
+                // ⌘⌘ double taps heard (`modifier_flags`).
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
