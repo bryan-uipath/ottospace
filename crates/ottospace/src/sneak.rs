@@ -373,7 +373,15 @@ impl Workspace {
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
-            ("machines", "cancel" | "reject" | "close") => Some(Action::MachinesPairCancel),
+            ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
+            ("machines", "continue") => {
+                self.pair_code_enter(window, cx);
+                return;
+            }
+            ("machines", "allows") => {
+                self.workers.details = !self.workers.details;
+                return cx.notify();
+            }
             ("machines", "copy" | "copy-pair") => {
                 if let Some(addr) = self.workers.reach(&self.model.workers_reach).first() {
                     self.copy_text(addr.to_string(), None, ottospace_core::clip::Verb::Copied, cx);
@@ -384,6 +392,11 @@ impl Workspace {
                 let interface = net.trim_start_matches("net:").to_string();
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
+            }
+            ("machine-more" | "machine-keep", _) => {
+                let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
+                self.workers.removing = worker.filter(|_| kind == "machine-more");
+                return cx.notify();
             }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);

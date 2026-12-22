@@ -118,6 +118,12 @@ pub(crate) struct Link {
     confirmed: Option<Instant>,
     /// The pane last redrawn for its clocks: a lost worker's age, a lease's.
     drawn: Option<Instant>,
+    /// The pairing dialog's disclosure open: every line the worker allows.
+    pub(crate) details: bool,
+    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
+    pub(crate) removing: Option<WorkerId>,
+    /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
+    played: bool,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
     /// The tasks running on workers.
@@ -146,6 +152,9 @@ impl Default for Link {
             digits: None,
             confirmed: None,
             drawn: None,
+            details: false,
+            removing: None,
+            played: false,
             nics: None,
             jobs: job::Jobs::default(),
             renewed: None,
@@ -485,6 +494,11 @@ impl Workspace {
         if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
             self.workers.code.clear();
         }
+        // The dialog closed: its disclosure shut for the next.
+        if self.model.pairing.is_none() {
+            self.workers.details = false;
+        }
+        self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
         if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
@@ -836,6 +850,44 @@ impl Workspace {
         }
     }
 
+    /// A test run's pairing, no worker: `OTTOSPACE_PAIRING` (`waiting`, `compare`, `allowed`,
+    /// `failed`) played once the user opened the field, a made-up worker and digits. Pictures each
+    /// step (`scripts/shots/machines-pairing`).
+    fn play_pairing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let open = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
+        let Some(to) = std::env::var("OTTOSPACE_PAIRING").ok().filter(|_| open && !self.workers.played) else {
+            return;
+        };
+        if std::env::var_os("OTTOSPACE_E2E").is_none() {
+            return;
+        }
+        self.workers.played = true;
+        let peer = core_workers::Peer {
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            policy: vec![
+                "folder app: C:\\work\\app (read and write)".into(),
+                "folder docs: C:\\work\\docs (read only)".into(),
+                "Let the Mac approve shell commands. They run as you, with your account's access.".into(),
+                "apps: none".into(),
+                "network: on".into(),
+                "offline limit: 30 min".into(),
+            ],
+        };
+        let mut steps = vec![PairStep::Waiting { closes: now_ms() + WINDOW_MS }];
+        match to.as_str() {
+            "compare" => steps.push(PairStep::Compare { peer }),
+            "allowed" => steps.extend([PairStep::Compare { peer }, PairStep::Allowed]),
+            "failed" => steps.push(PairStep::Failed { why: "The code ran out: pair again.".into() }),
+            _ => {}
+        }
+        self.workers.digits = Some("482913".into());
+        for step in steps {
+            self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+        }
+    }
+
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
@@ -965,8 +1017,21 @@ impl Workspace {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
         // The keyboard is the section's (list mode), not a pane's: a terminal's keys stay its own.
-        if !typing || self.input != Origin::User || !shown || self.model.list.is_none() {
+        if self.model.pairing.is_none() || self.input != Origin::User || !shown || self.model.list.is_none() {
             return false;
+        }
+        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
+        // clicked, never a key's.
+        if !typing {
+            let failed = matches!(self.model.pairing, Some(core_workers::Pairing::Failed { .. }));
+            match key {
+                "escape" => drop(self.dispatch(Action::MachinesPairCancel, Origin::User, window, cx)),
+                "enter" if failed => drop(self.dispatch(Action::MachinesPair, Origin::User, window, cx)),
+                "enter" => {}
+                _ => return false,
+            }
+            cx.notify();
+            return true;
         }
         let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
         // A paste is the whole code: it replaces what was typed (a typo kept).

@@ -1,0 +1,11 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+# Machines (`workers` flag) with two made-up paired workers, neither dialing in: each a dot, its
+# state word, what it is; then atlas's ⋯: Remove asks to confirm.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"until": "machines.workers", "len": 2}
+{"settle": 300}
+{"shot": "list"}
+{"click": "machine-more:0"}
+{"settle": 300}
+{"shot": "remove-confirm"}
