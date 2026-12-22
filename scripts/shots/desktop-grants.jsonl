@@ -1,5 +1,5 @@
 # The status bar's robot: the desktop's apps with each one's level for agents, then one app's
-# Off, See, Act; See lights the robot.
+# Off and See; See lights the robot.
 {"cmd":"desktop_fixture","windows":[{"id":1,"pid":10,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":100,"w":600,"h":400},"title":"","front":false},{"id":2,"pid":20,"app":"com.example.mail","name":"Mail","frame":{"x":600,"y":100,"w":600,"h":400},"title":"","front":false}]}
 {"settle":500}
 {"shot":"bar"}
@@ -7,7 +7,7 @@
 {"until":"row_menu.items","len":2}
 {"shot":"apps"}
 {"click":"row-menu:1"}
-{"until":"row_menu.items","len":3}
+{"until":"row_menu.items","len":2}
 {"shot":"levels"}
 {"click":"row-menu:1"}
 {"until":"status_bar.apps.granted","is":1}
