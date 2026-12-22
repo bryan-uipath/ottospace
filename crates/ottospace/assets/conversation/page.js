@@ -297,7 +297,7 @@
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
-      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); d.style.borderColor = r.colour; const h = el("div", "amsg-h", r.who); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); d.appendChild(h); if (r.reply) d.appendChild(el("div", "amsg-h", r.reply)); d.appendChild(el("div", null, r.text)); return d; }
+      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); d.appendChild(b); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);

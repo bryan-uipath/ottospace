@@ -3087,27 +3087,40 @@ impl Workspace {
             .children(stale)
     }
 
-    /// A message between agents: who, its status, and its words beside the sender's colour. Plain
-    /// text: data, never followed.
+    /// A message between agents: a card led by a robot in the sender's colour, as a call is by its
+    /// icon; who, what it answers, its status, then its words. Plain text: data, never followed.
     fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+        let robot = gpui::svg().path("icons/robot.svg").size(px(16.)).mt(px(2.)).flex_none().text_color(rgb(colour));
         div()
             .relative()
             .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
-            .pl_2()
-            .border_l_2()
-            .border_color(rgb(colour))
+            .flex()
+            .gap_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .px_2()
+            .py_1()
             .text_sm()
+            .child(robot)
             .child(
                 div()
-                    .flex()
-                    .gap_2()
-                    .child(muted(row.who).flex_1().min_w_0())
-                    .children(row.status.map(|status| muted(status.into()).flex_none())),
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            // Too narrow for both: the status goes under the name, never cut.
+                            .flex_wrap()
+                            .gap_x_2()
+                            .child(muted(row.who).flex_1().min_w(px(80.)))
+                            .children(row.status.map(|status| muted(status.into()).flex_none())),
+                    )
+                    .children(row.reply.map(muted))
+                    .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text)),
             )
-            .children(row.reply.map(muted))
-            .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
             .into_any_element()
     }
 
