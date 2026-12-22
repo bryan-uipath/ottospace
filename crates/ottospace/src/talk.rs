@@ -446,6 +446,8 @@ impl Workspace {
                 && key == self::key(subject)
             {
                 match kind {
+                    // A call's row that leads somewhere, as its click.
+                    "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {

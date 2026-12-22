@@ -211,7 +211,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Choosing:** this Mac by default. A `%name` tag; `>name` also names a folder only a worker
   grants. `route` filters (online, runner, alias) then ranks: the tag, the only worker with the
   repository, a declared `os:`, the last choice, OS words. The chip shows the reason before ↵.
-- **Routines:** `machine:` in frontmatter; offline, a fire is skipped as missed; the worker
+- **Routines:** `machine:` in frontmatter (§10); offline, a fire is skipped as missed; the worker
   returns bounded `Artifacts`, validated on the main.
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
@@ -242,8 +242,10 @@ Two seams, kept apart:
   Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
   approvals or stop, so at most a "send to cloud" that ends in a branch.
 
-**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:7879:127.0.0.1:7879`, so the
-worker dials its own loopback. SSH has authenticated both ends: the provider installs both pins over
+**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:<there>:127.0.0.1:7879`, so the
+worker dials its own loopback. `<there>` is a new random port each session: Janus's SSH server
+(Tailscale's) held a frozen session's port for the 58 s watched. `ottospace-worker join` pins the main
+and shares the user's repositories; `carry`, alive as long as the session, says the new port. SSH has authenticated both ends: the provider installs both pins over
 it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
 there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
 
@@ -255,9 +257,29 @@ Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener
 | 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
 | Again after the SSH client is killed | 4.5 s, the same port |
 
-Not measured: a network drop, where the VM may hold the port a while. Open: a repository cloned and its
-branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a repository cloned and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
 for agents.
+
+## 10. Where a routine runs (proposed)
+
+`machine:` in a routine's frontmatter (the owner, 2026-12-22), one or a list as `model:` is, the first that can take it:
+
+| Value | Runs on |
+|---|---|
+| none, `local` | this Mac, as today |
+| `atlas` | that worker |
+| `linux`, `windows`, `macos` | any of that OS (`macos`: this Mac too) |
+| `any` | any, this Mac included |
+
+- **Can take it:** online, has the runner, shares the routine's repository, its policy allows the mode.
+  Among several: the fewest jobs, then this Mac, then the list's order.
+- **None can:** the fire is missed and its row says why. Never this Mac instead, unless the list says so:
+  `machine: [linux, local]`.
+- **Arming covers it:** it is in the file's hash, so a changed `machine:` asks again; the confirm names the
+  machines it means now. A repository's own routine never picks a worker the user did not see there.
+- **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
+- **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
+  held by the worker) is what changes that, and a Janus VM is always on: the better first case than a Mac Mini.
 
 ## Tests
 
@@ -291,7 +313,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
-6c. **Machine providers** (§9): Janus listed and connected, then created and deleted.
+6c. **Machine providers** (§9): Janus listed and connected (`workers/janus.rs`), then created and deleted.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

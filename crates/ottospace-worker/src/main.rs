@@ -10,6 +10,7 @@
 //! ottospace-worker forget <main>      remove a main (its name, or `fp:<fingerprint>` from `status`): its pin, jobs, approvals
 //! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
+//! ottospace-worker join | carry        what a main that reaches this machine over SSH runs here (`join.rs`)
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent; Linux: a systemd user unit), or say whether it does
 //! ```
 
@@ -20,6 +21,7 @@ mod convert;
 #[cfg(unix)]
 mod guard;
 mod home;
+mod join;
 mod journal;
 mod keys;
 mod pair;
@@ -43,6 +45,8 @@ fn main() {
         #[cfg(unix)]
         ["guard", "--", program, rest @ ..] => guard::guard(program, rest),
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
+        ["join"] => home::Home::find().and_then(|home| join::join(&home)),
+        ["carry"] => home::Home::find().and_then(|home| join::carry(&home)),
         ["run"] => home::Home::find().and_then(|home| run::run(&home)),
         ["status"] => home::Home::find().and_then(|home| control::status(&home)),
         ["stop", "--all"] => home::Home::find().and_then(|home| control::stop(&home, None)),
