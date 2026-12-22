@@ -652,6 +652,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
                 // Its own memory, saved as it goes: never a prompt.
                 format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
+                // Its card in Decisions is the user's word on it: not asked twice.
+                format!(r#"{}="approve""#, key("tools.session_send.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_rename.approval_mode")),
             ];
@@ -1446,6 +1448,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.session_send.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,

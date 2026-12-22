@@ -274,6 +274,18 @@ pub fn dirs_of(dir: &Path, home: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     Ok(dirs.into_iter().filter(|d| d == root || (common.is_some() && crate::git::common_dir(d) == common)).collect())
 }
 
+/// One repository holds both folders: their nearest `.git` leads to one shared folder, so a
+/// worktree counts as its repository and a repository inside another does not. The same folder
+/// outside a repository is one too.
+pub fn same_repository(a: &Path, b: &Path) -> bool {
+    let of = |dir: &Path| {
+        let dir = dir.canonicalize().ok()?;
+        let root = dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
+        Some(root.map_or(dir, |root| crate::git::common_dir(&root).unwrap_or(root)))
+    };
+    of(a).zip(of(b)).is_some_and(|(a, b)| a == b)
+}
+
 /// `cwd` is in one of `dirs` and no repository of its own sits between: the folders from `cwd` up
 /// to its checkout (the longest of `dirs` it is in), that checkout left out, have no `.git`.
 fn own(cwd: &Path, dirs: &[PathBuf]) -> bool {
@@ -524,6 +536,12 @@ mod tests {
             fs::write(admin.join(name).join("commondir"), "../..\n").unwrap();
         }
         fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.join("wt").display())).unwrap();
+        // One repository: its worktree too; never another, nor one nested in it.
+        let nested = app.join("vendor/lib");
+        fs::create_dir_all(&nested).unwrap();
+        repo_at(&nested);
+        assert!(same_repository(&app.join("src"), &wt));
+        assert!(!same_repository(&app, &other) && !same_repository(&app, &nested));
         assert_eq!(dirs_of(&app, Some(&home)).unwrap(), [app, wt]);
     }
 }

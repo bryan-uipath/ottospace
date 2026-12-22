@@ -4625,14 +4625,17 @@ impl Workspace {
                         continue;
                     };
                     let given = ottospace_core::drafts::Given { to: to.task, text, why };
+                    let one =
+                        |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
+                    let dirs = self.model.draft_dirs(from, given.to).filter(one);
                     let refused = match self.model.features.on(Feature::SessionSend) {
                         false => Some(Feature::SessionSend.off().to_string()),
-                        true => self.model.draft_refusal(from, &given),
+                        true => self.model.draft_refusal(from, &given, dirs.as_ref()),
                     };
                     let message = match refused {
                         Some(why) => control::error(&why),
                         None => {
-                            let draft = Action::SessionSendDraft { from, given: Box::new(given), at: now_ms() };
+                            let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
                             self.dispatch(draft, Origin::Socket, window, cx);
                             let id = self.model.drafts.of(from).last().map(|d| d.id);
                             serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()

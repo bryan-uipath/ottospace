@@ -516,7 +516,7 @@ impl Model {
 
     /// True if `subject`'s queue waits for a handover: a message sent since the pick, or a switch
     /// under way (the outgoing agent gets none of it).
-    fn handover_holds(&self, subject: &Subject) -> bool {
+    pub(super) fn handover_holds(&self, subject: &Subject) -> bool {
         let Some(id) = subject.task() else { return false };
         self.handing(id).is_some_and(|handing| handing.armed)
             || self.switching.contains(subject)

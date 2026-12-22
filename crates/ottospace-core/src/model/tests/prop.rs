@@ -2850,7 +2850,9 @@ const MAKERS: &[Make] = &[
     |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let given = crate::drafts::Given { to: g.task(), text, why: "it helps".into() };
-        Action::SessionSendDraft { from: g.task(), given: Box::new(given), at: g.time() }
+        let from = g.task();
+        let dirs = g.m.draft_dirs(from, given.to).filter(|_| !g.rng.one_in(4));
+        Action::SessionSendDraft { from, given: Box::new(given), dirs, at: g.time() }
     },
     |g| {
         let waiting = g.m.drafts.pending().next().map(|d| d.id).filter(|_| !g.rng.one_in(4));
@@ -8418,6 +8420,10 @@ impl Run {
                     let shown = open_on(&m.talk) || (decisions_before && open_on(&talk_before));
                     // Or the Decisions card's, answered there.
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
+                    // Or ↵ on the card of an agent's message to it.
+                    let decided = decided
+                        || matches!(&action, Action::SessionSendDecide { draft, send: true }
+                            if drafts_before.get(*draft).is_some_and(|d| Subject::Task(d.given.to) == *task));
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
                     // Or its stop of the turn, or its queue sent now.
@@ -9894,10 +9900,14 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
-    if let Action::SessionSendDraft { from, given, at } = &sent.action {
+    if let Action::SessionSendDraft { from, given, dirs, at } = &sent.action {
         return format!(
-            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), at: {at} }}.sent_by(Origin::{:?})",
-            given.to, given.text, given.why, sent.origin
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, at: {at} }}.sent_by(Origin::{:?})",
+            given.to,
+            given.text,
+            given.why,
+            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
+            sent.origin
         );
     }
     if let Action::TaskDecision { id, ticket, .. } = &sent.action {

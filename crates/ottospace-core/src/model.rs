@@ -2711,6 +2711,8 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
+        /// The two tasks' folders (`Model::draft_dirs`), if the shell found one repository holds both.
+        dirs: Option<[String; 2]>,
         at: u64,
     },
     /// ↵ (`send`) or N on draft `draft`'s card. Only the user's.
@@ -17918,6 +17920,7 @@ mod tests {
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: 2, text: text(), why: text() }),
+                dirs: None,
                 at: 0,
             },
             Action::SessionSendDecide { draft: 1, send: true },

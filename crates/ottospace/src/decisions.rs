@@ -328,9 +328,7 @@ impl Workspace {
         let Some(draft) = self.model.drafts.get(id) else { return div().into_any_element() };
         let (from, to) = (draft.from, draft.given.to);
         let stopped = self.model.not_idle(to);
-        let who = |label: &'static str, id| {
-            let task = self.model.tasks.get(id);
-            let name = task.map(|t| t.row_title().to_string()).unwrap_or_default();
+        let who = |label: &'static str, id, name: String| {
             let runner = self.model.runner_of(&Subject::Task(id)).map(|r| r.spec().display).unwrap_or_default();
             div()
                 .flex()
@@ -346,21 +344,31 @@ impl Workspace {
         let lines = draft.given.text.trim().split('\n').map(|l| if l.is_empty() { " " } else { l }.to_string());
         let quote = div()
             .id(("draft-text", id))
-            .max_h(px(320.))
             .overflow_y_scroll()
             .pl_3()
             .border_l_2()
             .border_color(rgb(colour))
             .children(lines.map(|line| div().child(line)));
+        // As tall as its words, to a point: then it fades and scrolls, and says how much there is.
+        let quote = self.bars.area("draft-text", quote, theme::RAISED).flex_auto().flex_none().max_h(px(320.));
+        let count = draft.given.text.trim().split('\n').count();
+        let more = (count > 14 || draft.given.text.len() > 900).then(|| {
+            format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
+        });
         let advice = match stopped {
             None => format!("Send: task {to} is idle, it reads this as its next turn"),
             Some(why) => format!("Not now: task {to} {why}. ↵ sends nothing; Esc leaves it waiting"),
         };
         let body = div()
             .children(self.changed_line())
-            .child(div().flex().flex_col().gap_1().child(who("From", from)).child(who("To", to)))
+            .child(div().flex().flex_col().gap_1().child(who("From", from, draft.name.clone())).child(who(
+                "To",
+                to,
+                self.model.row_named(&Subject::Task(to)),
+            )))
             .child(div().text_color(rgb(theme::MUTED)).child(format!("“{}”", draft.given.why)))
             .child(quote)
+            .children(more.map(|more| div().text_xs().text_color(rgb(theme::SNEAK)).child(more)))
             .child(div().text_xs().child(advice));
         let keys = vec![("draft-send", "Send", "↵", "enter"), ("draft-decline", "Decline", "N", "n")];
         self.week_panel(

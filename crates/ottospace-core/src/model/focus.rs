@@ -192,8 +192,12 @@ impl Model {
     /// "keep last week's focus?".
     pub fn week_card(&self) -> Option<WeekCard> {
         // The week's proposal, then a setting's, then an agent's message, then "keep last week's?".
+        // "Keep last week's?" on show stays: another card that comes is no answer to it.
+        let carry = self.focus.wants_carry()
+            && self.decisions.as_ref().is_some_and(|run| run.week == Some(WeekCard::Carry) && !run.weeked);
         match &self.focus.pending {
             Some(p) => Some(WeekCard::Proposal(p.revision)),
+            None if carry => Some(WeekCard::Carry),
             None => self.next_week_card(true).or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
         }
     }
@@ -548,6 +552,27 @@ mod tests {
         m.update(Action::FocusEditToggle { row: Some(1) });
         m.update(Action::FocusEditSave { at: 9 });
         assert_eq!((m.week_card(), m.focus.areas().len()), (None, 2));
+    }
+
+    /// A setting proposed while "keep last week's?" shows took its place, and it never came back.
+    #[test]
+    fn a_card_that_comes_takes_no_place_of_the_carry_question() {
+        let mut m = Model::in_workspace();
+        projects(&mut m, &["atlas"]);
+        m.update(Action::SetWeek { week: "2026-W47".into() }.sent_by(Origin::System));
+        m.update(Action::FocusEditOpen { from: Seed::Current });
+        m.update(Action::FocusEditToggle { row: Some(0) });
+        m.update(Action::FocusEditSave { at: 1 });
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        m.update(Action::DecisionsOpen);
+        let on = |m: &Model| m.decisions.as_ref().and_then(|run| run.week);
+        let (key_, value) = ("tasks_view".to_string(), "\"project\"".to_string());
+        let asked = Action::SettingPropose { key: key_, value, why: "w".into(), current: None, now: 2 };
+        m.update(asked.sent_by(Origin::Socket));
+        assert_eq!(on(&m), Some(super::WeekCard::Carry));
+        key(&mut m, "enter");
+        assert!(matches!(on(&m), Some(super::WeekCard::Setting(_))), "then the setting's");
+        assert_eq!(m.focus.areas().len(), 1);
     }
 
     #[test]
