@@ -771,8 +771,11 @@ enum Rise {
 
 impl Rise {
     /// The next frame's, `ready` once a frame of it can show; and how far through, in thousandths.
-    fn next(self, ready: bool, now: Instant) -> (Rise, u16) {
+    /// Over at once with its city already `standing` (it would fall to rise), or `calm`.
+    fn next(self, ready: bool, standing: bool, calm: bool, now: Instant) -> (Rise, u16) {
         let since = match self {
+            _ if calm => return (Rise::Over, 1000),
+            Rise::Waits if standing => return (Rise::Over, 1000),
             Rise::Waits if !ready => return (Rise::Waits, 0),
             Rise::Waits => now,
             Rise::Since(since) => since,
@@ -2334,15 +2337,17 @@ impl Workspace {
                 let first = place.waited && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
                     place.rise = Some(Rise::Waits);
-                    held.rises += 1;
                 }
                 let ready = (held.places.get(&floor).and_then(|place| held.picture(place)))
                     .is_some_and(|made| made.key.rise < 1000);
                 let place = held.places.entry(floor).or_default();
                 if let (Some(rise), Some(key)) = (place.rise, key.as_mut()) {
-                    let (next, share) = rise.next(ready, Instant::now());
+                    let standing = place.first_ms.is_some();
+                    let (next, share) = rise.next(ready, standing, crate::dial::calm(), Instant::now());
                     (place.rise, key.rise) = (Some(next), share);
+                    held.rises += u64::from(rise == Rise::Waits && matches!(next, Rise::Since(_)));
                 }
+                let place = held.places.entry(floor).or_default();
                 place.asked = key.clone();
                 // Each picture asked for once: not made, not on its way, not failed. A camera
                 // that moved on leaves the picture of where it was to be skipped (`latest_each`).
@@ -4833,14 +4838,19 @@ mod tests {
     #[test]
     fn a_rise_starts_at_its_first_frame_and_plays_once() {
         let (t, ms) = (Instant::now(), Duration::from_millis);
-        assert_eq!(Rise::Waits.next(false, t), (Rise::Waits, 0));
-        assert_eq!(Rise::Waits.next(false, t + RISE * 3), (Rise::Waits, 0), "a slow layout uses up none of it");
-        let (rise, share) = Rise::Waits.next(true, t);
+        let next = |rise: Rise, ready, at| rise.next(ready, false, false, at);
+        let over = (Rise::Over, 1000);
+        assert_eq!(next(Rise::Waits, false, t), (Rise::Waits, 0));
+        assert_eq!(next(Rise::Waits, false, t + RISE * 3), (Rise::Waits, 0), "a slow layout uses up none of it");
+        let (rise, share) = next(Rise::Waits, true, t);
         assert_eq!((rise, share), (Rise::Since(t), 0));
-        assert_eq!(rise.next(false, t + ms(200)), (rise, 500), "started, it waits for nothing");
-        assert_eq!(rise.next(true, t + RISE), (Rise::Over, 1000));
-        assert_eq!(Rise::Over.next(true, t + RISE * 2), (Rise::Over, 1000));
-        assert_eq!(Rise::Over.next(false, t + RISE * 2), (Rise::Over, 1000));
+        assert_eq!(next(rise, false, t + ms(200)), (rise, 500), "started, it waits for nothing");
+        assert_eq!(next(rise, true, t + RISE), over);
+        assert_eq!(next(Rise::Over, true, t + RISE * 2), over);
+        assert_eq!(next(Rise::Over, false, t + RISE * 2), over);
+        assert_eq!(Rise::Waits.next(true, true, false, t), over, "a city standing never falls to rise");
+        assert_eq!(rise.next(true, true, false, t + ms(200)), (rise, 500), "its own frames shown do not end it");
+        assert_eq!(rise.next(true, true, true, t + ms(200)), over, "Reduce Motion turned on");
     }
 
     /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays

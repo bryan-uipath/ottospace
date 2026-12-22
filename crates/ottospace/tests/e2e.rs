@@ -27475,8 +27475,9 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
             assert_eq!((glides(&otto), rises(&otto)), (0, 0), "none under Reduce Motion");
         } else {
             otto.wait_for("its glide", |o| (glides(o) == 1).then_some(()));
-            // The checkout's, held unseen while the worktree is made, and the worktree's.
-            assert!((1..=2).contains(&rises(&otto)), "one a folder: {}", rises(&otto));
+            // None where a standing picture came first.
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(rises(&otto) <= 1, "never again: {}", rises(&otto));
         }
         // A city pane the user opens (Code City) does not glide.
         otto.call(json!({"cmd": "close", "pane": pane}));
