@@ -15383,3 +15383,31 @@ fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
     ])
     .unwrap();
 }
+
+/// Another tab holding the same conversation closed: the one typed in, on show, kept its pane and lost its keys.
+#[test]
+fn seed_196_a_tab_behind_closed_leaves_the_chat_its_keys() {
+    let asked = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, asked], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
