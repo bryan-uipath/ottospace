@@ -1184,7 +1184,8 @@ impl Workspace {
         });
         // A conflict asks over the comment foot.
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
-        pane.children(ime).child(body).children(foot).into_any_element()
+        let front = self.front_bar(id, cx);
+        pane.children(ime).child(body).children(front).children(foot).into_any_element()
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.

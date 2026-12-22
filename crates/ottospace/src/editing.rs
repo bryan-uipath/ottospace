@@ -26,6 +26,25 @@ pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {
     Some([modified.min(u128::from(u64::MAX)) as u64, meta.len(), meta.ino()])
 }
 
+/// `Effect::AgentFront`: agent file `path`'s frontmatter set to `sets`, the rest as it was, written
+/// as a save is (`write_safely`). A write that lands meanwhile is put back. `Err`: why not.
+pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Option<String>)]) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|err| err.to_string())?;
+    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    if !ottospace_core::front::plain(&text) {
+        return Err("its frontmatter is not plain `key: value` lines: edit it by hand".into());
+    }
+    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), || {}) {
+        Saved::Written { .. } => Ok(()),
+        Saved::Changed { .. } => Err("it changed as it was written: pick again".into()),
+        Saved::Displaced { theirs, stamp } => {
+            let _ = write_safely(path, &theirs, stamp, || {});
+            Err("it changed as it was written: that change is kept, pick again".into())
+        }
+        Saved::Failed { why } => Err(why),
+    }
+}
+
 /// Writes `text` to `path` if its file is as `expect` says (none: no file there). Through a
 /// link, the file it names is written and the link stays. Written to a temporary file beside it,
 /// its mode copied, then swapped in with `renamex_np(RENAME_SWAP)`: the file displaced is looked
@@ -284,6 +303,61 @@ impl Workspace {
         self.dispatch(Action::ViewerKey { key: key.into() }, self.input, window, cx);
         cx.notify();
         true
+    }
+
+    /// The bar over an agent's file (`Model::agent_front`): its runner, model and effort, each a
+    /// chip that opens its picker. Top right, over the frontmatter's short lines.
+    pub(crate) fn front_bar(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use ottospace_core::front::Field;
+        use ottospace_core::row_menu::MenuOf;
+        self.model.agent_front(id)?;
+        let open = self.model.row_menu().and_then(|(menu, _)| match menu.row {
+            MenuOf::Front(pane, field) if pane == id => Some(field),
+            _ => None,
+        });
+        let chip = |field: Field| {
+            let shown = self.model.front_shown(id, field).unwrap_or_default();
+            div()
+                .id(gpui::SharedString::from(format!("agent-front-{id}-{}", field.key())))
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .when(open == Some(field), |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{shown} ▾"))
+                .child(self.controls.mark(format!("agent-front:{id}:{}", field.key())))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Front(id, field), false, window, cx)
+                }))
+                .tooltip(move |_, cx| {
+                    let tip = match field {
+                        Field::Runner => "Runner: who runs this agent",
+                        Field::Model => "Model: default is its runner's own",
+                        Field::Effort => "Effort: default is its model's own",
+                    };
+                    gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                })
+        };
+        Some(
+            div()
+                .absolute()
+                .top_1()
+                .right_3()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .rounded_md()
+                .bg(rgb(theme::RAISED))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .text_xs()
+                .text_color(rgb(theme::TEXT))
+                .child(chip(Field::Runner))
+                .child(chip(Field::Model))
+                .child(chip(Field::Effort)),
+        )
     }
 
     /// Over the viewer's foot while its file and its unsaved text disagree: why, and Keep mine,

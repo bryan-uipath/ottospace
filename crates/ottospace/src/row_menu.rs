@@ -52,6 +52,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),
+        MenuOf::Front(pane, field) => Some(format!("agent-front:{pane}:{}", field.key())),
         _ => None,
     }
 }
@@ -402,7 +403,7 @@ impl Workspace {
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
-            // A model's: its short name (a label, `haiku-5.5`), its check too; an effort's level; a ☕ row's as drawn.
+            // A model's: its short name (a label, `haiku-5.5`), its check too; an effort's level; a ☕ row's, an agent file bar's, as drawn.
             let label = match item {
                 ottospace_core::row_menu::Item::Model(_)
                 | ottospace_core::row_menu::Item::Effort(_)
@@ -410,7 +411,8 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
-                | ottospace_core::row_menu::Item::Persona(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::Persona(_)
+                | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
