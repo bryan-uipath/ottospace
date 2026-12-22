@@ -3905,7 +3905,7 @@ export interface WebConsoleReply {
   captured: Untrusted & { lines: ConsoleLine[] };
 }
 
-/** One request of `webNetwork`: never a header or a body. */
+/** One request of `webNetwork`: never a header. */
 export interface NetRequest {
   /** Without its query or fragment. */
   url: string;
@@ -3918,6 +3918,10 @@ export interface NetRequest {
   failed?: string;
   bytes: number | null;
   ms: number | null;
+  /** What it sent, its first 8 KB, only from a document under Develop. */
+  body?: string;
+  /** There was more, or it is not given. */
+  body_cut?: true;
 }
 
 /** `webNetwork`: the requests a held page made, oldest first; `total` counts every match. */

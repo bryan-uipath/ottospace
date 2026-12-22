@@ -17367,6 +17367,58 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let all = otto.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
     let rows = all["captured"]["requests"].as_array().cloned().unwrap_or_default();
     assert!(rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200), "{all}");
+    // Under Develop (the default profile, a page on this Mac): what a request sent, until the page goes elsewhere.
+    let eval = |expression: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        otto.raw(&json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression}).to_string())
+    };
+    let posts = |o: &Otto| {
+        std::thread::sleep(Duration::from_millis(1100));
+        o.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass, "pattern": "/api/post"}).to_string())
+    };
+    let post = |body: &str| format!("await fetch('/api/post', {{method: 'POST', body: {body}}}).then(r => r.status)");
+    assert_eq!(eval(&post("JSON.stringify({name: 'made-up'})"))["captured"]["value"], 404);
+    eval(&post("'x'.repeat(9000)"));
+    eval(&post("'x'.repeat(70000)"));
+    let pushed = eval("history.pushState({}, '', '/pushed'); location.pathname");
+    assert_eq!(pushed["captured"]["value"], "/pushed", "{pushed}");
+    let sent = posts(&otto)["captured"]["requests"].clone();
+    assert_eq!((&sent[0]["body"], &sent[0]["body_cut"]), (&json!(r#"{"name":"made-up"}"#), &Value::Null), "{sent}");
+    assert_eq!((sent[1]["body"].as_str().map(str::len), &sent[1]["body_cut"]), (Some(8192), &json!(true)));
+    assert_eq!((&sent[2]["body"], &sent[2]["body_cut"]), (&Value::Null, &json!(true)), "over 64 KB");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": plain}).to_string());
+    let gone = otto.wait_for("the bodies forgotten", |o| {
+        Some(posts(o)["captured"]["requests"].clone()).filter(|r| r[0]["status"] == 404 && r[0]["body"].is_null())
+    });
+    assert!(gone.as_array().is_some_and(|r| r.len() == 3 && r.iter().all(|r| r["body"].is_null())), "{gone}");
+    // A frame within the page forgets nothing; a load that fails (its error page) does.
+    let framed = "await new Promise(done => { const f = document.createElement('iframe'); f.onload = done; \
+                  f.src = '/plain'; document.body.append(f); }), 'framed'";
+    assert_eq!(eval(&post("'made-up still'"))["captured"]["value"], 404);
+    assert_eq!(eval(framed)["captured"]["value"], "framed");
+    assert_eq!(posts(&otto)["captured"]["requests"][3]["body"], "made-up still");
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead = format!("http://127.0.0.1:{closed}/");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": dead}).to_string());
+    let failed = otto.wait_for("the body forgotten", |o| {
+        Some(posts(o)["captured"]["requests"][3].clone()).filter(|r| r["status"] == 404 && r["body"].is_null())
+    });
+    assert_eq!(failed["body_cut"], true, "it had one: {failed}");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": plain}).to_string());
+    otto.wait_for("the plain page again", |_| {
+        (eval("document.body.innerText")["captured"]["value"] == "made-up plain page").then_some(())
+    });
+    // A grant taken away forgets them too, given back or not.
+    assert_eq!(eval(&post("'made-up again'"))["captured"]["value"], 404);
+    assert_eq!(posts(&otto)["captured"]["requests"][4]["body"], "made-up again");
+    let robot = otto.control(&format!("agent:{page}"));
+    for item in ["agent-item:1", "agent-item:2"] {
+        otto.user_click(at(robot, 0.5, 0.5));
+        otto.user_click(at(otto.control(item), 0.5, 0.5));
+    }
+    let back = posts(&otto);
+    assert_eq!(back["captured"]["requests"][4]["status"], 404, "{back}");
+    assert!(back["captured"]["requests"][4]["body"].is_null(), "{back}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

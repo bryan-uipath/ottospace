@@ -700,7 +700,8 @@ fn bare_url(url: &str) -> Option<String> {
 /// One request `web_network` lists: its address without sign-in, query or fragment (a token rides
 /// there), method, Chromium's type (`Document`, `XHR`, `Fetch`, `Script`..), status (none until
 /// answered), why it failed (`net::ERR_..`, `canceled`), bytes over the wire and its time in ms.
-/// Never a header or a body.
+/// Never a header. `body`: what it sent, only from a document under Develop (`Net::develop`), its
+/// first `NET_BODY` bytes; `body_cut`: there was more, or it is not given.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct NetRow {
     pub url: String,
@@ -712,6 +713,16 @@ pub struct NetRow {
     pub failed: Option<String>,
     pub bytes: Option<u64>,
     pub ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub body_cut: bool,
+}
+
+impl NetRow {
+    fn forget(&mut self) {
+        self.body_cut |= self.body.take().is_some();
+    }
 }
 
 /// The requests a page a task holds made, heard from its DevTools `Network` events: at most
@@ -722,7 +733,20 @@ pub struct Net {
     /// seconds, and number in the order heard (`Quiet`: a new one is activity).
     rows: Vec<(Option<String>, f64, NetRow, u64)>,
     heard: u64,
+    /// Bodies are kept, from a document its profile's `devtools` lets a task develop; none: never.
+    develop: Option<Devtools>,
+    /// The page's documents by frame, each its loader id, since it last went to another; none: it has
+    /// not since bodies are kept, so every request is its own.
+    live: Option<HashMap<String, String>>,
 }
+
+/// The most of one request's body kept, of a page's bodies together (the oldest go first), and of a
+/// reply's (the newest are given), in bytes.
+pub const NET_BODY: usize = 8 * 1024;
+const NET_BODIES: usize = 256 * 1024;
+const NET_BODIES_LISTED: usize = 64 * 1024;
+/// The longest body Chromium sends with its request's event; a longer one comes as cut, with none.
+pub const NET_BODY_SENT: usize = 64 * 1024;
 
 /// The most requests a page keeps, and a reply lists (`web_network`'s `limit`, default 50).
 pub const NET_KEPT: usize = 500;
@@ -743,6 +767,67 @@ impl Net {
         "Network.webSocketClosed",
     ];
 
+    /// Whether bodies are kept from now, and where (`Model::web_bodies`). Any change forgets those kept.
+    pub fn develop(&mut self, devtools: Option<Devtools>) {
+        if self.develop != devtools {
+            (self.develop, self.live) = (devtools, None);
+            self.rows.iter_mut().for_each(|(_, _, row, _)| row.forget());
+        }
+    }
+
+    /// Whether bodies are kept: then `navigated` is to hear each `Page.frameNavigated`.
+    pub fn developed(&self) -> bool {
+        self.develop.is_some()
+    }
+
+    /// A `Page.frameNavigated`: a frame's document committed, an error page or one Back restored too,
+    /// never a `pushState`. The page's own: the bodies of the one before are forgotten, and one it
+    /// sends as it goes (a beacon) is no longer kept.
+    pub fn navigated(&mut self, params: &serde_json::Value) {
+        let frame = &params["frame"];
+        let text = |key: &str| frame[key].as_str().unwrap_or_default().to_string();
+        let document = (text("id"), text("loaderId"));
+        if frame["parentId"].is_string() {
+            if let Some(live) = &mut self.live {
+                live.insert(document.0, document.1);
+            }
+            return;
+        }
+        self.live = Some([document].into());
+        self.rows.iter_mut().for_each(|(_, _, row, _)| row.forget());
+    }
+
+    /// A `Page.frameDetached`: that frame's document is gone.
+    pub fn detached(&mut self, params: &serde_json::Value) {
+        if let (Some(live), Some(frame)) = (&mut self.live, params["frameId"].as_str()) {
+            live.remove(frame);
+        }
+    }
+
+    /// What request `params` sent, on its row, the last one.
+    fn keep_body(&mut self, params: &serde_json::Value) {
+        let request = &params["request"];
+        let from = params["documentURL"].as_str().unwrap_or_default();
+        // A navigation's form was the page before's, whose address this event does not say.
+        let kept = params["type"].as_str() != Some("Document")
+            && self.develop.is_some_and(|devtools| develops(from, devtools).is_ok())
+            && self.live.as_ref().is_none_or(|live| live.values().any(|of| params["loaderId"].as_str() == Some(of)));
+        let on = self.develop.is_some();
+        let Some((_, _, row, _)) = self.rows.last_mut().filter(|_| on) else { return };
+        let Some(sent) = request["postData"].as_str().filter(|_| kept) else {
+            // Another document's, a navigation's, over `NET_BODY_SENT` or a file's: said, not given.
+            row.body_cut = request["hasPostData"].as_bool() == Some(true);
+            return;
+        };
+        let body = crate::transcript::cut(sent, NET_BODY).to_string();
+        (row.body_cut, row.body) = (body.len() < sent.len(), Some(body));
+        self.cap_bodies(NET_BODIES);
+    }
+
+    fn cap_bodies(&mut self, most: usize) {
+        cap_bodies(self.rows.iter_mut().rev().map(|(_, _, row, _)| row), most);
+    }
+
     /// One `Network` event of `EVENTS`.
     pub fn heard(&mut self, method: &str, params: &serde_json::Value) {
         let Some(id) = params["requestId"].as_str() else { return };
@@ -755,9 +840,19 @@ impl Net {
             matches!(scheme.as_str(), "http" | "https" | "ws" | "wss")
         };
         let push = |net: &mut Net, url: &str, method: &str, kind: &str| {
-            let Some(url) = bare_url(url).filter(|_| web(url)) else { return };
+            let Some(url) = bare_url(url).filter(|_| web(url)) else { return false };
             let (method, kind) = (method.chars().take(16).collect(), kind.chars().take(32).collect());
-            let row = NetRow { url, method, kind, status: None, failed: None, bytes: None, ms: None };
+            let row = NetRow {
+                url,
+                method,
+                kind,
+                status: None,
+                failed: None,
+                bytes: None,
+                ms: None,
+                body: None,
+                body_cut: false,
+            };
             // Full: the oldest ended row goes, one in flight only if none has ended (`Quiet` counts them).
             if net.rows.len() >= NET_KEPT {
                 let ended = net.rows.iter().position(|(of, ..)| of.is_none()).unwrap_or(0);
@@ -765,6 +860,7 @@ impl Net {
             }
             net.heard += 1;
             net.rows.push((Some(id.to_string()), at, row, net.heard));
+            true
         };
         match method {
             "Network.requestWillBeSent" => {
@@ -778,7 +874,9 @@ impl Net {
                 let request = &params["request"];
                 let url = request["url"].as_str().unwrap_or_default();
                 let method = request["method"].as_str().unwrap_or("GET");
-                push(self, url, method, params["type"].as_str().unwrap_or("Other"));
+                if push(self, url, method, params["type"].as_str().unwrap_or("Other")) {
+                    self.keep_body(params);
+                }
             }
             // A WebSocket's handshake (its frames never).
             "Network.webSocketCreated" => {
@@ -833,8 +931,22 @@ impl Net {
         let matched: Vec<&NetRow> =
             (self.rows.iter().map(|(_, _, row, _)| row)).filter(|row| holds(&row.url, pattern)).collect();
         let limit = limit.unwrap_or(50).min(NET_LISTED);
-        let shown = matched[matched.len().saturating_sub(limit)..].iter().map(|row| (*row).clone()).collect();
+        let mut shown: Vec<NetRow> =
+            matched[matched.len().saturating_sub(limit)..].iter().map(|row| (*row).clone()).collect();
+        cap_bodies(shown.iter_mut().rev(), NET_BODIES_LISTED);
         (shown, matched.len())
+    }
+}
+
+/// The bodies of `rows`, newest first, kept while they fit in `most` bytes; an older one is cut whole.
+fn cap_bodies<'a>(rows: impl Iterator<Item = &'a mut NetRow>, most: usize) {
+    let mut left = Some(most);
+    for row in rows {
+        let Some(size) = row.body.as_ref().map(String::len) else { continue };
+        left = left.and_then(|left| left.checked_sub(size));
+        if left.is_none() {
+            (row.body, row.body_cut) = (None, true);
+        }
     }
 }
 
@@ -1537,6 +1649,86 @@ mod tests {
         }
         assert_eq!(net.list(Some("api.example"), None).1, 0);
         assert_eq!(net.list(None, Some(9999)).0.len(), NET_LISTED);
+    }
+
+    /// What a page's own document posts, `body` from `document`, its loader `loader`.
+    fn posted(id: &str, document: &str, loader: &str, body: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"requestId": id, "loaderId": loader, "documentURL": document, "timestamp": 1.0, "type": "Fetch",
+            "request": {"url": format!("https://api.example/{id}"), "method": "POST", "hasPostData": true, "postData": body}})
+    }
+
+    #[test]
+    fn a_requests_body_is_kept_only_from_a_document_under_develop() {
+        use serde_json::json;
+        const DEV: &str = "http://localhost:5174/";
+        let body = |net: &Net, id: &str| {
+            let (rows, _) = net.list(Some(&format!("example/{id}")), None);
+            rows.last().and_then(|row| row.body.clone())
+        };
+        let mut net = Net::default();
+        let send = "Network.requestWillBeSent";
+        net.heard(send, &posted("before", DEV, "L1", json!("made-up")));
+        assert_eq!(body(&net, "before"), None, "not under Develop");
+        net.develop(Some(Devtools::Local));
+        assert_eq!(body(&net, "before"), None, "nor once it is: never kept");
+        net.heard(send, &posted("a", DEV, "L1", json!("{\"n\":1}")));
+        net.heard(send, &posted("site", "https://made-up.example/", "L1", json!("made-up")));
+        assert_eq!((body(&net, "a").as_deref(), body(&net, "site")), (Some("{\"n\":1}"), None), "devtools: local");
+        // The same grant again keeps them; another forgets them.
+        net.develop(Some(Devtools::Local));
+        assert!(body(&net, "a").is_some());
+        net.develop(None);
+        net.develop(Some(Devtools::Local));
+        assert_eq!(body(&net, "a"), None, "a grant taken away and given back");
+        // A form that navigates: the page before's, never kept.
+        net.heard(send, &posted("b", DEV, "L1", json!("old")));
+        let mut form = posted("form", DEV, "L2", json!("made-up"));
+        form["type"] = json!("Document");
+        net.heard(send, &form);
+        assert!(body(&net, "b").is_some() && body(&net, "form").is_none());
+        assert!(net.list(Some("example/form"), None).0[0].body_cut, "said, not given");
+        // A frame within the page forgets nothing; the page's next document (an error page too) does.
+        let went = |frame: &str, parent: Option<&str>, loader: &str| json!({"frame": {"id": frame, "parentId": parent, "loaderId": loader}});
+        net.navigated(&went("inner", Some("top"), "L1a"));
+        assert!(body(&net, "b").is_some());
+        net.navigated(&went("top", None, "L2"));
+        let row = net.list(Some("example/b"), None).0.remove(1);
+        assert_eq!((row.body, row.body_cut), (None, true), "it had one");
+        // The last page's beacon, or its redirect, heard late: not kept. The page's own and its frames' are.
+        net.heard(send, &posted("beacon", DEV, "L1", json!("late")));
+        net.navigated(&went("inner", Some("top"), "L2a"));
+        net.heard(send, &posted("c", DEV, "L2", json!("new")));
+        net.heard(send, &posted("d", DEV, "L2a", json!("inner")));
+        assert_eq!(body(&net, "beacon"), None);
+        assert_eq!((body(&net, "c").as_deref(), body(&net, "d").as_deref()), (Some("new"), Some("inner")));
+        net.detached(&json!({"frameId": "inner", "reason": "remove"}));
+        assert_eq!(net.live.as_ref().map(HashMap::len), Some(1), "a frame gone is forgotten");
+        assert_eq!(net.list(None, None).1, 8, "their rows stay");
+    }
+
+    #[test]
+    fn a_requests_body_is_cut_and_so_are_a_pages_and_a_replys() {
+        use serde_json::json;
+        let mut net = Net::default();
+        net.develop(Some(Devtools::On));
+        let send = |net: &mut Net, id: &str, body: serde_json::Value| {
+            net.heard("Network.requestWillBeSent", &posted(id, "https://made-up.example/", "L1", body));
+            net.list(None, Some(1)).0.remove(0)
+        };
+        // Cut between characters: `é` is two bytes.
+        let row = send(&mut net, "long", json!(format!("x{}", "é".repeat(NET_BODY))));
+        assert_eq!((row.body.map(|b| b.len()), row.body_cut), (Some(NET_BODY - 1), true));
+        let row = send(&mut net, "unsent", json!(null));
+        assert_eq!((row.body, row.body_cut), (None, true), "too long for the event");
+        for n in 0..40 {
+            send(&mut net, &format!("n{n}"), json!("y".repeat(NET_BODY)));
+        }
+        let (rows, _) = net.list(None, None);
+        let given: Vec<bool> = rows.iter().map(|row| row.body.is_some()).collect();
+        assert_eq!(given.iter().filter(|given| **given).count(), NET_BODIES_LISTED / NET_BODY);
+        assert!(given[rows.len() - 1] && !given[2] && rows[2].body_cut, "the newest");
+        let kept = net.rows.iter().filter_map(|(_, _, row, _)| row.body.as_ref()).map(String::len).sum::<usize>();
+        assert_eq!(kept, NET_BODIES);
     }
 
     #[test]

@@ -20001,8 +20001,11 @@ mod tests {
         let dev = open(&mut m, "https://localhost:5174/");
         assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
         assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!((m.web_bodies(dev), m.web_bodies(site)), (Some(Devtools::Local), Some(Devtools::Local)));
+        assert!(m.develops_now(dev).is_ok() && m.develops_now(site).is_err(), "and none given of a site's page");
         assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert_eq!(m.web_bodies(dev), None);
         assert!(
             m.develops(dev, "https://localhost:5174").is_err(),
             "lowered while a script ran: its result is dropped"
