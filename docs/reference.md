@@ -1716,7 +1716,8 @@ click between two cards goes to the app.
   third card.
 - **One line**: text too long is cut with an ellipsis; point at the card and it shows all of it,
   wrapped (at most eight lines), growing upward, the cards over it moving up meanwhile. A settings
-  problem offers **Open settings**; a meeting with a link, **Join**; a workspace closed,
+  problem offers **Open settings** and **Dispatch to worker** (a task, in a workspace of its own, whose
+  agent is told every problem and fixes the file; only your click starts it); a meeting with a link, **Join**; a workspace closed,
   **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step

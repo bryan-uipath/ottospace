@@ -2425,6 +2425,7 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::StartFresh,
     |_| Action::EditSettings,
+    |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
         axis: g.axis(),
@@ -3857,6 +3858,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
@@ -6918,9 +6920,10 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal takes one off the bar, and only a
-        // read of the settings (their line fixed or changed) puts one back. No input: one effect.
-        let dismisses = matches!(action, Action::NoticeDismiss { .. });
+        // A notice is said to the user: only their dismissal (or their dispatch of the settings' line)
+        // takes one off the bar, and only a read of the settings (their line fixed or changed) puts
+        // one back. No input: one effect.
+        let dismisses = matches!(action, Action::NoticeDismiss { .. } | Action::SettingsDispatch { .. });
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
             (dismisses && origin == Origin::User) || reads || m.notice_hidden == hidden,

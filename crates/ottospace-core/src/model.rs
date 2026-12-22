@@ -2323,6 +2323,11 @@ pub enum Action {
     /// Open Settings: a tab titled "Settings" whose terminal runs the user's editor on
     /// `settings.json`, or the one opened so that is still there. Only the user's.
     EditSettings,
+    /// The toast's "Dispatch to worker": a new task, in a space of its own, whose agent (the default one)
+    /// fixes what is wrong in `file` (`settings.json`, absolute), told each problem. Only the user's.
+    SettingsDispatch {
+        file: String,
+    },
     /// The file at `path` (absolute) in a viewer: in `beside` (default: the focused pane) if it
     /// is empty, else split from it along `axis`. `reuse`: the viewer `beside` opened before, in
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
@@ -4042,6 +4047,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
+                | Action::SettingsDispatch { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -4635,6 +4641,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -5366,6 +5373,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -8083,7 +8091,7 @@ impl Model {
                 Some(crate::layout_file::USERS_ALONE)
             }
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
-            Action::EditSettings => Some(SETTINGS_USERS),
+            Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
             Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                 Some("only ottospace reads settings.json")
@@ -8809,7 +8817,8 @@ impl Model {
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
             | Action::EditSettings
-            | Action::HostSignIn { .. } => Some(true),
+            | Action::HostSignIn { .. }
+            | Action::SettingsDispatch { .. } => Some(true),
             _ => None,
         }
     }
@@ -11378,6 +11387,7 @@ impl Model {
                 effects.push(Effect::ForgetLayout);
             }
             Action::EditSettings => self.edit_settings(effects),
+            Action::SettingsDispatch { file } => self.settings_dispatch(&file, effects),
             Action::OpenFile { path, axis, beside, at, owner: Some(owner), tab, .. } => {
                 self.open_file_owned(path, axis, beside, at, owner, tab, effects)
             }
@@ -16258,6 +16268,21 @@ impl Model {
         id
     }
 
+    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it. The toast's line is put
+    /// aside, as dismissed, so a second click files no second task. Nothing wrong: no task.
+    fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
+        let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
+        let kind = self.settings_kind();
+        let id = self.file("Fix settings.json".into(), 3, State::Captured);
+        let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
+        self.tasks.set_folder(id, folder);
+        self.tasks.set_body(id, Some(body));
+        self.assign(id, Assign::default());
+        self.notice_hidden.retain(|hidden| hidden.kind != kind);
+        self.notice_hidden.push(crate::notice::Notice { kind, text: line });
+        self.talk_to(Subject::Task(id), true, effects);
+    }
+
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
@@ -17695,6 +17720,7 @@ mod tests {
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
         Action::RoutineDiscuss { .. },
+        Action::SettingsDispatch { .. },
         Action::RoutineNew,
         Action::AgentDraft { .. },
         Action::RoutineReport { .. },
@@ -18254,6 +18280,7 @@ mod tests {
             },
             Action::StartFresh,
             Action::EditSettings,
+            Action::SettingsDispatch { file: "/o/settings.json".into() },
             Action::OpenFile {
                 path: "/w/a.md".into(),
                 axis: Axis::Right,
@@ -19392,7 +19419,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings => Some(SETTINGS_USERS),
+                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads settings.json")
                     }
@@ -20138,6 +20165,44 @@ mod tests {
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
+    }
+
+    #[test]
+    fn a_settings_problem_dispatched_starts_one_task_told_every_problem() {
+        let read = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        let dispatch = || Action::SettingsDispatch { file: "/o/settings.json".into() };
+        let mut m = Model::default();
+        // Nothing wrong: nothing to dispatch.
+        read(&mut m, "{}");
+        assert_eq!((m.update(dispatch()), m.tasks.list.len()), (vec![], 0));
+        read(&mut m, r#"{"editor": {"vim": true}, "opacity": "high"}"#);
+        // An agent starts only by the user's hand.
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(m.refusal(&dispatch(), origin), Some(SETTINGS_USERS));
+            assert_eq!((m.update(dispatch().sent_by(origin)), m.tasks.list.len()), (vec![], 0));
+        }
+        let effects = m.update(dispatch());
+        let task = m.tasks.list.last().cloned().expect("a task");
+        assert_eq!((task.title.as_str(), m.space()), ("Fix settings.json", &Owner::Task { id: task.id }));
+        let told = effects.iter().find_map(|e| match e {
+            Effect::StartAgent { start: agents::Start::New(launch), cwd, .. } => {
+                Some((launch.body.clone()?, cwd.clone()))
+            }
+            _ => None,
+        });
+        let (body, cwd) = told.expect("its agent starts");
+        assert_eq!(cwd.as_deref(), Some("/o"));
+        for said in ["/o/settings.json", "unknown field `editor`", "opacity: "] {
+            assert!(body.contains(said), "{said}: {body}");
+        }
+        // The line is put aside until it says something else.
+        let line = m.settings_line().expect("still wrong");
+        let said = crate::notice::Notice { kind: crate::notice::Kind::SettingsProblem, text: line };
+        assert_eq!(m.notice_hidden, [said]);
+        read(&mut m, "{,}");
+        assert!(m.notice_hidden.is_empty());
     }
 
     #[test]
@@ -29987,7 +30052,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings => Some(SETTINGS_USERS),
+                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads settings.json")
                     }

@@ -937,6 +937,7 @@ enum Mark {
     ToastClose(usize),
     ToastOffer(usize),
     ToastNewTask(usize),
+    ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
     /// The new-task box's Switch, while it is pinned to another space.
@@ -12785,6 +12786,7 @@ impl Render for Workspace {
                     | Mark::ToastClose(_)
                     | Mark::ToastOffer(_)
                     | Mark::ToastNewTask(_)
+                    | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
                     | Mark::ComposeSwitch
