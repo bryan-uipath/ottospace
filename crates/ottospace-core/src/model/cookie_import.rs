@@ -1,4 +1,4 @@
-//! The import dialog of a web pane's ⋯ menu (`cookie_import` flag): the shell lists Chrome's
+//! The import dialog of a web pane's ⋯ menu: the shell lists Chrome's
 //! profiles and their sites, the user ticks sites, the shell reads their rows, the core plans the
 //! writes (`cookie_import::plan`), the shell writes them into the pane's profile. Each of the
 //! shell's replies names the import (`id`): one cancelled or replaced is unheard.
@@ -183,14 +183,6 @@ impl Model {
             }
         }
     }
-
-    /// The flag turned off: the dialog goes and Chrome's copy with it. A write under way still
-    /// lands; its end is unheard.
-    pub(super) fn cookie_import_off(&mut self, effects: &mut Vec<Effect>) {
-        if self.cookie_import.take().is_some() {
-            effects.push(Effect::CookieImportEnd);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -198,7 +190,6 @@ mod tests {
     use super::super::web::WebStep;
     use super::super::{Action, Effect, Kind, Model, Origin, PaneId};
     use crate::cookie_import::{self, Failure, Row, SameSite, SourceProfile, Stage, Write};
-    use crate::features::{Feature, Features};
 
     /// A web pane, opened as a link opens one.
     fn web(m: &mut Model) -> PaneId {
@@ -240,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn a_web_panes_dots_offer_the_import_while_its_flag_is_on() {
+    fn a_web_panes_dots_offer_the_import() {
         use crate::row_menu::{Item, MenuOf};
         let mut m = Model::default();
         let pane = web(&mut m);
@@ -249,8 +240,6 @@ mod tests {
         let effects = m.update(Action::RowMenuChoose { index: None });
         assert!(effects.contains(&Effect::CookieSources { id: 1, source: None }), "{effects:?}");
         assert!(m.cookie_import.as_ref().is_some_and(|d| d.pane == pane));
-        m.update(Action::SetFeatures { features: Features::default() });
-        assert!(m.menu_items(&MenuOf::Pane(pane)).is_empty(), "flag off: no item");
     }
 
     /// `listed`, then Import and one row read.
@@ -446,17 +435,6 @@ mod tests {
         let (mut m, ..) = listed();
         assert_eq!(m.update(Action::CookieImportClose), [Effect::CookieImportEnd]);
         assert!(m.cookie_import.is_none());
-    }
-
-    #[test]
-    fn the_flag_turned_off_ends_the_import_and_a_new_one_opens_after() {
-        let (mut m, pane, id) = writing();
-        let effects = m.update(Action::SetFeatures { features: Features::all().with(Feature::CookieImport, false) });
-        assert!(effects.contains(&Effect::CookieImportEnd), "{effects:?}");
-        assert!(m.cookie_import.is_none());
-        m.update(Action::SetFeatures { features: Features::all() });
-        assert!(m.update(Action::CookieImportWritten { id, written: 1, refused: 0, fatal: false }).is_empty());
-        assert_eq!(m.update(Action::CookieImportOpen { pane }), [Effect::CookieSources { id: id + 1, source: None }]);
     }
 
     #[test]

@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 41] = [
+const TOOLS: [Tool; 42] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -300,6 +300,17 @@ const TOOLS: [Tool; 41] = [
         ],
     },
     Tool {
+        name: "agent_memory",
+        about: "Your memory across tasks. Save as you go what a later task needs: the user's \
+            preferences and corrections, repo facts. Same key replaces; a key, no note, forgets.",
+        cmd: Some("agent_memory"),
+        args: &[
+            ("note", "string", "max 500 chars", false),
+            ("key", "string", "short id", true),
+            ("scope", "string", "general|repo", false),
+        ],
+    },
+    Tool {
         name: "task_evidence",
         about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
@@ -452,7 +463,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()

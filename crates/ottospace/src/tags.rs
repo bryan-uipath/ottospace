@@ -51,12 +51,15 @@ pub struct Read {
     pub repo: Option<String>,
 }
 
+/// The agents folder as read: its saved agents, and each one's memory (`<name>.memory.md`).
+pub type Folder = (Vec<Saved>, Vec<(String, String)>);
+
 pub struct Reader {
     jobs: Sender<Job>,
     read: Receiver<Read>,
-    /// The saved agents, each time they read differently: who an `@name` of one starts. Sent
-    /// before the `Read` they were read with.
-    saved: Receiver<Vec<Saved>>,
+    /// The saved agents and their memories, each time they read differently: who an `@name` of
+    /// one starts. Sent before the `Read` they were read with.
+    saved: Receiver<Folder>,
 }
 
 impl Reader {
@@ -69,13 +72,13 @@ impl Reader {
             let (agents_dir, globals) = (agents_dir(), config::skills_globals());
             // The core's own list replaces these (`ModelsRead`).
             let models = Models::with(config::get().settings.agent_models.as_ref(), &Default::default());
-            let read_saved = || agents_dir.as_deref().map(read_agents).unwrap_or_default();
+            let read_saved = || agents_dir.as_deref().map(read_folder).unwrap_or_default();
             // The saved agents last sent; sent again only when they read differently.
             let mut saved = read_saved();
             // At start, the names and saved agents: a task filed earlier starts its saved agent's runner.
             let first = Job { call: 0, line: String::new(), typing: None, repo: None, names: true };
             if send_saved.send(saved.clone()).is_err()
-                || send.send(read(first, &models, &saved, globals.as_ref())).is_err()
+                || send.send(read(first, &models, &saved.0, globals.as_ref())).is_err()
             {
                 return;
             }
@@ -118,7 +121,7 @@ impl Reader {
                             }
                         }
                     }
-                    if send.send(read(job, &models, &saved, globals.as_ref())).is_err() {
+                    if send.send(read(job, &models, &saved.0, globals.as_ref())).is_err() {
                         return;
                     }
                     ottospace_mac::wake::post();
@@ -137,9 +140,9 @@ impl Reader {
         self.read.try_iter().collect()
     }
 
-    /// The saved agents as last read, if they changed since the last take. Taken before `take`:
-    /// a `Read` comes after the agents read with it.
-    pub fn take_saved(&self) -> Option<Vec<Saved>> {
+    /// The saved agents and memories as last read, if they changed since the last take. Taken
+    /// before `take`: a `Read` comes after the agents read with it.
+    pub fn take_saved(&self) -> Option<Folder> {
         self.saved.try_iter().last()
     }
 }
@@ -209,6 +212,11 @@ pub(crate) fn agents_dir() -> Option<PathBuf> {
 /// The saved agents as they read now: at start, before the reader's thread has sent any.
 pub(crate) fn saved_agents() -> Vec<Saved> {
     agents_dir().as_deref().map(read_agents).unwrap_or_default()
+}
+
+/// The agents folder `dir` as it reads now.
+fn read_folder(dir: &Path) -> Folder {
+    (read_agents(dir), ottospace_routines::agents::memories(dir))
 }
 
 /// The saved agents in `dir`. A `secretary.md` (the briefer's old name) becomes `briefer.md` first,

@@ -41,6 +41,7 @@ import {
   taskDecisionReply,
   taskNewReply,
   taskHandoffReply,
+  agentMemoryReply,
   sessionSearchReply,
   handoffReply,
   evidenceAttachReply,
@@ -129,6 +130,7 @@ import type {
   TaskBriefReply,
   TaskDecisionReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   HandoffReply,
   SessionSearchReply,
   TaskId,
@@ -486,6 +488,11 @@ export class Client {
     files?: string[];
   }): Promise<TaskHandoffReply> {
     return taskHandoffReply(await this.send({ cmd: "task_handoff", ...args }));
+  }
+  /** Saves a note to the caller's task's agent's memory (its pass): `scope` general or repo; a
+   * `key` replaces that note, a key with no `note` forgets it. */
+  async agentMemory(args: { key: string; note?: string; scope?: "general" | "repo" }): Promise<AgentMemoryReply> {
+    return agentMemoryReply(await this.send({ cmd: "agent_memory", ...args }));
   }
   /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
   async handoff(args: { id?: number } = {}): Promise<HandoffReply> {

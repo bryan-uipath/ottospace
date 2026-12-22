@@ -300,7 +300,9 @@ impl Model {
             Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
                 return Some(BAD_RECT);
             }
-            Action::AppOpen { region: Some(region), .. } if !sized(*region) => return Some(BAD_RECT),
+            Action::AppOpen { region: Some(region), .. } if !sized(*region) && origin != Origin::User => {
+                return Some(BAD_RECT);
+            }
             Action::WindowPlace { window, .. } => vec![*window],
             Action::WindowTile { windows, .. } if windows.is_empty() && origin != Origin::User => {
                 return Some(NO_WINDOWS);
@@ -386,7 +388,8 @@ impl Model {
                 self.arrange(ids.into_iter().zip(frames).collect(), by_user, effects);
             }
             Action::AppOpen { app, region } => {
-                if let Some(region) = region {
+                // The user's own with a rect of no size: opened, placed nowhere.
+                if let Some(region) = region.filter(|region| sized(*region)) {
                     let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
                     self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
                     self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });

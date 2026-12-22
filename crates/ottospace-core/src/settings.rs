@@ -133,6 +133,10 @@ pub struct Settings {
     /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
+    /// Every web profile keeps its session cookies over a quit (an imported sign-in's often are).
+    /// Kept under Chromium's fixed key, not the Keychain. Default: false. Read at start.
+    #[serde(default)]
+    pub web_session_cookies: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
     /// section. Default: true. False: no session file is ever read.
     #[serde(default)]
@@ -1033,6 +1037,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         repos_prs: _,
         wheel_to_apps: _,
         web_go_loopback: _,
+        web_session_cookies,
         sessions,
         session_dirs,
         // Told to the core again on each good read.
@@ -1110,6 +1115,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("terminal", *terminal != started.terminal),
         ("repos", *repos != started.repos),
         ("tasks", *tasks != started.tasks),
+        ("web_session_cookies", web_session_cookies.unwrap_or(false) != started.web_session_cookies.unwrap_or(false)),
         ("sessions", *sessions != started.sessions),
         ("session_dirs", *session_dirs != started.session_dirs),
         ("agent_models", *agent_models != started.agent_models),
@@ -1899,6 +1905,8 @@ mod tests {
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
         assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
+        assert_eq!(Settings::default().web_session_cookies, None, "off unless named");
+        assert_eq!(Settings::parse(r#"{"web_session_cookies": true}"#).unwrap().web_session_cookies, Some(true));
     }
 
     #[test]
@@ -1915,7 +1923,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

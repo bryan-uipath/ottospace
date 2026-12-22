@@ -328,6 +328,18 @@ pub enum Request {
         #[serde(default)]
         files: Vec<String>,
     },
+    /// Saves a note to the memory of the agent of the live task named by the caller's pass
+    /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
+    /// task's repository's section. A `key` replaces that note; a key with no `note` forgets it.
+    /// The reply is `{"ok":true,"memory":{"agent":"bob","section":"General"}}`; never in the state.
+    AgentMemory {
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        scope: Option<String>,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.

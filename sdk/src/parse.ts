@@ -75,6 +75,7 @@ import type {
   SessionHit,
   SessionSearchReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   Filed,
   FiledRow,
   WorkspaceReply,
@@ -1295,6 +1296,14 @@ function handoffSeen(value: unknown, at: string): HandoffSeen {
     at: num(o.at, `${at}.at`),
     runner: orNull(str)(o.runner, `${at}.runner`),
     replaced: num(o.replaced, `${at}.replaced`),
+  };
+}
+
+export function agentMemoryReply(value: unknown): AgentMemoryReply {
+  const memory = fields(fields(value, "reply").memory, "memory");
+  return {
+    ok: true,
+    memory: { agent: str(memory.agent, "memory.agent"), section: str(memory.section, "memory.section") },
   };
 }
 
@@ -2630,7 +2639,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
+  if (value === "side_questions" || value === "whisper" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2940,13 +2949,13 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "routine_file", "delete_routine", "discuss", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history", "changes", "machines",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task", "back", "agent_colour", "agent", "desktop_app", "grant",
+      "task", "back", "agent_colour", "agent", "front", "desktop_app", "grant",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);

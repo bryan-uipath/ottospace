@@ -1099,7 +1099,8 @@ impl Workspace {
         let subject = chat.subject.clone();
         let (key, mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
         // ↵ held on a question card: one answer, not the next tab's and Send's too.
-        if event.is_held && key == "enter" && chat.form().is_some() {
+        // Nor, on the `@` dropdown or the tag it just finished, the send of a tag alone.
+        if event.is_held && key == "enter" && (chat.form().is_some() || self.model.mention_holds()) {
             return cx.stop_propagation();
         }
         // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
@@ -1110,7 +1111,9 @@ impl Workspace {
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
-        let what = self.model.suggestion_key(key, mods).or_else(queued);
+        // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
+        let suggested = || self.model.suggestion_key(key, mods);
+        let what = self.model.mention_key(key, mods).or_else(suggested).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
@@ -3756,6 +3759,8 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // Its last message tagged several agents: sent as typed; a call of them comes later.
+        let hint = self.model.mention_hint(subject).filter(|_| !editing && !card).unwrap_or(hint);
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
@@ -3858,6 +3863,76 @@ impl Workspace {
             )
             .children(foot)
             .children(strip)
+            .children(self.mention_list(cx))
+    }
+
+    /// The `@` dropdown over the composer (`Model::mention_menu`): each agent's dot, its name,
+    /// what it runs. A click takes the row, as ↵ does; the field keeps the keyboard.
+    fn mention_list(&self, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
+        let menu = self.model.mention_menu()?;
+        let most = ottospace_core::complete::MAX_ROWS;
+        let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
+        let rows = menu.rows.iter().enumerate().skip(from).take(most).map(|(index, row)| {
+            let colour = self.model.mention_colour(&row.name);
+            let dot = div()
+                .size(px(10.))
+                .flex_none()
+                .children(colour.map(|colour| crate::home::dot(theme::identity(Some(colour))).size(px(10.))));
+            let control = format!("talk:mention:{index}");
+            div()
+                .id(("talk-mention", index))
+                .relative()
+                .h(px(theme::CONTROL))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .cursor_pointer()
+                .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(dot)
+                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(format!("@{}", row.name)))
+                .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(row.detail.clone()))
+                .child(self.controls.mark(control))
+                // On the press: the field keeps the keyboard and its cursor.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        let act = ottospace_core::model::mention::Mention::Take { index };
+                        this.dispatch(Action::TalkMention { act }, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        });
+        let list = div()
+            .absolute()
+            .left_3()
+            .bottom_full()
+            .mb_1()
+            .w(px(340.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .bg(rgb(theme::BACKGROUND))
+            .border_1()
+            .border_color(rgb(theme::BORDER_STRONG))
+            .shadow(crate::dialog::shadow())
+            .occlude()
+            .children(rows)
+            .children(menu.rows.len().checked_sub(most).filter(|more| *more > 0).map(|more| {
+                let note = format!("{more} more: ↑ ↓");
+                div()
+                    .h(px(theme::CONTROL))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child(note)
+            }));
+        Some(gpui::deferred(list))
     }
 
     /// The brief's choices over the empty composer, the recommended one lit: a click or ⌥1–3 puts
