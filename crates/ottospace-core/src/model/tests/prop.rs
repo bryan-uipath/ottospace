@@ -15354,6 +15354,9 @@ fn the_users_app_open_of_no_size_ends_a_marks_wait() {
         Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
         Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Seed 196: a system's close of a hidden tab holding a pane of the shown chat took its keys: the
 /// tab on show was asked for before the closed tab's place was taken out of `active`.
