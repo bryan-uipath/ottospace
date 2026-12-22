@@ -1,0 +1,16 @@
+# A routine run's ⋯: Discuss starts a task about that run, told the routine's file, reports and notes.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":500}
+{"click":"routine-arm:0","at":[5,0.5]}
+{"settle":500}
+{"hover":"routine-runrow:3"}
+{"settle":200}
+{"shot":"hover"}
+{"click":"routine-runmenu:3"}
+{"settle":200}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"settle":1500}
+{"shot":"task"}

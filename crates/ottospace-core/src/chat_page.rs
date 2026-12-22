@@ -1189,6 +1189,31 @@ pub struct Foot {
     pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
+    /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
+    pub mention: Option<Mentions>,
+}
+
+/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`#rrggbb`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mentions {
+    pub rows: Vec<MenuRow>,
+    pub details: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+/// The shown composer's `@` dropdown as the page draws it.
+pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
+    let menu = m.mention_menu()?;
+    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let rows = menu.rows.iter().map(|row| MenuRow {
+        name: format!("@{}", row.name),
+        on: false,
+        next: false,
+        colour: colour(&row.name),
+        handover: true,
+    });
+    let details = menu.rows.iter().map(|row| row.detail.clone()).collect();
+    Some(Mentions { rows: rows.collect(), details, selected: menu.selected })
 }
 
 /// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
@@ -1947,6 +1972,8 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
+    Mention(usize),
     /// The new-task box (`TaskBox`): its closed line's click opens it.
     Open,
     /// Dropdown `mark`'s click: its picker's list.
@@ -2089,6 +2116,7 @@ impl Ask {
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
+            | Ask::Mention(_)
             | Ask::Open
             | Ask::More(_)
             | Ask::Worktree
@@ -2270,6 +2298,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.menu.as_ref().ok_or("no menu")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
+        Some("mention") => {
+            let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Mention(n.ok_or("not a row on show")?))
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;

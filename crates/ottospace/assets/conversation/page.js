@@ -682,6 +682,24 @@
     return d;
   }
 
+  // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
+  function mentionEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
+      i.dataset.mention = n;
+      i.appendChild(el("span", "ck"));
+      const nm = el("span", "nm", r.name);
+      if (r.colour) { const dot = el("span", "c8-dot"); dot.style.background = r.colour; nm.prepend(dot); }
+      nm.appendChild(el("small", null, m.details[n]));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
+    d.addEventListener("scroll", report, { passive: true });
+    return d;
+  }
+
   const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
@@ -1151,6 +1169,11 @@
     if (menu) {
       foot.appendChild(menuEl(menu));
       // A long menu scrolls: the keys' row kept in view.
+      const cur = foot.querySelector(".c8-mi.cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
+    if (f.mention && !menu) {
+      foot.appendChild(mentionEl(f.mention));
       const cur = foot.querySelector(".c8-mi.cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
@@ -1815,10 +1838,11 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || cp || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
+    if (act || q || b || cp || o || img || c || k || mi || mn || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
+    if (mn) return post({ t: "mention", n: +mn.dataset.mention });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });

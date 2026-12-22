@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss); another row gets one by naming its
 //! items in `row_items`.
 
 use serde::Serialize;
@@ -83,6 +83,8 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
+    Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
     OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
@@ -98,6 +100,8 @@ pub enum Item {
     /// The conversation's model menu: the task is handed, at the user's next message, to the one
     /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
+    /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
+    Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
@@ -166,6 +170,7 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
             Item::Snooze(For::Hour) => "snooze_hour",
@@ -176,6 +181,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
+            Item::Front(_) => "front",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
         }
@@ -216,6 +222,7 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
             Item::Snooze(For::Hour) => "1 hour",
@@ -226,6 +233,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
+            Item::Front(_) => "Front",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
         }
@@ -272,6 +280,8 @@ pub enum MenuOf {
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
     Back,
+    /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
+    Front(crate::model::PaneId, crate::front::Field),
 }
 
 impl From<ListRow> for MenuOf {
@@ -350,6 +360,7 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
+            MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
@@ -395,6 +406,10 @@ impl Model {
                     .chain((agents..all).map(Item::Persona))
                     .collect();
             }
+            MenuOf::Front(pane, field) => {
+                let count = self.front_choices(*pane, *field).len().min(u8::MAX.into());
+                return (0..count as u8).map(Item::Front).collect();
+            }
             MenuOf::Effort(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
@@ -405,9 +420,7 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
-                    &[Item::CookieImport]
-                }
+                Some(Kind::Web { .. }) => &[Item::CookieImport],
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page's also opened in the browser.
@@ -512,6 +525,10 @@ impl Model {
                 format!("{check}{title}{place}")
             }
             // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::Front(at) => {
+                let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
+                self.front_label(*pane, *field, at)
+            }
             Item::AgentColour(colour) => {
                 let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
@@ -563,6 +580,7 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
@@ -726,8 +744,12 @@ impl Model {
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
+            // The shell starts it as the menu closes (`RoutineDiscuss`: it knows the files' paths).
+            (MenuOf::Row(ListRow::RoutineRun(_)), Item::Discuss) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Its frontmatter set as the menu closes (`front_pick`).
+            (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
             (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
@@ -766,6 +788,11 @@ impl Model {
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.agent_colour(key, *colour, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Front(pane, field), selected, items, .. }) = &menu
+            && let Some(Item::Front(at)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.front_pick(*pane, *field, *at, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))

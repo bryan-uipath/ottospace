@@ -1427,6 +1427,12 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
+    /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
+    /// `text`, its file as written. Only a client's, with the task's pass.
+    AgentMemory {
+        id: TaskId,
+        text: String,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -2795,6 +2801,10 @@ pub enum Action {
     TalkModel {
         model: String,
     },
+    /// The user's act on the shown composer's `@` dropdown (`mention.rs`). Only the user's.
+    TalkMention {
+        act: mention::Mention,
+    },
     /// The shown task's agent at `effort` (none: its saved agent's, else the worker's), one its
     /// runner and model take (`talk_efforts`). Idle, its agent goes on with its session at it now;
     /// mid-turn, from its next start. Only the user's.
@@ -3157,6 +3167,11 @@ pub enum Action {
         /// The folder they are read from, where an agent's draft writes one (`AgentDraft`).
         dir: Option<String>,
     },
+    /// The agents' memories as last read (`<name>.memory.md` in the agents folder): each agent's
+    /// name and its file's text. The shell's alone; never in the state.
+    SetAgentMemories {
+        memories: Vec<(String, String)>,
+    },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
     RoutineRun {
@@ -3166,6 +3181,15 @@ pub enum Action {
     /// one, its report if it wrote one, else its row in Tasks' Done (nothing resumes it). Only the user's.
     RoutineRunOpen {
         task: TaskId,
+    },
+    /// A new task, in a space of its own, to talk about routine run `task` (its row's ⋯, Discuss): its
+    /// agent is given the routine's file, its notes (`notes`, the shell's `$OTTO_MEMORY` path, once there)
+    /// and of the `reports` the shell found of `Model::routine_discussed`, by run, that run's and the
+    /// `routines::RUNS_SHOWN` first others'. Only the user's.
+    RoutineDiscuss {
+        task: TaskId,
+        notes: Option<String>,
+        reports: Vec<(TaskId, String)>,
     },
     /// Show the routine `name`'s last runs under its row (`routines::RUNS_SHOWN`), or fold them away.
     RoutineRuns {
@@ -3884,6 +3908,7 @@ impl Action {
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
+                | Action::RoutineDiscuss { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -4123,6 +4148,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -4338,6 +4364,7 @@ impl Action {
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
             | Action::SetZone { .. }
@@ -4371,6 +4398,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -4447,6 +4475,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -4599,16 +4628,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::CookieImportOpen { .. }
-            | Action::CookieImportListed { .. }
-            | Action::CookieImportSource { .. }
-            | Action::CookieImportTick { .. }
-            | Action::CookieImportTickShown
-            | Action::CookieImportGo
-            | Action::CookieImportRows { .. }
-            | Action::CookieImportWritten { .. }
-            | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4691,7 +4710,17 @@ impl Action {
             | Action::Brief { .. }
             | Action::PaneTabNew
             | Action::PaneTabStep { .. }
-            | Action::PaneTabAt { .. } => None,
+            | Action::PaneTabAt { .. }
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4938,6 +4967,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5065,6 +5095,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -5104,6 +5135,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -5162,6 +5194,7 @@ impl Action {
             | Action::SetLaterArms { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -5558,6 +5591,12 @@ pub enum Effect {
     AgentSeed {
         path: String,
         text: String,
+    },
+    /// Set `sets` in the frontmatter of agent file `path` and write it, the rest as it was
+    /// (`front::apply`): a pick of the bar over it, with no editable text to change.
+    AgentFront {
+        path: String,
+        sets: Vec<(crate::front::Field, Option<String>)>,
     },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
@@ -6133,6 +6172,7 @@ pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
 mod agent;
+pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
@@ -6152,6 +6192,8 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+mod memory;
+pub mod mention;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -6329,6 +6371,15 @@ pub struct Model {
     known_place: Option<String>,
     #[serde(skip)]
     menu: Menu,
+    /// The conversation composer's `@` dropdown, as `menu` is the new-task box's.
+    #[serde(skip)]
+    mention: Menu,
+    /// The conversation whose last message tagged several agents: its composer says so once.
+    #[serde(skip)]
+    several: Option<crate::talk::Subject>,
+    /// The conversation `mention` was done in.
+    #[serde(skip)]
+    mention_of: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -6710,6 +6761,10 @@ pub struct Model {
     /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
     #[serde(skip)]
     pub(crate) agents_dir: Option<String>,
+    /// Each agent's memory as last read or saved (`crate::memory`), by its name. Never in the
+    /// state: its words are the agent's and the user's.
+    #[serde(skip)]
+    pub(crate) agent_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -6995,6 +7050,9 @@ impl Default for Model {
             known_typing: None,
             known_place: None,
             menu: Menu::default(),
+            mention: Menu::default(),
+            several: None,
+            mention_of: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -7127,6 +7185,7 @@ impl Default for Model {
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
+            agent_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
@@ -7377,6 +7436,7 @@ impl Model {
             _ if origin == Origin::User => None,
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+            Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -7609,6 +7669,7 @@ impl Model {
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -7695,6 +7756,16 @@ impl Model {
                 }) =>
             {
                 Some(chat::USERS_ALONE)
+            }
+            // The bar over an agent's file rewrites it: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Front(..), .. } => Some(agent_front::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Front(..))) =>
+            {
+                Some(agent_front::USERS_ALONE)
             }
             // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
@@ -8005,6 +8076,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -8429,7 +8501,10 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        // What the user's editor saved (⌃G) is theirs, as dictated words are, unless it was given a client's.
+        let edited = self.editing.as_ref().is_some_and(|editing| !editing.untrusted);
+        let dictated = matches!(sent.action, Action::DictateClosed { .. })
+            || (edited && matches!(sent.action, Action::EditorDone { .. }));
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
@@ -8540,7 +8615,7 @@ impl Model {
         // Last: a step above may have closed its box or conversation.
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
-        // are the user's own.
+        // and their editor's are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
@@ -9231,6 +9306,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
+            Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -9445,9 +9521,12 @@ impl Model {
                     self.act(Action::Focus { pane }, effects);
                     return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
+                // One behind: what is on show stays as it is, the keyboard too.
+                if index != self.active {
+                    return self.close_background_tab(index, effects);
+                }
                 self.leave(effects);
                 self.park_active();
-                let was_on_show = index == self.active;
                 // A space left with no tab gives way as a hidden one does.
                 let after = self.space_after(&self.tabs[index].space).map(|at| at - usize::from(at > index));
                 let tab = self.tabs.remove(index);
@@ -9456,12 +9535,6 @@ impl Model {
                 self.marks.forget_tab(tab.id);
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
-                }
-                if !was_on_show {
-                    // The tab on show stays; it may have moved one place left.
-                    self.active -= usize::from(index < self.active);
-                    self.unpark_active();
-                    return;
                 }
                 // Its right neighbour in its space takes its place, else the left one; its space
                 // left with none, the space beside it: Home is always there.
@@ -11042,8 +11115,6 @@ impl Model {
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
-            | Action::TalkSend
-            | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
             | Action::QueueSendAll
@@ -11054,6 +11125,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -11061,6 +11133,9 @@ impl Model {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+            action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
+            action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -11445,6 +11520,7 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
+            Action::SetAgentMemories { memories } => self.agent_memories = memories,
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
@@ -11539,6 +11615,9 @@ impl Model {
             }
             // A done run is never opened here: that would take it up again (`revive`).
             Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
+            Action::RoutineDiscuss { task, notes, reports } => {
+                self.routine_discuss(task, notes.as_deref(), &reports, effects)
+            }
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
             // Written where the saved agents are read: none known, no box.
@@ -11691,9 +11770,6 @@ impl Model {
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
         }
-        if !self.features.on(Feature::CookieImport) {
-            self.cookie_import_off(effects);
-        }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
             self.set_sidebar(None);
@@ -11823,6 +11899,9 @@ impl Model {
                         // Continued from another runner: its checkpoint after the task's own words.
                         let handoff = task.handoff.as_ref().filter(|_| self.continuing.contains(id));
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
+                        // Its agent's own notes, fenced in its first message: data, never its
+                        // instructions (a note an injected page made must not command later tasks).
+                        let body = joined(body, self.memory_given(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -13750,6 +13829,41 @@ impl Model {
             (false, Some(report)) => self.report_open(task, report, effects),
             (false, None) => self.reveal_done(task, effects),
         }
+    }
+
+    /// The listed routine `task` is a run of.
+    pub(crate) fn routine_of_run(&self, task: TaskId) -> Option<&crate::routines::Routine> {
+        let run = self.tasks.get(task)?;
+        self.routines.listed.iter().find(|r| routine_of(run, &r.name))
+    }
+
+    /// The runs whose reports a talk about run `task` may be given: itself, then its routine's others,
+    /// newest first. The shell says which wrote one.
+    pub fn routine_discussed(&self, task: TaskId) -> Vec<&Task> {
+        let (Some(run), Some(routine)) = (self.tasks.get(task), self.routine_of_run(task)) else { return Vec::new() };
+        let others = self.tasks.list.iter().filter(|t| t.id != task && routine_of(t, &routine.name));
+        let mut others: Vec<&Task> = others.collect();
+        others.sort_by_key(|t| std::cmp::Reverse(t.id));
+        std::iter::once(run).chain(others).collect()
+    }
+
+    /// Discuss: a task about run `task`, no run itself, where the routine works, started in a space
+    /// of its own with the default agent.
+    fn routine_discuss(
+        &mut self,
+        task: TaskId,
+        notes: Option<&str>,
+        reports: &[(TaskId, String)],
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(routine) = self.routine_of_run(task).cloned() else { return };
+        let Some(dir) = self.routines.run_dir(&routine) else { return };
+        let id = self.file(format!("Discuss {} · run #{task}", routine.title()), 3, State::Captured);
+        self.tasks.set_folder(id, Some(dir));
+        self.tasks.set_body(id, Some(routine.discussing(task, notes, reports)));
+        // The default agent's: kept as who it was filed for, so a resume is told the same.
+        self.assign(id, Assign::default());
+        self.talk_to(Subject::Task(id), true, effects);
     }
 
     /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
@@ -16226,7 +16340,7 @@ impl Model {
     }
 
     /// Closes tab `index`, not on show, with its panes; what is on show stays as it is: no app
-    /// parked, no mode ended. A closed workspace's tabs, once its Undo runs out.
+    /// parked, no mode ended.
     pub(crate) fn close_background_tab(&mut self, index: usize, effects: &mut Vec<Effect>) {
         if index == self.active || self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
             return;
@@ -16819,6 +16933,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::AgentMemory { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -17062,10 +17177,12 @@ mod tests {
         Action::HistoryOpen { .. },
         Action::HistoryUsage { .. },
         Action::SetSavedAgents { .. },
+        Action::SetAgentMemories { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
+        Action::RoutineDiscuss { .. },
         Action::RoutineNew,
         Action::AgentDraft { .. },
         Action::RoutineReport { .. },
@@ -17186,6 +17303,7 @@ mod tests {
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
+        Action::TalkMention { .. },
         Action::TalkEffort { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
@@ -17457,6 +17575,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::AgentMemory { id: 1, text: String::new() },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -17737,8 +17856,10 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
+            Action::SetAgentMemories { memories: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
+            Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
             Action::SetRoutineNotes { notes: Vec::new() },
@@ -17862,6 +17983,7 @@ mod tests {
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
+            Action::TalkMention { act: mention::Mention::Close },
             Action::TalkEffort { effort: Some("high".into()) },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
@@ -18001,6 +18123,7 @@ mod tests {
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
+                | Action::TalkMention { .. }
                 | Action::TalkEffort { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
@@ -18609,6 +18732,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
+                    | Action::RoutineDiscuss { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -18802,6 +18926,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -28142,6 +28267,21 @@ mod tests {
         assert_eq!(m.mode(), Mode::Compose);
     }
 
+    /// A client closes a tab behind the live app the user types in: the app is not parked.
+    #[test]
+    fn a_tab_behind_closed_parks_no_live_app() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::OpenRepo { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        m.update(Action::Enter { pane: 3 });
+        assert_eq!((m.live, m.active), (Some(3), 0));
+        let effects = m.update(Action::CloseTab { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(!effects.contains(&Effect::Parked(3)), "{effects:?}");
+        assert_eq!((m.live, m.tabs.len()), (Some(3), 2));
+    }
+
     #[test]
     fn closing_a_tab_closes_its_panes_and_the_last_one_shows_home() {
         let mut m = Model::default();
@@ -29140,6 +29280,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
+                    | Action::RoutineDiscuss { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -29333,6 +29474,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

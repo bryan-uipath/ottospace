@@ -650,6 +650,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.pane_focus.approval_mode")),
                 // Its own task's checkpoint, saved before a turn ends: never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
+                // Its own memory, saved as it goes: never a prompt.
+                format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_rename.approval_mode")),
             ];
@@ -907,7 +909,7 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
 /// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 26] = [
+pub const MCP_TOOLS: [&str; 27] = [
     "workspace",
     "windows",
     "displays",
@@ -915,6 +917,7 @@ pub const MCP_TOOLS: [&str; 26] = [
     "task_new",
     "task_rename",
     "task_handoff",
+    "agent_memory",
     "task_evidence",
     "app_read",
     "app_look",
@@ -1440,6 +1443,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.task_decision.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,

@@ -462,6 +462,16 @@ impl Workspace {
                 self.open_row_menu(row, true, window, cx);
                 None
             }
+            // A chip of the bar over an agent's file, `<pane>:<field>`: its picker.
+            ("agent-front", _) => {
+                use ottospace_core::front::Field;
+                let (pane, key) = name.split_once(':').unwrap_or_default();
+                let field = [Field::Runner, Field::Model, Field::Effort].into_iter().find(|f| f.key() == key);
+                if let (Ok(pane), Some(field)) = (pane.parse(), field) {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Front(pane, field), true, window, cx);
+                }
+                None
+            }
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None
@@ -532,6 +542,14 @@ impl Workspace {
             }
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // Its ⋯, by its task: its menu, the keys on Discuss.
+            ("routine-runmenu", _) => {
+                if let Some(id) = number {
+                    let row = ottospace_core::list::ListRow::RoutineRun(id);
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
+                }
+                None
+            }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's File or Memory tab.

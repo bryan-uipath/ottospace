@@ -181,7 +181,7 @@ Design note: `docs/ai/attention/plan.md`.
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_CHROME_HOME` (a made-up Chrome folder: `Local State` and a profile's cookie file) and
   `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
-  Keychain item in a cookie import (`cookie_import` flag), read only under `OTTOSPACE_E2E`; a test
+  Keychain item in a cookie import (a web pane's ⋯), read only under `OTTOSPACE_E2E`; a test
   run that names none lists no profile and gets no key, never the user's Chrome or Keychain.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
@@ -312,8 +312,8 @@ Design note: `docs/ai/attention/plan.md`.
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
-  - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯, `cookie_import`
-    flag) while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
+  - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯)
+    while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
     `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
     `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.

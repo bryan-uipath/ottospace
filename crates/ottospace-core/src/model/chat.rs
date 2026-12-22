@@ -322,7 +322,7 @@ impl Model {
         chat.transcript.live || (native && !chat.transcript.watched && self.resumes(subject).is_some())
     }
 
-    fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
+    pub(super) fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
         let subject = self.shown_draft_chat()?.subject.clone();
         self.chat_mut(&subject)
     }
@@ -397,6 +397,12 @@ impl Model {
 
     /// An edit of `talk_draft`. Words typed on "Other…" pick it.
     pub(super) fn talk_edit(&mut self, edit: crate::edit::Edit) {
+        self.several = None;
+        self.talk_edit_field(edit);
+        self.mention_edited();
+    }
+
+    fn talk_edit_field(&mut self, edit: crate::edit::Edit) {
         let Some(chat) = self.shown_draft_chat_mut() else { return };
         if chat.deny {
             return drop(chat.note.apply(edit));
@@ -438,7 +444,8 @@ impl Model {
     /// Task `id` may go on from its handoff now: it has one, its agent is not being stopped, and
     /// its session is not at work or held elsewhere. One writer at a time.
     fn handoff_ready(&self, id: crate::tasks::TaskId) -> bool {
-        let saved = self.tasks.live(id).is_some_and(|task| task.handoff.is_some());
+        // A done task is gone on with by nobody.
+        let saved = self.tasks.get(id).is_some_and(|task| task.undone() && task.handoff.is_some());
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
@@ -2001,6 +2008,7 @@ impl Model {
                     effects.push(Effect::AgentInterrupt { task: subject });
                 }
             }
+            Action::TalkMention { act } => self.mention_act(act),
             Action::TalkModel { model } => {
                 let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
                 let Some(chat) = self.chat_mut(&subject) else { return };
@@ -2335,24 +2343,24 @@ pub(in crate::model) mod tests {
         Subject::Task(m.tasks.list[0].id)
     }
 
-    fn second(m: &Model) -> Subject {
+    pub(in crate::model) fn second(m: &Model) -> Subject {
         Subject::Task(m.tasks.list[1].id)
     }
 
-    fn events(m: &mut Model, subject: &Subject, events: Vec<Event>) -> Vec<Effect> {
+    pub(in crate::model) fn events(m: &mut Model, subject: &Subject, events: Vec<Event>) -> Vec<Effect> {
         m.update(Action::AgentEvents { task: subject.clone(), events, at: 5 }.sent_by(Origin::System))
     }
 
     /// The words of `subject`'s queued messages, in order.
-    fn texts(m: &Model, subject: &Subject) -> Vec<String> {
+    pub(in crate::model) fn texts(m: &Model, subject: &Subject) -> Vec<String> {
         m.queue_of(subject).iter().map(|queued| queued.text.clone()).collect()
     }
 
-    fn typed(m: &mut Model, text: &str) {
+    pub(in crate::model) fn typed(m: &mut Model, text: &str) {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: text.into() } });
     }
 
-    fn card(ticket: u64, cut: bool) -> Event {
+    pub(in crate::model) fn card(ticket: u64, cut: bool) -> Event {
         let (tool, label, detail) = ("Bash".into(), "git".into(), Text::new("command: git"));
         Event::Permission { ticket, tool, label, detail, len: 12, cut, claim: Text::default(), questions: Vec::new() }
     }
@@ -3582,6 +3590,10 @@ pub(in crate::model) mod tests {
         let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
         m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
         assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
+        // Done, it offers no Continue.
+        let was = std::mem::replace(&mut m.tasks.list[1].state, State::Done);
+        assert_eq!(m.handoff_next(id), None);
+        m.tasks.list[1].state = was;
         assert_eq!(
             m.update(Action::HandoffContinue { id, agent: None }.sent_by(Origin::Socket)),
             [],
