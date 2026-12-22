@@ -324,9 +324,7 @@ impl Panel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
-        // The pairing screen showed the policy as it was: a main must not pair under another.
-        if self.pairing.as_ref().is_some_and(|p| p.outcome.is_none()) {
-            self.said = Some((false, "finish or cancel the pairing first".into()));
+        if self.pairing_holds_policy() {
             return;
         }
         if self.state.as_ref().is_some_and(|s| s.policy == d) {
@@ -344,9 +342,22 @@ impl Panel {
         });
     }
 
+    /// The pairing screen showed the policy as it was: a main must not pair under another, so no
+    /// save while one is open (said why).
+    fn pairing_holds_policy(&mut self) -> bool {
+        let open = self.pairing.as_ref().is_some_and(Pairing::open);
+        if open {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
+        }
+        open
+    }
+
     /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
     fn save_now(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
+        if self.pairing_holds_policy() {
+            return;
+        }
         self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
             if this.draft.as_ref() == Some(&d) {
                 this.draft = None;
