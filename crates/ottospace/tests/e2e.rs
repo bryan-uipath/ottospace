@@ -24228,7 +24228,9 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
 
 /// Bug: "why can't i continue this convo?" An earlier ottospace was killed and left its agent
 /// running: it holds the session, with no terminal to quit it in. Take over stops it (recorded in
-/// `<home>/agents`, launchd's now, its own session's leader) and goes on with the session here.
+/// `<home>/agent-groups`, launchd's now, its own session's leader) and goes on with the session here.
+/// Recorded where it was before: once in `<home>/agents`, the saved agents' folder's name, which is
+/// then free; once, with that folder there, in the `agents.part` its failed write left.
 /// Both ways an agent runs: under its shell (a command of `agent_commands`), and `exec`ed by it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -24265,7 +24267,10 @@ fn stray_taken_over(exec: bool) {
             (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
         }
     };
-    let agents = home.join("agents");
+    let agents = home.join(if exec { "agents.part" } else { "agents" });
+    if exec {
+        std::fs::create_dir(home.join("agents")).unwrap();
+    }
     Command::new("/usr/bin/perl").args(["-MPOSIX", "-e", &orphan, agents.to_str().unwrap(), &run]).status().unwrap();
     let holder: i32 = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse().ok()) {
@@ -24305,6 +24310,7 @@ fn stray_taken_over(exec: bool) {
     let key = format!("claude:{id}");
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
     otto.wait_for("the watched transcript", |o| (chat(o)["transcript"]["watched"] == true).then_some(()));
+    assert!(home.join("agent-groups").is_file() && !home.join("agents").is_file(), "the record in its own file");
     // Take over, once the stray is found: it is stopped, and the session goes on here.
     otto.wait_for("the stray stopped", |o| {
         o.user_click(at(o.control("talk:chat-take-over"), 0.5, 0.5));
@@ -24314,6 +24320,12 @@ fn stray_taken_over(exec: bool) {
     assert!(!ottospace_mac::process::alive(shell), "its shell stopped with it");
     let argv = otto.wait_for("the resume", |_| std::fs::read_to_string(&record).ok());
     assert!(argv.lines().any(|line| line == id) && argv.contains("--resume"), "{argv}");
+    // This run's own agent is recorded for the next one, the folder there or not.
+    otto.wait_for("the resumed agent's record", |_| {
+        let text = std::fs::read_to_string(home.join("agent-groups")).ok()?;
+        text.lines().any(|line| !line.starts_with(&format!("{shell} "))).then_some(())
+    });
+    assert!(!home.join("agents.part").exists());
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
