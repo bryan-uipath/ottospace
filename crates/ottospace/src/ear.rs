@@ -3,7 +3,7 @@
 
 use ottospace_core::features::Features;
 use ottospace_core::speech::{self, Engine, Model};
-use ottospace_mac::speech::{self as apple, Heard};
+use ottospace_mac::speech::Heard;
 
 use crate::{event_log, model_files, parakeet, speech_helper, whisper};
 
@@ -59,9 +59,8 @@ impl Ear {
 }
 
 pub(crate) enum Recogniser {
-    Apple(apple::Recogniser),
-    /// Apple's, in a child process of its own (`speech_helper`).
-    Helper(speech_helper::Recogniser),
+    /// Apple's, in a child process of its own (`speech_helper`): this one's view of the model can go stale.
+    Apple(speech_helper::Recogniser),
     Whisper(whisper::Recogniser),
 }
 
@@ -75,10 +74,7 @@ impl Recogniser {
         log: impl FnOnce(String),
     ) -> Result<Self, String> {
         match ear {
-            Ear::Apple => apple::Recogniser::new(None, rate, on).map(Recogniser::Apple).map_err(|why| {
-                log(why.code());
-                format!("the recogniser did not start: {why}")
-            }),
+            Ear::Apple => speech_helper::Recogniser::new(rate, on, log).map(Recogniser::Apple),
             Ear::Whisper(model) => {
                 whisper::Recogniser::new(model, rate, on).map(Recogniser::Whisper).inspect_err(|_| {
                     event_log::event("whisper_failed", serde_json::json!({ "model": model.name }));
@@ -91,23 +87,9 @@ impl Recogniser {
         }
     }
 
-    /// As `new`, but Apple's runs in a child process (`speech_helper`): a transcript's.
-    pub(crate) fn apart(
-        ear: Ear,
-        rate: f64,
-        on: impl Fn(Heard) + Send + Sync + 'static,
-        log: impl FnOnce(String),
-    ) -> Result<Self, String> {
-        match ear {
-            Ear::Apple => speech_helper::Recogniser::new(rate, on, log).map(Recogniser::Helper),
-            Ear::Whisper(_) | Ear::Parakeet => Self::new(ear, rate, on, log),
-        }
-    }
-
     pub(crate) fn feed(&self, samples: &[f32]) {
         match self {
             Recogniser::Apple(apple) => apple.feed(samples),
-            Recogniser::Helper(helper) => helper.feed(samples),
             Recogniser::Whisper(whisper) => whisper.feed(samples),
         }
     }
