@@ -1201,6 +1201,30 @@ mod tests {
         assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::NeedsYou), false));
     }
 
+    /// From a done task's pane to a terminal beside it: the keys are the terminal's, never those of
+    /// the workspace's other task, whose agent runs.
+    #[test]
+    fn leaving_a_done_tasks_pane_for_a_terminal_gives_its_neighbour_no_keys() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::AgentStarted { task: Subject::Task(2), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.members(m.space()), [1, 2]);
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let terminal = m.focused.expect("a terminal");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing() && m.put_away(1));
+        let panes = m.panes.len();
+        m.update(Action::Focus { pane: terminal });
+        assert_eq!(m.panes.len(), panes, "nothing opens");
+        assert_eq!((m.focused, m.talk.as_ref().is_some_and(|talk| talk.keys)), (Some(terminal), false));
+    }
+
     /// A state anyone reports since is news: the task is back on the rail.
     #[test]
     fn a_task_put_away_whose_state_is_reported_comes_back() {
