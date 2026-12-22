@@ -46,7 +46,7 @@ needs no window size: the shell maps world to points by the area's width and hei
 
 **Gestures.** GPUI 0.2.2 delivers no pinch (as the code city found): `ottospace_mac::magnify`, a
 local NSEvent monitor of `magnify` events only (each passed on unchanged), hands each pinch step to
-the shell, which zooms the canvas, or a code city's camera, about the pointer. Otherwise, as the
+the shell, which zooms the canvas, about the pointer, or a code city's camera (as its wheel does). Otherwise, as the
 code city's camera does:
 
 | Input | Does |
