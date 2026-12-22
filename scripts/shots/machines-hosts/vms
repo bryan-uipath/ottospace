@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for a provider's CLI: made-up machines, no SSH.
+[ "$1" = list ] && exec cat "{ROOT}/vms.json"
+echo "ssh: connect to host atlas: Operation timed out" >&2
+exit 1

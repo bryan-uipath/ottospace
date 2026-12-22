@@ -32288,25 +32288,32 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A Janus agent (`OTTOSPACE_JANUS`'s stand-in, its SSH a shell here) set up from the Machines pane: the
+/// A provider's machine (a stand-in's, its SSH a shell here) set up from the Machines pane: the
 /// user lists, confirms, and the real worker is installed there, paired with no code and online. Its
 /// forward gone, another from a new port; set up again, the same worker, not installed again; removed, told.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_machines_pane_sets_a_janus_agent_up_as_a_worker_over_ssh() {
+fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
     use std::os::unix::fs::PermissionsExt;
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
-    let home = user_folder("machines-janus", &settings.to_string());
     // Short: the worker's control socket is in it.
-    let vm = support::temp(&format!("ottospace-e2e-j-{}", std::process::id()));
+    let vm = support::temp(&format!("ottospace-e2e-h-{}", std::process::id()));
+    let vms = vm.join("vms").to_str().unwrap().to_string();
+    // The second's program is nowhere: its listing says so, and it numbers no row.
+    let providers = json!({
+        "a-gone": {"list": ["/nowhere/vms"], "ssh": ["/nowhere/vms", "{id}", "{options}", "{command}"]},
+        "lab": {"name": "Lab machines", "list": [vms, "list"], "items": "vms", "check": [vms, "check"],
+            "ssh": [vms, "ssh", "{id}", "{options}", "{command}"]},
+    });
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port, "providers": providers}});
+    let home = user_folder("machines-hosts", &settings.to_string());
     std::fs::create_dir_all(vm.join("bin")).unwrap();
     fake_repo(&vm.join("vm/workspace/app"));
-    let agents = json!({"agents": [
+    let listing = json!({"vms": [
         {"id": "a-1", "name": "atlas", "status": "Running", "os": "linux"},
         {"id": "a-2", "name": "old", "status": "Terminated", "os": "linux"},
     ]});
-    std::fs::write(vm.join("agents.json"), agents.to_string()).unwrap();
+    std::fs::write(vm.join("vms.json"), listing.to_string()).unwrap();
     let script = |name: &str, body: &str| {
         let path = vm.join(name);
         std::fs::write(&path, format!("#!/bin/bash\nD={}\n{body}", vm.display())).unwrap();
@@ -32314,11 +32321,11 @@ fn the_machines_pane_sets_a_janus_agent_up_as_a_worker_over_ssh() {
         path
     };
     // Its last argument runs here; the forward is `carry`'s address changed to this Mac's port.
-    let janus = script(
-        "janus",
-        r#"[ "$2" = list ] && exec cat "$D/agents.json"
-[ "$1" = whoami ] && exit 0
-[ "$2" = a-1 ] || { echo "no such agent" >&2; exit 1; }
+    script(
+        "vms",
+        r#"[ "$1" = list ] && exec cat "$D/vms.json"
+[ "$1" = check ] && exit 0
+[ "$2" = a-1 ] || { echo "no such machine" >&2; exit 1; }
 export HOME="$D/vm" OTTOSPACE_HOME="$D/w" OTTOSPACE_E2E=1 PATH="$D/bin:/usr/bin:/bin"
 script="${!#}"; prev=
 for a in "$@"; do [ "$prev" = -R ] && forward="$a"; prev="$a"; done
@@ -32355,34 +32362,36 @@ echo $! > "$D/run"
     };
     let bin = worker_bin();
     let otto = Otto::launch_with(
-        "machines-janus",
-        &[
-            ("OTTOSPACE_HOME", home.to_str().unwrap()),
-            ("OTTOSPACE_JANUS", janus.to_str().unwrap()),
-            ("OTTOSPACE_WORKER_LINUX", bin.to_str().unwrap()),
-        ],
+        "machines-hosts",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_WORKER_LINUX", bin.to_str().unwrap())],
     );
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
-    let list = otto.wait_for("janus found", |o| o.control_opt("janus:list"));
+    otto.user_click(at(otto.wait_for("the providers", |o| o.control_opt("host-list:0")), 0.5, 0.5));
+    let gone = otto
+        .wait_for("no program", |o| o.drawn()["machines"]["hosts"]["providers"][0]["why"].as_str().map(String::from));
+    assert_eq!(gone, "/nowhere/vms was not found on this Mac");
+    let list = otto.control("host-list:1");
     otto.click(at(list, 0.5, 0.5), 1);
-    assert_eq!(otto.drawn()["machines"]["janus"]["reading"], false, "a client's click lists nothing");
+    assert_eq!(otto.drawn()["machines"]["hosts"]["providers"][1]["reading"], false, "a client's click lists nothing");
     otto.user_click(at(list, 0.5, 0.5));
-    let listed = otto.wait_for("the agents", |o| {
-        Some(o.drawn()["machines"]["janus"]["hosts"].clone()).filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
+    let listed = otto.wait_for("the machines", |o| {
+        Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
+            .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
     assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null}));
-    assert_eq!(otto.control_opt("janus-ask:1"), None, "not running: no Connect");
-    otto.user_click(at(otto.control("janus-ask:0"), 0.5, 0.5));
-    otto.click(at(otto.control("janus-connect:0"), 0.5, 0.5), 1);
-    assert_eq!(otto.drawn()["machines"]["janus"]["connecting"], Value::Null, "a client's click sets none up");
-    otto.user_click(at(otto.control("janus-connect:0"), 0.5, 0.5));
+    assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
+    otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
+    otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["hosts"]["connecting"], Value::Null, "a client's click sets none up");
+    otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let online = |o: &Otto| {
         let m = o.drawn()["machines"].clone();
-        assert_eq!(m["janus"]["failed"], Value::Null, "{m}");
-        (m["workers"][0]["state"] == "online" && m["janus"]["connecting"].is_null()).then_some(m)
+        assert_eq!(m["hosts"]["failed"], Value::Null, "{m}");
+        (m["workers"][0]["state"] == "online" && m["hosts"]["connecting"].is_null()).then_some(m)
     };
     let m = otto.wait_for("online", online);
-    assert_eq!((&m["workers"][0]["name"], &m["janus"]["hosts"][0]["worker"]), (&json!("atlas"), &json!("atlas")));
+    let row = &m["hosts"]["providers"][1]["list"][0];
+    assert_eq!((&m["workers"][0]["name"], &row["worker"]), (&json!("atlas"), &json!("atlas")));
     let listed = otto.call(json!({"cmd": "machines"}));
     assert_eq!(listed["machines"][1]["folders"], json!(["app"]), "its repository shared: {listed}");
     // The SSH session gone: another, from another port.
@@ -32391,8 +32400,8 @@ echo $! > "$D/run"
     let second = otto.wait_for("another forward", |_| forwards().get(1).cloned());
     assert_ne!(first.1, second.1, "a port of its own");
     // Set up again: the same worker.
-    otto.user_click(at(otto.control("janus-ask:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("janus-connect:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");

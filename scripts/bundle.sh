@@ -7,7 +7,7 @@ cd "$root"
 
 cargo build --release --locked -p ottospace --bin ottospace
 
-# The Linux worker, static, for the agents Machines sets up (`workers/janus.rs`).
+# The Linux worker, static, for the machines a provider's SSH sets up (`workers/hosts.rs`).
 rustup target add x86_64-unknown-linux-musl
 cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
 
