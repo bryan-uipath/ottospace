@@ -366,15 +366,7 @@ impl Workspace {
         let more = (count > 14 || draft.given.text.len() > 900).then(|| {
             format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
         });
-        let advice = match way {
-            Ok(Way::Copy) => {
-                format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
-            }
-            Ok(Way::Now) => format!("Send: {named} is idle, it reads this as its next turn"),
-            Ok(Way::Queue) => format!("Send: {named} is working, it will be queued"),
-            Ok(Way::Held) => format!("Send: {named} was stopped, it waits in its queue for you to go on there"),
-            Err(why) => format!("Not now: {named} {why}. ↵ sends nothing; Esc leaves it waiting"),
-        };
+        let advice = self.model.draft_advice(draft);
         let reply = draft
             .answers
             .map(|to| div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::drafts::in_reply_to(to)));

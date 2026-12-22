@@ -67,11 +67,24 @@ impl Status {
 }
 
 /// What the user does with the draft on show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Choice {
     Send,
     Decline,
     Copy,
+}
+
+impl Choice {
+    /// As its button's control and the page name it.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "send" => Some(Choice::Send),
+            "decline" => Some(Choice::Decline),
+            "copy" => Some(Choice::Copy),
+            _ => None,
+        }
+    }
 }
 
 /// What an agent gives: to whom, its words, and why the recipient needs them.

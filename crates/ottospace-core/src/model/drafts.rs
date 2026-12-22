@@ -136,6 +136,42 @@ impl Model {
         })
     }
 
+    /// What sending `draft` does now, or why it cannot go, for the user.
+    pub fn draft_advice(&self, draft: &Draft) -> String {
+        let named = match &draft.given.to {
+            Subject::Task(id) => format!("task {id}"),
+            Subject::Session { .. } => "that session".into(),
+        };
+        match self.draft_way(draft) {
+            Ok(Way::Copy) => {
+                format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
+            }
+            Ok(Way::Now) => format!("Send: {named} is idle, it reads this as its next turn"),
+            Ok(Way::Queue) => format!("Send: {named} is working, it will be queued"),
+            Ok(Way::Held) => format!("Send: {named} was stopped, it waits in its queue for you to go on there"),
+            Err(why) => format!("Not now: {named} {why}"),
+        }
+    }
+
+    /// What `draft`'s row in its sender's conversation asks the user, while it waits.
+    pub(crate) fn draft_asks(&self, draft: &Draft) -> Option<crate::chat_page::DraftAsks> {
+        let waits = draft.status == Status::Pending && self.features.on(Feature::SessionSend);
+        waits.then(|| crate::chat_page::DraftAsks {
+            draft: draft.id,
+            why: crate::transcript::clean(&draft.given.why),
+            advice: self.draft_advice(draft),
+            act: self.draft_way(draft).ok().map(|way| if way == Way::Copy { Choice::Copy } else { Choice::Send }),
+        })
+    }
+
+    /// The conversation shown is draft `id`'s sender's, its row in it.
+    pub(crate) fn draft_row_on_show(&self, id: u64) -> bool {
+        let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task) else { return false };
+        let Some(chat) = self.chat(subject) else { return false };
+        let asks = |item| crate::chat_page::message_row(self, subject, item)?.asks;
+        chat.transcript.items().rev().filter_map(asks).any(|asks| asks.draft == id)
+    }
+
     /// The draft to show, as its card. One card a recipient, its drafts read in order: the one on
     /// show stays until its recipient's are done; one that cannot go now waits out of the way.
     pub(crate) fn draft_card(&self) -> Option<WeekCard> {
@@ -242,10 +278,11 @@ impl Model {
                     });
                 }
             }
-            // Only the draft on show, and only while it waits.
+            // Only a draft on show, its card or its row, and only while it waits.
             Action::SessionSendDecide { draft: id, choice }
-                if self.on_show().is_some_and(|(on, _)| on == On::Draft(id)) =>
+                if self.on_show().is_some_and(|(on, _)| on == On::Draft(id)) || self.draft_row_on_show(id) =>
             {
+                let card = self.on_show().is_some_and(|(on, _)| on == On::Draft(id));
                 let Some(draft) = self.message_draft(id).filter(|d| d.status == Status::Pending).cloned() else {
                     return;
                 };
@@ -269,7 +306,7 @@ impl Model {
                     }
                     _ => return,
                 }
-                if self.drafts_after(id) == 0 {
+                if card && self.drafts_after(id) == 0 {
                     self.card_done();
                 }
             }
@@ -892,5 +929,51 @@ mod tests {
         events(&mut m, a, start("c2"));
         events(&mut m, a, end("c2", r#"{"ok":false,"error":"no such task"}"#));
         assert_eq!(rows(&m, a).len(), 1);
+    }
+
+    /// Its row in its sender's conversation answers it, no Decisions opened: only the user's act,
+    /// and only while that conversation shows it.
+    #[test]
+    fn a_draft_is_answered_on_its_row_in_its_senders_conversation() {
+        let (mut m, a, b) = two();
+        let row = |m: &mut Model, call: &str, id: u64| {
+            let start = Event::ToolStart {
+                id: call.into(),
+                parent: None,
+                tool: crate::drafts::TOOL.into(),
+                station: crate::activity::Station::Shell,
+                label: String::new(),
+                detail: Default::default(),
+                diff: None,
+                gist: None,
+            };
+            let reply = crate::transcript::Text::new(&format!(r#"{{"ok":true,"status":"pending","draft":{id}}}"#));
+            events(m, a, start);
+            events(m, a, Event::ToolEnd { id: call.into(), failed: false, output: Some(reply) });
+        };
+        let asks = |m: &Model| {
+            let of = Subject::Task(a);
+            let items = m.chat(&of).unwrap().transcript.items();
+            items.filter_map(|item| crate::chat_page::message_row(m, &of, item)?.asks).collect::<Vec<_>>()
+        };
+        let decide = |draft, choice| Action::SessionSendDecide { draft, choice };
+        for (call, id) in [("c1", 1), ("c2", 2)] {
+            draft(&mut m, a, b, "x");
+            row(&mut m, call, id);
+        }
+        assert_eq!(
+            asks(&m).iter().map(|a| (a.draft, a.act)).collect::<Vec<_>>(),
+            [(1, Some(Choice::Send)), (2, Some(Choice::Send))]
+        );
+        // Another conversation shown, or a client's: nothing.
+        m.talk = Some(crate::talk::Talk { task: Subject::Task(b), ..m.talk.clone().unwrap() });
+        assert!(sends(&m.update(decide(1, Choice::Send))).is_empty());
+        m.talk = Some(crate::talk::Talk { task: Subject::Task(a), open: true, ..m.talk.clone().unwrap() });
+        assert!(m.update(decide(1, Choice::Send).sent_by(Origin::Socket)).is_empty());
+        assert_eq!(status(&m, 1), Some(Status::Pending));
+        assert_eq!(sends(&m.update(decide(1, Choice::Send))).len(), 1);
+        m.update(decide(2, Choice::Decline));
+        assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Delivered), Some(Status::Declined)));
+        assert!(asks(&m).is_empty() && m.decisions.is_none());
     }
 }

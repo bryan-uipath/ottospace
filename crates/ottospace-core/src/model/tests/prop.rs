@@ -6633,6 +6633,8 @@ impl Run {
         let repos_before = matches!(action, Action::ReorderDrop).then(|| repo_set(m));
         // No answer applies to a card other than the one, at the revision, on show before it.
         let on_show_before = m.on_show();
+        // Or, for an agent's message, its row in its sender's conversation.
+        let row_before = matches!(action, Action::SessionSendDecide { draft, .. } if m.draft_row_on_show(draft));
         let sort_item = |m: &Model| match &action {
             Action::SortItem { id, .. } => m.filed.get(*id).cloned(),
             _ => None,
@@ -6710,7 +6712,7 @@ impl Run {
                 _ => None,
             };
             ensure!(
-                target.is_none() || target == on_show_before,
+                target.is_none() || target == on_show_before || row_before,
                 "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
             );
         }
