@@ -492,6 +492,10 @@ pub struct Task {
         deserialize_with = "valid_each"
     )]
     pub drafts: Vec<crate::drafts::Draft>,
+    /// Tasks whose message was the last delivered between them and this one: its next to one of them
+    /// is a reply.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub to_answer: std::collections::BTreeSet<TaskId>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -1070,6 +1074,7 @@ impl Tasks {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -1711,6 +1716,7 @@ mod tests {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,

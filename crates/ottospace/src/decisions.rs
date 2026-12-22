@@ -375,10 +375,14 @@ impl Workspace {
             Ok(Way::Held) => format!("Send: {named} was stopped, it waits in its queue for you to go on there"),
             Err(why) => format!("Not now: {named} {why}. ↵ sends nothing; Esc leaves it waiting"),
         };
+        let reply = draft
+            .answers
+            .map(|to| div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::drafts::in_reply_to(to)));
         let after = self.model.drafts_after(id);
         let after = (after > 0).then(|| format!("{after} more for {named} after this one"));
         let body = div()
             .children(self.changed_line())
+            .children(reply)
             .child(div().flex().flex_col().gap_1().child(who("From", &from, draft.name.clone())).child(who(
                 "To",
                 to,

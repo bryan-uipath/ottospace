@@ -339,6 +339,7 @@ fn row_id(row: &Row) -> u64 {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
+        Row::Message(message) => message.id,
     }
 }
 
@@ -956,6 +957,10 @@ impl Workspace {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
             (item.id, item.rev, opened).hash(&mut hasher);
+            // A message says where it is now, and its ends' names and colour as they are.
+            if let Some(message) = chat_page::message_row(&self.model, subject, item) {
+                (message.who, message.colour, message.status).hash(&mut hasher);
+            }
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
@@ -1056,8 +1061,15 @@ impl Workspace {
             _ => {
                 let mut rows = chat_page::rows(transcript, &seen);
                 // Each `task_evidence` call's piece: its row draws as proof.
+                let message = |item| chat_page::message_row(&self.model, subject, item);
+                let mut messages: Vec<_> = transcript.items().filter_map(message).collect();
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
                 for row in &mut rows {
+                    // An agent's message, sent or received: its row is the message.
+                    let id = row_id(row);
+                    if let Some(at) = messages.iter().position(|message| message.id == id) {
+                        *row = Row::Message(messages.swap_remove(at));
+                    }
                     if let Row::Call(call) = row {
                         let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
                         call.proof = proof.map(|(_, proof)| proof.clone());

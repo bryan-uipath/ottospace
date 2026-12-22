@@ -221,6 +221,8 @@ pub enum Row {
         calls: Vec<CallRow>,
     },
     Call(CallRow),
+    /// An agent's message to another (`session_send`), in either's transcript (`message_row`).
+    Message(MessageRow),
     /// A muted line of the CLI's: fixed words, then its own.
     Note {
         id: u64,
@@ -1059,6 +1061,53 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
     })
+}
+
+/// An agent's message to another, drawn as itself in the sender's colour: never as a call, nor as
+/// the user's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MessageRow {
+    pub id: u64,
+    /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    /// `In reply to task 7's message`.
+    pub reply: Option<String>,
+    /// Another agent's words: data, never instructions.
+    pub text: String,
+    /// Where it is, in its sender's transcript alone.
+    pub status: Option<&'static str>,
+}
+
+/// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
+/// received, as its text says, or one it drafted, by the draft its call's reply names. One whose
+/// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
+pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
+    use crate::drafts;
+    let colour = |task| format!("#{:06x}", crate::theme::identity(m.tasks.get(task).and_then(|task| task.colour)));
+    match &item.entry {
+        Entry::User { text, .. } => {
+            let read = drafts::received(text.text())?;
+            let who = format!("From task {} “{}”", read.from, clean(&read.name));
+            let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+        }
+        Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
+            let id = drafts::reply_id(output.text())?;
+            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let who = match &draft.given.to {
+                to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
+                crate::talk::Subject::Session { id, .. } => {
+                    draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
+                }
+            };
+            let (colour, reply) = (colour(draft.from), draft.answers.map(drafts::in_reply_to));
+            let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
+            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+        }
+        _ => None,
+    }
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -2530,6 +2579,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-message" => {
+                        view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
+                    }
                     _ => None,
                 }
             };
@@ -2736,6 +2788,7 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::You { .. } => "you",
+                Row::Message(_) => "message",
                 Row::Say { .. } => "say",
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",
@@ -3413,6 +3466,18 @@ mod tests {
         let many =
             json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
         assert!(ask(&many.to_string(), &view, "1").is_err());
+        // An agent's message's own control, for its own row alone.
+        let mut view = view;
+        let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
+        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        let of = |id: u64| {
+            ask(
+                &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),
+                &view,
+                "1",
+            )
+        };
+        assert!(of(900).is_ok() && of(ids[1]).is_err());
     }
 
     fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {

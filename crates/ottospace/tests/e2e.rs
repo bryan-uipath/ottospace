@@ -21454,7 +21454,15 @@ fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Ott
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
-    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    // The first turn has the call whose reply names draft 1, as the agent's own would.
+    const S: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let call = json!([{"type": "tool_use", "id": "m1", "name": "mcp__ottospace_task__session_send", "input": {}}]);
+    let call = json!({"type": "assistant", "session_id": S, "parent_tool_use_id": null, "message": {"content": call}});
+    let reply = json!({"ok": true, "status": "pending", "draft": 1}).to_string();
+    let reply = json!([{"type": "tool_result", "tool_use_id": "m1", "is_error": false, "content": reply}]);
+    let reply = json!({"type": "user", "session_id": S, "message": {"content": reply}});
+    let turn = format!("{call}\n{reply}\n{}", said("On it."));
+    let fixtures = [("turn1.jsonl", turn), ("turn2.jsonl", said("Noted."))];
     let (root, record, otto, pass) = two_agents("session-send", &fixtures);
     let ask = |mut line: Value| {
         line["pass"] = json!(pass);
@@ -21483,6 +21491,15 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     assert!(prompt.contains("The agent of task 1 sent you") && prompt.contains("the made-up cause"), "{prompt}");
     let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
     assert_eq!(status(0), "delivered");
+    // In both transcripts it is a message of its own: the sender's call, the recipient's prompt.
+    for n in [1, 2] {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.user_click(at(otto.control(&format!("task:{n}")), 0.3, 0.3));
+        otto.wait_for("its message row", |o| {
+            let rows = o.controls().into_iter().filter(|(id, _)| id.starts_with(&format!("chat-message:{n}:")));
+            (rows.count() == 1).then_some(())
+        });
+    }
 
     // Its agent answered: idle again. N: nothing goes.
     otto.wait_for("its second turn over", |o| {
