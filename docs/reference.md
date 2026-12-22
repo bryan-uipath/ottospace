@@ -2121,6 +2121,7 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open` and `tasks` (a count):
 never the code or the digits.
+`ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists the same for agents, this Mac first.
 
 ### Changes
 
@@ -2520,7 +2521,7 @@ draws them as tiles above its choices (a before and its after one tile; "older c
 changed since), and your click opens one beside the conversation.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
-`app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
+`app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `machines` (with `workers`: this Mac, then each paired worker: its name, OS and arch, state, folders, runners, the tasks running there, CPU, memory, free disk, the lease left while disconnected; never an address, a key or its policy), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,

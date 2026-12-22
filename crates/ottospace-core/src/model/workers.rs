@@ -4,7 +4,9 @@ use super::{Action, Effect, Model};
 use crate::compose::Draft;
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
-use crate::workers::{self, Ask, Choice, Link, PairStep, Pairing, Said, Worker, WorkerId};
+use crate::workers::{
+    self, Ask, Choice, Disk, Link, Listed, ListedTask, Os, PairStep, Pairing, Said, Worker, WorkerId,
+};
 
 impl Model {
     /// A row the user opened stays open while its worker is still here (a restore, a re-pair).
@@ -172,6 +174,59 @@ impl Model {
         }
     }
 
+    /// The `machines` tool's list (`workers` flag): this Mac first, its load `here` as the status
+    /// bar read it, then each paired worker. Refused with the flag off.
+    pub fn machines_listed(&self, now: u64, here: &crate::status_bar::Usage) -> Result<Vec<Listed>, &'static str> {
+        if !self.features.on(crate::features::Feature::Workers) {
+            return Err(workers::NO_WORKERS);
+        }
+        let listed = |t: &crate::tasks::Task| ListedTask { id: t.id, title: t.title.clone() };
+        let disk = |d: Option<(u64, u64)>| {
+            d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
+        };
+        let runs_here = |t: &&crate::tasks::Task| t.machine.is_none() && self.agent_runs(&Subject::Task(t.id));
+        let mine: Vec<ListedTask> =
+            self.tasks.list.iter().filter(|t| t.undone()).filter(runs_here).map(listed).collect();
+        let mac = Listed {
+            id: None,
+            name: "this Mac".into(),
+            here: true,
+            os: workers::os_name(Os::Mac),
+            arch: std::env::consts::ARCH.into(),
+            state: if mine.is_empty() { "online" } else { "busy" },
+            folders: self.remote_repos(),
+            runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
+            tasks: mine,
+            cpu: here.cpu,
+            memory: here.memory,
+            disk: disk(here.disk),
+            lease_left: None,
+        };
+        // A job the worker has, or may (a `Start` unanswered): not one refused, gone or stopped.
+        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
+        let worker = |(at, w): (usize, &Worker)| {
+            // Its load while up only: the last reading is stale once its link is lost.
+            let up = w.vitals.filter(|_| w.link == Link::Up);
+            let started = self.worker_tasks(w.id).into_iter().filter(running);
+            Listed {
+                id: Some(at + 1),
+                name: w.name.clone(),
+                here: false,
+                os: workers::os_name(w.os),
+                arch: workers::arch_word(&w.arch),
+                state: w.state(now).word(),
+                folders: w.aliases.clone(),
+                runners: w.runners.iter().map(|r| r.name()).collect(),
+                tasks: started.map(listed).collect(),
+                cpu: up.map(|v| v.cpu),
+                memory: up.map(|v| v.memory),
+                disk: disk(up.and_then(|v| v.disk)),
+                lease_left: w.lease_left(now),
+            }
+        };
+        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
+    }
+
     /// The tasks on `worker` not done, oldest first: what its row shows open.
     pub fn worker_tasks(&self, worker: WorkerId) -> Vec<&crate::tasks::Task> {
         self.tasks.list.iter().filter(|t| t.machine == Some(worker) && t.undone()).collect()
@@ -306,6 +361,74 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m
+    }
+
+    /// `machines` lists this Mac, then each worker: its load while up, its started tasks, its
+    /// folders by alias; none with the flag off.
+    #[test]
+    fn machines_lists_this_mac_then_each_worker_with_its_load_and_tasks() {
+        let mut m = paired();
+        let vitals = Vitals { cpu: 12, memory: 50, disk: Some((40, 100)), on_battery: false, jobs: 1, at: 5 };
+        m.update(
+            Action::WorkerSaid { worker: WorkerId(9), said: Said::Vitals(vitals) }.sent_by(Origin::Worker(WorkerId(9))),
+        );
+        let (ran, waits, refused) = (
+            m.file("ran".into(), 3, crate::tasks::State::Captured),
+            m.file("waits".into(), 3, crate::tasks::State::Captured),
+            m.file("refused".into(), 3, crate::tasks::State::Captured),
+        );
+        for id in [ran, waits, refused] {
+            m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        }
+        // Listed: a job the worker has. Not: none sent, or one it refused.
+        m.update(Action::TaskJob { task: ran, job: kept(crate::workers::JobState::Running) }.sent_by(Origin::System));
+        m.update(Action::TaskJob { task: refused, job: kept(crate::workers::JobState::Gone) }.sent_by(Origin::System));
+        // A worker's arch is its own text: a sentence or an address is not passed on.
+        m.workers[0].arch = "10.0.0.7".into();
+        let here = crate::status_bar::Usage { cpu: Some(3), gpu: None, memory: Some(70), disk: Some((9, 10)) };
+        let listed = m.machines_listed(6, &here).expect("the flag is on");
+        let json = serde_json::to_value(&listed).unwrap_or_default();
+        let mac = &json[0];
+        assert_eq!(
+            (&mac["id"], &mac["name"], &mac["here"], &mac["os"]),
+            (
+                &serde_json::Value::Null,
+                &serde_json::json!("this Mac"),
+                &serde_json::json!(true),
+                &serde_json::json!("macOS")
+            )
+        );
+        assert_eq!(
+            (&mac["state"], &mac["cpu"], &mac["disk"]["free"]),
+            (&serde_json::json!("online"), &serde_json::json!(3), &serde_json::json!(9))
+        );
+        let atlas = &json[1];
+        assert_eq!(
+            (&atlas["id"], &atlas["name"], &atlas["state"]),
+            (&serde_json::json!(1), &serde_json::json!("atlas"), &serde_json::json!("busy"))
+        );
+        assert_eq!(atlas["arch"], "unknown");
+        assert_eq!(
+            (&atlas["folders"], &atlas["runners"]),
+            (&serde_json::json!(["app"]), &serde_json::json!(["claude"]))
+        );
+        assert_eq!(atlas["tasks"], serde_json::json!([{"id": ran, "title": "ran"}]), "running ones only");
+        assert_eq!(
+            (&atlas["cpu"], &atlas["memory"], &atlas["disk"]),
+            (&serde_json::json!(12), &serde_json::json!(50), &serde_json::json!({"free": 40, "total": 100}))
+        );
+        // Lost with a job running: no load, a lease.
+        m.workers[0].offline_limit = 60_000;
+        m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
+        let lost = m.machines_listed(20, &here).expect("on");
+        assert_eq!(
+            (lost[1].state, lost[1].cpu, lost[1].disk, lost[1].lease_left),
+            ("reconnecting", None, None, Some(59_990))
+        );
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
     }
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {

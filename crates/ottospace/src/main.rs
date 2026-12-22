@@ -4334,6 +4334,14 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
                     continue;
                 }
+                Request::Machines => {
+                    let message = match self.model.machines_listed(now_ms(), &self.status_usage) {
+                        Ok(machines) => serde_json::json!({ "ok": true, "machines": machines }).to_string(),
+                        Err(why) => control::error(why),
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
                 Request::TaskPop => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let next = self.model.next_task();

@@ -97,13 +97,7 @@ fn detail_line(worker: &Worker, now: u64) -> String {
 
 /// Its state in a word, for the state: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
 pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
-    match worker.state(now) {
-        State::Online => "online",
-        State::Busy => "busy",
-        State::Reconnecting => "reconnecting",
-        State::Connecting => "connecting",
-        State::Offline { .. } => "offline",
-    }
+    worker.state(now).word()
 }
 
 impl Workspace {
