@@ -1,4 +1,4 @@
-//! Ask's card as the conversation page's slip (the web build, `ask` flag): the page's document in
+//! Ask's card as the conversation page's slip (the web build): the page's document in
 //! its slip mode (`drawSlip`), drawn in Ask's float panel over any app, or in the window in a test
 //! run. It draws the core's `Model::ask_slip`; its Send, Drop and × are the user's clicks, checked
 //! again by the core (`AskBarAnswer`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
@@ -18,12 +18,12 @@ const PAGE_WIDTH: f32 = 520.;
 const PAGE_HEIGHT: f32 = 640.;
 
 impl Workspace {
-    /// The slip is the page's to draw: Ask on, Chromium running.
+    /// The slip is the page's to draw: Chromium running.
     fn ask_page_on(&self) -> bool {
-        self.chat_page_on() && self.model.features.on(ottospace_core::features::Feature::Ask)
+        self.chat_page_on()
     }
 
-    /// The page warm with Ask on, painting while Ask is open; told what changed.
+    /// The page warm, painting while Ask is open; told what changed.
     pub(crate) fn ask_page_sync(&mut self) {
         let size = Some((PAGE_WIDTH as i32, PAGE_HEIGHT as i32));
         self.web.chat_sync(ChatHost::Ask, self.ask_page_on(), self.model.ask_bar().is_some(), size);

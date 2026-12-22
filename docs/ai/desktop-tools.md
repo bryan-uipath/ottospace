@@ -134,7 +134,7 @@ POST say (a voice device) ────────────────┘
 ```
 
 - **The key**: `ask_key`, as `capture_key` is set (modifiers and a key, `"off"`). Behind a flag
-  (`ask`) until the owner is happy with it. Default `alt-space` (⌥Space, the owner's pick; not
+  (`ask`) until the owner was happy with it (retired 2026-12-21: always on). Default `alt-space` (⌥Space, the owner's pick; not
   ⌘Space, Spotlight's). Global, from any app, as Capture's is: held, it no longer types a
   non-breaking space, and the ChatGPT app or Raycast may want it too (then set another).
 - **Right ⌥ dictates into the open panel**, as into the new-task box: dictation's key is read only
@@ -201,8 +201,8 @@ come first.
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped on close. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
-   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. With `ask` on,
-   ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
+   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
+   returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
    and the meter), waiting, the proposal (what, to which task, the exact words) or the line. Esc

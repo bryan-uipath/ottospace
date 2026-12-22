@@ -2,7 +2,7 @@
 # an ask put away goes on in a task of its own; the conversation it went on in shows it first. Your
 # own words, sent at once and tagged Send (`done`), folded by its row (`folded`); the dispatcher's
 # words held open with Send and Drop (`held`), then sent (`sent`).
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"ask","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"fix the made-up login redirect >app"}
 {"cmd":"section","section":"tasks"}

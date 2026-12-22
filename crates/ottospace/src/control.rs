@@ -524,7 +524,7 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
-    /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
+    /// For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
     /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn;
     /// `slip`, the web build's page drawing it: the step painted, its lines and controls).

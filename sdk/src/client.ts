@@ -621,7 +621,7 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks it;
    * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
    */
   askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {

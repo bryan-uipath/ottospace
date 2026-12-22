@@ -10,7 +10,7 @@
 //! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
 //! router started for it. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 //!
-//! Ask (`ask` flag) shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
+//! Ask shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
 //! words find it warm. An ask never waits behind a device's say: busy, it starts a router of its
 //! own. Its key differs from any device's, so one never hears the other's context: a turn from the
 //! other side starts it again.
@@ -244,7 +244,7 @@ pub(super) fn quit() {
     sweep(false, false);
 }
 
-/// Ends the kept router when it is no longer wanted (`on`: Ask or a listener) or
+/// Ends the kept router when it is no longer wanted (`on`: false at quit) or
 /// idle; a device's, once no listener runs (`devices`): its context is no one's to hear again.
 pub(super) fn sweep(on: bool, devices: bool) {
     // One at work now is not kept on either (`route_kept`).
