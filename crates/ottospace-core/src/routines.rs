@@ -1729,6 +1729,49 @@ mod tests {
         assert!(!m.routine_runs("ci").iter().any(|t| t.id == runs[2]));
     }
 
+    /// Bug: a run done by its verdict while the user was elsewhere is put away; its pane said
+    /// "Resume…", but a click in it gave the composer no keys, so nothing could be sent.
+    #[test]
+    fn a_done_runs_pane_takes_a_message_once_clicked_and_resumes() {
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::talk::Subject;
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome};
+        let mut m = Model::default();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineRun { name: "ci".into() });
+        let id = m.routine_last("ci").map(|t| t.id).expect("a run");
+        let run = Subject::Task(id);
+        m.update(Action::AgentStarted { task: run.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(id, link);
+        let pane = m.talk_pane(&run).expect("its pane");
+        // In another task's space as it ends.
+        let other = m.tasks.add("other".into(), 3, State::Captured);
+        m.update(Action::TaskTalk { id: other });
+        let events = vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }];
+        m.update(Action::AgentEvents { task: run.clone(), events, at: 2 }.sent_by(Origin::System));
+        let normal = Some(r#"{"level":"normal","headline":"green"}"#.to_string());
+        m.update(Action::RoutineVerdict { task: id, text: normal, report: None }.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: run.clone() }.sent_by(Origin::System));
+        assert!(m.put_away(id) && m.draft_open(&run));
+        assert!(matches!(m.pane(pane).map(|p| &p.kind), Some(Kind::Conversation { subject }) if *subject == run));
+        // A look moves nothing: still done.
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing(), "the composer takes keys");
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Done), "a click resumes nothing");
+        assert!(m.put_away(id), "nor brings it back");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("file the second one".into()) });
+        let effects = m.update(Action::TalkSend);
+        assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::NeedsYou));
+    }
+
     #[test]
     fn a_runs_discuss_starts_a_task_told_its_files_that_is_no_run() {
         use crate::list::ListRow;

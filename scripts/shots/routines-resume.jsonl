@@ -1,0 +1,27 @@
+# A made-up routine's run its `normal` verdict made done while the user was in another task's space:
+# its report opened, its conversation beside it says "Resume…"; a click there takes the keyboard.
+# Drawn as the page in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT_MD":"{ROOT}/fixtures/report.md"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"made-up other work"}
+{"section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"settle":500}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"section":"routines"}
+{"until":"routines_bar.rows.0.run.report","is":"markdown"}
+{"settle":500}
+{"click":"routine-report:0"}
+{"settle":1500}
+{"shot":"opened"}
+{"click":"pane:2","at":[0.3,0.94]}
+{"settle":300}
+{"cmd":"key","keys":"f i l e space t h e space s e c o n d","as":"user"}
+{"settle":500}
+{"shot":"typed"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":2500}
+{"shot":"sent"}
