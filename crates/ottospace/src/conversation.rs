@@ -1932,8 +1932,8 @@ impl Workspace {
                 let repo = self.repo_of(subject);
                 let memory = (tool == ottospace_core::memory::TOOL)
                     .then(|| {
-                        let name = ottospace_core::chat_page::repo_name(repo.as_deref());
-                        ottospace_core::memory::row(detail.text(), name)
+                        let place = repo.as_deref().and_then(|repo| self.model.memory_place(repo));
+                        ottospace_core::memory::row(detail.text(), *state, place)
                     })
                     .flatten();
                 let row = match (memory, gist) {
@@ -4096,11 +4096,12 @@ impl Workspace {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
                     }
-                    // A test run's: a memory row's act, never its words or where.
-                    if let Entry::Tool { tool, detail, .. } = &item.entry
+                    // A test run's: a memory row's act once done, never its words or where.
+                    if let Entry::Tool { tool, detail, state: state @ ottospace_core::transcript::Call::Done, .. } =
+                        &item.entry
                         && test_run
                         && tool == ottospace_core::memory::TOOL
-                        && let Some((line, _)) = ottospace_core::memory::row(detail.text(), None)
+                        && let Some((line, _)) = ottospace_core::memory::row(detail.text(), *state, None)
                     {
                         entry["memory"] = line.split(' ').next().unwrap_or_default().to_lowercase().into();
                     }

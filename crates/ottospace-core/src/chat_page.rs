@@ -408,6 +408,8 @@ pub struct Look<'a> {
     pub row_open: &'a dyn Fn(u64) -> bool,
     pub drilled: Option<&'a str>,
     pub repo: Option<&'a str>,
+    /// The repository a memory row names (`Model::memory_place`).
+    pub place: Option<&'a str>,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -1004,11 +1006,6 @@ fn icon(tool: &str, gist: Option<&Gist>, edits: bool) -> Icon {
     }
 }
 
-/// A repository's name from its path: `/code/app` → `app`.
-pub fn repo_name(repo: Option<&str>) -> Option<&str> {
-    repo.and_then(|path| path.trim_end_matches('/').rsplit('/').next()).filter(|name| !name.is_empty())
-}
-
 fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
     let Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } = &item.entry else {
         return None;
@@ -1027,8 +1024,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         None => (clean(&tool_line(tool, label)), None, false),
     };
     // A save to the agent's memory: what and where, its note's words when open.
-    let memory =
-        (tool == crate::memory::TOOL).then(|| crate::memory::row(detail.text(), repo_name(look.repo))).flatten();
+    let memory = (tool == crate::memory::TOOL).then(|| crate::memory::row(detail.text(), *state, look.place)).flatten();
     let (words, code, mono) = match &memory {
         Some((line, _)) => (line.clone(), None, false),
         None => (words, code, mono),
@@ -2726,6 +2722,7 @@ mod tests {
             row_open: row,
             drilled: None,
             repo: Some("/r"),
+            place: Some("r"),
             now: 61_000,
             calm: false,
             still: false,

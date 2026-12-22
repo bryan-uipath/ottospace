@@ -173,6 +173,7 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     is auto-approved (the user's choice: saved by itself); each save is a tool row of the conversation
     and the file is the user's to read and edit. Never in the state. Then: each call is a quiet row of
     its own, never in a group of calls, `Remembered · General` or `Remembered · <repo>` (`Forgot · …`
-    for a key alone), the note's words when opened (`memory::row`); Memory on an agent's row (hover,
+    for a key alone; `Not remembered` when refused), the repository its section's (a worktree's owner),
+    the note's words when opened, also read again from a session's file (`memory::row`); Memory on an agent's row (hover,
     not the dispatcher's or briefer's) opens its memory's file as source, written with its heading
     first if none (`AgentOpen` with `memory`).

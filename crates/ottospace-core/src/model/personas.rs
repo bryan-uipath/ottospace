@@ -252,15 +252,17 @@ impl Model {
     pub fn memory_of_row(&self, key: &str) -> Option<String> {
         let builtin = |name: &str| crate::agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
         let saved = |name: &str| {
-            self.saved_agents
-                .iter()
-                .find(|saved| saved.name.eq_ignore_ascii_case(name) && self.is_saved(&saved.name))
-                .filter(|saved| !builtin(&saved.name))
-                .map(|saved| saved.name.clone())
+            self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name) && self.is_saved(&saved.name))
+        };
+        // As `memory_agent`: a saved built-in keeps none, one not saved is the worker's.
+        let own = |found: Option<&crate::agents::Saved>| match found {
+            Some(saved) if builtin(&saved.name) => None,
+            Some(saved) => Some(saved.name.clone()),
+            None => Some(WORKER.to_string()),
         };
         match key.strip_prefix('@') {
-            Some(name) => saved(name),
-            None if key == WORKER => Some(saved(self.default_agent()).unwrap_or_else(|| WORKER.to_string())),
+            Some(name) => saved(name).and_then(|saved| own(Some(saved))),
+            None if key == WORKER => own(saved(self.default_agent())),
             None => None,
         }
     }
@@ -759,6 +761,14 @@ mod tests {
             assert!(open(&mut m, name).is_empty(), "{name}");
         }
         assert_eq!(m.panes.len(), panes);
+        // The worker's row is its default's: Bob's, or none for a saved built-in, as its tasks save.
+        let settings = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        settings(&mut m, r#"{"default_agent": "bob"}"#);
+        assert_eq!(m.memory_of_row("worker").as_deref(), Some("bob"));
+        settings(&mut m, r#"{"default_agent": "briefer"}"#);
+        assert_eq!(m.memory_of_row("worker"), None);
     }
 
     #[test]

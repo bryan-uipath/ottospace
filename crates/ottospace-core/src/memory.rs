@@ -94,10 +94,12 @@ pub fn seed(agent: &str) -> String {
     format!("# {agent}'s memory\n\nNotes saved for later tasks (agent_memory). Edit or delete any line.\n")
 }
 
-/// An `agent_memory` call as its conversation row says it, from its input (`detail`): what it did,
-/// where (`repo`: the task's repository's name, for `scope: repo`), and its words: the note, a
-/// forget's key. E.g. `("Remembered · General", "tabs, not spaces")`. `None`: not such a call's.
-pub fn row(detail: &str, repo: Option<&str>) -> Option<(String, String)> {
+/// An `agent_memory` call as its conversation row says it, from its input (`detail`) and `state`:
+/// what it did (saying so only once done), where (`repo`: its section's repository's name, for
+/// `scope: repo`), and its words: the note, a forget's key. E.g. `("Remembered · General", "tabs,
+/// not spaces")`. `None`: not such a call's.
+pub fn row(detail: &str, state: crate::transcript::Call, repo: Option<&str>) -> Option<(String, String)> {
+    use crate::transcript::Call;
     let input: serde_json::Value = serde_json::from_str(detail).ok()?;
     let scope = Scope::read(input["scope"].as_str()).ok()?;
     let note = input["note"].as_str().map(crate::spoken::one_line).filter(|note| !note.is_empty());
@@ -106,10 +108,15 @@ pub fn row(detail: &str, repo: Option<&str>) -> Option<(String, String)> {
         Scope::Repo => repo.unwrap_or("this repository"),
     };
     let key = crate::spoken::one_line(input["key"].as_str().unwrap_or_default());
-    match note {
-        Some(note) => Some((format!("Remembered · {place}"), note)),
-        None => Some((format!("Forgot · {place}"), format!("[{key}]"))),
-    }
+    let act = match (note.is_some(), state) {
+        (true, Call::Done) => "Remembered",
+        (true, Call::Running) => "Remembering",
+        (true, Call::Failed) => "Not remembered",
+        (false, Call::Done) => "Forgot",
+        (false, Call::Running) => "Forgetting",
+        (false, Call::Failed) => "Not forgotten",
+    };
+    Some((format!("{act} · {place}"), note.unwrap_or_else(|| format!("[{key}]"))))
 }
 
 /// The heading line's section name: `## app` → `app`.
@@ -230,16 +237,24 @@ mod tests {
 
     #[test]
     fn a_call_reads_as_its_row_what_where_and_its_words() {
-        let row = |detail: &str| super::row(detail, Some("app"));
+        use crate::transcript::Call;
+        let row = |detail: &str| super::row(detail, Call::Done, Some("app"));
         let said = row(r#"{"key":"tabs","note":"tabs, not spaces"}"#);
         assert_eq!(said, Some(("Remembered · General".into(), "tabs, not spaces".into())));
         let said = row(r#"{"key":"build","note":"cargo e2e","scope":"repo"}"#);
         assert_eq!(said, Some(("Remembered · app".into(), "cargo e2e".into())));
         assert_eq!(row(r#"{"key":"build","scope":"repo"}"#), Some(("Forgot · app".into(), "[build]".into())));
         assert_eq!(
-            super::row(r#"{"key":"k","note":"n","scope":"repo"}"#, None).unwrap().0,
+            super::row(r#"{"key":"k","note":"n","scope":"repo"}"#, Call::Done, None).unwrap().0,
             "Remembered · this repository"
         );
+        // Said done only once done: a refused save (a full file, a key not there) says so.
+        let at = |state| super::row(r#"{"key":"k","note":"n"}"#, state, None).unwrap().0;
+        assert_eq!(
+            (at(Call::Running), at(Call::Failed)),
+            ("Remembering · General".into(), "Not remembered · General".into())
+        );
+        assert_eq!(super::row(r#"{"key":"k"}"#, Call::Failed, None).unwrap().0, "Not forgotten · General");
         // Not a memory call's input: an ordinary row.
         assert_eq!(row("not json"), None);
         assert_eq!(row(r#"{"key":"k","scope":"elsewhere"}"#), None);
