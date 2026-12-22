@@ -666,7 +666,13 @@
       i.dataset.menu = n;
       i.appendChild(el("span", "ck", r.on ? "✓" : null));
       const nm = el("span", "nm", r.name);
-      if (r.next) nm.appendChild(el("small", null, "Next turn"));
+      // An agent: its colour.
+      if (r.colour) {
+        const dot = el("span", "c8-dot");
+        dot.style.background = r.colour;
+        nm.prepend(dot);
+      }
+      if (r.next) nm.appendChild(el("small", null, r.handover ? "Next message" : "Next turn"));
       i.appendChild(nm);
       i.appendChild(el("span"));
       d.appendChild(i);
@@ -1140,7 +1146,12 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
-    if (menu) foot.appendChild(menuEl(menu));
+    if (menu) {
+      foot.appendChild(menuEl(menu));
+      // A long menu scrolls: the keys' row kept in view.
+      const cur = foot.querySelector(".c8-mi.cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
     if (ask) {
       foot.appendChild(askEl(ask));
       // A long card scrolls its rows: the cursor's kept in view.

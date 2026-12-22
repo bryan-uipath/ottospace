@@ -1,0 +1,10 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+# Machines' pairing (`workers` flag): a code with a typo, ↵: it says so and keeps what was typed.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"click": "machines:add"}
+{"settle": 300}
+{"keys_typed": "4F7KQ2MZX8HC"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 300}
+{"shot": "typo"}

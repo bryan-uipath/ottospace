@@ -460,7 +460,7 @@ impl Workspace {
         let briefed = match (kind, name) {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
-            ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id }),
+            ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id, agent: None }),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
@@ -907,7 +907,7 @@ impl Workspace {
         let foot = div().id("talk-foot").flex_none().px_3().pb_1().w_full().text_xs().text_color(rgb(color));
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
-        let switch = !self.model.talk_models(subject).is_empty();
+        let switch = self.model.talk_switch(subject);
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };

@@ -92,6 +92,9 @@ pub enum Item {
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
     AgentColour(u8),
+    /// The conversation's model menu: the task is handed, at the user's next message, to the one
+    /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
+    Persona(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
@@ -168,6 +171,7 @@ impl Item {
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
+            Item::Persona(_) => "agent",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
         }
@@ -216,6 +220,7 @@ impl Item {
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
+            Item::Persona(_) => "Agent",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
         }
@@ -373,7 +378,15 @@ impl Model {
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
-                return (0..count as u8).map(Item::Model).collect();
+                // The agents first (their colours), then its runner's models, then the other runner's.
+                let list = if shown { self.talk_agents(subject) } else { Vec::new() };
+                let all = list.len().min(u8::MAX.into()) as u8;
+                let agents = (list.iter().filter(|to| to.colour.is_some()).count().min(u8::MAX.into()) as u8).min(all);
+                return (0..agents)
+                    .map(Item::Persona)
+                    .chain((0..count as u8).map(Item::Model))
+                    .chain((agents..all).map(Item::Persona))
+                    .collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -433,7 +446,7 @@ impl Model {
                 let Some(id) = self.talk_models(subject).get(usize::from(at)) else { return String::new() };
                 let on = self.talk_on(subject, id);
                 let next = self.chat(subject).is_some_and(|chat| chat.model_next.as_ref() == Some(id));
-                let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
+                let short = self.model_label(self.runner_of(subject), id);
                 match (on, next) {
                     (true, _) => format!("✓ {short}"),
                     (_, true) => format!("{short} · next turn"),
@@ -480,6 +493,20 @@ impl Model {
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
                 let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
                 if on { format!("✓ {name}") } else { name.to_string() }
+            }
+            // A handover's name, the task's own checked, one picked waiting: `✓ worker`,
+            // `bob · next message`, `codex · gpt-6-astra`.
+            Item::Persona(at) => {
+                let MenuOf::Model(subject @ crate::talk::Subject::Task(id)) = &menu.row else { return String::new() };
+                let Some(to) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
+                let next = self.handing(*id).is_some_and(|handing| handing.to.key == to.key);
+                match (self.handover_own(*id, &to.key), next) {
+                    (true, _) => format!("✓ {}", to.name),
+                    (_, true) => format!("{} · next message", to.name),
+                    _ => to.name,
+                }
             }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) => {
@@ -598,6 +625,10 @@ impl Model {
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
                 return Some(Action::TalkModel { model });
+            }
+            (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
+                let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
+                return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
             }
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
@@ -763,6 +794,7 @@ impl Model {
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
+            Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             _ => {}
         }
     }

@@ -20,7 +20,7 @@
 {"settle":800}
 {"click":"talk:talk-model"}
 {"settle":400}
-{"click":"row-menu:0"}
+{"click":"row-menu:1"}
 {"settle":400}
 {"click":"talk:talk-model"}
 {"settle":800}

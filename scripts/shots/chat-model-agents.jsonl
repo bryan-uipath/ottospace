@@ -1,0 +1,15 @@
+# The model menu at the drawer's foot: the worker and the saved agents first, each
+# in its colour, then the models. A task with a handoff its agent saved: a pick goes on from it.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n","first":true}
+{"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n","first":true}
+{"write":"home/tasks/1.json","text":"{\"id\": 1, \"title\": \"add a made-up cache to the login service\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"Made-up cache added; tests pass.\", \"decisions\": [], \"open\": [], \"verify\": [], \"files\": []}}","first":true}
+{"write":"repos/app/README.md","text":"# app\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"settle":1500}
+{"click":"talk:talk-model"}
+{"settle":500}
+{"shot":"menu"}

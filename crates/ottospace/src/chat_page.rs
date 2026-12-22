@@ -893,7 +893,7 @@ impl Workspace {
             handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
-            switch: talk && !self.model.talk_models(subject).is_empty(),
+            switch: talk && self.model.talk_switch(subject),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -1709,7 +1709,7 @@ impl Workspace {
             }
             Ask::HandoffContinue => {
                 if let Some(id) = task {
-                    self.dispatch(Action::HandoffContinue { id }, Origin::User, window, cx);
+                    self.dispatch(Action::HandoffContinue { id, agent: None }, Origin::User, window, cx);
                 }
             }
             Ask::Mic => self.dictate_toggle(window, cx),

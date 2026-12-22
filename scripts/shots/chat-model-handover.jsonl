@@ -1,0 +1,25 @@
+# The model menu: the agents first, then the models. Bob picked waits for the next message; that
+# message is held while the agent is asked for a handoff.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n","first":true}
+{"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n","first":true}
+{"write":"repos/app/README.md","text":"# app\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a made-up cache to the login service >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"settle":1500}
+{"click":"talk:talk-model"}
+{"settle":500}
+{"shot":"menu"}
+{"click":"row-menu:2"}
+{"settle":300}
+{"click":"talk:talk-model"}
+{"settle":500}
+{"shot":"picked"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"keys_typed":"now review the cache"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1200}
+{"shot":"asked"}
