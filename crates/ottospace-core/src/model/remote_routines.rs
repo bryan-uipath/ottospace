@@ -87,6 +87,7 @@ mod tests {
             next_fire,
             model: Some("codex/gpt-6-astra".into()),
             agent: None,
+            effort: None,
             permission: None,
             body: "Made up.".into(),
             hash: "h1".into(),

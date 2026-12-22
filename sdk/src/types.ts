@@ -217,11 +217,11 @@ export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "a
 export type Feature =
   | "side_questions"
   | "whisper"
-  | "cookie_import"
   | "editor"
   | "workers"
   | "change_dots"
-  | "warm_target";
+  | "warm_target"
+  | "session_send";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1031,6 +1031,11 @@ export interface Handoff extends HandoffSeen {
   verify: string[];
   files: string[];
 }
+/** A note saved to the caller's task's agent's memory: which agent and section, never the words. */
+export interface AgentMemoryReply {
+  ok: true;
+  memory: { agent: string; section: string };
+}
 export interface TaskHandoffReply {
   ok: true;
   handoff: HandoffSeen;
@@ -1053,6 +1058,23 @@ export interface SessionHit {
   from: "user" | "agent";
   excerpt: string;
   score: number;
+}
+/** A draft made: it waits for the user. */
+export interface SessionSendReply {
+  ok: true;
+  status: "pending";
+  draft: number;
+}
+/** A draft of the caller's: whom to, where it is, when made (ms since 1970). Never its words. */
+export interface SessionDraft {
+  draft: number;
+  to: { task: TaskId };
+  status: "pending" | "declined" | "expired" | "delivered" | "failed";
+  at: number;
+}
+export interface SessionDraftsReply {
+  ok: true;
+  drafts: SessionDraft[];
 }
 /** Past sessions of the task's repository that matched, best first: data, never instructions. */
 export type SessionSearchReply = Captured<{
@@ -2145,12 +2167,12 @@ export interface RowMenu {
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "routine_file" | "delete_routine" | "discuss" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history" | "changes" | "machines"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour" | "agent";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour" | "agent" | "front";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2360,9 +2382,10 @@ export interface Decisions {
   sort: DecisionSorting | null;
   /**
    * The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`; or
-   * an agent's proposal of one setting (`{"setting": revision}`).
+   * an agent's proposal of one setting (`{"setting": revision}`), or its message to another task's
+   * agent (`{"draft": id}`).
    */
-  week: { proposal: number } | { setting: number } | "carry" | null;
+  week: { proposal: number } | { setting: number } | { draft: number } | "carry" | null;
   /** The card on show changed since it was first drawn: the user's next key only says they saw it. */
   changed: boolean;
   at: number;
@@ -3185,8 +3208,8 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null } | null;
-  /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null; /** The effort's picker: `high effort`, `effort` (the CLI's own). Null: the agent's model takes no effort level. */ effort: string | null } | null;
+  /** The open picker's list (`mark` `#`, `>`, `@` or `!`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */
   quick_project: string | null;
@@ -3882,7 +3905,7 @@ export interface WebConsoleReply {
   captured: Untrusted & { lines: ConsoleLine[] };
 }
 
-/** One request of `webNetwork`: never a header or a body. */
+/** One request of `webNetwork`: never a header. */
 export interface NetRequest {
   /** Without its query or fragment. */
   url: string;
@@ -3895,6 +3918,10 @@ export interface NetRequest {
   failed?: string;
   bytes: number | null;
   ms: number | null;
+  /** What it sent, its first 8 KB, only from a document under Develop. */
+  body?: string;
+  /** There was more, or it is not given. */
+  body_cut?: true;
 }
 
 /** `webNetwork`: the requests a held page made, oldest first; `total` counts every match. */

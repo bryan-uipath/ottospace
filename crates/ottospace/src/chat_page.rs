@@ -894,6 +894,7 @@ impl Workspace {
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: talk && self.model.talk_switch(subject),
+            effort: self.model.effort_chip(subject).filter(|_| talk),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -909,6 +910,7 @@ impl Workspace {
             unread,
             unread_open,
             task: None,
+            mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
     }
 
@@ -1715,6 +1717,7 @@ impl Workspace {
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
+            Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -1861,6 +1864,10 @@ impl Workspace {
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
+            Ask::Mention(index) => {
+                let act = ottospace_core::model::mention::Mention::Take { index };
+                drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
+            }
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Pr { browser } => {

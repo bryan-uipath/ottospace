@@ -260,9 +260,12 @@ impl Model {
     }
 
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,
-    /// ⌘J or a needs-you click opens it again.
+    /// ⌘J or a needs-you click opens it again. Not while another pane on show holds it (seed 266).
     pub(crate) fn talk_pane_closed(&mut self, kind: &Kind) {
         let Kind::Conversation { subject } = kind else { return };
+        if self.talk_pane(subject).is_some() {
+            return;
+        }
         if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == *subject) {
             (talk.open, talk.keys) = (false, false);
         }

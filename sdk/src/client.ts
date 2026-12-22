@@ -41,7 +41,10 @@ import {
   taskDecisionReply,
   taskNewReply,
   taskHandoffReply,
+  agentMemoryReply,
+  sessionDraftsReply,
   sessionSearchReply,
+  sessionSendReply,
   handoffReply,
   evidenceAttachReply,
   evidenceListReply,
@@ -129,8 +132,11 @@ import type {
   TaskBriefReply,
   TaskDecisionReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   HandoffReply,
+  SessionDraftsReply,
   SessionSearchReply,
+  SessionSendReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -487,6 +493,11 @@ export class Client {
   }): Promise<TaskHandoffReply> {
     return taskHandoffReply(await this.send({ cmd: "task_handoff", ...args }));
   }
+  /** Saves a note to the caller's task's agent's memory (its pass): `scope` general or repo; a
+   * `key` replaces that note, a key with no `note` forgets it. */
+  async agentMemory(args: { key: string; note?: string; scope?: "general" | "repo" }): Promise<AgentMemoryReply> {
+    return agentMemoryReply(await this.send({ cmd: "agent_memory", ...args }));
+  }
   /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
   async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
     return handoffReply(await this.send({ cmd: "handoff", ...args }));
@@ -497,6 +508,17 @@ export class Client {
    */
   async sessionSearch(args: { query: string; limit?: number }): Promise<SessionSearchReply> {
     return sessionSearchReply(await this.send({ cmd: "session_search", ...args }));
+  }
+  /**
+   * Drafts a message to another task's agent (`session_send` flag; the caller's pass). It sends
+   * nothing: the user sends or declines it on its card.
+   */
+  async sessionSend(args: { to: { task: TaskId }; text: string; why: string }): Promise<SessionSendReply> {
+    return sessionSendReply(await this.send({ cmd: "session_send", ...args }));
+  }
+  /** The caller's own drafts and where each is, never their words. Read-only. */
+  async sessionDrafts(): Promise<SessionDraftsReply> {
+    return sessionDraftsReply(await this.send({ cmd: "session_drafts" }));
   }
   /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
@@ -621,7 +643,7 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks it;
    * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
    */
   askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {
@@ -774,7 +796,7 @@ export class Client {
   /**
    * At See and act on a web pane (`web_devtools` flag): the requests its page made while a task
    * held it, the last `limit` (default 50, at most 200) whose address has `pattern`, oldest first.
-   * No headers or bodies; addresses without their query.
+   * No headers; what each sent (`body`, at most 8 KB; `body_cut`) only under Develop; addresses without their query.
    */
   async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
     return webNetworkReply(await this.send({ cmd: "web_network", ...args }));
@@ -949,7 +971,7 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): modifier changes as ⌘⌘'s listener would see them in another app;
-   * a double tap of ⌘ returns as the return key (`counts.double_cmds`). Rejects outside a test run.
+   * a double tap of ⌘ says anything (Ask; `counts.double_cmds`). Rejects outside a test run.
    */
   modifierFlags(args: {
     changes: { at: number; cmd: boolean; others?: boolean; input_at?: number | null }[];

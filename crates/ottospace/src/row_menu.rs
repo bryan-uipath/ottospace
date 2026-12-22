@@ -35,6 +35,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
+        MenuOf::Effort(_) => Some("talk:talk-effort".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -46,11 +47,13 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
+        MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),
+        MenuOf::Front(pane, field) => Some(format!("agent-front:{pane}:{}", field.key())),
         _ => None,
     }
 }
@@ -162,15 +165,21 @@ impl Workspace {
                 // An undo it offers counts its seconds from now.
                 self.tick_now();
                 // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
-                let routine_file = self.model.row_menu().and_then(|(menu, items)| {
+                // A run's Discuss: its task (the shell knows the reports' and notes' paths).
+                let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
-                        (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => Some(name.clone()),
+                        (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
+                            crate::routines::view(name, false)
+                        }
+                        (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
+                            crate::routines::discuss(&self.model, *task)
+                        }
                         _ => None,
                     }
                 });
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
-                if let Some(view) = routine_file.and_then(|name| crate::routines::view(&name, false)) {
-                    self.dispatch(view, self.input, window, cx);
+                if let Some(act) = routine {
+                    self.dispatch(act, self.input, window, cx);
                 }
                 // A pane's Create or Edit: the dialog, with a look at the app's windows now (the user's alone).
                 match stood.filter(|_| self.input == Origin::User) {
@@ -228,7 +237,8 @@ impl Workspace {
         };
         // A left press on a row the page drew: picked here, as the native row's click, before anything
         // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
-        let drawn = matches!(&menu.row, MenuOf::Model(subject) if self.chat_page_footed(subject));
+        let drawn =
+            matches!(&menu.row, MenuOf::Model(subject) | MenuOf::Effort(subject) if self.chat_page_footed(subject));
         if drawn
             && event.button == MouseButton::Left
             && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
@@ -248,7 +258,7 @@ impl Workspace {
     pub(crate) fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (menu, items) = self.model.row_menu()?;
         // The model menu of a conversation whose page holds its composer: the page draws it.
-        if let MenuOf::Model(subject) = &menu.row
+        if let MenuOf::Model(subject) | MenuOf::Effort(subject) = &menu.row
             && self.chat_page_footed(subject)
         {
             return None;
@@ -400,14 +410,16 @@ impl Workspace {
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
-            // A model's: its short name (a label, `haiku-5.5`), its check too; a ☕ row's as drawn.
+            // A model's: its short name (a label, `haiku-5.5`), its check too; an effort's level; a ☕ row's, an agent file bar's, as drawn.
             let label = match item {
                 ottospace_core::row_menu::Item::Model(_)
+                | ottospace_core::row_menu::Item::Effort(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
-                | ottospace_core::row_menu::Item::Persona(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::Persona(_)
+                | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})

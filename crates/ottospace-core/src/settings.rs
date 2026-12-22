@@ -133,6 +133,10 @@ pub struct Settings {
     /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
+    /// Every web profile keeps its session cookies over a quit (an imported sign-in's often are).
+    /// Kept under Chromium's fixed key, not the Keychain. Default: false. Read at start.
+    #[serde(default)]
+    pub web_session_cookies: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
     /// section. Default: true. False: no session file is ever read.
     #[serde(default)]
@@ -157,6 +161,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// The default agent's effort level (`low`, `medium`, `high`, `xhigh`, `max`): passed where its
+    /// runner and model take it. Default: none, the CLI's own.
+    #[serde(default)]
+    pub default_effort: Option<String>,
     /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
     /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
     #[serde(default)]
@@ -205,8 +213,8 @@ pub struct Settings {
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
     pub capture_key: Option<String>,
-    /// ⌘ tapped twice, alone, does what the return key does, from any app (`double_cmd`).
-    /// Default: true. False: no ⌘⌘, return or say (`ask`); for a tool of your own that uses ⌘⌘.
+    /// ⌘ tapped twice, alone, opens Ask (say anything), from any app (`double_cmd`). Default: true.
+    /// False: no ⌘⌘; for a tool of your own that uses ⌘⌘.
     #[serde(default)]
     pub return_double_cmd: Option<bool>,
     /// Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping
@@ -515,6 +523,9 @@ impl Settings {
                     "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
                 ));
             }
+        }
+        if let Some(level) = settings.default_effort.as_deref().filter(|level| !crate::agents::is_effort(level)) {
+            return Err(format!("default_effort: {level:?} is not an effort level, e.g. `high`"));
         }
         // Only a runner whose tools can be turned off translates; its model, a name.
         if let Some(dictation) = &settings.dictation {
@@ -1022,6 +1033,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         repos_prs: _,
         wheel_to_apps: _,
         web_go_loopback: _,
+        web_session_cookies,
         sessions,
         session_dirs,
         // Told to the core again on each good read.
@@ -1031,6 +1043,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        default_effort: _,
         agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
@@ -1096,6 +1109,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("terminal", *terminal != started.terminal),
         ("repos", *repos != started.repos),
         ("tasks", *tasks != started.tasks),
+        ("web_session_cookies", web_session_cookies.unwrap_or(false) != started.web_session_cookies.unwrap_or(false)),
         ("sessions", *sessions != started.sessions),
         ("session_dirs", *session_dirs != started.session_dirs),
         ("agent_models", *agent_models != started.agent_models),
@@ -1477,6 +1491,10 @@ mod tests {
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
         assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
         // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "high" }"#);
+        assert_eq!((settings.default_effort.as_deref(), wrong.len()), (Some("high"), 0));
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "--max" }"#);
+        assert_eq!((settings.default_effort, wrong.len()), (None, 1));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);
@@ -1866,6 +1884,8 @@ mod tests {
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
         assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
+        assert_eq!(Settings::default().web_session_cookies, None, "off unless named");
+        assert_eq!(Settings::parse(r#"{"web_session_cookies": true}"#).unwrap().web_session_cookies, Some(true));
     }
 
     #[test]
@@ -1882,7 +1902,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

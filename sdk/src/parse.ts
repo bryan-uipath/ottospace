@@ -73,8 +73,12 @@ import type {
   HandoffReply,
   HandoffSeen,
   SessionHit,
+  SessionDraft,
+  SessionDraftsReply,
   SessionSearchReply,
+  SessionSendReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   Filed,
   FiledRow,
   WorkspaceReply,
@@ -1298,6 +1302,14 @@ function handoffSeen(value: unknown, at: string): HandoffSeen {
   };
 }
 
+export function agentMemoryReply(value: unknown): AgentMemoryReply {
+  const memory = fields(fields(value, "reply").memory, "memory");
+  return {
+    ok: true,
+    memory: { agent: str(memory.agent, "memory.agent"), section: str(memory.section, "memory.section") },
+  };
+}
+
 export function taskHandoffReply(value: unknown): TaskHandoffReply {
   return { ok: true, handoff: handoffSeen(fields(value, "reply").handoff, "handoff") };
 }
@@ -1329,6 +1341,28 @@ export function sessionSearchReply(value: unknown): SessionSearchReply {
     searched: num(o.searched, "searched"),
     cut: bool(o.cut, "cut"),
   };
+}
+
+export function sessionSendReply(value: unknown): SessionSendReply {
+  const o = fields(value, "reply");
+  if (o.status !== "pending") throw wrong("status", "pending", o.status);
+  return { ok: true, status: o.status, draft: num(o.draft, "draft") };
+}
+
+const draftStatus = oneOf(["pending", "declined", "expired", "delivered", "failed"] as const, "a draft's status");
+
+function sessionDraft(value: unknown, at: string): SessionDraft {
+  const o = fields(value, at);
+  return {
+    draft: num(o.draft, `${at}.draft`),
+    to: { task: num(fields(o.to, `${at}.to`).task, `${at}.to.task`) },
+    status: draftStatus(o.status, `${at}.status`),
+    at: num(o.at, `${at}.at`),
+  };
+}
+
+export function sessionDraftsReply(value: unknown): SessionDraftsReply {
+  return { ok: true, drafts: list(sessionDraft)(fields(value, "reply").drafts, "drafts") };
 }
 
 export function handoffReply(value: unknown): HandoffReply {
@@ -1405,9 +1439,10 @@ function decisionAccepted(value: unknown, at: string): DecisionAccepted {
 
 const setBy = oneOf(["user", "proposal"] as const, "who set the focus");
 
-function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | "carry" {
+function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | { draft: number } | "carry" {
   if (value === "carry") return value;
   const o = fields(value, at);
+  if ("draft" in o) return { draft: num(o.draft, `${at}.draft`) };
   if ("setting" in o) return { setting: num(o.setting, `${at}.setting`) };
   return { proposal: num(o.proposal, `${at}.proposal`) };
 }
@@ -1577,6 +1612,7 @@ function composeChoices(value: unknown, at: string): Snapshot["compose_choices"]
     agent: str(o.agent, `${at}.agent`),
     default: bool(o.default, `${at}.default`),
     when: orNull(str)(o.when, `${at}.when`),
+    effort: orNull(str)(o.effort, `${at}.effort`),
   };
 }
 
@@ -2623,7 +2659,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
+  if (value === "side_questions" || value === "whisper" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target" || value === "session_send") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2933,13 +2969,13 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "routine_file", "delete_routine", "discuss", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history", "changes", "machines",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task", "back", "agent_colour", "agent",
+      "task", "back", "agent_colour", "agent", "front",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -4402,6 +4438,8 @@ function netRequest(value: unknown, at: string): NetRequest {
     ...(o.failed !== undefined ? { failed: str(o.failed, `${at}.failed`) } : {}),
     bytes: orNull(num)(o.bytes, `${at}.bytes`),
     ms: orNull(num)(o.ms, `${at}.ms`),
+    ...(o.body !== undefined ? { body: str(o.body, `${at}.body`) } : {}),
+    ...(o.body_cut === true ? { body_cut: true } : {}),
   };
 }
 

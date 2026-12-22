@@ -1,4 +1,4 @@
-{"env":{"OTTOSPACE_FEATURES":"cookie_import","OTTOSPACE_CHROME_HOME":"{ROOT}/chrome","OTTOSPACE_CHROME_KEY":"made-up"}}
+{"env":{"OTTOSPACE_CHROME_HOME":"{ROOT}/chrome","OTTOSPACE_CHROME_KEY":"made-up"}}
 # Import Sign-in from Chrome: the web pane's ⋯, its menu, the dialog on a made-up Chrome (two
 # profiles, three sites; the pane's own ticked).
 {"cmd":"split"}

@@ -1,5 +1,5 @@
-//! A sign-in imported from Chrome into a web pane's profile (`cookie_import` flag,
-//! `docs/ai/web-sign-in-via-chrome.md`): the browsers read, what of a cookie row is written,
+//! A sign-in imported from Chrome into a web pane's profile
+//! (`docs/ai/web-sign-in-via-chrome.md`): the browsers read, what of a cookie row is written,
 //! skipped or refused. Rows come without their values: values stay in the shell, by index.
 
 use std::collections::BTreeSet;

@@ -308,7 +308,7 @@
     },
     {
       "name": "web_network",
-      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+      "description": "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -806,6 +806,58 @@
       }
     },
     {
+      "name": "session_send",
+      "description": "Draft a message to another task's agent, same repository. The user sends or declines it; do not wait.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "task"
+            ],
+            "additionalProperties": false,
+            "description": "whose agent, from tasks"
+          },
+          "text": {
+            "type": "string",
+            "description": "max 4000 chars"
+          },
+          "why": {
+            "type": "string",
+            "description": "one line for the user, max 280 chars"
+          }
+        },
+        "required": [
+          "to",
+          "text",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "session_drafts",
+      "description": "Your drafts' statuses: pending, declined, expired, delivered, failed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "task_rename",
       "description": "Rename a task as the user asked. Empty: its title.",
       "inputSchema": {
@@ -894,6 +946,34 @@
         },
         "required": [
           "summary"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "agent_memory",
+      "description": "Your memory across tasks. Save as you go what a later task needs: the user's preferences and corrections, repo facts. Same key replaces; a key, no note, forgets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "max 500 chars"
+          },
+          "key": {
+            "type": "string",
+            "description": "short id"
+          },
+          "scope": {
+            "type": "string",
+            "description": "general|repo"
+          }
+        },
+        "required": [
+          "key"
         ],
         "additionalProperties": false
       },

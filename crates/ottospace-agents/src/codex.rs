@@ -47,12 +47,18 @@ fn client_info() -> Value {
 /// The models' `model/list` request id.
 const MODELS: i64 = 2;
 
-/// The models `model/list` answers: each not `hidden`, in order. `None`: another line.
-pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+/// The models `model/list` answers: each not `hidden`, in order, with its
+/// `supportedReasoningEfforts`. `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<ottospace_core::agents::Found>> {
     let message: Value = serde_json::from_str(line).ok()?;
     (message["id"] == MODELS).then_some(())?;
     let listed = message["result"]["data"].as_array().into_iter().flatten();
-    Some(listed.filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect())
+    let found = |m: &Value| {
+        let levels = m["supportedReasoningEfforts"].as_array().into_iter().flatten();
+        let efforts = levels.filter_map(|level| level["reasoningEffort"].as_str().map(String::from)).collect();
+        Some(ottospace_core::agents::Found { id: m["model"].as_str()?.to_string(), efforts })
+    };
+    Some(listed.filter(|m| m["hidden"] != true).filter_map(found).collect())
 }
 
 /// `CodexErrorInfo`'s plain values, from the schema.
@@ -839,11 +845,14 @@ mod tests {
         assert_eq!(methods, ["initialize", "initialized", "model/list"]);
         // As 0.179 answered, cut down.
         let answer = json!({"id": 2, "result": {"nextCursor": null, "data": [
-            {"id": "gpt-6.3-astra", "model": "gpt-6.3-astra", "hidden": false, "isDefault": true},
+            {"id": "gpt-6.3-astra", "model": "gpt-6.3-astra", "hidden": false, "isDefault": true,
+             "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "xhigh"}]},
             {"id": "gpt-6-luna", "model": "gpt-6-luna", "hidden": false},
             {"id": "old", "model": "gpt-5-old", "hidden": true}
         ]}});
-        assert_eq!((ask.read)(&answer.to_string()), Some(vec!["gpt-6.3-astra".into(), "gpt-6-luna".into()]));
+        let read = (ask.read)(&answer.to_string()).unwrap();
+        assert_eq!(read.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["gpt-6.3-astra", "gpt-6-luna"]);
+        assert_eq!((read[0].efforts.clone(), read[1].efforts.len()), (vec!["low".into(), "xhigh".into()], 0));
         assert_eq!(models_of(r#"{"id":1,"result":{"userAgent":"x"}}"#), None);
         assert_eq!(models_of(r#"{"id":2,"error":{"code":-32601,"message":"no"}}"#), Some(Vec::new()));
         assert_eq!(models_of("{"), None);

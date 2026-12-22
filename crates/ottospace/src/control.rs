@@ -287,8 +287,8 @@ pub enum Request {
         state: State,
         #[serde(default)]
         tab: Option<u32>,
-        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`),
-        /// else the request is refused. `paths`: what it is about, kept as given, not checked.
+        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`;
+        /// `codex@high` its effort too), else the request is refused. `paths`: what it is about, kept as given, not checked.
         #[serde(default)]
         agent: Option<String>,
         #[serde(default)]
@@ -328,6 +328,18 @@ pub enum Request {
         #[serde(default)]
         files: Vec<String>,
     },
+    /// Saves a note to the memory of the agent of the live task named by the caller's pass
+    /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
+    /// task's repository's section. A `key` replaces that note; a key with no `note` forgets it.
+    /// The reply is `{"ok":true,"memory":{"agent":"bob","section":"General"}}`; never in the state.
+    AgentMemory {
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        scope: Option<String>,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
@@ -346,6 +358,19 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// A task's agent (its pass) drafts a message to another task's agent, of the same repository
+    /// (`session_send` flag): a card in Decisions, sent only by the user's ↵. `text`: up to 4000
+    /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
+    /// "draft":3}`, not the state. Refused: its own task, another repository's, one whose agent is
+    /// not idle in ottospace (so far), a fourth waiting.
+    SessionSend {
+        to: SendTo,
+        text: String,
+        why: String,
+    },
+    /// The caller's own drafts (its pass), oldest first, never their words: `{"ok":true,"drafts":
+    /// [{"draft":3,"to":{"task":7},"status":"delivered","at":..}]}`, not the state. Read-only.
+    SessionDrafts,
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
@@ -524,7 +549,7 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
-    /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
+    /// For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
     /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn;
     /// `slip`, the web build's page drawing it: the step painted, its lines and controls).
@@ -732,9 +757,11 @@ pub enum Request {
     },
     /// At See and act, on a web pane (`web_devtools` flag): the requests its page made while a task
     /// held it, the last `limit` (default 50, at most 200) whose address has `pattern` (any case),
-    /// oldest first. Never a header or a body; an address without its query. The reply is
+    /// oldest first. Never a header; an address without its query; what it sent (`body`, at
+    /// most 8 KB; `body_cut`: more) only from a document under Develop. The reply is
     /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","total":3,
-    /// "requests":[{"url","method","type","status","failed","bytes","ms"}]}}`, not the state.
+    /// "requests":[{"url","method","type","status","failed","bytes","ms",
+    /// "body","body_cut"}]}}`, not the state.
     WebNetwork {
         pane: PaneId,
         #[serde(default)]
@@ -925,8 +952,8 @@ pub enum Request {
         by: Option<By>,
     },
     /// For tests (`test_refusal`): modifier changes, as the listener for ⌘⌘ would see them in
-    /// another app (`double_cmd::Flags`); a double tap returns as the return key does
-    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘ returns.
+    /// another app (`double_cmd::Flags`); a double tap says anything (Ask, `SayToggle`)
+    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘⌘ opens Ask.
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
@@ -1107,6 +1134,13 @@ pub enum Request {
     /// the state. Names, counts, times and ids only. Read-only.
     Trace,
     Quit,
+}
+
+/// Whom `session_send` writes to: `{"task":7}`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendTo {
+    pub task: TaskId,
 }
 
 fn opaque() -> f32 {
@@ -1313,7 +1347,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
         Request::ModifierFlags { .. } => {
-            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
+            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ opens Ask")
         }
         Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::InputMethod { .. } => {

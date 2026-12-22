@@ -129,6 +129,8 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .qitem .txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qhead .when { text-transform: none; letter-spacing: 0; font: 11px var(--sans); color: var(--subtle); }
 .cfoot .chip { flex: none; white-space: nowrap; }
+/* Short of room the model is cut, never the mode after it. */
+.cfoot .chip.model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch { cursor: pointer; }
 .cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
 .cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }

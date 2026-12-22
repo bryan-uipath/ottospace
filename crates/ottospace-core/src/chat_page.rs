@@ -734,6 +734,8 @@ pub struct AskRow {
 /// for the next turn, the keys' row, and when a pick takes effect.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MenuView {
+    /// Its heading: `Model`, `Effort`.
+    pub head: &'static str,
     pub rows: Vec<MenuRow>,
     pub selected: Option<usize>,
     pub foot: &'static str,
@@ -750,9 +752,19 @@ pub struct MenuRow {
     pub handover: bool,
 }
 
-/// `subject`'s model menu as the page draws it, while open.
+/// `subject`'s model menu, or its effort menu, as the page draws it, while open.
 pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
     let (menu, items) = m.row_menu()?;
+    if menu.row == crate::row_menu::MenuOf::Effort(subject.clone()) {
+        // Each label as the native menu's, its ✓ the row's own.
+        let rows = items.iter().map(|item| {
+            let label = m.menu_label(*item);
+            let name = label.strip_prefix("✓ ").unwrap_or(&label).to_string();
+            MenuRow { on: name.len() != label.len(), name, next: false, colour: None, handover: false }
+        });
+        let foot = if m.effort_now(subject) { "Goes on at it now" } else { "From its next start" };
+        return Some(MenuView { head: "Effort", rows: rows.collect(), selected: menu.selected, foot });
+    }
     if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
         return None;
     }
@@ -781,7 +793,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         _ => None,
     });
     let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
-    Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
+    Some(MenuView { head: "Model", rows: rows.collect(), selected: menu.selected, foot })
 }
 
 /// `chat`'s first card as the page draws it, if a question card; `draft` draws the "Other…"
@@ -1156,6 +1168,8 @@ pub struct Foot {
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
     pub model: Option<String>,
     pub switch: bool,
+    /// The effort's chip beside it (`effort_chip`): a click opens its picker.
+    pub effort: Option<String>,
     /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
     pub mode: Option<String>,
     pub bypass: bool,
@@ -1175,6 +1189,31 @@ pub struct Foot {
     pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
+    /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
+    pub mention: Option<Mentions>,
+}
+
+/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`#rrggbb`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mentions {
+    pub rows: Vec<MenuRow>,
+    pub details: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+/// The shown composer's `@` dropdown as the page draws it.
+pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
+    let menu = m.mention_menu()?;
+    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let rows = menu.rows.iter().map(|row| MenuRow {
+        name: format!("@{}", row.name),
+        on: false,
+        next: false,
+        colour: colour(&row.name),
+        handover: true,
+    });
+    let details = menu.rows.iter().map(|row| row.detail.clone()).collect();
+    Some(Mentions { rows: rows.collect(), details, selected: menu.selected })
 }
 
 /// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
@@ -1885,6 +1924,8 @@ pub enum Ask {
     Comment,
     /// The model's chip: its picker.
     Model,
+    /// The effort's chip: its picker.
+    Effort,
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -1931,6 +1972,8 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
+    Mention(usize),
     /// The new-task box (`TaskBox`): its closed line's click opens it.
     Open,
     /// Dropdown `mark`'s click: its picker's list.
@@ -2060,6 +2103,7 @@ impl Ask {
             | Ask::Mic
             | Ask::Comment
             | Ask::Model
+            | Ask::Effort
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
@@ -2072,6 +2116,7 @@ impl Ask {
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
+            | Ask::Mention(_)
             | Ask::Open
             | Ask::More(_)
             | Ask::Worktree
@@ -2105,6 +2150,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         view.rows.iter().flat_map(|row| match row {
             Row::Call(call) => vec![(call.id, call.born)],
             Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
+            _ => Vec::new(),
+        })
+    };
+    // The `task_evidence` calls drawn as their proof.
+    let proofs = || {
+        view.rows.iter().flat_map(|row| match row {
+            Row::Call(call) => call.proof.iter().map(|_| call.id).collect(),
+            Row::Group { calls, open: true, .. } => {
+                calls.iter().filter(|call| call.proof.is_some()).map(|call| call.id).collect()
+            }
             _ => Vec::new(),
         })
     };
@@ -2221,12 +2276,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "comment" => foot.comment,
                 "model" => foot.switch,
+                "effort" => foot.effort.is_some(),
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
@@ -2238,6 +2294,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "mic" => Ask::Mic,
                 "comment" => Ask::Comment,
                 "model" => Ask::Model,
+                "effort" => Ask::Effort,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
@@ -2251,6 +2308,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.menu.as_ref().ok_or("no menu")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
+        Some("mention") => {
+            let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Mention(n.ok_or("not a row on show")?))
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
@@ -2464,8 +2526,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 match kind {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
-                    // A `task_evidence` call's row is its proof (`proof`).
-                    "chat-row" | "chat-proof" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-proof" => proofs().any(|c| c == n).then_some(()),
                     _ => None,
                 }
             };
@@ -2587,6 +2649,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-effort" => foot.effort.is_some(),
         "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
@@ -3302,14 +3365,36 @@ mod tests {
     #[test]
     fn the_pages_controls_are_the_native_ids_of_rows_on_show() {
         let t = transcript();
-        let view = view(&t, &look(&|_| false, &|_| false));
+        let mut view = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
         let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
         let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
         assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
-        // One not on show is left out; the others stay.
+        // A call drawn as its proof has the proof's; another call has none.
         let proof = format!("chat-proof:1:{}", ids[4]);
+        let m = json!({"t": "controls", "key": "1", "rects": [rect(proof.clone())]});
+        assert!(ask(&m.to_string(), &view, "1").is_err());
+        let call = view.rows.iter_mut().find_map(|row| match row {
+            Row::Call(call) if call.id == ids[4] => Some(call),
+            _ => None,
+        });
+        call.unwrap().proof = Some(ProofRow {
+            task: 1,
+            n: 1,
+            kind: crate::evidence::Kind::Snippet,
+            label: "made-up words".into(),
+            role: None,
+            verdict: None,
+            failing: false,
+            snippet: None,
+            commit: None,
+            dirty: false,
+            place: None,
+            lead: String::new(),
+            said: String::new(),
+        });
+        // One not on show is left out; the others stay.
         for unknown in ["talk:talk-start".into(), format!("chat-group:2:{}", ids[1]), format!("chat-row:1:{}", ids[2])]
         {
             let m = json!({"t": "controls", "key": "1", "rects": [rect(unknown.clone()), rect(proof.clone())]});
@@ -3868,7 +3953,12 @@ mod tests {
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
-        shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
+        shown.menu = Some(MenuView {
+            head: "Model",
+            rows: vec![row(false), row(true)],
+            selected: None,
+            foot: "From the next turn",
+        });
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");

@@ -1,6 +1,6 @@
-# Ask dismissed while it waits (`ask`): Esc on the pill, the ask goes on in a task of its own (a
+# Ask dismissed while it waits: Esc on the pill, the ask goes on in a task of its own (a
 # toast says so); its proposal makes that task need you, and ⌘J opens its Dispatcher preamble.
-{"env":{"OTTOSPACE_FEATURES":"ask","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"env":{"OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"ask_bar","text":"fix the login"}
 {"until":"state.tasks.list.0.title"}

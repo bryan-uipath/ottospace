@@ -62,8 +62,11 @@
 {"cmd":"task_new","line":"fix zoom flicker #canvas >app @claude p1"}
 {"cmd":"task_new","line":"fix the retry #api","body":"It retries at once on 429."}
 {"cmd":"task_handoff","summary":"Tests pass","open":["docs"],"verify":["cargo test"],"files":["src/a.rs"]}
+{"cmd":"agent_memory","note":"The user wants terse PRs","key":"terse","scope":"general"}
 {"cmd":"handoff","id":1}
 {"cmd":"session_search","query":"login token","limit":5}
+{"cmd":"session_send","to":{"task":7},"text":"The loop is a retry on 401.","why":"Task 7 adds it"}
+{"cmd":"session_drafts"}
 {"cmd":"task_evidence","id":1,"path":"/w/app/target/after.png","kind":"screenshot","summary":"after: no flicker","subject":"chart","role":"after"}
 {"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n  retry();\n}","subject":"429"}
 {"cmd":"task_evidence","id":1}
