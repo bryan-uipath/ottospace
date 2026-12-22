@@ -3223,12 +3223,13 @@ impl Workspace {
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
         let Some(opened) = item.and_then(opened) else { return false };
         let mut page = false;
-        if let Opened::File { path } = &opened {
+        // No pane left on it: the file is read again.
+        if let Opened::File { path } = &opened
+            && self.model.opened_pane(&opened).is_none()
+        {
             page = self.draws_as_page(path);
-            // Gone since, and no pane left on it: said, not an empty viewer.
-            if self.model.opened_pane(&opened).is_none()
-                && let Some(why) = crate::viewer::open_refusal(path)
-            {
+            // Gone since: said, not an empty viewer.
+            if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
                 cx.notify();
                 return true;

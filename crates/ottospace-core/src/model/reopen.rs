@@ -2,6 +2,7 @@
 //! click on it: the pane focused while it is there, else opened again.
 
 use super::{Effect, Kind, Model, PaneId, web};
+use crate::ax_web::same_address;
 use crate::layout::Axis;
 use crate::transcript::{Call, Entry, Item, Text, clean, cut};
 
@@ -18,7 +19,7 @@ pub enum Opened {
 }
 
 /// Whether `tool` opens a pane: its call is its own row, never folded in a run of calls.
-pub(crate) fn opens(tool: &str) -> bool {
+pub fn opens(tool: &str) -> bool {
     [OPEN_FILE, WEB_OPEN].contains(&tool)
 }
 
@@ -40,7 +41,8 @@ fn read(tool: &str, detail: &Text) -> Option<Opened> {
         let path = Some(path).filter(|path| crate::viewer::sound(path))?;
         return Some(Opened::File { path: path.into() });
     }
-    let url = web::web_url(text("url")?)?;
+    // As the call read it (`ax_web::agent_address`): `localhost:3000` too, never a file.
+    let url = web::address(text("url")?).filter(|url| web::web_url(url).is_some())?;
     Some(Opened::Web { url, profile: text("profile").and_then(web::profile_name) })
 }
 
@@ -58,26 +60,19 @@ impl Opened {
 impl Model {
     /// The pane showing `opened`, one on show first; not a closing workspace's, nor a file's diff.
     pub fn opened_pane(&self, opened: &Opened) -> Option<PaneId> {
-        let (path, url) = match opened {
-            Opened::File { path } => (Some(path.as_str()), None),
-            Opened::Web { url, profile } => (None, Some((url, profile))),
-        };
-        // A page's address once loaded ends in `/`: `https://example.com/`.
-        let bare = |url: &str| url.trim_end_matches('/').to_string();
-        let on = |kind: &Kind, id: PaneId| match kind {
-            Kind::File { path: of } => {
-                path == Some(of.as_str()) && !self.viewers.get(&id).is_some_and(|view| view.diff)
+        self.pane_where(|pane| match (opened, &pane.kind) {
+            (Opened::File { path }, Kind::File { path: of }) => {
+                of == path && !self.viewers.get(&pane.id).is_some_and(|view| view.diff)
             }
-            Kind::Web { url: of, profile: in_ } => match url {
-                Some((url, profile)) => bare(of) == bare(url) && in_ == profile,
-                None => path.is_some() && web::file_path(of).as_deref() == path,
-            },
+            (Opened::File { path }, Kind::Web { url, .. }) => web::file_path(url).as_deref() == Some(path),
+            (Opened::Web { url, profile }, Kind::Web { url: now, profile: of }) => {
+                // Where its first load landed is still its page: a redirect, not the user gone elsewhere.
+                let landed = self.agent.landed.get(&pane.id);
+                let asked = landed.filter(|(_, at)| at == now).map_or(now, |(asked, _)| asked);
+                of == profile && (same_address(now, url) || same_address(asked, url))
+            }
             _ => false,
-        };
-        let open: Vec<PaneId> =
-            self.panes.iter().filter(|p| on(&p.kind, p.id) && !self.in_closing(p.id)).map(|p| p.id).collect();
-        let shown = self.shown_panes();
-        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+        })
     }
 
     /// `Reopen`: its pane focused, else a new one beside the focused pane. `page`: the file draws as a
@@ -123,6 +118,8 @@ mod tests {
         assert_eq!(of(OPEN_FILE, r#"{"path":"a.html"}"#), None, "not absolute");
         let page = "https://example.com/a";
         assert_eq!(of(WEB_OPEN, r#"{"url":"https://example.com/a","profile":"Work"}"#), Some(web(page, Some("work"))));
+        assert_eq!(of(WEB_OPEN, r#"{"url":"localhost:3000"}"#), Some(web("http://localhost:3000", None)));
+        assert_eq!(of(WEB_OPEN, r#"{"url":"file:///etc/passwd"}"#), None);
         assert_eq!(of(WEB_OPEN, r#"{"url":"javascript:alert(1)"}"#), None);
         assert_eq!(of(WEB_OPEN, r#"{"url":"https://exa"#), None, "cut");
         assert_eq!(file("/w/app/out/a.html").label(Some("/w/app")), "out/a.html");
@@ -159,6 +156,21 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Reopen { opened: web("https://example.com/a", None), page: false });
         assert_eq!(m.opened_pane(&web("https://example.com/a", Some("work"))), None);
-        assert!(m.opened_pane(&web("https://example.com/a/", None)).is_some());
+        assert!(m.opened_pane(&web("https://Example.com/a", None)).is_some());
+        assert_eq!(m.opened_pane(&web("https://example.com/a/", None)), None, "another page");
+    }
+
+    #[test]
+    fn a_page_redirected_as_it_loads_is_still_the_calls_until_the_user_leaves_it() {
+        let mut m = Model::default();
+        let call = web("http://example.com/start", None);
+        m.update(Action::Reopen { opened: call.clone(), page: false });
+        let pane = m.opened_pane(&call).expect("its pane");
+        let mut at = |url: &str| {
+            m.update(Action::WebAt { pane, url: url.into() }.sent_by(Origin::System));
+            m.opened_pane(&call)
+        };
+        assert_eq!(at("https://example.com/login"), Some(pane), "a redirect");
+        assert_eq!(at("https://example.com/other"), None, "the user went on");
     }
 }

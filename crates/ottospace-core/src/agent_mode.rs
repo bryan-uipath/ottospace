@@ -358,6 +358,10 @@ pub struct AgentMode {
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
+    /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
+    /// the row of the call that asked still knows its pane (`Model::opened_pane`).
+    #[serde(skip)]
+    pub landed: BTreeMap<PaneId, (String, String)>,
 }
 
 impl Default for AgentMode {
@@ -375,6 +379,7 @@ impl Default for AgentMode {
             profiles_unread: false,
             public_only: false,
             opened: BTreeMap::new(),
+            landed: BTreeMap::new(),
         }
     }
 }
