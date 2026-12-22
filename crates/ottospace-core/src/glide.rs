@@ -7,6 +7,9 @@
 /// share one, so the caret's place on screen is itself that spring.
 pub const SPRING: f32 = 50.;
 pub const TAIL: f32 = 26.;
+/// An inset's opening and closing: softer, and critically damped, as every line under it rides on it.
+pub const OPENING: f32 = 26.;
+pub const OPENING_ZETA: f32 = 1.;
 /// Every spring's damping: a touch under critical, so a move lands past its place by under 4% of
 /// its distance (a page's shows; a line's, under a point, does not), then settles.
 pub const ZETA: f32 = 0.72;
