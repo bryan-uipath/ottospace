@@ -53,7 +53,7 @@ impl Model {
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
         // The caret's line on show.
-        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
+        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, 1) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
         true
@@ -185,8 +185,11 @@ mod tests {
         let (mut m, id) = opened(100);
         text(&mut m, id, &long);
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 80, page: 20 }.sent_by(Origin::System));
-        assert_eq!(keys(&mut m, &["down"; 19]), vec![], "line 19 is on show");
-        assert_eq!(keys(&mut m, &["down"]), vec![Effect::ViewerScroll { pane: id, top: 1 }]);
+        assert_eq!(keys(&mut m, &["down"; 18]), vec![], "line 18, a row in from the edge");
+        // One row a key from there, and back up.
+        let to = |top| Effect::ViewerScroll { pane: id, top };
+        assert_eq!(keys(&mut m, &["down"; 3]), vec![to(1), to(2), to(3)]);
+        assert_eq!(keys(&mut m, &["up"; 18]), vec![to(2)], "line 3, a row in from the top");
         assert_eq!(keys(&mut m, &["cmd-down"]), vec![Effect::ViewerScroll { pane: id, top: 80 }]);
         assert_eq!(keys(&mut m, &["cmd-shift-up"]), vec![Effect::ViewerScroll { pane: id, top: 0 }]);
         assert_eq!(at(&m, id), Some((long.len(), 0)));
