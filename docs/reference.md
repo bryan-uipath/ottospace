@@ -1320,7 +1320,7 @@ and AV1, not H.264 or HEVC: such a video stays blank. The keyboard stays where i
 again, it reloads.
 
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
-and **Reveal in Finder**.
+and **Reveal in Finder**; a picture's, **Open in browser** too.
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
@@ -1375,8 +1375,10 @@ else the first pane there showing a file or page. An agent's several summaries s
   in steps, ⌘0 fits it again, a trackpad pinch zooms; zoomed, a drag or the wheel moves it. An
   animated GIF or WebP plays while its pane is on show (Pause and Play in the foot); under Reduce
   Motion it stands on its first frame until you press Play. Decoded off the main thread, at most
-  32 MB of file and 40 million pixels (every frame together): past that, or a file its decoder
-  cannot read, the pane says so. Never a picture from the web. SVG shows as its XML source.
+  50 MB of file (what evidence takes) and 40 million pixels. An animation past that, every frame
+  together, is decoded as it plays, whatever its length, each frame up to 10 million pixels. Past
+  those, or a file its decoder cannot read, the pane says so, with **Open in browser** (also in a
+  picture's title menu). Never a picture from the web. SVG shows as its XML source.
 
 ## File explorer
 

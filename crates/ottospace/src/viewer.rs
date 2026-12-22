@@ -36,6 +36,7 @@ use crate::highlight::{self, Mark};
 use crate::markdown::{self, Block};
 use crate::recolour::{Base, Live};
 use crate::syntax::{self, Colours};
+use crate::ui;
 use crate::viewer_picture::{self, Picture};
 
 /// One line of code or text, and one step of a markdown view (`Viewer::top`), in points.
@@ -271,7 +272,10 @@ impl FileView {
     /// A picture's frames, to leave GPUI's atlas when it goes.
     fn frames(&self) -> Vec<Arc<gpui::RenderImage>> {
         match &self.body {
-            Body::Picture(picture) => picture.frames.iter().map(|(frame, _)| frame.clone()).collect(),
+            Body::Picture(picture) => match &picture.stream {
+                Some(stream) => vec![stream.borrow().frame().1],
+                None => picture.frames.iter().map(|(frame, _)| frame.clone()).collect(),
+            },
             _ => Vec::new(),
         }
     }
@@ -335,7 +339,7 @@ fn read_file(path: &Path, shows: Shows) -> (Read, Option<Loaded>) {
         let read = bytes.len() as u64;
         return match viewer_picture::decode(&bytes) {
             Ok(picture) => {
-                let (width, height, frames) = (picture.width, picture.height, picture.frames.len() as u32);
+                let (width, height, frames) = (picture.width, picture.height, picture.count().0);
                 (Read::Picture { width, height, frames, bytes: read }, Some(Loaded::Picture(picture)))
             }
             Err(said) => (said, None),
@@ -589,7 +593,10 @@ impl Workspace {
         let frames = self.animated_panes().into_iter().filter_map(|id| {
             let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
             let Body::Picture(picture) = &view.body else { return None };
-            playing(core).then(|| picture.next_change(view.began.elapsed()).map(|at| view.began + at))?
+            playing(core).then(|| match &picture.stream {
+                Some(stream) => Some(stream.borrow().next_change(Instant::now())),
+                None => picture.next_change(view.began.elapsed()).map(|at| view.began + at),
+            })?
         });
         disk.into_iter().chain(frames).min()
     }
@@ -750,11 +757,22 @@ impl Workspace {
             let (Some(view), Some(core)) = (self.viewers.get(&id), self.model.viewer(id)) else { continue };
             let Body::Picture(picture) = &view.body else { continue };
             // Paused, it stays on the frame on show (the first until it ever played).
-            let at = if playing(core) { picture.frame_at(view.began.elapsed()) } else { view.frame.get() };
-            if view.frame.replace(at) != at {
+            let mut left = Vec::new();
+            let at = match &picture.stream {
+                _ if !playing(core) => view.frame.get(),
+                Some(stream) => {
+                    let mut stream = stream.borrow_mut();
+                    left = stream.advance(Instant::now());
+                    stream.frame().0
+                }
+                None => picture.frame_at(view.began.elapsed()),
+            };
+            if view.frame.replace(at) != at || !left.is_empty() {
                 self.picture_frames += 1;
                 cx.notify();
             }
+            // The frames a stream leaves go from GPUI's atlas: only the one on show stays.
+            retired.extend(left);
         }
         for image in retired {
             cx.drop_image(image, Some(window));
@@ -1134,16 +1152,32 @@ impl Workspace {
         let read = self.model.viewer(id).map(|view| view.read.clone()).unwrap_or_default();
         let said = |text: String| {
             div()
+                .w_full()
+                .px_4()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_1()
                 .text_sm()
+                .text_center()
                 .text_color(rgb(theme::MUTED))
-                .child(text)
-                .child(div().text_xs().child(path.to_string()))
-                .into_any_element()
+                .child(div().max_w_full().child(text))
+                .child(div().max_w_full().text_xs().child(path.to_string()))
         };
+        // A picture not shown here: the browser may, the user's click opens it there.
+        let picture_said = |text: String| {
+            let control = format!("viewer-browser:{id}");
+            let label = ui::Button::Secondary("Open in browser".into());
+            let open = ui::button(ElementId::Name(control.clone().into()), label, ui::State::Rest)
+                .mt_2()
+                .child(self.controls.mark(control))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(Action::WebPopOut { pane: id }, this.input, window, cx);
+                }));
+            said(text).child(open).into_any_element()
+        };
+        let said = |text: String| said(text).into_any_element();
         let view = self.viewers.get(&id);
         if let Some(view) = view {
             self.viewer_motion(id, view, cx);
@@ -1152,25 +1186,26 @@ impl Workspace {
             Read::Reading => return self.viewer_loading(view),
             Read::Missing => return said("File not found".into()),
             Read::TooLarge { bytes } => {
-                let most = if self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image) {
-                    viewer::MAX_IMAGE_BYTES
-                } else {
-                    MAX_BYTES
-                };
+                let image = self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image);
+                let most = if image { viewer::MAX_IMAGE_BYTES } else { MAX_BYTES };
                 let size = ottospace_core::calendar::fetch::size;
-                return said(format!("Too large: {}; the viewer reads up to {}", size(bytes), size(most)));
+                let text = format!("Too large: {}; the viewer reads up to {}", size(bytes), size(most));
+                return if image { picture_said(text) } else { said(text) };
             }
             Read::NotFile => return said("Not a regular file".into()),
             Read::Binary => return said("Not text: the viewer shows text, markdown and pictures".into()),
             Read::Unreadable => return said("Could not be read".into()),
             Read::TooManyPixels { width, height, frames } => {
-                let of = if frames > 1 { format!(" × {frames} frames or more") } else { String::new() };
-                let most = viewer::MAX_PIXELS / 1_000_000;
-                return said(format!(
-                    "Too large: {width} × {height} pixels{of}; the viewer decodes up to {most} million"
+                let (most, of) = match frames > 1 {
+                    true => (viewer::MAX_FRAME_PIXELS, " a frame of a long animation"),
+                    false => (viewer::MAX_PIXELS, ""),
+                };
+                let most = most / 1_000_000;
+                return picture_said(format!(
+                    "Too large: {width} × {height} pixels; the viewer decodes up to {most} million{of}"
                 ));
             }
-            Read::Broken => return said("This picture could not be read".into()),
+            Read::Broken => return picture_said("This picture could not be read".into()),
             // The file itself, read when no line changed; its title says so.
             Read::NoChange if view.is_some_and(|view| matches!(view.body, Body::Lines(..))) => {
                 view.map(|view| &view.body)
@@ -1796,8 +1831,9 @@ impl Workspace {
             // `frame`: the frame on show (an animation's), never its pixels.
             Body::Picture(picture) => serde_json::json!({
                 "body": "image",
-                "frames": picture.frames.len(),
+                "frames": picture.count().0,
                 "frame": view.frame.get(),
+                "streams": picture.stream.is_some(),
             }),
         };
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
@@ -2161,7 +2197,7 @@ impl Workspace {
         let scale = core.zoom.unwrap_or(fit);
         let (w, h) = (picture.width as f32 * scale, picture.height as f32 * scale);
         let (x, y) = ((room.0 - w) / 2. + core.pan[0], (room.1 - h) / 2. + core.pan[1]);
-        let frame = picture.frames[view.frame.get().min(picture.frames.len() - 1)].0.clone();
+        let Some(frame) = picture.image(view.frame.get()) else { return div().into_any_element() };
         let laid = view.area.clone();
         // The checker under it: what is transparent shows as such.
         let checker = canvas(
@@ -2197,7 +2233,7 @@ impl Workspace {
         )
         .absolute()
         .size_full();
-        let animated = picture.frames.len() > 1;
+        let animated = picture.animated();
         let plays = playing(core);
         let control = format!("viewer-play:{id}");
         let play = animated.then(|| {
@@ -2220,7 +2256,10 @@ impl Workspace {
             Read::Picture { bytes, .. } => ottospace_core::calendar::fetch::size(bytes),
             _ => String::new(),
         };
-        let frames = if animated { format!(" · {} frames", picture.frames.len()) } else { String::new() };
+        // A long one's count is known once it has looped: `48+ frames` until then.
+        let (count, whole) = picture.count();
+        let more = if whole { "" } else { "+" };
+        let frames = if animated { format!(" · {count}{more} frames") } else { String::new() };
         let said = format!("{} × {} px{frames} · {bytes} · {:.0}%", picture.width, picture.height, scale * 100.);
         let foot = div()
             .absolute()
@@ -2238,7 +2277,7 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .child(crate::cut_text(said))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(said))
             .children(play);
         let (zoomed, room_now) = (core.zoom.is_some(), (room.0, room.1, w, h));
         div()
