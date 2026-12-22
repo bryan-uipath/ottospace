@@ -1134,8 +1134,8 @@ A web pane also has its `profile`, and `profiles` lists the web profiles you may
 `about` (the user's words on its logins). The user sets them; a profile they keep from agents
 is in no reply, nor its panes' `profile`.
 
-`ottospace mcp` serves these to an agent as tools, on the same terms, with the same pass:
-`ottospace skill` is their guide.
+`ottospace mcp` serves some of these requests to an agent as tools, on the same terms, with the same
+pass: `ottospace skill` lists them.
 
 Captures and briefs:
 
