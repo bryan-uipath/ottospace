@@ -764,9 +764,12 @@ impl Worker<'_> {
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
-                // macOS: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
-                #[cfg(unix)]
+                // macOS, Linux: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
+                #[cfg(target_os = "macos")]
                 let mut command = Command::new(std::env::current_exe()?);
+                // This very binary, though an upgrade replaced its file (`current_exe` then names none).
+                #[cfg(target_os = "linux")]
+                let mut command = Command::new("/proc/self/exe");
                 #[cfg(unix)]
                 command.arg("guard").arg("--").arg(argv.program);
                 #[cfg(windows)]
@@ -1458,8 +1461,23 @@ fn cpu() -> u8 {
     if got < 1 { 0 } else { (load[0] / cores * 100.0).clamp(0.0, 100.0) as u8 }
 }
 
+/// Percent used, from `/proc/meminfo`: what a new process could not have.
+#[cfg(target_os = "linux")]
+fn memory() -> u8 {
+    memory_of(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()).unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn memory_of(meminfo: &str) -> Option<u8> {
+    let kb = |name: &str| -> Option<u64> {
+        meminfo.lines().find_map(|l| l.strip_prefix(name)?.trim().strip_suffix(" kB")?.parse().ok())
+    };
+    let (total, free) = (kb("MemTotal:")?, kb("MemAvailable:")?);
+    ((total - free.min(total)) * 100).checked_div(total).map(|p| p as u8)
+}
+
 /// Percent used: `kern.memorystatus_level` is the share free.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn memory() -> u8 {
     let mut level: i32 = 0;
     let mut size = std::mem::size_of::<i32>();
@@ -1641,6 +1659,16 @@ mod tests {
         // A real folder reads its volume: something free, never more than its size.
         let (free, total) = disk(&std::env::temp_dir());
         assert!(total > 0 && free <= total, "{free} of {total}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn memory_is_the_share_not_available() {
+        let read = "MemTotal:        8000 kB\nMemFree:          100 kB\nMemAvailable:    6000 kB\n";
+        assert_eq!(memory_of(read), Some(25));
+        assert_eq!(memory_of("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), None);
+        assert_eq!(memory_of(""), None);
+        assert!(memory() > 0, "this machine's");
     }
 
     /// An app approval answered after the screen locked, before any poll saw it: refused, as the
