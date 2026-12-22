@@ -15653,7 +15653,7 @@ impl Model {
 
     /// The task working in `path` that is not done, the one started last (else filed last): its row's badge.
     pub fn repo_task(&self, path: &str) -> Option<TaskId> {
-        let there = self.tasks.list.iter().filter(|task| task.undone() && self.task_worktree(task.id) == Some(path));
+        let there = self.tasks.list.iter().filter(|task| task.undone() && self.task_checkout(task) == Some(path));
         there.max_by_key(|task| (task.started_at, task.created, task.id)).map(|task| task.id)
     }
 
@@ -15740,11 +15740,7 @@ impl Model {
         let paths: Vec<&str> =
             std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|w| w.path.as_str())).collect();
         let busy = |task: &&Task| !task.dismissed && matches!(task.state, State::Running | State::NeedsYou);
-        self.tasks
-            .list
-            .iter()
-            .filter(busy)
-            .any(|task| self.task_worktree(task.id).is_some_and(|dir| paths.contains(&dir)))
+        self.tasks.list.iter().filter(busy).any(|task| self.task_checkout(task).is_some_and(|dir| paths.contains(&dir)))
     }
 
     /// Whether `repo`'s rows are drawn folded under its name: the user folded them, and no task
@@ -15826,7 +15822,7 @@ impl Model {
 
     /// The checkouts live tasks work in (`task_worktree`), each once.
     pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
-        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_worktree(t.id)).collect()
+        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
