@@ -1415,7 +1415,8 @@ impl Workspace {
         // A conflict asks over the comment foot.
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));
-        pane.children(ime).child(body).children(motion).children(foot).into_any_element()
+        let front = self.front_bar(id, cx);
+        pane.children(ime).child(body).children(motion).children(front).children(foot).into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
@@ -1976,11 +1977,11 @@ fn arrow_name(event: &KeyDownEvent) -> Option<String> {
     Some(with_mods(&event.keystroke))
 }
 
-/// A key with its ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`).
+/// A key with its ⌃, ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`, `ctrl-w`).
 pub(crate) fn with_mods(keystroke: &gpui::Keystroke) -> String {
     let (key, m) = (&keystroke.key, keystroke.modifiers);
     let on = |on: bool, name: &'static str| if on { name } else { "" };
-    format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
+    format!("{}{}{}{}{key}", on(m.control, "ctrl-"), on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
 }
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).

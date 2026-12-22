@@ -411,11 +411,11 @@ pub fn load_tasks() -> Kept {
     };
     let files = entries.flatten().map(|entry| entry.path());
     let files = files.filter(|path| path.extension().is_some_and(|ext| ext == "json"));
-    // A regular file only, not a pipe, which would hang the read; and under 1 MiB: room for the
-    // new-task box's text (`MAX_PROMPT`, as typed and as its body) and its queued messages.
+    // A regular file only, not a pipe, which would hang the read; and under 2 MiB: room for the
+    // new-task box's text (`MAX_PROMPT`, as typed and as its body), its queued messages and its drafts.
     let read = |path: &PathBuf| {
         let meta = fs::metadata(path).ok()?;
-        (meta.is_file() && meta.len() < 1 << 20).then(|| fs::read_to_string(path).ok()).flatten()
+        (meta.is_file() && meta.len() < 2 << 20).then(|| fs::read_to_string(path).ok()).flatten()
     };
     let mut kept = Kept::default();
     for path in files {
@@ -512,6 +512,11 @@ pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
 /// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
 pub fn save_dictation_translate(on: bool) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+}
+
+/// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.
+pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
 }
 
 /// Sets `workers.interfaces` in `settings.json` as the file is now: a port set by hand stays.

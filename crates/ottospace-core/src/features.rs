@@ -32,9 +32,6 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
-    Awake,
-    CookieImport,
-    Ask,
     NativeEditing,
     WebDevtools,
     Editor,
@@ -42,16 +39,14 @@ pub enum Feature {
     GhostCursor,
     ChangeDots,
     WarmTarget,
+    SessionSend,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 11] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
-    Feature::Awake,
-    Feature::CookieImport,
-    Feature::Ask,
     Feature::NativeEditing,
     Feature::WebDevtools,
     Feature::Editor,
@@ -59,6 +54,7 @@ pub const ALL: [Feature; 13] = [
     Feature::GhostCursor,
     Feature::ChangeDots,
     Feature::WarmTarget,
+    Feature::SessionSend,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -104,6 +100,9 @@ pub const RETIRED: &[&str] = &[
     "suggested_reply",
     "pane_tabs",
     "desktop_tools",
+    "awake",
+    "ask",
+    "cookie_import",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -122,9 +121,6 @@ impl Feature {
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
-            Feature::Awake => "awake",
-            Feature::CookieImport => "cookie_import",
-            Feature::Ask => "ask",
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
             Feature::Editor => "editor",
@@ -132,6 +128,7 @@ impl Feature {
             Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
             Feature::WarmTarget => "warm_target",
+            Feature::SessionSend => "session_send",
         }
     }
 
@@ -140,16 +137,14 @@ impl Feature {
             Feature::SideQuestions
             | Feature::Whisper
             | Feature::Remote
-            | Feature::Awake
-            | Feature::CookieImport
-            | Feature::Ask
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor
             | Feature::ChangeDots
-            | Feature::WarmTarget => Stage::Experimental,
+            | Feature::WarmTarget
+            | Feature::SessionSend => Stage::Experimental,
         }
     }
 
@@ -164,9 +159,6 @@ impl Feature {
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
-            Feature::Awake => "Stay awake",
-            Feature::CookieImport => "Import sign-ins from Chrome",
-            Feature::Ask => "Ask: quick asks from any app",
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Editor => "Editor",
@@ -174,6 +166,7 @@ impl Feature {
             Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
             Feature::WarmTarget => "Warm Cargo target in new worktrees",
+            Feature::SessionSend => "Messages between agents",
         }
     }
 
@@ -194,20 +187,11 @@ impl Feature {
             Feature::Remote => {
                 "A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
             }
-            Feature::Awake => {
-                "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
-            }
-            Feature::CookieImport => {
-                "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
-            }
             Feature::NativeEditing => {
                 "Draw the New Task text field in the app while Chromium draws the surrounding controls"
             }
             Feature::WebDevtools => {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
-            }
-            Feature::Ask => {
-                "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once, anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
             Feature::Editor => {
                 "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
@@ -224,6 +208,9 @@ impl Feature {
             Feature::WarmTarget => {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
+            Feature::SessionSend => {
+                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; Command-J shows it, and only your Return sends it, or C copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
+            }
         }
     }
 
@@ -237,9 +224,6 @@ impl Feature {
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
-            Feature::Awake => "feature off: awake",
-            Feature::CookieImport => "feature off: cookie_import",
-            Feature::Ask => "feature off: ask",
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Editor => "feature off: editor",
@@ -247,6 +231,7 @@ impl Feature {
             Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
             Feature::WarmTarget => "feature off: warm_target",
+            Feature::SessionSend => "feature off: session_send",
         }
     }
 }
@@ -370,9 +355,6 @@ mod tests {
             Feature::SideQuestions,
             Feature::Whisper,
             Feature::Remote,
-            Feature::Awake,
-            Feature::CookieImport,
-            Feature::Ask,
             Feature::NativeEditing,
             Feature::WebDevtools,
             Feature::Editor,
@@ -380,6 +362,7 @@ mod tests {
             Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
+            Feature::SessionSend,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -396,16 +379,14 @@ mod tests {
             Features(vec![
                 Feature::SideQuestions,
                 Feature::Remote,
-                Feature::Awake,
-                Feature::CookieImport,
-                Feature::Ask,
                 Feature::NativeEditing,
                 Feature::WebDevtools,
                 Feature::Editor,
                 Feature::Workers,
                 Feature::GhostCursor,
                 Feature::ChangeDots,
-                Feature::WarmTarget
+                Feature::WarmTarget,
+                Feature::SessionSend
             ])
         );
         assert_eq!(
@@ -413,19 +394,17 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::Awake, true)
-                .with(Feature::CookieImport, true)
-                .with(Feature::Ask, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Editor, true)
                 .with(Feature::Workers, true)
                 .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true),
+                .with(Feature::WarmTarget, true)
+                .with(Feature::SessionSend, true),
             Features::all()
         );
-        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,remote,whisper,side_questions ";
+        let list = " session_send,warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -466,16 +445,14 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("awake", false),
-                    ("cookie_import", false),
-                    ("ask", false),
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("editor", false),
                     ("workers", false),
                     ("ghost_cursor", false),
                     ("change_dots", false),
-                    ("warm_target", false)
+                    ("warm_target", false),
+                    ("session_send", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -500,7 +477,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

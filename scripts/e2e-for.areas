@@ -40,7 +40,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace/src/bin/                                                   -
 ^crates/ottospace/tests/e2e_apps\.rs$                                        -
 ^crates/ottospace-core/src/(.*/)?tests(\.rs|/)|^crates/ottospace-core/src/fixtures/   -
-^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window
+^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window|the_user_grants_an_app
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-link/                                                       machines
@@ -86,6 +86,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?decisions(\.rs|/)                                                 decisions
 /src/(.*/)?rank\.rs                                                          decisions
 /src/(.*/)?setting_ask\.rs                                                   a_proposed_setting
+/src/(.*/)?drafts\.rs                                                        a_session_send
 /src/(.*/)?summary\.rs                                                       -
 /src/(.*/)?stats\.rs                                                         typing_is_timed|a_spin_turns
 /src/(.*/)?filed(\.rs|/)                                                     a_filed_decision|filed_decisions
@@ -113,6 +114,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
 /src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent
+/src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer
+/src/(.*/)?(front|model/agent_front)\.rs                                     the_bar_over_an_agents_file
 /src/(.*/)?models_read\.rs                                                     the_models_are_the_clis|agent_tag_names
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?history(\.rs|/)                                                   history_section
@@ -138,6 +141,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
+/src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
 /src/(.*/)?(viewer|viewer_picture|diff_comments|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation

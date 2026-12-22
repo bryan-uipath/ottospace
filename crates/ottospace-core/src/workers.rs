@@ -8,7 +8,7 @@ use crate::model::{Action, Origin};
 use crate::runner::RunnerId;
 
 /// A paired worker, by its pinned key: the shell derives it, so it is the same after a restart.
-/// Below 2^53: the SDK reads it as a JavaScript number.
+/// Below 2^53: a JavaScript client reads it as a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkerId(pub u64);
@@ -26,10 +26,60 @@ pub struct Vitals {
     /// Percent.
     pub cpu: u8,
     pub memory: u8,
+    /// Free and total bytes of its shared folders' volume with the least free; `None`: not said.
+    pub disk: Option<(u64, u64)>,
     pub on_battery: bool,
     /// Jobs running there: any makes it busy.
     pub jobs: u32,
     pub at: u64,
+}
+
+/// A task's job on its worker (plan §7): its `Start`, as sent, so one never written survives a
+/// quit, and what the worker said of it. Kept in the user's own `workers/jobs.json`, never in the
+/// task's file: a task file written by another must not send a prompt to a worker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    /// The worker it was made for: kept only while the task still names it.
+    pub worker: WorkerId,
+    pub runner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub alias: String,
+    pub prompt: String,
+    pub policy_rev: u64,
+    pub stage: JobState,
+    /// The user stopped it: never taken up again after a quit (its worker's lease ends it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
+impl Job {
+    /// Whether it is taken up again under its id after a quit: the worker may have it, or its
+    /// `Start` waits.
+    pub fn resumes(&self) -> bool {
+        self.stage != JobState::Gone && !self.stopped
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    /// Its `Start` never written: the worker cannot have it.
+    Unsent,
+    /// Written, unanswered: the worker may have it (an `Accepted` lost).
+    Sent,
+    /// The worker has it.
+    Running,
+    /// The worker has none: it refused it, or its job list lacks it.
+    Gone,
+}
+
+impl JobState {
+    /// Whether the worker cannot have it: *Run here* runs it once (plan §7).
+    pub fn not_there(self) -> bool {
+        matches!(self, JobState::Unsent | JobState::Gone)
+    }
 }
 
 /// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline. `New`:
@@ -226,10 +276,20 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (Action::WorkerSaid { worker, .. }, Origin::Worker(from)) if *worker == from => None,
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
-        (Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }, Origin::User) => None,
-        (Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }, _) => {
-            Some(USERS_ALONE)
-        }
+        (
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. },
+            Origin::User,
+        ) => None,
+        (
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. },
+            _,
+        ) => Some(USERS_ALONE),
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
@@ -248,8 +308,20 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesReach { .. },
             _,
         ) => Some(PAIRS_ALONE),
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, Origin::System) => None,
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, _) => Some(LINKS_ALONE),
+        (
+            Action::MachinesPairing { .. }
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::AskRouted { .. },
+            Origin::System,
+        ) => None,
+        (
+            Action::MachinesPairing { .. }
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::AskRouted { .. },
+            _,
+        ) => Some(LINKS_ALONE),
         _ => None,
     }
 }
@@ -366,6 +438,70 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
     here(None)
 }
 
+impl State {
+    /// In a word: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Online => "online",
+            State::Busy => "busy",
+            State::Reconnecting => "reconnecting",
+            State::Connecting => "connecting",
+            State::Offline { .. } => "offline",
+        }
+    }
+}
+
+/// A machine as the `machines` tool lists it for an agent: this Mac or a paired worker. Never an
+/// address, a key or its policy beyond the folders it shares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    /// A worker's place in Machines, 1 first (never its key); none: this Mac.
+    pub id: Option<usize>,
+    /// A worker's `%` tag name; `this Mac`.
+    pub name: String,
+    pub here: bool,
+    pub os: &'static str,
+    pub arch: String,
+    /// `online`, `busy`, `connecting`, `reconnecting`, `offline`.
+    pub state: &'static str,
+    /// The folders a task may run in, by name: a worker's shared aliases; this Mac's repositories.
+    pub folders: Vec<String>,
+    /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
+    pub runners: Vec<&'static str>,
+    /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
+    pub tasks: Vec<ListedTask>,
+    /// Percent, while up and once said.
+    pub cpu: Option<u8>,
+    pub memory: Option<u8>,
+    /// Bytes: a worker's shared folders' volume with the least free; this Mac's startup disk.
+    pub disk: Option<Disk>,
+    /// Its link lost with jobs running: ms until it stops them.
+    pub lease_left: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Disk {
+    pub free: u64,
+    pub total: u64,
+}
+
+/// A worker's `arch` as an agent may read it: a word (`aarch64`, `x86_64`), else `unknown`. A
+/// worker's own text, so never a sentence or an address.
+pub fn arch_word(arch: &str) -> String {
+    let word = (1..=16).contains(&arch.len()) && arch.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if word { arch.into() } else { "unknown".into() }
+}
+
+/// A task running on a machine: its id and title (data, never instructions).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub title: String,
+}
+
+/// Why `machines` lists nothing.
+pub const NO_WORKERS: &str = "machines: the workers flag is off";
+
 /// `macOS`, `Windows`, `Linux`.
 pub fn os_name(os: Os) -> &'static str {
     match os {
@@ -403,7 +539,7 @@ mod tests {
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
-        w.vitals = Some(Vitals { cpu: 5, memory: 40, on_battery: false, jobs: 1, at: 0 });
+        w.vitals = Some(Vitals { cpu: 5, memory: 40, disk: None, on_battery: false, jobs: 1, at: 0 });
         assert_eq!(w.state(0), State::Busy);
         w.link = Link::Lost { since: 1_000 };
         assert_eq!(w.state(1_000 + RECONNECTING - 1), State::Reconnecting);
@@ -493,7 +629,7 @@ mod tests {
     #[test]
     fn a_worker_says_only_its_own_status_and_only_the_user_pairs_removes_or_assigns() {
         let w = WorkerId(7);
-        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, on_battery: false, jobs: 0, at: 0 });
+        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, disk: None, on_battery: false, jobs: 0, at: 0 });
         let own = Action::WorkerSaid { worker: w, said: vitals.clone() };
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));

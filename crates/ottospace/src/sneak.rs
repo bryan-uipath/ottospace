@@ -373,7 +373,15 @@ impl Workspace {
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
-            ("machines", "cancel" | "reject" | "close") => Some(Action::MachinesPairCancel),
+            ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
+            ("machines", "continue") => {
+                self.pair_code_enter(window, cx);
+                return;
+            }
+            ("machines", "allows") => {
+                self.workers.details = !self.workers.details;
+                return cx.notify();
+            }
             ("machines", "copy" | "copy-pair") => {
                 if let Some(addr) = self.workers.reach(&self.model.workers_reach).first() {
                     self.copy_text(addr.to_string(), None, ottospace_core::clip::Verb::Copied, cx);
@@ -384,6 +392,13 @@ impl Workspace {
                 let interface = net.trim_start_matches("net:").to_string();
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
+            }
+            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
+            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
+            ("machine-more" | "machine-keep", _) => {
+                let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
+                self.workers.removing = worker.filter(|_| kind == "machine-more");
+                return cx.notify();
             }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
@@ -462,6 +477,16 @@ impl Workspace {
                 self.open_row_menu(row, true, window, cx);
                 None
             }
+            // A chip of the bar over an agent's file, `<pane>:<field>`: its picker.
+            ("agent-front", _) => {
+                use ottospace_core::front::Field;
+                let (pane, key) = name.split_once(':').unwrap_or_default();
+                let field = [Field::Runner, Field::Model, Field::Effort].into_iter().find(|f| f.key() == key);
+                if let (Ok(pane), Some(field)) = (pane.parse(), field) {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Front(pane, field), true, window, cx);
+                }
+                None
+            }
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None
@@ -498,7 +523,12 @@ impl Workspace {
             }
             // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
             ("agent-edit", _) => {
-                self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
+                self.agent_draft(Action::AgentOpen { name: name.to_string(), memory: false }, window, cx);
+                None
+            }
+            // Its Memory: its memory's file in a viewer.
+            ("agent-memory", _) => {
+                self.agent_draft(Action::AgentOpen { name: name.to_string(), memory: true }, window, cx);
                 None
             }
             // A routine's ▶, by its row's place: Run now, the user's own act.
@@ -532,6 +562,14 @@ impl Workspace {
             }
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // Its ⋯, by its task: its menu, the keys on Discuss.
+            ("routine-runmenu", _) => {
+                if let Some(id) = number {
+                    let row = ottospace_core::list::ListRow::RoutineRun(id);
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
+                }
+                None
+            }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's File or Memory tab.

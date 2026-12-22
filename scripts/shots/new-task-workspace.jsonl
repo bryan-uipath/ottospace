@@ -1,0 +1,16 @@
+# ⌘N in a workspace of no repository: the task gets its own workspace (the default), or joins this
+# one (⌥⌘N). The box says which. Made-up tasks.
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"p l a n space t h e space w e e k","as":"user"}
+{"settle":500}
+{"shot":"the-box"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
+{"settle":300}
+{"shot":"this-workspace"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"shot":"started"}

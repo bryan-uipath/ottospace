@@ -713,12 +713,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<Tree>(&json).unwrap(), tree);
     }
 
-    /// `ax_overlay.targets` in the state. The TypeScript client (`sdk/src/parse.ts`) is tested
-    /// against the same file, so its types cannot drift from this shape.
+    /// `ax_overlay.targets` in the state: its shape, pinned by a fixture.
     #[test]
-    fn a_labelled_target_serializes_as_the_sdk_fixture_says() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../sdk/test/ax-overlay.json")).unwrap();
+    fn a_labelled_target_serializes_as_the_fixture_says() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/ax-overlay.json")).unwrap();
         let app = Source::App { pane: 4, path: vec![0, 2], role: "AXButton".into(), at: Frame::default() };
         let targets = vec![
             Labelled {

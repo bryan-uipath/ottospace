@@ -339,6 +339,7 @@ fn row_id(row: &Row) -> u64 {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
+        Row::Message(message) => message.id,
     }
 }
 
@@ -894,6 +895,7 @@ impl Workspace {
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: talk && self.model.talk_switch(subject),
+            effort: self.model.effort_chip(subject).filter(|_| talk),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -909,6 +911,7 @@ impl Workspace {
             unread,
             unread_open,
             task: None,
+            mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
     }
 
@@ -954,6 +957,10 @@ impl Workspace {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
             (item.id, item.rev, opened).hash(&mut hasher);
+            // A message says where it is now, and its ends' names and colour as they are.
+            if let Some(message) = chat_page::message_row(&self.model, subject, item) {
+                (message.who, message.colour, message.status).hash(&mut hasher);
+            }
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
@@ -1041,6 +1048,7 @@ impl Workspace {
             row_open: &row_open,
             drilled: drilled.as_deref(),
             repo: repo.as_deref(),
+            place: repo.as_deref().and_then(|repo| self.model.memory_place(repo)),
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
@@ -1053,8 +1061,15 @@ impl Workspace {
             _ => {
                 let mut rows = chat_page::rows(transcript, &seen);
                 // Each `task_evidence` call's piece: its row draws as proof.
+                let message = |item| chat_page::message_row(&self.model, subject, item);
+                let mut messages: Vec<_> = transcript.items().filter_map(message).collect();
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
                 for row in &mut rows {
+                    // An agent's message, sent or received: its row is the message.
+                    let id = row_id(row);
+                    if let Some(at) = messages.iter().position(|message| message.id == id) {
+                        *row = Row::Message(messages.swap_remove(at));
+                    }
                     if let Row::Call(call) = row {
                         let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
                         call.proof = proof.map(|(_, proof)| proof.clone());
@@ -1715,6 +1730,7 @@ impl Workspace {
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
+            Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -1861,6 +1877,10 @@ impl Workspace {
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
+            Ask::Mention(index) => {
+                let act = ottospace_core::model::mention::Mention::Take { index };
+                drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
+            }
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
             Ask::Pr { browser } => {

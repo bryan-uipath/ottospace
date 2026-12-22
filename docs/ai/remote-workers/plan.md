@@ -35,8 +35,9 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
    else. Pairing, removal and assignment are the user's acts.
-7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker; a
-   suggestion is a chip seen before ↵. A started task is never re-routed.
+7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
+   the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
+   task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
 9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
    (`RunnerSpec::confined`, Claude Code).
@@ -195,7 +196,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **The Machines pane** (`workers` flag; the owner, 2026-12-20): a tool on the left rail, in
   place of a Workers tool and of remote-devices' Devices tool (its §8). Three sections:
   - **Workers**: a row each: name, OS, state (`online`, `busy`, `reconnecting`,
-    `offline · 12m`), CPU and memory, the lease left while disconnected; a click unfolds the
+    `offline · 12m`), CPU, memory and free disk, the lease left while disconnected; a click unfolds the
     tasks running there. *Pair a worker…* (the code field, then the digits and *Pair*), *Remove*.
   - **Remote UIs**: the phone and the Quest (remote-devices), their grants and *Remove*.
   - **Trusted networks**: where the listeners open; *Remove*.
@@ -209,7 +210,9 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
   `Rejected` (a lost `Accepted` must never mean two runs). A `Start` never answered is sent again
-  at the next connection: the worker's journal makes the retry safe.
+  at the next connection: the worker's journal makes the retry safe. The `Start` is kept, as sent,
+  in the main's own `workers/jobs.json` (never the task's file, which may be shared) before it is
+  written; a job the worker's list lacks is asked for again by its `Start`.
 
 ## 8. Threats
 

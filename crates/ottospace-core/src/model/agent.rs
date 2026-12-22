@@ -77,6 +77,39 @@ impl Model {
         (held && web).then(|| self.web_reach(self.profile_of(pane).as_deref().unwrap_or(agent_mode::DEFAULT_PROFILE)))
     }
 
+    /// Whether a task may run script in `pane`'s page at `url` (its address, or its document's own
+    /// origin): See and act, the flag, and its profile's `devtools` there. The shell asks before the
+    /// script is sent and again before its result is given.
+    pub fn develops(&self, pane: PaneId, url: &str) -> Result<(), String> {
+        if !self.features.on(Feature::WebDevtools) {
+            return Err(Feature::WebDevtools.off().into());
+        }
+        if self.agent.level(pane) < Level::Act {
+            return Err("agent mode is no longer See and act on this pane".into());
+        }
+        let profile = self.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
+        Ok(crate::ax_web::develops(url, self.profile_rule(&profile).1)?)
+    }
+
+    /// `develops` at `pane`'s page's address.
+    pub fn develops_now(&self, pane: PaneId) -> Result<(), String> {
+        let url = match self.pane(pane).map(|pane| &pane.kind) {
+            Some(Kind::Web { url, .. }) => url.as_str(),
+            _ => "",
+        };
+        self.develops(pane, url)
+    }
+
+    /// Where `pane`'s page's request bodies are kept (`Net::develop`): its profile's `devtools`, each
+    /// document's address held to it; none below See and act.
+    pub fn web_bodies(&self, pane: PaneId) -> Option<agent_mode::Devtools> {
+        let profile = self.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
+        let devtools = self.profile_rule(&profile).1;
+        let kept =
+            self.web_records(pane) && self.agent.level(pane) >= Level::Act && devtools != agent_mode::Devtools::Off;
+        kept.then_some(devtools)
+    }
+
     /// Whether `pane`'s page's requests are recorded (`web_network`): a web page with the
     /// `web_devtools` flag, granted above Off (a `web_open` pane the user set Off is not), showing
     /// no file the user opened (`FILES_USERS`).
@@ -205,7 +238,9 @@ impl Model {
         if grant.level < Level::See {
             return Err(off_at(pane));
         }
-        if matches!(what, AppUse::Console | AppUse::Wait | AppUse::Network) && !self.features.on(Feature::WebDevtools) {
+        if matches!(what, AppUse::Console | AppUse::Wait | AppUse::Network | AppUse::Eval)
+            && !self.features.on(Feature::WebDevtools)
+        {
             return Err(Feature::WebDevtools.off().into());
         }
         // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.
@@ -231,6 +266,10 @@ impl Model {
         // Going elsewhere leaves the page (`web_go`: a web address alone).
         if what != AppUse::Go && self.shows_no_web_page(pane) {
             return Err(format!("pane {pane} {}", super::web::FILES_USERS));
+        }
+        // Develop: the profile's `devtools` for the page's address (the shell asks again at the page's own).
+        if what == AppUse::Eval {
+            self.develops_now(pane)?;
         }
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
         if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {

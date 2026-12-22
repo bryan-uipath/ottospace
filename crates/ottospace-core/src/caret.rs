@@ -117,12 +117,12 @@ pub enum By {
 }
 
 /// `key` as the shell names it (`alt-backspace`, `cmd-shift-z`): what it does in an editable
-/// viewer. macOS's keys: ⌥ a word, ⌘ the line.
+/// viewer. macOS's keys: ⌥ a word, ⌘ the line; ⌃W a word back.
 pub fn edit_key(key: &str) -> Option<EditKey> {
     let delete = |back, by| Some(EditKey::Delete { back, by });
     match key {
         "backspace" | "shift-backspace" => delete(true, By::Char),
-        "alt-backspace" => delete(true, By::Word),
+        "alt-backspace" | "ctrl-w" => delete(true, By::Word),
         "cmd-backspace" => delete(true, By::Line),
         "delete" => delete(false, By::Char),
         "alt-delete" => delete(false, By::Word),

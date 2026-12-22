@@ -4,7 +4,9 @@ use super::{Action, Effect, Model};
 use crate::compose::Draft;
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
-use crate::workers::{self, Ask, Choice, Link, PairStep, Pairing, Said, Worker, WorkerId};
+use crate::workers::{
+    self, Ask, Choice, Disk, Link, Listed, ListedTask, Os, PairStep, Pairing, Said, Worker, WorkerId,
+};
 
 impl Model {
     /// A row the user opened stays open while its worker is still here (a restore, a re-pair).
@@ -17,10 +19,14 @@ impl Model {
     pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::WorkerPaired { worker } => self.add_worker(worker),
-            Action::WorkersRestore { workers } => {
+            Action::WorkersRestore { workers, jobs } => {
                 self.workers.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
+                for (task, job) in jobs {
+                    self.keep_job(task, Some(job));
+                }
                 self.prune_open();
+                self.resume_jobs(effects);
             }
             // The code field takes the keyboard: the section's, as list mode's.
             Action::MachinesPair => {
@@ -87,7 +93,12 @@ impl Model {
                         w.offline_limit = offline_limit;
                         (w.link, w.vitals) = (Link::Up, None);
                     }
-                    Said::Vitals(vitals) => w.vitals = Some(vitals),
+                    // A disk of no size is none said; never more free than its size.
+                    Said::Vitals(vitals) => {
+                        let disk =
+                            vitals.disk.filter(|(_, total)| *total > 0).map(|(free, total)| (free.min(total), total));
+                        w.vitals = Some(workers::Vitals { disk, ..vitals });
+                    }
                 }
             }
             Action::WorkerLost { worker, at } => {
@@ -95,14 +106,192 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
+            Action::TaskJob { task, job } => self.keep_job(task, job),
+            // The worker cannot have it: dropped there, and it runs here, once its worker's
+            // conversation has ended.
+            Action::RunHere { task } if self.run_here(task) => {
+                self.tasks.set_machine(task, None);
+                effects.push(Effect::WorkerJobDrop(task));
+                match self.agent_runs(&Subject::Task(task)) {
+                    true => self.runs_here.push(task),
+                    false => self.start_now(task, effects),
+                }
+            }
+            Action::RunHere { .. } => {}
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !self.task_started(task) {
                     self.tasks.set_machine(task, machine);
+                    self.keep_alias(task);
+                }
+            }
+            // A chip, nothing moved: only on a task still here, not started.
+            Action::TaskSuggest { task, machine } => {
+                let here = self.tasks.get(task).is_some_and(|t| t.machine.is_none() && t.undone());
+                if here && !self.task_started(task) && self.workers.iter().any(|w| w.id == machine) {
+                    self.tasks.set_suggested(task, Some(machine));
+                }
+            }
+            // A route is taken once, by the task just filed for it.
+            Action::AskRouted { route } => {
+                let Some(at) = self.ask_routes.iter().position(|(r, _)| *r == route) else { return };
+                let (_, worker) = self.ask_routes.remove(at);
+                let Some(task) = self.line_filed.take() else { return };
+                if self.workers.iter().any(|w| w.id == worker) && !self.task_started(task) {
+                    self.tasks.set_machine(task, Some(worker));
+                    self.keep_alias(task);
                 }
             }
             _ => {}
         }
+    }
+
+    /// A task moved to a worker names its folder by the alias the worker grants: its repository's
+    /// name (a worktree's: its repository's), as a tagged line's does (`file_titled`). Back here,
+    /// a repository this Mac has needs none.
+    fn keep_alias(&mut self, task: TaskId) {
+        if self.tasks.get(task).is_some_and(|t| t.machine.is_none() && t.repo.is_some()) {
+            return self.tasks.set_alias(task, None);
+        }
+        let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
+        let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
+        let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
+        self.tasks.set_alias(task, alias);
+    }
+
+    /// The chip of an unstarted task an agent suggested a worker for (`workers` flag): that
+    /// worker, and whether the user picked it. None once it started or with no suggestion.
+    pub fn machine_chip(&self, task: TaskId) -> Option<(WorkerId, String, bool)> {
+        let t = self.tasks.get(task).filter(|t| t.undone() && t.session.is_none())?;
+        let id = t.suggested.filter(|_| self.features.on(crate::features::Feature::Workers))?;
+        let w = self.workers.iter().find(|w| w.id == id)?;
+        (!self.task_started(task)).then(|| (id, w.name.clone(), t.machine == Some(id)))
+    }
+
+    /// The task the last `TaskFromLine` filed, if it filed one.
+    pub fn line_filed(&self) -> Option<crate::tasks::TaskId> {
+        self.line_filed
+    }
+
+    /// The worker named `name` a task of `line` may be suggested for, or why not: the flag on, a
+    /// paired worker that takes it (`worker_takes`). `known`: the names read for filing it.
+    pub fn suggest_check(&self, line: &str, name: &str, known: &crate::compose::Known) -> Result<WorkerId, String> {
+        if !self.features.on(crate::features::Feature::Workers) {
+            return Err(workers::NO_WORKERS.into());
+        }
+        let w = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: see `machines`"))?;
+        let draft = self.draft_knowing(line, known, true);
+        self.worker_takes(w, draft.repo.as_deref(), draft.agent.as_deref()).map(|()| w.id)
+    }
+
+    /// Whether `w` can take a task in repository `repo` (by name: a worktree's is its
+    /// repository's alias) for `agent`, or why not: online, its runner, the alias (`workers::unfit`).
+    pub(crate) fn worker_takes(&self, w: &Worker, repo: Option<&str>, agent: Option<&str>) -> Result<(), String> {
+        if w.link != Link::Up {
+            return Err(format!("{} is {}", w.name, w.state(self.now).word()));
+        }
+        let alias = repo.map(|name| self.repo_of(name).unwrap_or(name));
+        let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
+        workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
+    }
+
+    /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
+    /// job's `Start` never written (none kept: the shell writes one only once kept), or the worker
+    /// refused it (plan §7). A lost `Accepted` never means two runs.
+    pub fn run_here(&self, task: TaskId) -> bool {
+        let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.undone() && t.dir().is_some()) else {
+            return false;
+        };
+        match &t.job {
+            Some(j) => j.stage.not_there() && !j.stopped,
+            None => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
+        }
+    }
+
+    /// A task starts now: taken from its worker to this Mac, or its kept job taken up again.
+    pub(super) fn start_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(task);
+        let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
+        if let Some(start) = self.agent_start(&subject) {
+            self.launch(subject, start, brief, effects);
+        }
+    }
+
+    /// Kept only on a task that still names the job's worker.
+    fn keep_job(&mut self, task: TaskId, job: Option<crate::workers::Job>) {
+        let machine = self.tasks.get(task).and_then(|t| t.machine);
+        if machine.is_some() && job.as_ref().is_none_or(|j| Some(j.worker) == machine) {
+            self.tasks.set_job(task, job);
+        }
+    }
+
+    /// Kept jobs of tasks not done taken up again once their workers are listed (after a quit):
+    /// each one's `Start` goes out again, or it is followed again, under the same job id. One the
+    /// user stopped is not: its worker's lease ends it.
+    fn resume_jobs(&mut self, effects: &mut Vec<Effect>) {
+        let kept: Vec<TaskId> = (self.tasks.list.iter())
+            .filter(|t| t.undone() && t.job.as_ref().is_some_and(crate::workers::Job::resumes))
+            .filter(|t| t.machine.is_some_and(|m| self.workers.iter().any(|w| w.id == m)))
+            .map(|t| t.id)
+            .collect();
+        for task in kept {
+            if !self.agent_runs(&Subject::Task(task)) {
+                self.start_now(task, effects);
+            }
+        }
+    }
+
+    /// The `machines` tool's list (`workers` flag): this Mac first, its load `here` as the status
+    /// bar read it, then each paired worker. Refused with the flag off.
+    pub fn machines_listed(&self, now: u64, here: &crate::status_bar::Usage) -> Result<Vec<Listed>, &'static str> {
+        if !self.features.on(crate::features::Feature::Workers) {
+            return Err(workers::NO_WORKERS);
+        }
+        let listed = |t: &crate::tasks::Task| ListedTask { id: t.id, title: t.title.clone() };
+        let disk = |d: Option<(u64, u64)>| {
+            d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
+        };
+        let runs_here = |t: &&crate::tasks::Task| t.machine.is_none() && self.agent_runs(&Subject::Task(t.id));
+        let mine: Vec<ListedTask> =
+            self.tasks.list.iter().filter(|t| t.undone()).filter(runs_here).map(listed).collect();
+        let mac = Listed {
+            id: None,
+            name: "this Mac".into(),
+            here: true,
+            os: workers::os_name(Os::Mac),
+            arch: std::env::consts::ARCH.into(),
+            state: if mine.is_empty() { "online" } else { "busy" },
+            folders: self.remote_repos(),
+            runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
+            tasks: mine,
+            cpu: here.cpu,
+            memory: here.memory,
+            disk: disk(here.disk),
+            lease_left: None,
+        };
+        // A job the worker has, or may (a `Start` unanswered): not one refused, gone or stopped.
+        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
+        let worker = |(at, w): (usize, &Worker)| {
+            // Its load while up only: the last reading is stale once its link is lost.
+            let up = w.vitals.filter(|_| w.link == Link::Up);
+            let started = self.worker_tasks(w.id).into_iter().filter(running);
+            Listed {
+                id: Some(at + 1),
+                name: w.name.clone(),
+                here: false,
+                os: workers::os_name(w.os),
+                arch: workers::arch_word(&w.arch),
+                state: w.state(now).word(),
+                folders: w.aliases.clone(),
+                runners: w.runners.iter().map(|r| r.name()).collect(),
+                tasks: started.map(listed).collect(),
+                cpu: up.map(|v| v.cpu),
+                memory: up.map(|v| v.memory),
+                disk: disk(up.and_then(|v| v.disk)),
+                lease_left: w.lease_left(now),
+            }
+        };
+        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
     }
 
     /// The tasks on `worker` not done, oldest first: what its row shows open.
@@ -217,7 +406,7 @@ mod tests {
     use crate::model::Origin;
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
-    use crate::workers::{Os, State, Vitals};
+    use crate::workers::{Os, RECONNECTING, State, Vitals};
 
     fn atlas() -> Worker {
         Worker {
@@ -241,6 +430,333 @@ mod tests {
         m
     }
 
+    /// `machines` lists this Mac, then each worker: its load while up, its started tasks, its
+    /// folders by alias; none with the flag off.
+    #[test]
+    fn machines_lists_this_mac_then_each_worker_with_its_load_and_tasks() {
+        let mut m = paired();
+        let vitals = Vitals { cpu: 12, memory: 50, disk: Some((40, 100)), on_battery: false, jobs: 1, at: 5 };
+        m.update(
+            Action::WorkerSaid { worker: WorkerId(9), said: Said::Vitals(vitals) }.sent_by(Origin::Worker(WorkerId(9))),
+        );
+        let (ran, waits, refused) = (
+            m.file("ran".into(), 3, crate::tasks::State::Captured),
+            m.file("waits".into(), 3, crate::tasks::State::Captured),
+            m.file("refused".into(), 3, crate::tasks::State::Captured),
+        );
+        for id in [ran, waits, refused] {
+            m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        }
+        // Listed: a job the worker has. Not: none sent, or one it refused.
+        m.update(Action::TaskJob { task: ran, job: kept(crate::workers::JobState::Running) }.sent_by(Origin::System));
+        m.update(Action::TaskJob { task: refused, job: kept(crate::workers::JobState::Gone) }.sent_by(Origin::System));
+        // A worker's arch is its own text: a sentence or an address is not passed on.
+        m.workers[0].arch = "10.0.0.7".into();
+        let here = crate::status_bar::Usage { cpu: Some(3), gpu: None, memory: Some(70), disk: Some((9, 10)) };
+        let listed = m.machines_listed(6, &here).expect("the flag is on");
+        let json = serde_json::to_value(&listed).unwrap_or_default();
+        let mac = &json[0];
+        assert_eq!(
+            (&mac["id"], &mac["name"], &mac["here"], &mac["os"]),
+            (
+                &serde_json::Value::Null,
+                &serde_json::json!("this Mac"),
+                &serde_json::json!(true),
+                &serde_json::json!("macOS")
+            )
+        );
+        assert_eq!(
+            (&mac["state"], &mac["cpu"], &mac["disk"]["free"]),
+            (&serde_json::json!("online"), &serde_json::json!(3), &serde_json::json!(9))
+        );
+        let atlas = &json[1];
+        assert_eq!(
+            (&atlas["id"], &atlas["name"], &atlas["state"]),
+            (&serde_json::json!(1), &serde_json::json!("atlas"), &serde_json::json!("busy"))
+        );
+        assert_eq!(atlas["arch"], "unknown");
+        assert_eq!(
+            (&atlas["folders"], &atlas["runners"]),
+            (&serde_json::json!(["app"]), &serde_json::json!(["claude"]))
+        );
+        assert_eq!(atlas["tasks"], serde_json::json!([{"id": ran, "title": "ran"}]), "running ones only");
+        assert_eq!(
+            (&atlas["cpu"], &atlas["memory"], &atlas["disk"]),
+            (&serde_json::json!(12), &serde_json::json!(50), &serde_json::json!({"free": 40, "total": 100}))
+        );
+        // Lost with a job running: no load, a lease.
+        m.workers[0].offline_limit = 60_000;
+        m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
+        let lost = m.machines_listed(20, &here).expect("on");
+        assert_eq!(
+            (lost[1].state, lost[1].cpu, lost[1].disk, lost[1].lease_left),
+            ("reconnecting", None, None, Some(59_990))
+        );
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
+    }
+
+    /// An agent's suggestion is a chip on its task, never a move: the user's pick moves it, with
+    /// its repository's alias; a started task, or one already on a worker, takes none.
+    #[test]
+    fn an_agents_suggestion_is_a_chip_the_user_picks() {
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.repos.push(app);
+        let id = m.file_line("fix it >app", Some(m.known.clone())).expect("filed");
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(Action::TaskSuggest { task: id, machine: WorkerId(9) }.sent_by(origin));
+        }
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.suggested, t.alias.as_deref()), (None, Some(WorkerId(9)), None), "nothing moved");
+        assert_eq!(m.machine_chip(id), Some((WorkerId(9), "atlas".into(), false)));
+        // No such worker: none.
+        let other = m.file("b".into(), 3, crate::tasks::State::Captured);
+        m.update(Action::TaskSuggest { task: other, machine: WorkerId(4) }.sent_by(Origin::Socket));
+        assert_eq!(m.machine_chip(other), None);
+        // Only the user's pick moves it; a client's is refused.
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.alias.as_deref()), (Some(WorkerId(9)), Some("app")), "its repository's alias");
+        assert_eq!(m.machine_chip(id), Some((WorkerId(9), "atlas".into(), true)));
+        // Started: no chip, and no suggestion taken.
+        m.tasks.started(id, Some(1_000));
+        assert_eq!(m.machine_chip(id), None);
+        let ran = m.file("c".into(), 3, crate::tasks::State::Captured);
+        m.tasks.started(ran, Some(1_000));
+        m.update(Action::TaskSuggest { task: ran, machine: WorkerId(9) }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(ran).and_then(|t| t.suggested), None);
+    }
+
+    /// `task_new`'s machine: a paired worker online that can take its repository, else why not.
+    #[test]
+    fn a_suggestion_names_an_online_worker_that_shares_the_repository() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["app".into()];
+        m.repos.push(crate::repos::Repo {
+            name: "web".into(),
+            path: "/code/web".into(),
+            branch: None,
+            worktrees: vec![],
+        });
+        assert_eq!(m.suggest_check("fix it >app", "ATLAS", &m.known), Ok(WorkerId(9)));
+        assert_eq!(m.suggest_check("fix it >web", "atlas", &m.known), Err("atlas has no web".into()));
+        assert_eq!(m.suggest_check("fix it", "atlas", &m.known), Err("atlas needs a repository".into()));
+        assert_eq!(
+            m.suggest_check("fix it >app", "zeus", &m.known),
+            Err("no machine named zeus: see `machines`".into())
+        );
+        m.update(Action::WorkerLost { worker: WorkerId(9), at: 0 }.sent_by(Origin::System));
+        m.now = RECONNECTING;
+        assert_eq!(m.suggest_check("fix it >app", "atlas", &m.known), Err("atlas is offline".into()));
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.suggest_check("fix it >app", "atlas", &m.known), Err(workers::NO_WORKERS.into()));
+    }
+
+    /// The dispatcher's new task on a machine: Ask (`Context::machines`) is told the workers; the
+    /// machine is checked, shown in the proposal, and the task filed on it only once the user sent
+    /// it (`AskRouted`, the shell's, once). A device's say names none.
+    #[test]
+    fn the_dispatchers_task_runs_on_the_machine_the_user_sent_it_to() {
+        use super::super::remote_say::{Context, Decision};
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let ask = Context { machines: true, ..Context::default() };
+        let plain = |s: &str| s.to_string();
+        let input = m.remote_say_input("build it on atlas", &ask, super::super::ask_bar::USER, &plain);
+        assert!(input.contains("machines: atlas (Windows, online; folders: app)"), "{input}");
+        let device = m.remote_say_input("build it", &Context::default(), super::super::ask_bar::USER, &plain);
+        assert!(!device.contains("machines:"), "{device}");
+        let answer = |machine: &str, repo: &str| {
+            format!(
+                r#"{{"do":"new_task","title":"Build it","text":"build it on atlas","repo":"{repo}","machine":"{machine}"}}"#
+            )
+        };
+        let decide = |m: &Model, a: &str, c: &Context| {
+            m.remote_say_decide(a, "build it on atlas", c, super::super::ask_bar::USER).0
+        };
+        let nothing = |why: &str| Decision::Nothing { why: why.into() };
+        assert_eq!(decide(&m, &answer("zeus", "app"), &ask), nothing("no machine of that name"));
+        assert_eq!(decide(&m, &answer("atlas", "web"), &ask), nothing("no repository of that name"));
+        assert_eq!(
+            decide(&m, &answer("atlas", "app"), &Context::default()),
+            nothing("no machine of that name"),
+            "a device's"
+        );
+        let checked = decide(&m, &answer("ATLAS", "app"), &ask);
+        assert!(matches!(&checked, Decision::NewTask { machine: Some(name), .. } if name == "atlas"), "{checked:?}");
+        // Always a proposal, even in the user's own words: "not on atlas" names it too.
+        let at_once =
+            m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
+        assert!(!at_once.1, "{at_once:?}");
+        assert_eq!(m.ask_proposal_what(&checked).0, "New task: Build it in app on atlas");
+        // Carried out on the user's Send: filed by the shell, then routed once.
+        let mut effects = Vec::new();
+        m.ask_bar_carry_for_test(checked, &mut effects);
+        let route = match effects.as_slice() {
+            [Effect::AskFile { route: Some(route), .. }] => *route,
+            other => panic!("{other:?}"),
+        };
+        let line = |m: &mut Model, line: &str| {
+            let (known, line) = (m.known.clone(), line.into());
+            m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None }.sent_by(Origin::System));
+            m.line_filed.expect("filed")
+        };
+        let id = line(&mut m, ">app Build it");
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None, "filed here first");
+        m.update(Action::AskRouted { route }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None, "the shell's alone");
+        m.update(Action::AskRouted { route }.sent_by(Origin::System));
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.alias.as_deref()), (Some(WorkerId(9)), Some("app")));
+        let again = line(&mut m, ">app again");
+        m.update(Action::AskRouted { route }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
+    }
+
+    fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
+        let (id, runner, alias, prompt) = ("j".into(), "claude".into(), "app".into(), "fix it".into());
+        Some(crate::workers::Job {
+            id,
+            worker: WorkerId(9),
+            runner,
+            model: None,
+            alias,
+            prompt,
+            policy_rev: 1,
+            stage: state,
+            stopped: false,
+        })
+    }
+
+    /// A started task of atlas's, its job kept as `state`.
+    fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.tasks.set_folder(id, Some("/code/app".into()));
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        m.tasks.started(id, Some(1_000));
+        m.update(Action::TaskJob { task: id, job: kept(state) }.sent_by(Origin::System));
+        id
+    }
+
+    fn starts(effects: &[Effect]) -> bool {
+        effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }))
+    }
+
+    /// *Run here*: the user's alone, offered only while the worker cannot have the job (its
+    /// `Start` never written, or the worker said it has none), so a lost `Accepted` never means
+    /// two runs. The task then runs here, once its worker's conversation has ended.
+    #[test]
+    fn run_here_is_offered_only_while_the_worker_cannot_have_the_job() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Sent);
+        assert!(!m.run_here(id), "written: the worker may have it");
+        assert!(m.update(Action::RunHere { task: id }.sent_by(Origin::User)).is_empty());
+        m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::Socket));
+        assert!(!m.run_here(id), "only ottospace says what the worker has");
+        m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::System));
+        assert!(m.run_here(id));
+        m.update(Action::RunHere { task: id }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), Some(WorkerId(9)), "the user's alone");
+        let effects = m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        assert!(effects.iter().any(|e| matches!(e, Effect::WorkerJobDrop(t) if *t == id)), "{effects:?}");
+        assert!(starts(&effects), "nothing runs it there: here at once {effects:?}");
+        let task = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((task.machine, task.job), (None, None));
+        // Never written, its worker's conversation still open: here once that has ended.
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.agents.push(Subject::Task(id));
+        let effects = m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        assert!(!starts(&effects) && effects.iter().any(|e| matches!(e, Effect::WorkerJobDrop(_))));
+        let effects = m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(starts(&effects), "{effects:?}");
+        // Stopped meanwhile: it stays stopped.
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.agents.push(Subject::Task(id));
+        m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        m.update(Action::TaskStop { id: Subject::Task(id) }.sent_by(Origin::User));
+        let effects = m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(!starts(&effects), "{effects:?}");
+    }
+
+    /// Not offered for a task this Mac has no folder for (it would run in the home folder), one
+    /// done, or a job the user stopped. A started task with no job kept: its `Start` was never
+    /// written (the shell writes one only once kept), so offered once its conversation ended.
+    #[test]
+    fn run_here_needs_a_folder_here_and_a_task_still_to_do() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        assert!(m.run_here(id));
+        m.tasks.set_folder(id, None);
+        assert!(!m.run_here(id), "no folder here");
+        let id = on_atlas(&mut m, JobState::Gone);
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        assert!(!m.run_here(id), "done");
+        let id = on_atlas(&mut m, JobState::Unsent);
+        let stopped = crate::workers::Job { stopped: true, ..kept(JobState::Unsent).expect("kept") };
+        m.update(Action::TaskJob { task: id, job: Some(stopped) }.sent_by(Origin::System));
+        assert!(!m.run_here(id), "stopped");
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.update(Action::TaskJob { task: id, job: None }.sent_by(Origin::System));
+        assert!(m.run_here(id), "none kept: never written");
+        m.agents.push(Subject::Task(id));
+        assert!(!m.run_here(id), "its conversation still open");
+    }
+
+    /// After a quit, a kept job is taken up again once its worker is listed: its `Start` again
+    /// (the same job, run once there); one the worker has none of is not.
+    #[test]
+    fn a_kept_job_is_taken_up_again_once_its_worker_is_listed() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let sent = on_atlas(&mut m, JobState::Unsent);
+        let gone = on_atlas(&mut m, JobState::Gone);
+        let done = on_atlas(&mut m, JobState::Running);
+        m.tasks.set_state(done, crate::tasks::State::Done);
+        let stopped = on_atlas(&mut m, JobState::Running);
+        let job = crate::workers::Job { stopped: true, ..kept(JobState::Running).expect("kept") };
+        m.update(Action::TaskJob { task: stopped, job: Some(job) }.sent_by(Origin::System));
+        let effects =
+            m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
+        let started: Vec<&Subject> = (effects.iter())
+            .filter_map(|e| if let Effect::StartAgent { task, .. } = e { Some(task) } else { None })
+            .collect();
+        assert_eq!(started, [&Subject::Task(sent)], "not one gone, done or stopped: {effects:?}");
+        assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
+    }
+
+    /// The tasks folder may be shared: a job named in a task's file is never read, so it sends
+    /// nothing to a worker. Only the shell's own record (`workers/jobs.json`) is taken up.
+    #[test]
+    fn a_job_a_task_file_names_is_never_sent_only_one_kept_here() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        let mut file = m.tasks.get(id).expect("filed").file_json();
+        assert!(file.get("job").is_none(), "never written: {file}");
+        file["job"] = serde_json::to_value(kept(JobState::Unsent)).expect("json");
+        let read: crate::tasks::Task = serde_json::from_value(file).expect("a task");
+        assert_eq!(read.job, None, "never read");
+        // After a quit: the task as read, its job not.
+        let mut m = paired();
+        m.update(Action::RestoreTasks { tasks: vec![read], floor: 0 }.sent_by(Origin::System));
+        let restore = |jobs| Action::WorkersRestore { workers: vec![atlas()], jobs }.sent_by(Origin::System);
+        assert!(!starts(&m.update(restore(Vec::new()))), "nothing kept here: nothing sent");
+        let other = crate::workers::Job { worker: WorkerId(10), ..kept(JobState::Unsent).expect("kept") };
+        assert!(!starts(&m.update(restore(vec![(id, other)]))), "another worker's: not this task's");
+        assert!(starts(&m.update(restore(vec![(id, kept(JobState::Unsent).expect("kept"))]))));
+    }
+
     #[test]
     fn the_user_pairs_and_removes_and_the_worker_says_its_status() {
         let mut m = Model::default();
@@ -257,10 +773,19 @@ mod tests {
             );
         }
         assert_eq!(m.workers.len(), 1, "a name no `%` tag can name");
-        let vitals = Vitals { cpu: 12, memory: 50, on_battery: true, jobs: 1, at: 5 };
+        let vitals = Vitals { cpu: 12, memory: 50, disk: None, on_battery: true, jobs: 1, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
         m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!(m.workers[0].state(5), State::Busy);
+        // A disk of no size is none said; more free than its size, its size.
+        let disk = |m: &Model| m.workers[0].vitals.and_then(|v| v.disk);
+        for (said_disk, kept) in
+            [(Some((0, 0)), None), (Some((u64::MAX, 7)), Some((7, 7))), (Some((3, 9)), Some((3, 9)))]
+        {
+            let vitals = Vitals { disk: said_disk, ..vitals };
+            m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+            assert_eq!(disk(&m), kept, "{said_disk:?}");
+        }
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
@@ -354,8 +879,11 @@ mod tests {
         );
         assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)).is_empty());
         let twin = Worker { id: WorkerId(10), name: "ATLAS".into(), ..atlas() };
-        assert!(m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::User)).is_empty());
-        m.update(Action::WorkersRestore { workers: vec![atlas(), twin] }.sent_by(Origin::System));
+        assert!(
+            m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::User))
+                .is_empty()
+        );
+        m.update(Action::WorkersRestore { workers: vec![atlas(), twin], jobs: Vec::new() }.sent_by(Origin::System));
         assert_eq!(m.workers, [atlas()]);
     }
 
@@ -372,16 +900,16 @@ mod tests {
         m.update(open.clone().sent_by(Origin::User));
         assert!(m.machines_open.is_empty(), "again: closed");
         m.update(open.sent_by(Origin::User));
-        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         assert_eq!(m.machines_open, [WorkerId(9)], "a restore keeps a row its worker still has");
         // Re-paired under a name another worker has: refused, and its row goes with it.
         let mini = Worker { id: WorkerId(10), name: "mini".into(), ..atlas() };
-        m.update(Action::WorkersRestore { workers: vec![atlas(), mini] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas(), mini], jobs: Vec::new() }.sent_by(Origin::System));
         m.pairing = Some(Pairing::Confirmed { peer: peer() });
         let renamed = Worker { name: "mini".into(), ..atlas() };
         m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: renamed } }.sent_by(Origin::System));
         assert!(m.machines_open.is_empty(), "{:?}", m.workers);
-        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
         m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
         assert!(m.machines_open.is_empty());
@@ -422,7 +950,7 @@ mod tests {
 
     #[test]
     fn a_lost_workers_lease_counts_down_only_with_jobs_and_a_limit() {
-        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 1, at: 0 };
+        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
         let w = Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy), offline_limit: 60_000, ..atlas() };
         assert_eq!(w.lease_left(31_000), Some(30_000));
         assert_eq!(w.lease_left(90_000), Some(0), "past it: stopped");
@@ -615,7 +1143,7 @@ mod tests {
     #[test]
     fn a_reconnect_drops_old_vitals_and_bad_aliases() {
         let mut m = paired();
-        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 2, at: 5 };
+        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 2, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];

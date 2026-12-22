@@ -30,6 +30,15 @@ pub enum WeekCard {
     Proposal(u32),
     Carry,
     Setting(u32),
+    /// An agent's message to another task's agent, by its draft (`session_send`).
+    Draft(u64),
+}
+
+impl WeekCard {
+    /// The week's own card, once a run; the others each come while they wait.
+    pub(super) fn weekly(self) -> bool {
+        matches!(self, WeekCard::Proposal(_) | WeekCard::Carry)
+    }
 }
 
 /// A row of the editor: a Projects entry (its path), or an area that is no entry's (a name a
@@ -98,12 +107,12 @@ impl Model {
             Action::SettingAccept { revision } if self.setting_on_show(revision) => {
                 if let Some(p) = self.setting_asks.take(revision) {
                     effects.push(Effect::WriteSetting { key: p.key, value: p.value });
-                    self.setting_done();
+                    self.card_done();
                 }
             }
             Action::SettingDecline { revision } if self.setting_on_show(revision) => {
                 if self.setting_asks.take(revision).is_some() {
-                    self.setting_done();
+                    self.card_done();
                 }
             }
             Action::FocusEditClose => self.focus_edit = None,
@@ -157,8 +166,8 @@ impl Model {
         self.on_show() == Some((super::decisions::On::Week, revision))
     }
 
-    /// A setting's card answered: one more done in the run's "n of m".
-    fn setting_done(&mut self) {
+    /// A setting's or a draft's card answered: one more done in the run's "n of m".
+    pub(super) fn card_done(&mut self) {
         if let Some(run) = self.decisions.as_mut() {
             run.settings_done += 1;
         }
@@ -182,10 +191,14 @@ impl Model {
     /// The card for the week's focus Decisions has to show, if any: a proposal waiting first, else
     /// "keep last week's focus?".
     pub fn week_card(&self) -> Option<WeekCard> {
-        // The week's proposal, then a setting's, then "keep last week's?".
+        // The week's proposal, then a setting's, then an agent's message, then "keep last week's?".
+        // "Keep last week's?" on show stays: another card that comes is no answer to it.
+        let carry = self.focus.wants_carry()
+            && self.decisions.as_ref().is_some_and(|run| run.week == Some(WeekCard::Carry) && !run.weeked);
         match &self.focus.pending {
             Some(p) => Some(WeekCard::Proposal(p.revision)),
-            None => self.setting_card().or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
+            None if carry => Some(WeekCard::Carry),
+            None => self.next_week_card(true).or_else(|| self.focus.wants_carry().then_some(WeekCard::Carry)),
         }
     }
 
@@ -195,22 +208,22 @@ impl Model {
     }
 
     /// The card a Decisions run shows next in the week's place: after the week's own card was
-    /// answered in it (`weeked`), only a setting's.
+    /// answered in it (`weeked`), only a setting's or an agent's message.
     pub(crate) fn next_week_card(&self, weeked: bool) -> Option<WeekCard> {
-        if weeked { self.setting_card() } else { self.week_card() }
+        if weeked { self.setting_card().or_else(|| self.draft_card()) } else { self.week_card() }
     }
 
-    /// Agents' proposals waiting for the user (the week's focus, a setting): the status bar says
+    /// Agents' proposals waiting for the user (the week's focus, a setting, a message): the status bar says
     /// how many beside needs you, as triage's to sort.
     pub fn proposals_waiting(&self) -> usize {
-        usize::from(self.focus.pending.is_some()) + usize::from(self.setting_card().is_some())
+        usize::from(self.focus.pending.is_some()) + usize::from(self.setting_card().is_some()) + self.draft_cards()
     }
 
     /// How many cards wait in the week's place for a run: the week's own (unless answered in it,
-    /// `weeked`) and a setting's, each one card of "n of m".
+    /// `weeked`), a setting's and each agent's message, each one card of "n of m".
     pub(crate) fn week_cards(&self, weeked: bool) -> usize {
-        let own = self.week_card().is_some_and(|card| !matches!(card, WeekCard::Setting(_)));
-        usize::from(own && !weeked) + usize::from(self.setting_card().is_some())
+        let own = self.week_card().is_some_and(WeekCard::weekly);
+        usize::from(own && !weeked) + usize::from(self.setting_card().is_some()) + self.draft_cards()
     }
 
     /// The areas a seed ticks: none there (a proposal gone) is `None`.
@@ -539,6 +552,27 @@ mod tests {
         m.update(Action::FocusEditToggle { row: Some(1) });
         m.update(Action::FocusEditSave { at: 9 });
         assert_eq!((m.week_card(), m.focus.areas().len()), (None, 2));
+    }
+
+    /// A setting proposed while "keep last week's?" shows took its place, and it never came back.
+    #[test]
+    fn a_card_that_comes_takes_no_place_of_the_carry_question() {
+        let mut m = Model::in_workspace();
+        projects(&mut m, &["atlas"]);
+        m.update(Action::SetWeek { week: "2026-W47".into() }.sent_by(Origin::System));
+        m.update(Action::FocusEditOpen { from: Seed::Current });
+        m.update(Action::FocusEditToggle { row: Some(0) });
+        m.update(Action::FocusEditSave { at: 1 });
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        m.update(Action::DecisionsOpen);
+        let on = |m: &Model| m.decisions.as_ref().and_then(|run| run.week);
+        let (key_, value) = ("tasks_view".to_string(), "\"project\"".to_string());
+        let asked = Action::SettingPropose { key: key_, value, why: "w".into(), current: None, now: 2 };
+        m.update(asked.sent_by(Origin::Socket));
+        assert_eq!(on(&m), Some(super::WeekCard::Carry));
+        key(&mut m, "enter");
+        assert!(matches!(on(&m), Some(super::WeekCard::Setting(_))), "then the setting's");
+        assert_eq!(m.focus.areas().len(), 1);
     }
 
     #[test]

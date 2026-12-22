@@ -5,6 +5,7 @@
 //! `system/compact_boundary`. Permission prompts and interrupts go by `control_request` and
 //! `control_response` lines, whose shape the docs do not print: UNVERIFIED, see the design note.
 
+use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::runner::{RunnerId, SessionId};
 use ottospace_core::transcript::{By, Outcome, Status, Text};
@@ -82,17 +83,21 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
 const MODELS: &str = "ottospace-models";
 
 /// The models an `initialize` answer lists: each `resolvedModel` not under `overflow` (older ones),
-/// in order, once; not `default`'s (it repeats one). `None`: another line.
-pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+/// in order, once; not `default`'s (it repeats one); with its `supportedEffortLevels` where it
+/// `supportsEffort`. `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<Found>> {
     let record: Value = serde_json::from_str(line).ok()?;
     let response = record.get("response").filter(|_| record["type"] == "control_response")?;
     (response["request_id"] == MODELS).then_some(())?;
     let listed = response["response"]["models"].as_array().into_iter().flatten();
     let offered = listed.filter(|m| m["overflow"] != true && m["value"] != "default");
-    let mut models: Vec<String> = Vec::new();
-    for id in offered.filter_map(|m| m["resolvedModel"].as_str()) {
-        if !models.iter().any(|seen| seen == id) {
-            models.push(id.to_string());
+    let mut models: Vec<Found> = Vec::new();
+    for m in offered {
+        let Some(id) = m["resolvedModel"].as_str() else { continue };
+        let levels = m["supportedEffortLevels"].as_array().filter(|_| m["supportsEffort"] == true);
+        let efforts = levels.into_iter().flatten().filter_map(|level| level.as_str().map(String::from)).collect();
+        if !models.iter().any(|seen| seen.id == id) {
+            models.push(Found { id: id.to_string(), efforts });
         }
     }
     Some(models)
@@ -797,10 +802,11 @@ mod tests {
         let sent: Value = serde_json::from_str(&ask.lines[0]).unwrap();
         assert_eq!(sent["request"]["subtype"], "initialize");
         // As 2.1.354 answered, cut down.
+        let levels = ["low", "medium", "high", "xhigh", "max"];
         let models = json!([
             {"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)"},
-            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"},
-            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "supportsEffort": true, "supportedEffortLevels": levels},
+            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2", "supportsEffort": false, "supportedEffortLevels": levels},
             {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6"},
             {"value": "haiku", "resolvedModel": "claude-haiku-5-5"},
             {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5", "overflow": true},
@@ -812,7 +818,10 @@ mod tests {
             .to_string()
         };
         let want = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"];
-        assert_eq!((ask.read)(&answer(MODELS)), Some(want.map(String::from).to_vec()));
+        let read = (ask.read)(&answer(MODELS)).unwrap();
+        assert_eq!(read.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), want);
+        // Levels only where it says it takes effort.
+        assert_eq!((read[0].efforts.clone(), read[1].efforts.clone()), (levels.map(String::from).to_vec(), vec![]));
         assert_eq!(models_of(&answer("other")), None);
         assert_eq!(models_of(r#"{"type":"system","subtype":"hook_started"}"#), None);
         assert_eq!(models_of("not json"), None);

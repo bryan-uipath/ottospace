@@ -199,7 +199,7 @@ pub struct Place<'a> {
 pub const DIR_CHARS: usize = 28;
 
 /// `dir` at or below `root`: what follows `root` (`""`, `/src`).
-fn below<'a>(dir: &'a str, root: &str) -> Option<&'a str> {
+pub(crate) fn below<'a>(dir: &'a str, root: &str) -> Option<&'a str> {
     let rest = dir.strip_prefix(root.trim_end_matches('/')).filter(|_| !root.is_empty())?;
     Some(rest).filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }

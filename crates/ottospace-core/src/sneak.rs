@@ -267,7 +267,7 @@ mod tests {
         assert_eq!((label_of(&sneak, "rail:apps"), label_of(&sneak, "top:bug")), ("a", ""));
         let drawn = sneak.targets.iter().find(|t| own_id(&t.target) == Some("home:terminal")).unwrap();
         assert_eq!((drawn.label.as_str(), drawn.pill), ("", None), "no pill on a control that draws its key");
-        // In the state: no `key` and no `pill` for it; a key's pill says its text (the SDK's shape).
+        // In the state: no `key` and no `pill` for it; a key's pill says its text.
         let json = |t: &Labelled| serde_json::to_value(t).unwrap();
         assert!(json(drawn).get("key").is_none() && json(drawn).get("pill").is_none());
         let pill = sneak.targets.iter().find(|t| t.target == bug).unwrap();

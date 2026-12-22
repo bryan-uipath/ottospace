@@ -34,7 +34,7 @@ Chosen: C.
   (+, ✎, ⌃G, ?, mic), then the dropdowns, then Start ↵; the hint line under it (`compose_status`).
   - Dropdowns, each what ↵ uses (`compose_choices`, as the native box's pickers), a click opens its
     picker's list (`picker_menu`, native over the page until slice 3): where (`>`, `no repository`
-    its list's first row), `this checkout ⇄ new worktree` (a toggle, `ComposeWorktree`, ⌥⌘N, where
+    its list's first row), `this checkout ⇄ new worktree` or `this workspace ⇄ new workspace` (a toggle, `ComposeWorktree`, ⌥⌘N, where
     offered), who (`@`), and project (`#`) only while some task has one (`compose_offers_project`).
   - When (Later, `later.md`) joins them once built.
   - Tab and ⇧Tab step through the lists (`ComposePickerStep`). A tag typed in the line still wins.

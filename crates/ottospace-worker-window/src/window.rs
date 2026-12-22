@@ -14,15 +14,18 @@ use gpui::{
     App, Application, Bounds, Context, Div, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Stateful,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
+use ottospace_link::pairing::WINDOW_MS;
 use ottospace_worker_core::control::{Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, is_alias};
+use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, folds, is_alias};
 
 use crate::window::client::Asked;
+use crate::window::look::Kind;
 use crate::window::pairing::Pairing;
 
 /// The worker's own: its home and socket, never a copy that drifts.
 #[path = "../../ottospace-worker/src/client.rs"]
 mod client;
+mod look;
 mod pairing;
 
 /// The worker's home, as it finds it.
@@ -63,6 +66,69 @@ fn alias_for(path: &Path, taken: &[Folder]) -> String {
 
 const LIMITS: [u64; 4] = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 8 * 60 * 60_000];
 
+/// The Mac's listener's port (`workers.port`'s default): an address typed without one gets it.
+const MAC_PORT: u16 = 7879;
+
+/// `host:port` as typed, or `host` with the Mac's port: `192.168.1.20` → `192.168.1.20:7879`.
+fn with_port(addr: &str) -> String {
+    // A bare IPv6 address, `::` ending one included: bracketed, the Mac's port added.
+    if let Ok(ip) = addr.trim().parse::<std::net::Ipv6Addr>() {
+        return format!("[{ip}]:{MAC_PORT}");
+    }
+    let addr = addr.trim().trim_end_matches(':');
+    let bracketed = addr.starts_with('[');
+    let has_port = match addr.rsplit_once(':') {
+        Some((host, port)) => {
+            !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) && (!bracketed || host.ends_with(']'))
+        }
+        None => false,
+    };
+    match (has_port, addr.matches(':').count() > 1 && !bracketed) {
+        (true, false) => addr.to_string(),
+        // A bare IPv6 address: its colons are not a port.
+        (_, true) => format!("[{addr}]:{MAC_PORT}"),
+        (false, false) => format!("{addr}:{MAC_PORT}"),
+    }
+}
+
+/// The policy with the Mac's approval of commands off, saved with no worker running: Allow with
+/// the box unchecked at a first pairing. Through `ottospace-worker policy`, which checks it.
+fn narrow_offline() -> Result<(), String> {
+    let out = login_command(&["policy"]).map_err(|e| format!("ottospace-worker: {e}"))?;
+    let mut policy: Policy = serde_json::from_slice(&out.stdout).map_err(|e| format!("the policy: {e}"))?;
+    policy.main_approves_shell = false;
+    let file = home().join("worker-window-policy.json");
+    let text = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(home()).and_then(|_| std::fs::write(&file, text)).map_err(|e| e.to_string())?;
+    let saved = login_command(&["policy", &file.to_string_lossy()]);
+    let _ = std::fs::remove_file(&file);
+    match saved {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(format!("ottospace-worker: {e}")),
+    }
+}
+
+/// The last Mac address paired with (or tried), kept beside the worker's own files.
+fn last_mac() -> PathBuf {
+    home().join("worker-window-last-mac")
+}
+
+/// An address pasted or read back: `192.0.2.10:7879` from `http://192.0.2.10:7879/` or with spaces.
+fn pasted(text: &str) -> String {
+    let text = text.trim();
+    let text = text.split_once("://").map_or(text, |(_, rest)| rest);
+    text.trim_end_matches('/').chars().filter(|c| c.is_ascii_alphanumeric() || ".:-[]".contains(*c)).collect()
+}
+
+/// Whether a main is paired, as `ottospace-worker status` says with no worker running (its
+/// `main …` lines); running, its state says.
+fn read_paired() -> bool {
+    let out = login_command(&["status"]);
+    let text = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    text.is_none_or(|t| !t.starts_with("not running") || t.lines().any(|l| l.starts_with("main ")))
+}
+
 struct Panel {
     /// The worker's, as last read; `None`: not running.
     state: Option<State>,
@@ -79,6 +145,14 @@ struct Panel {
     /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
     login: String,
     login_box: bool,
+    /// A main was paired when this window opened, or a pairing here succeeded since.
+    paired: bool,
+    /// The pairing whose success was acted on (the worker started): once each.
+    started_for: Option<u64>,
+    /// The pairing's disclosure open: everything the PC allows.
+    details: bool,
+    /// Paired already, the address screen asked for (Pair with another Mac…).
+    adding: bool,
 }
 
 impl Panel {
@@ -91,6 +165,19 @@ impl Panel {
         }
         if let Some(p) = &mut self.pairing {
             p.drain();
+        }
+        // Paired: the worker started (and start at login set, checked by default), so the folders
+        // can be granted and the Mac's tasks run.
+        let done = self.pairing.as_ref().filter(|p| p.outcome.as_ref().is_some_and(|(ok, _)| *ok)).map(|p| p.id);
+        if let Some(id) = done.filter(|id| self.started_for != Some(*id)) {
+            (self.started_for, self.paired) = (Some(id), true);
+            // Start at login as the box shows: checked unless unchecked, the worker running or not.
+            if self.login == "unset" {
+                self.set_login(self.login_box);
+            }
+            if self.state.is_none() {
+                self.start_worker();
+            }
         }
         // A worker started here that exited: why, from its log.
         if let Some(code) = self.started.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
@@ -168,8 +255,12 @@ impl Panel {
         if pairing.shell_by_main {
             return pairing.answer(true);
         }
+        // No worker running (a first pairing): the policy narrowed on disk, as `policy <file>` does.
         let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()) else {
-            self.said = Some((false, "start the worker first, to change what it allows".into()));
+            match narrow_offline() {
+                Ok(()) => pairing.answer(true),
+                Err(e) => self.said = Some((false, e)),
+            }
             return;
         };
         let id = pairing.id;
@@ -233,9 +324,7 @@ impl Panel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
-        // The pairing screen showed the policy as it was: a main must not pair under another.
-        if self.pairing.is_some() {
-            self.said = Some((false, "finish or cancel the pairing first".into()));
+        if self.pairing_holds_policy() {
             return;
         }
         if self.state.as_ref().is_some_and(|s| s.policy == d) {
@@ -253,7 +342,36 @@ impl Panel {
         });
     }
 
-    fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The pairing screen showed the policy as it was: a main must not pair under another, so no
+    /// save while one is open (said why).
+    fn pairing_holds_policy(&mut self) -> bool {
+        let open = self.pairing.as_ref().is_some_and(Pairing::open);
+        if open {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
+        }
+        open
+    }
+
+    /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
+    fn save_now(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.draft.clone() else { return };
+        if self.pairing_holds_policy() {
+            return;
+        }
+        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
+            if this.draft.as_ref() == Some(&d) {
+                this.draft = None;
+            }
+        });
+    }
+
+    /// No main paired: the window opens to pairing.
+    fn fresh(&self) -> bool {
+        self.state.as_ref().map_or(!self.paired, |s| s.mains.is_empty())
+    }
+
+    /// `save`: saved at once (the first folder, from its prompt), else a draft to Save.
+    fn add_folder(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
         let options =
             PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Grant".into()) };
         let chosen = cx.prompt_for_paths(options);
@@ -268,6 +386,9 @@ impl Panel {
                         p.folders.push(Folder { alias, path, write: true, bypass: false });
                     });
                 }
+                if save {
+                    this.save_now(cx);
+                }
                 cx.notify();
             });
         })
@@ -275,23 +396,53 @@ impl Panel {
     }
 
     fn pair(&mut self) {
-        let addr = self.addr.trim().to_string();
-        if addr.is_empty() {
-            self.said = Some((false, "type the main's address (host:port) first".into()));
+        if self.addr.trim().is_empty() {
+            self.said = Some((false, "type the Mac's address first".into()));
             return;
         }
-        self.pairing = Some(Pairing::start(worker(), &addr));
+        let addr = with_port(&self.addr);
+        // Prefilled next time: a second Mac, or a pairing tried again later.
+        let _ = std::fs::create_dir_all(home()).and_then(|_| std::fs::write(last_mac(), &addr));
+        (self.pairing, self.adding, self.said) = (Some(Pairing::start(worker(), &addr)), false, None);
+    }
+
+    /// Cancel, Back or Doesn't match: a pairing's last answer, or the screen closed.
+    fn cancel_pairing(&mut self) {
+        match &mut self.pairing {
+            Some(p) if p.digits.is_some() && !p.answered => p.answer(false),
+            _ => self.pairing = None,
+        }
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        // The address is hidden while a pairing runs: Enter there must not start another.
-        if self.pairing.is_some() {
+        let k = &e.keystroke;
+        // A held key repeats: never into the next screen's button.
+        if e.is_held && k.key == "enter" {
             return;
         }
-        let k = &e.keystroke;
+        if let Some(p) = &self.pairing {
+            // ↵ only tries again: Allow and Pair are clicked, never carried by a key.
+            match k.key.as_str() {
+                "escape" => self.cancel_pairing(),
+                "enter" if p.outcome.as_ref().is_some_and(|(ok, _)| !ok) => self.pair(),
+                _ => return,
+            }
+            return cx.notify();
+        }
+        if !self.fresh() && !self.adding {
+            return;
+        }
+        // Typing clears what the last try said.
+        self.said = None;
         match k.key.as_str() {
             "backspace" => drop(self.addr.pop()),
             "enter" => self.pair(),
+            "escape" => self.adding = false,
+            // ⌘V (Windows: Ctrl+V): the address copied on the Mac.
+            "v" if k.modifiers.platform || k.modifiers.control => {
+                let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                self.addr = pasted(&text);
+            }
             _ if k.modifiers.platform || k.modifiers.control => return,
             _ => {
                 let typed = k.key_char.as_deref().unwrap_or_default();
@@ -302,20 +453,13 @@ impl Panel {
     }
 }
 
+/// The main view's buttons: the app's secondary.
 fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .px_2()
-        .py_0p5()
-        .rounded_md()
-        .bg(rgb(0x374151))
-        .hover(|s| s.bg(rgb(0x4b5563)))
-        .cursor_pointer()
-        .child(label.into())
+    look::button(id, Kind::Secondary, label, None)
 }
 
 fn section(title: &'static str) -> Div {
-    div().flex().flex_col().gap_1().pt_3().child(div().text_color(rgb(0x9ca3af)).text_sm().child(title))
+    look::section(title)
 }
 
 fn row() -> Div {
@@ -332,65 +476,208 @@ fn minutes(ms: u64) -> String {
 }
 
 impl Panel {
+    /// The pairing, one screen at a time: the code to type on the Mac, the digits to compare and
+    /// Allow, Allowed (Pair on the Mac next), then paired (a folder next) or why not.
     fn render_pairing(&self, p: &Pairing, cx: &mut Context<Self>) -> Div {
-        let mut out = section("Pairing").child(format!("Main at {}", p.addr));
-        match &p.code {
-            Some(code) => {
-                out = out
-                    .child(div().text_xl().child(format!("Code: {code}")))
-                    .child("Type it on the main (Add worker). This worker will allow:")
-                    .children(p.allows.iter().map(|l| {
-                        // The main approving commands: the worker's user's grant, a box to uncheck.
-                        if *l == SHELL_BY_MAIN {
-                            let mark = if p.shell_by_main { "[x]" } else { "[ ]" };
-                            return div().pl_4().child(button("shell-by-main", format!("{mark} {l}")).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(p) = &mut this.pairing {
-                                        p.shell_by_main = !p.shell_by_main;
-                                    }
-                                    cx.notify();
-                                }),
-                            ));
-                        }
-                        div().pl_4().child(l.clone())
-                    }));
-            }
-            None => out = out.child("Making the code…"),
+        let mac = p.main.clone().unwrap_or_else(|| "the Mac".into());
+        let cancel = |id: &'static str, label: &'static str| {
+            look::button(id, Kind::Ghost, label, Some("esc")).on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_pairing();
+                cx.notify();
+            }))
+        };
+        if let Some((false, why)) = &p.outcome {
+            return look::card("Not paired", Some(why.clone().into())).child(look::actions(
+                Some(cancel("pair-back", "Back")),
+                vec![look::button("pair-again", Kind::Primary, "Try again", Some("↵")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.pair();
+                        cx.notify();
+                    },
+                ))],
+            ));
         }
-        if let (Some(main), Some(digits), false) = (&p.main, &p.digits, p.answered) {
-            out = out
-                .child(div().pt_2().child(format!("Main: {main}")))
-                .child(div().text_xl().child(format!("Digits: {digits}")))
-                .child("Allow only if the main shows the same six digits.")
-                .child(
-                    row()
-                        .child(button("allow", "Allow").on_click(cx.listener(|this, _, _, cx| {
+        if let Some((true, _)) = &p.outcome {
+            return self.render_paired(&mac, cx);
+        }
+        let digits = p.digits.as_deref().map(|d| {
+            let (a, b) = d.split_at(d.len() / 2);
+            look::big(format!("{a} {b}"), 40.)
+        });
+        if p.allowed {
+            return look::card(format!("✓ Allowed. Now press Pair on {mac}."), None)
+                .children(digits)
+                .child(look::muted("The same digits stay on both screens until the Mac pairs."))
+                .child(look::actions(None, vec![cancel("pair-cancel", "Cancel")]));
+        }
+        if p.answered {
+            return look::card("Not allowed. Ending the pairing…", None);
+        }
+        if let (Some(_), Some(digits)) = (&p.main, digits) {
+            let failed = self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone()));
+            let reject = cancel("reject", "Doesn't match");
+            let allows = self.render_allows(p, cx);
+            return look::card(format!("Does {mac} show these digits?"), Some("Allow only if they match.".into()))
+                .child(digits)
+                .child(allows)
+                .children(failed)
+                .child(look::actions(
+                    None,
+                    vec![
+                        reject,
+                        // No key: a held ↵ from the screen before never allows.
+                        look::button("allow", Kind::Primary, "Allow", None).on_click(cx.listener(|this, _, _, cx| {
                             this.allow(cx);
                             cx.notify();
-                        })))
-                        .child(button("reject", "Reject").on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(p) = &mut this.pairing {
-                                p.answer(false);
-                            }
-                            cx.notify();
-                        }))),
-                );
+                        })),
+                    ],
+                ));
         }
-        if let Some((ok, text)) = &p.outcome {
-            let color = if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) };
-            out = out.child(div().text_color(color).child(text.clone())).child(button("pair-done", "Close").on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.pairing = None;
+        let Some(code) = &p.code else {
+            return look::card("Making the code…", None)
+                .child(look::actions(None, vec![cancel("pair-cancel", "Cancel")]));
+        };
+        let left = p.code_at.map(|at| WINDOW_MS.saturating_sub(at.elapsed().as_millis() as u64) / 1000);
+        let expiry = match left {
+            Some(0) => "Expired: make a new code.".to_string(),
+            Some(s) => format!("Expires in {}:{:02}.", s / 60, s % 60),
+            None => String::new(),
+        };
+        look::card(
+            "Type this code on your Mac",
+            Some(format!("On the Mac ({}): Machines, Pair a worker…, then type it. {expiry}", p.addr).into()),
+        )
+        .child(look::big(code.replace('-', "  "), 24.))
+        .children(p.waiting.as_ref().map(|why| look::said(look::WARN, format!("Waiting: {why}"))))
+        .child(look::actions(
+            Some(cancel("pair-cancel", "Cancel")),
+            vec![look::button("new-code", Kind::Secondary, "New code", None).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.pair();
                     cx.notify();
-                }),
-            ));
-        } else {
-            out = out.child(button("pair-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                this.pairing = None;
-                cx.notify();
-            })));
+                },
+            ))],
+        ))
+    }
+
+    /// What Allow grants: a run or write grant (the shell's, a box) always shown; the rest behind
+    /// the disclosure.
+    fn render_allows(&self, p: &Pairing, cx: &mut Context<Self>) -> Div {
+        let kept = p.allows.iter().filter(|l| !folds(l));
+        let mut out = div().flex().flex_col().gap(px(6.)).text_size(px(12.)).children(kept.map(|l| {
+            if *l == SHELL_BY_MAIN {
+                return look::checkbox("shell-by-main", p.shell_by_main, l.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(p) = &mut this.pairing {
+                            p.shell_by_main = !p.shell_by_main;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element();
+            }
+            div().child(l.clone()).into_any_element()
+        }));
+        let mark = if self.details { "▾" } else { "▸" };
+        out = out.child(
+            div()
+                .id("allows")
+                .cursor_pointer()
+                .text_color(rgb(look::MUTED))
+                .child(format!("{mark} Everything else this PC allows"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.details = !this.details;
+                    cx.notify();
+                })),
+        );
+        if self.details {
+            let folded = p.allows.iter().filter(|l| folds(l));
+            out = out.children(folded.map(|l| div().pl_4().text_color(rgb(look::MUTED)).child(l.clone())));
         }
         out
+    }
+
+    /// Paired: the worker started (and at each login), then a folder for the Mac's tasks.
+    fn render_paired(&self, mac: &str, cx: &mut Context<Self>) -> Div {
+        let folders = self.state.as_ref().map(|s| s.policy.folders.clone());
+        let login = look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(
+            cx.listener(|this, _, _, cx| {
+                this.click_login();
+                cx.notify();
+            }),
+        );
+        let done = |kind| {
+            look::button("pair-done", kind, "Done", None).on_click(cx.listener(|this, _, _, cx| {
+                this.pairing = None;
+                cx.notify();
+            }))
+        };
+        let failed = self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone()));
+        let card = look::card(format!("✓ Paired with {mac}"), None).child(login.text_size(px(12.))).children(failed);
+        match folders {
+            // Grants edited, not saved: a folder saved at once would save them too.
+            Some(_) if self.draft.is_some() => card
+                .child(look::muted("Grants has edits not saved: save or discard them there, then add a folder."))
+                .child(look::actions(None, vec![done(Kind::Primary)])),
+            None => card.child(look::muted("Starting the worker…")).child(look::actions(None, vec![done(Kind::Ghost)])),
+            Some(f) if f.is_empty() => card
+                .child(look::muted(format!("Next: a folder {mac}'s tasks may work in. Change it any time.")))
+                .child(look::actions(
+                    Some(done(Kind::Ghost)),
+                    vec![
+                        look::button("first-folder", Kind::Primary, "Add folder…", None)
+                            .on_click(cx.listener(|this, _, window, cx| this.add_folder(true, window, cx))),
+                    ],
+                )),
+            Some(f) => card
+                .children(f.iter().map(|f| look::said(look::OK, format!("✓ {}: {}", f.alias, f.path))))
+                .child(look::actions(None, vec![done(Kind::Primary)])),
+        }
+    }
+
+    /// No pairing yet: the Mac's address, then Pair.
+    fn render_address(&self, fresh: bool, cx: &mut Context<Self>) -> Div {
+        let (title, back) = match fresh {
+            true => ("Pair with your Mac", None),
+            false => (
+                "Pair with another Mac",
+                Some(look::button("pair-back", Kind::Ghost, "Back", Some("esc")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.adding = false;
+                        cx.notify();
+                    },
+                ))),
+            ),
+        };
+        let field = div()
+            .px(px(8.))
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(look::PRIMARY))
+            .bg(rgb(look::WELL))
+            .child(match self.addr.is_empty() {
+                true => div().text_color(rgb(look::MUTED)).child("192.168.1.20:7879"),
+                false => div().child(format!("{}▏", self.addr)),
+            });
+        look::card(
+            title,
+            Some(
+                "On the Mac: Machines, Trusted networks. Check the network this PC shares with it, \
+                 then Copy the address under it and paste it here. The port is 7879 unless typed."
+                    .into(),
+            ),
+        )
+        .child(div().flex().flex_col().gap(px(4.)).child(look::muted("The Mac's address")).child(field))
+        .children(self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone())))
+        .child(look::actions(
+            back,
+            vec![look::button("pair", Kind::Primary, "Pair", Some("↵")).on_click(cx.listener(|this, _, _, cx| {
+                this.pair();
+                cx.notify();
+            }))],
+        ))
     }
 
     fn render_policy(&self, p: &Policy, cx: &mut Context<Self>) -> Div {
@@ -398,7 +685,7 @@ impl Panel {
         let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
         let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
         if p.folders.is_empty() {
-            out = out.child("No folders: a main can start nothing.");
+            out = out.child("No folders: the Mac can start nothing.");
         }
         for f in &p.folders {
             let access = if f.write { "read and write" } else { "read only" };
@@ -429,7 +716,10 @@ impl Panel {
         }
         let shell = p.shell.label();
         let by_main = if p.main_approves_shell { "on" } else { "off (asked here: not built, so refused)" };
-        out.child(button("add", "Add folder…").on_click(cx.listener(|this, _, window, cx| this.add_folder(window, cx))))
+        // In a row: its own width, not the column's.
+        let add = row()
+            .child(button("add", "Add folder…").on_click(cx.listener(|this, _, w, cx| this.add_folder(false, w, cx))));
+        out.child(add)
             .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
                 this.edit(|p| {
                     // Unasked needs a sandbox: not offered.
@@ -477,7 +767,7 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut root = div()
+        let root = div()
             .id("root")
             .size_full()
             .overflow_y_scroll()
@@ -485,12 +775,20 @@ impl Render for Panel {
             .flex_col()
             .gap_1()
             .p_4()
-            .bg(rgb(0x111827))
-            .text_color(rgb(0xf9fafb))
-            .text_sm()
+            .bg(rgb(look::BACKGROUND))
+            .text_color(rgb(look::TEXT))
+            .text_size(px(13.))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)))
-            .child(div().text_xl().child("ottospace worker"));
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)));
+        // One screen at a time: a pairing, else the Mac's address while none is paired (or asked).
+        let fresh = self.fresh();
+        if let Some(p) = &self.pairing {
+            return root.items_center().justify_center().child(self.render_pairing(p, cx));
+        }
+        if fresh || self.adding {
+            return root.items_center().justify_center().child(self.render_address(fresh, cx));
+        }
+        let mut root = root.child(div().text_xl().child("ottospace worker"));
         let state = self.state.clone();
         // The lock: app control paused; shell jobs go on.
         root = root.child(match &state {
@@ -501,53 +799,47 @@ impl Render for Panel {
                 })),
             )),
             Some(state) if state.locked => div()
-                .text_color(rgb(0xfcd34d))
-                .child("Screen locked: app control paused; jobs go on, their questions on the main."),
-            Some(_) => div().text_color(rgb(0x86efac)).child("Running. Screen unlocked."),
+                .text_color(rgb(look::WARN))
+                .child("Screen locked: app control paused; jobs go on, their questions on the Mac."),
+            Some(_) => div().text_color(rgb(look::OK)).child("● Running. Screen unlocked."),
         });
-        let mark = if self.login_checked() { "[x]" } else { "[ ]" };
-        root =
-            root.child(row().pt_1().child(button("login", format!("{mark} Start the worker when I log in")).on_click(
-                cx.listener(|this, _, _, cx| {
+        root = root.child(div().pt_1().child(
+            look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(cx.listener(
+                |this, _, _, cx| {
                     this.click_login();
                     cx.notify();
-                }),
-            )));
+                },
+            )),
+        ));
         if let Some((ok, text)) = &self.said {
-            root = root.child(div().text_color(if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) }).child(text.clone()));
+            root = root.child(look::said(if *ok { look::OK } else { look::ERROR }, text.clone()));
         }
-        // Pairing.
-        root = match &self.pairing {
-            Some(p) => root.child(self.render_pairing(p, cx)),
-            None => root.child(
-                section("Pair with a main").child(
-                    row()
-                        .child(
-                            div()
-                                .w(px(260.))
-                                .px_2()
-                                .py_0p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(0x4b5563))
-                                .child(if self.addr.is_empty() {
-                                    "host:port (type here)".to_string()
-                                } else {
-                                    self.addr.clone()
-                                }),
-                        )
-                        .child(button("pair", "Pair").on_click(cx.listener(|this, _, _, cx| {
-                            this.pair();
-                            cx.notify();
-                        }))),
-                ),
-            ),
-        };
+        root = root.child(row().pt_2().child(button("pair-another", "Pair with another Mac…").on_click(cx.listener(
+            |this, _, _, cx| {
+                // Not the Mac paired already: its address would pair it again.
+                (this.adding, this.addr) = (true, String::new());
+                cx.notify();
+            },
+        ))));
         // Pairing works without a running worker (a fresh one has no key till it pairs); the rest
         // is the worker's.
         let Some(state) = state else { return root };
+        // Paired, nothing granted yet: the Mac can start nothing until a folder is.
+        let policy = self.policy().cloned().unwrap_or_default();
+        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() {
+            root = root.child(
+                section("Next: a folder for the Mac's tasks")
+                    .child("Its tasks work only in folders granted here; change them any time under Grants.")
+                    .child(
+                        row().child(
+                            button("first-folder", "Add folder…")
+                                .on_click(cx.listener(|this, _, window, cx| this.add_folder(true, window, cx))),
+                        ),
+                    ),
+            );
+        }
         // Mains.
-        let mut mains = section("Mains");
+        let mut mains = section("Macs");
         if state.mains.is_empty() {
             mains = mains.child("None paired.");
         }
@@ -555,7 +847,7 @@ impl Render for Panel {
             let up = if m.connected {
                 "connected"
             } else if m.refused {
-                "refused by the main: pair again"
+                "refused by the Mac: pair again"
             } else if m.pending {
                 "paired, not yet confirmed"
             } else {
@@ -599,13 +891,12 @@ impl Render for Panel {
             );
         }
         if state.jobs.iter().any(|j| j.running) {
-            jobs = jobs.child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
+            jobs = jobs.child(row().child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
                 this.act(Req::Stop { job: None, main: None }, cx, |_, _| {});
                 cx.notify();
-            })));
+            }))));
         }
         root = root.child(jobs);
-        let policy = self.policy().cloned().unwrap_or_default();
         root.child(self.render_policy(&policy, cx))
     }
 }
@@ -644,12 +935,16 @@ pub(crate) fn main() {
                     state: None,
                     draft: None,
                     said: None,
-                    addr: String::new(),
+                    addr: std::fs::read_to_string(last_mac()).map(|a| pasted(&a)).unwrap_or_default(),
                     focus,
                     pairing: None,
                     started: None,
                     login: Panel::read_login(),
                     login_box: true,
+                    paired: read_paired(),
+                    started_for: None,
+                    details: false,
+                    adding: false,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();
@@ -658,6 +953,14 @@ pub(crate) fn main() {
                 {
                     panel.addr = addr.clone();
                     panel.pair();
+                }
+                // A test run's pairing screen, no Mac: `Pairing::fixture`'s script (`windows.yml`).
+                if let Some(script) = std::env::var_os("OTTOSPACE_WORKER_WINDOW_PAIRING")
+                    .filter(|_| std::env::var_os("OTTOSPACE_E2E").is_some())
+                {
+                    let p = Pairing::fixture("192.0.2.10:7879", &script.to_string_lossy().replace("\\n", "\n"));
+                    // Acted on already: a picture starts no worker.
+                    (panel.started_for, panel.pairing) = (Some(p.id), Some(p));
                 }
                 // Twice a second: the worker's state (read off this thread), and the pairing's output.
                 cx.spawn(async move |this, cx| {
@@ -695,7 +998,7 @@ pub(crate) fn lines_of(child: &mut Child) -> (Option<ChildStdin>, Lines) {
         let tx = tx.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
-                let _ = tx.send(pairing::Line::Out(line));
+                let _ = tx.send(pairing::Line::Out(line, std::time::Instant::now()));
             }
             let _ = tx.send(pairing::Line::Done);
         });
@@ -725,6 +1028,29 @@ mod tests {
             assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
         }
         assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
+    }
+
+    #[test]
+    fn a_pasted_address_is_read_plain() {
+        assert_eq!(pasted(" http://192.0.2.10:7879/\n"), "192.0.2.10:7879");
+        assert_eq!(pasted("192.0.2.10"), "192.0.2.10");
+        assert_eq!(with_port(&pasted("192.0.2.10 ")), "192.0.2.10:7879");
+    }
+
+    #[test]
+    fn an_address_typed_without_a_port_gets_the_macs() {
+        for (typed, want) in [
+            ("192.168.1.20", "192.168.1.20:7879"),
+            (" 192.168.1.20:9000 ", "192.168.1.20:9000"),
+            ("mac.tail1234.ts.net", "mac.tail1234.ts.net:7879"),
+            ("fe80::1", "[fe80::1]:7879"),
+            ("2001:db8::", "[2001:db8::]:7879"),
+            ("[fe80::1]", "[fe80::1]:7879"),
+            ("[fe80::1]:9000", "[fe80::1]:9000"),
+            ("mac:", "mac:7879"),
+        ] {
+            assert_eq!(with_port(typed), want, "{typed}");
+        }
     }
 
     #[test]

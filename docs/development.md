@@ -22,7 +22,8 @@ cd ottospace
 cargo run -p ottospace
 ```
 
-A window opens. Press ⌘D to open a terminal pane.
+A window opens. Press ⌘D to open a terminal pane. With another ottospace running, it is brought
+to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev cargo run -p ottospace`.
 
 ## The `ottospace` command
 
@@ -211,6 +212,7 @@ answers in a test run only. Made-up content only.
 scripts/bench                        # this tree: .bench/bench.json and bench.md
 scripts/bench --compare origin/main  # the base and this tree, alternating; prints the deltas
 scripts/bench --release --runs 20    # release builds, more launches
+scripts/bench --panes --release      # the side panes alone (about 40 s with --bin)
 ```
 
 It builds the dev profile by default, as CI does: CI's Rust cache holds the dev build's
@@ -228,12 +230,23 @@ than a user's; compare them with each other, not with a release build.
 | RSS, footprint, 8 terminals | after 8 terminals each printed 5000 lines of scrollback |
 | CPU, idle | the app's CPU over 30 s with nothing moving, 100 = one core; with its wakeups a second, frames drawn ( 0 at rest), and the tick's runs (`counts.ticks`: each frame for a second after the first request, then about one a second) |
 | CPU, streaming | over 10 s while one terminal prints about 2500 lines a second: a fixed load |
+| side panes | a frame (render to paint, on the main thread) with each side pane open, over 114 checkouts, 307 tasks and 50 sessions, p50 and p95, by stage. A release build's p95 stays under 10 ms |
+
+The hot spots, and what times each:
+
+| Hot spot | Command |
+|---|---|
+| the side panes | `scripts/bench --panes` |
+| the code city | `scripts/bench` (its picture, motion and spin) |
+| a terminal's typing, the editor's | `scripts/bench` |
+| the task's conversation (web) | `scripts/chat-latency --bin <web bundle>` |
+| the new-task box (web) | `scripts/typing-latency` |
 
 Memory and CPU come from `proc_pid_rusage` of the app's own pid, never its terminals' shells.
 
 Thresholds (`THRESHOLDS` in the script), past which `--compare` exits 1 and CI's job is red: a
 startup median +20% and +50 ms, RSS +25% and +10 MB, idle CPU above 2% of a core and a point more
-than the base. A startup past its threshold runs a second round of launches and fails only if it
+than the base, a side pane's frame p50 +25% and +2 ms (in release, its p95 above 10 ms). A startup past its threshold runs a second round of launches and fails only if it
 is past it in each round. Exit 2: the bench itself failed (a build, a timeout), not a regression.
 
 Noise. Both sides run on one machine, alternating, so drift falls on both. On an M-series Mac, two
@@ -301,7 +314,6 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 | `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
 | `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
 | `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
-| `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](../sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
 | `docs/` | Design notes |
 
@@ -310,7 +322,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/ci.yml`'s `check`, on pull requests, the merge queue and pushes to `main`, on
   Linux: `cargo fmt --check` on the formatted crates; on the four pure crates `cargo clippy -- -D
   unused -D unreachable_pub`, for Linux, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`
-  (checked, not linked), and `cargo test`; `cargo machete`; the SDK's type check and the tests that need no app. A pull
+  (checked, not linked), and `cargo test`; `cargo machete`. A pull
   request takes no macOS runner unless labelled (an installer change still runs `scripts.yml` on one). `check` does not compile `ottospace-mac` or the
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
   a Linux runner.
@@ -318,7 +330,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   --workspace`, the remote worker's tests (worker-core, its unit and loopback tests) as their own
   step, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
-  are an artifact), the SDK's tests against a private instance, then `cargo e2e-apps`. One build;
+  are an artifact), then `cargo e2e-apps`. One build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every
   push to `main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
   "main is red" lists the failed tests and the commits since the last green run; it closes itself.
@@ -388,9 +400,13 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
 2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
    anyway), and a company's application control may refuse it (plan, open decision 8).
-3. In the window, type the Mac's address (`<ip>:7879`) under *Pair with a main*, Pair; type the code
-   it shows on the Mac (Machines, Pair a worker…, [the reference](reference.md#machines)); when both
-   show the same six digits, Allow, then Pair on the Mac. Then Start worker.
+3. It opens to *Pair with your Mac*. On the Mac (`workers` flag): Machines, Trusted networks, check
+   the network the PC shares with it (Wi-Fi, or a tailnet), Copy the address under it, then Pair a
+   worker…. On the PC: type the address, Pair. Type the code the PC shows on the Mac, ↵; when both
+   show the same six digits, Allow on the PC, then Pair on the Mac
+   ([the reference](reference.md#machines)).
+4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
+   folder the Mac's tasks may work in.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact.

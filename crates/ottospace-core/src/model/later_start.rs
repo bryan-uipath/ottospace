@@ -431,7 +431,7 @@ mod tests {
         tick(&mut m, 1_000);
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         m.by_user = true;
-        m.start_sharing(id, true, true, &mut Vec::new());
+        m.start_sharing(id, true, true, None, &mut Vec::new());
         assert!(m.later.arms.is_empty() && m.tasks.get(id).is_some_and(|t| t.later.is_none()));
     }
 
@@ -539,7 +539,7 @@ mod tests {
         let mut m = Model::default();
         // In a terminal: no transcript says its turn.
         let shows = crate::transcript::View::Terminal;
-        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, effort: None, shows });
         tick(&mut m, 1_000);
         let first = filed(&mut m, "first", 5_000, true);
         let second = filed(&mut m, "second", 5_000, true);

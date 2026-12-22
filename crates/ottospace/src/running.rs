@@ -1,12 +1,17 @@
 //! `<home>/running`: the running app's pid and program path, one per line. `osi` reads it to say
 //! whether an install left the old build running. A subcommand (`ctl`, `--version`) writes none.
 
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::{fs, io};
 
 use crate::config;
 
 const NAME: &str = "running";
+/// Held (flock) for the life of the app: one ottospace per home. Holds its pid; empty while it quits.
+const LOCK: &str = "running.lock";
+static HELD: OnceLock<fs::File> = OnceLock::new();
 
 /// The file's text, e.g. "4242\n/Users/me/.local/bin/ottospace\n".
 fn text(pid: u32, program: &Path) -> String {
@@ -57,15 +62,74 @@ pub(crate) fn home() -> Option<&'static Path> {
     config::get().home.as_deref()
 }
 
+/// True while `pid` is a live ottospace: a reused pid is another program's.
+fn ottospace_alive(pid: u32) -> bool {
+    let named = |pid: i32| ottospace_mac::process::name(pid).is_some_and(|name| name.starts_with("ottospace"));
+    i32::try_from(pid).is_ok_and(|pid| ottospace_mac::process::alive(pid) && named(pid))
+}
+
+/// At start: takes this home's lock for the life of the app. Err: another ottospace of this home
+/// runs, with its pid if known. A holder still quitting (its lock emptied) is waited for, up to
+/// 15 s. A test run (no home) takes none.
+pub fn hold() -> Result<(), Option<u32>> {
+    let Some(home) = home() else { return Ok(()) };
+    let started = std::time::Instant::now();
+    loop {
+        match hold_in(home, std::process::id(), ottospace_alive) {
+            Ok(lock) => {
+                if let Some(lock) = lock {
+                    let _ = HELD.set(lock);
+                }
+                return Ok(());
+            }
+            Err(None) if started.elapsed() < std::time::Duration::from_secs(15) => {
+                std::thread::sleep(std::time::Duration::from_millis(250))
+            }
+            Err(holder) => return Err(holder),
+        }
+    }
+}
+
+/// The lock in `dir`, `me`'s pid written in it. Ok(None): it could not be opened; the app starts
+/// anyway. Err: held, with the holder's pid if a live ottospace's (`live`; None while it quits, or
+/// a crashed run's reused pid); or free but the `running` file names a live ottospace of a build
+/// before the lock.
+fn hold_in(dir: &Path, me: u32, live: impl Fn(u32) -> bool) -> Result<Option<fs::File>, Option<u32>> {
+    use std::io::Write;
+    let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    // Never a link, and never a wait on a FIFO left in its place.
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    let mut open = fs::OpenOptions::new();
+    let opened = open.create(true).write(true).truncate(false).mode(0o600).custom_flags(flags).open(dir.join(LOCK));
+    let Ok(mut lock) = opened else { return Ok(None) };
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            let pid = fs::read_to_string(dir.join(LOCK)).ok().and_then(|text| text.trim().parse().ok());
+            return Err(pid.filter(|&pid| live(pid)));
+        }
+        Err(fs::TryLockError::Error(_)) => return Ok(None),
+    }
+    if let Some(other) = recorded(dir).filter(|&other| other != me && live(other)) {
+        return Err(Some(other));
+    }
+    let _ = lock.set_len(0).and_then(|()| write!(lock, "{me}"));
+    Ok(Some(lock))
+}
+
 /// At start: says this app is running.
 pub fn write() {
     let (Some(home), Ok(program)) = (home(), std::env::current_exe()) else { return };
     let program = program.canonicalize().unwrap_or(program);
-    let _ = claim(home, std::process::id(), &program, alive);
+    let _ = claim(home, std::process::id(), &program, ottospace_alive);
 }
 
-/// On a clean quit: removes the file if it is still this app's.
+/// On a clean quit: removes the file if it is still this app's, and empties the lock: a start
+/// meanwhile waits for this one to end.
 pub fn remove() {
+    if let Some(lock) = HELD.get() {
+        let _ = lock.set_len(0);
+    }
     if let Some(home) = home() {
         release(home, std::process::id());
     }
@@ -109,6 +173,43 @@ mod tests {
         assert_eq!(read(&dir), "10\n/first/ottospace\n", "the second one's quit leaves it");
         release(&dir, 10);
         assert!(!dir.join(NAME).exists(), "the first one's quit removes it");
+    }
+
+    #[test]
+    fn a_second_holder_of_the_lock_is_refused_with_the_first_ones_pid() {
+        let dir = folder("lock");
+        let first = hold_in(&dir, 10, |_| false).unwrap().expect("opened");
+        // A stale `running` file naming another pid does not matter: the lock says who holds it.
+        claim(&dir, 99, Path::new("/old/ottospace"), |_| false).unwrap();
+        assert_eq!(hold_in(&dir, 20, |pid| pid == 10).err(), Some(Some(10)));
+        // Its pid not a live ottospace's (reused): not named, so nothing is brought forward.
+        assert_eq!(hold_in(&dir, 20, |_| false).err(), Some(None));
+        // Quitting (the lock emptied): no pid, so the start waits.
+        first.set_len(0).unwrap();
+        assert_eq!(hold_in(&dir, 20, |_| true).err(), Some(None));
+        // Released when the first one ends: the next start takes it. Unlocked, not only closed: a
+        // parallel test's child forked meanwhile holds the open file until it execs.
+        first.unlock().unwrap();
+        drop(first);
+        assert!(hold_in(&dir, 20, |_| false).unwrap().is_some());
+        assert_eq!(fs::read_to_string(dir.join(LOCK)).unwrap(), "20");
+    }
+
+    #[test]
+    fn a_live_ottospace_of_a_build_before_the_lock_is_refused_too() {
+        let dir = folder("legacy");
+        claim(&dir, 10, Path::new("/old/ottospace"), |_| false).unwrap();
+        assert_eq!(hold_in(&dir, 20, |pid| pid == 10).err(), Some(Some(10)));
+        // Gone, or its pid now another program's: taken.
+        assert!(hold_in(&dir, 20, |_| false).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_new_home_is_0700() {
+        let dir = folder("mode-home");
+        let home = dir.join("home");
+        hold_in(&home, 10, |_| false).unwrap().expect("opened");
+        assert_eq!(fs::metadata(&home).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

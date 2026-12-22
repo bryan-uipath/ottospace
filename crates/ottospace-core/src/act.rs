@@ -129,6 +129,7 @@ pub fn words(kind: AppUse) -> &'static str {
         AppUse::Wait => "waited",
         AppUse::Open => "opened",
         AppUse::Network => "listed its requests",
+        AppUse::Eval => "ran script",
     }
 }
 

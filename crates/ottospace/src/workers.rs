@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::runner::RunnerId;
+use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
     self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
 };
@@ -105,6 +106,8 @@ pub(crate) struct Link {
     /// When loading it last failed: tried again on the user's Pair, or after `KEY_RETRY`.
     key_failed: Option<Instant>,
     book: Option<Book>,
+    /// The tasks' jobs as `workers/jobs.json` holds them.
+    kept: Vec<(TaskId, core_workers::Job)>,
     /// The window the user's code opened, and the connection holding it once one does.
     window: Option<PairingWindow>,
     held: Option<ConnId>,
@@ -115,6 +118,12 @@ pub(crate) struct Link {
     confirmed: Option<Instant>,
     /// The pane last redrawn for its clocks: a lost worker's age, a lease's.
     drawn: Option<Instant>,
+    /// The pairing dialog's disclosure open: every line the worker allows.
+    pub(crate) details: bool,
+    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
+    pub(crate) removing: Option<WorkerId>,
+    /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
+    played: bool,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
     /// The tasks running on workers.
@@ -136,12 +145,16 @@ impl Default for Link {
             keys: None,
             key_failed: None,
             book: None,
+            kept: Vec::new(),
             window: None,
             held: None,
             code: String::new(),
             digits: None,
             confirmed: None,
             drawn: None,
+            details: false,
+            removing: None,
+            played: false,
             nics: None,
             jobs: job::Jobs::default(),
             renewed: None,
@@ -154,7 +167,7 @@ fn key_due(loaded: bool, failed: Option<Instant>, asked: bool) -> bool {
     !loaded && (asked || failed.is_none_or(|at| at.elapsed() >= KEY_RETRY))
 }
 
-/// A worker's id: its key's first bytes, below 2^53 (the SDK's number).
+/// A worker's id: its key's first bytes, below 2^53 (a JavaScript number).
 pub(crate) fn worker_id(key: &Key) -> WorkerId {
     let mut first = [0u8; 8];
     first.copy_from_slice(&key[..8]);
@@ -385,6 +398,20 @@ impl Link {
     }
 }
 
+const JOBS: &str = "jobs.json";
+
+/// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
+/// write, so no task file sends a prompt to a worker.
+fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+fn write_jobs(home: &std::path::Path, jobs: &[(TaskId, core_workers::Job)]) -> std::io::Result<()> {
+    let text = serde_json::to_vec_pretty(jobs).map_err(std::io::Error::other)?;
+    crate::config::write_private(&home.join("workers"), JOBS, &text)
+}
+
 impl Workspace {
     /// Each frame: the listener kept to the flag and the settings, the threads' news handled, the
     /// pairing's time checked.
@@ -408,7 +435,9 @@ impl Workspace {
             }
             let workers = book.paired.iter().filter(|p| !p.revoked).map(|p| restored(p, now)).collect();
             self.workers.book = Some(book);
-            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+            let jobs = read_jobs(&home);
+            self.workers.kept = jobs.clone();
+            self.dispatch(Action::WorkersRestore { workers, jobs }, Origin::System, window, cx);
         }
         // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
         if self.workers.paired() {
@@ -436,6 +465,16 @@ impl Workspace {
             }
         }
         self.flush_jobs();
+        // What each task keeps of its job: a `Start` written, answered, refused, ended.
+        for (task, job) in self.workers.jobs.take_changes() {
+            self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
+        }
+        // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
+        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
+            self.workers.kept = jobs;
+            self.workers.jobs.saved();
+        }
         let now = now_ms();
         for conn in self.workers.gate.expired(now) {
             self.workers.close(conn);
@@ -455,6 +494,16 @@ impl Workspace {
         if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
             self.workers.code.clear();
         }
+        // The dialog closed: its disclosure shut for the next.
+        if self.model.pairing.is_none() {
+            self.workers.details = false;
+        }
+        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
+            self.workers.removing = None;
+        }
+        self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
         if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
@@ -610,7 +659,8 @@ impl Workspace {
                         {
                             let mut workers = self.model.workers.clone();
                             workers.push(restored(p, now));
-                            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+                            let jobs = Vec::new();
+                            self.dispatch(Action::WorkersRestore { workers, jobs }, Origin::System, window, cx);
                         }
                         // One connection a worker: an older one is gone.
                         let older: Vec<ConnId> = (self.workers.conns.iter())
@@ -702,9 +752,11 @@ impl Workspace {
             return self.send_to(worker, back);
         }
         if let ToMain::Vitals(v) = msg {
+            self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
                 memory: v.memory.min(100),
+                disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
                 at: now_ms(),
@@ -804,8 +856,52 @@ impl Workspace {
         }
     }
 
+    /// A test run's pairing, no worker: `OTTOSPACE_PAIRING` (`waiting`, `compare`, `allowed`,
+    /// `failed`) played once the user opened the field, a made-up worker and digits. Pictures each
+    /// step (`scripts/shots/machines-pairing`).
+    fn play_pairing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let open = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
+        if !open || self.workers.played || std::env::var_os("OTTOSPACE_E2E").is_none() {
+            return;
+        }
+        let Ok(to) = std::env::var("OTTOSPACE_PAIRING") else { return };
+        self.workers.played = true;
+        let peer = core_workers::Peer {
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            policy: {
+                use ottospace_worker_core::policy::{Folder, Policy};
+                let folder = |alias: &str, write| Folder {
+                    alias: alias.into(),
+                    path: format!("C:\\work\\{alias}"),
+                    write,
+                    bypass: false,
+                };
+                let folders = vec![folder("app", true), folder("docs", false)];
+                Policy { folders, offline_limit: 30 * 60_000, ..Policy::default() }.lines()
+            },
+        };
+        let mut steps = vec![PairStep::Waiting { closes: now_ms() + WINDOW_MS }];
+        match to.as_str() {
+            "compare" => steps.push(PairStep::Compare { peer }),
+            "allowed" => steps.extend([PairStep::Compare { peer }, PairStep::Allowed]),
+            "failed" => steps.push(PairStep::Failed { why: "The code ran out: pair again.".into() }),
+            _ => {}
+        }
+        self.workers.digits = Some("482913".into());
+        for step in steps {
+            self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+        }
+    }
+
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The user's alone, whoever calls (a click, ↵, a socket's sneak).
+        if self.input != Origin::User {
+            return;
+        }
+        cx.notify();
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
@@ -923,6 +1019,13 @@ impl Workspace {
 
     /// The code field's keys (the user's alone, while the Machines section has the keyboard):
     /// Crockford characters, ⌫, ↵ to pair, Esc to cancel, ⌘V its pasted text. True: taken.
+    /// The pairing dialog has the keyboard: Machines shows in list mode (not a pane's keys), no
+    /// key reference over it. Drawn only then (sneak mode labels it; its keys are sneak's).
+    pub(crate) fn pairing_has_keys(&self) -> bool {
+        let m = &self.model;
+        m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
+    }
+
     pub(crate) fn pair_code_key(
         &mut self,
         key: &str,
@@ -931,10 +1034,26 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
-        // The keyboard is the section's (list mode), not a pane's: a terminal's keys stay its own.
-        if !typing || self.input != Origin::User || !shown || self.model.list.is_none() {
+        let sneak = self.model.sneak.is_some();
+        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
             return false;
+        }
+        // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).
+        if matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. })) {
+            return key == "escape" || key == "enter";
+        }
+        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
+        // clicked, never a key's.
+        if !typing {
+            let failed = matches!(self.model.pairing, Some(core_workers::Pairing::Failed { .. }));
+            match key {
+                "escape" => drop(self.dispatch(Action::MachinesPairCancel, Origin::User, window, cx)),
+                "enter" if failed => drop(self.dispatch(Action::MachinesPair, Origin::User, window, cx)),
+                "enter" => {}
+                _ => return false,
+            }
+            cx.notify();
+            return true;
         }
         let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
         // A paste is the whole code: it replaces what was typed (a typo kept).
@@ -948,8 +1067,8 @@ impl Workspace {
             "backspace" => drop(self.workers.code.pop()),
             _ => {
                 let typed = ch.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric());
-                // 21 characters and a check one, at most: what is past it is a mistake anyway.
-                for c in typed.take(26usize.saturating_sub(self.workers.code.len())) {
+                // The code's 21 at most (the boxes show no more): what is past it is a mistake anyway.
+                for c in typed.take(ottospace_link::code::LEN.saturating_sub(self.workers.code.len())) {
                     self.workers.code.push(c.to_ascii_uppercase());
                 }
             }
@@ -981,6 +1100,8 @@ impl Workspace {
         let workers: Vec<serde_json::Value> = (self.model.workers.iter())
             .map(|w| {
                 let tasks = self.model.worker_tasks(w.id).len();
+                let run_here: Vec<u32> =
+                    self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
                 let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
@@ -988,9 +1109,11 @@ impl Workspace {
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
                     "memory": up.map(|v| v.memory),
+                    "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
+                    "run_here": run_here,
                 })
             })
             .collect();

@@ -23,7 +23,7 @@ an agent does it, and any task can read a window you granted.
 | Today | Proposed |
 |---|---|
 | ⌘E, pick Slack, pick its window. It fills the focused pane or splits one; Slack's window is parked off screen and its pane shows a stream of it. | Press the Ask key (⌥Space) from any app and type or say "open Slack", or say it to a headset. No task is made. It opens as a normal window where Slack opens it, in front only because you asked; "open Slack on the left" places it too, and Undo puts that back. |
-| Click the pane: the real window moves over it, the status bar says `APP`, ⌘⌘ or F18 returns to ottospace. | Slack is just Slack: ⌘Tab, its Dock icon, its own title bar. No `APP` mode, no return key. |
+| Click the pane: the real window moves over it, the status bar says `APP`, F18 or a click returns to ottospace (⌘⌘ is Ask). | Slack is just Slack: ⌘Tab, its Dock icon, its own title bar. No `APP` mode, no return key. |
 
 ### 2. A meeting: Zoom beside my notes
 
@@ -73,7 +73,7 @@ an agent does it, and any task can read a window you granted.
 
 ## What the person sees that is new
 
-- **The Ask key** (⌥Space; `ask` flag, `ask_key`): a pop-up over the app you are in, ottospace in
+- **The Ask key** (⌥Space; `ask_key`; its `ask` flag retired 2026-12-21): a pop-up over the app you are in, ottospace in
   front or not, through the same dispatcher a voice device uses. An action, an ephemeral task
   with no repository, a full task (a worktree or this checkout) shown first and filed on your ↵,
   or a proposal of what the dispatcher wrote, carried out on your ↵.

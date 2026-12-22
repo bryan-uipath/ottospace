@@ -17,6 +17,8 @@ use crate::{Workspace, control};
 
 /// How often the windows are read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// How long the window server may take to list a window where it was moved.
+const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
 /// The reads of the desktop's windows.
 #[derive(Default)]
@@ -37,6 +39,12 @@ fn movable(host_only: Option<i32>) -> Option<Option<i32>> {
         Some(_) => host_only.map(Some),
         None => Some(None),
     }
+}
+
+/// Whether the window server lists each window where `moves` sent it.
+fn shown(moves: &[desktop::Move]) -> bool {
+    let windows = ottospace_mac::on_screen::windows();
+    moves.iter().all(|m| windows.iter().any(|w| w.id == m.window && desktop::near(w.frame, m.frame)))
 }
 
 impl Workspace {
@@ -63,6 +71,10 @@ impl Workspace {
             let windows = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.desktop.busy = false;
+                // A move ran meanwhile (its end clears `last`): these frames may be from before or midway.
+                if this.desktop.moving || this.desktop.last.is_none() {
+                    return;
+                }
                 let changed = this.model.desktop().windows() != windows.as_slice();
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
@@ -96,13 +108,19 @@ impl Workspace {
         let Some(moves) = self.desktop.queue.pop_front() else { return };
         self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
-            for m in moves {
+            for m in &moves {
                 if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
                     crate::event_log::event(
                         "window_move_failed",
                         serde_json::json!({ "window": m.window, "why": why }),
                     );
                 }
+            }
+            // The window server lists a move late, even one whose call timed out: read before then, the
+            // old frame would pass for the user's own move, and refuse an undo.
+            let until = Instant::now() + SHOWN_WITHIN;
+            while !shown(&moves) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
             }
         });
         cx.spawn(async move |this, cx| {
@@ -115,16 +133,17 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens an app for the core, by its name or bundle id, behind the window in front (`open -g`),
-    /// never in a test run. A name with a `/` or a leading `-` is no app's: never a path or a flag.
-    pub(crate) fn open_desktop_app(&mut self, app: String, cx: &mut Context<Self>) {
+    /// Opens an app for the core, by its name or bundle id: in front if `front` (the user asked),
+    /// else behind the window in front (`open -g`); never in a test run. A name with a `/` or a leading `-` is no app's: never a path or a flag.
+    pub(crate) fn open_desktop_app(&mut self, app: String, front: bool, cx: &mut Context<Self>) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() || app.contains('/') || app.starts_with('-') {
             return;
         }
         // By name (`Slack`, `iTerm.app`), else as a bundle id (`com.tinyspeck.slackmacgap`).
+        let flags: &[&str] = if front { &[] } else { &["-g"] };
         cx.background_executor()
             .spawn(async move {
-                let open = |by: &str| std::process::Command::new("/usr/bin/open").args(["-g", by, &app]).status();
+                let open = |by: &str| std::process::Command::new("/usr/bin/open").args(flags).args([by, &app]).status();
                 if !open("-a").is_ok_and(|s| s.success()) && !open("-b").is_ok_and(|s| s.success()) {
                     crate::event_log::event("app_open_failed", serde_json::json!({ "by": "-a -b" }));
                 }

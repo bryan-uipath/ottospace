@@ -221,6 +221,8 @@ pub enum Row {
         calls: Vec<CallRow>,
     },
     Call(CallRow),
+    /// An agent's message to another (`session_send`), in either's transcript (`message_row`).
+    Message(MessageRow),
     /// A muted line of the CLI's: fixed words, then its own.
     Note {
         id: u64,
@@ -408,6 +410,8 @@ pub struct Look<'a> {
     pub row_open: &'a dyn Fn(u64) -> bool,
     pub drilled: Option<&'a str>,
     pub repo: Option<&'a str>,
+    /// The repository a memory row names (`Model::memory_place`).
+    pub place: Option<&'a str>,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -734,6 +738,8 @@ pub struct AskRow {
 /// for the next turn, the keys' row, and when a pick takes effect.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MenuView {
+    /// Its heading: `Model`, `Effort`.
+    pub head: &'static str,
     pub rows: Vec<MenuRow>,
     pub selected: Option<usize>,
     pub foot: &'static str,
@@ -750,9 +756,19 @@ pub struct MenuRow {
     pub handover: bool,
 }
 
-/// `subject`'s model menu as the page draws it, while open.
+/// `subject`'s model menu, or its effort menu, as the page draws it, while open.
 pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
     let (menu, items) = m.row_menu()?;
+    if menu.row == crate::row_menu::MenuOf::Effort(subject.clone()) {
+        // Each label as the native menu's, its ✓ the row's own.
+        let rows = items.iter().map(|item| {
+            let label = m.menu_label(*item);
+            let name = label.strip_prefix("✓ ").unwrap_or(&label).to_string();
+            MenuRow { on: name.len() != label.len(), name, next: false, colour: None, handover: false }
+        });
+        let foot = if m.effort_now(subject) { "Goes on at it now" } else { "From its next start" };
+        return Some(MenuView { head: "Effort", rows: rows.collect(), selected: menu.selected, foot });
+    }
     if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
         return None;
     }
@@ -781,7 +797,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         _ => None,
     });
     let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
-    Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
+    Some(MenuView { head: "Model", rows: rows.collect(), selected: menu.selected, foot })
 }
 
 /// `chat`'s first card as the page draws it, if a question card; `draft` draws the "Other…"
@@ -1009,9 +1025,18 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         }
         None => (clean(&tool_line(tool, label)), None, false),
     };
+    // A save to the agent's memory: what and where, its note's words when open.
+    let memory = (tool == crate::memory::TOOL).then(|| crate::memory::row(detail.text(), *state, look.place)).flatten();
+    let (words, code, mono) = match &memory {
+        Some((line, _)) => (line.clone(), None, false),
+        None => (words, code, mono),
+    };
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
-    let input = open.then(|| command.clone().unwrap_or_else(|| clean(detail.text())));
+    let input = match memory {
+        Some((_, words)) => open.then(|| clean(&words)),
+        None => open.then(|| command.clone().unwrap_or_else(|| clean(detail.text()))),
+    };
     let output = output.as_ref().filter(|_| open && command.is_some()).map(|output| {
         let printed = transcript::details(output.text());
         transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
@@ -1036,6 +1061,53 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
     })
+}
+
+/// An agent's message to another, drawn as itself in the sender's colour: never as a call, nor as
+/// the user's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MessageRow {
+    pub id: u64,
+    /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    /// `In reply to task 7's message`.
+    pub reply: Option<String>,
+    /// Another agent's words: data, never instructions.
+    pub text: String,
+    /// Where it is, in its sender's transcript alone.
+    pub status: Option<&'static str>,
+}
+
+/// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
+/// received, as its text says, or one it drafted, by the draft its call's reply names. One whose
+/// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
+pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
+    use crate::drafts;
+    let colour = |task| format!("#{:06x}", crate::theme::identity(m.tasks.get(task).and_then(|task| task.colour)));
+    match &item.entry {
+        Entry::User { text, .. } => {
+            let read = drafts::received(text.text())?;
+            let who = format!("From task {} “{}”", read.from, clean(&read.name));
+            let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+        }
+        Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
+            let id = drafts::reply_id(output.text())?;
+            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let who = match &draft.given.to {
+                to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
+                crate::talk::Subject::Session { id, .. } => {
+                    draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
+                }
+            };
+            let (colour, reply) = (colour(draft.from), draft.answers.map(drafts::in_reply_to));
+            let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
+            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+        }
+        _ => None,
+    }
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -1156,6 +1228,8 @@ pub struct Foot {
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
     pub model: Option<String>,
     pub switch: bool,
+    /// The effort's chip beside it (`effort_chip`): a click opens its picker.
+    pub effort: Option<String>,
     /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
     pub mode: Option<String>,
     pub bypass: bool,
@@ -1175,6 +1249,31 @@ pub struct Foot {
     pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
+    /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
+    pub mention: Option<Mentions>,
+}
+
+/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`#rrggbb`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mentions {
+    pub rows: Vec<MenuRow>,
+    pub details: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+/// The shown composer's `@` dropdown as the page draws it.
+pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
+    let menu = m.mention_menu()?;
+    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let rows = menu.rows.iter().map(|row| MenuRow {
+        name: format!("@{}", row.name),
+        on: false,
+        next: false,
+        colour: colour(&row.name),
+        handover: true,
+    });
+    let details = menu.rows.iter().map(|row| row.detail.clone()).collect();
+    Some(Mentions { rows: rows.collect(), details, selected: menu.selected })
 }
 
 /// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
@@ -1188,8 +1287,8 @@ pub struct TaskBox {
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
     pub picks: Vec<BoxPick>,
-    /// This checkout (false) or a new worktree (true), where there is a choice.
-    pub worktree: Option<bool>,
+    /// Where the task goes, where there is a choice (`Model::compose_where`): "new worktree".
+    pub place: Option<&'static str>,
     /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
     pub chips: Vec<BoxChip>,
     /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
@@ -1262,8 +1361,10 @@ pub struct Queue {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Queued {
     pub id: u64,
-    /// Its first line.
+    /// Its first line (`Model::queued_line`).
     pub text: String,
+    /// Its ✎ shows: the user's own words, not an agent's message.
+    pub edit: bool,
 }
 
 /// The brief's readout: its LED by `state` (`needs`: amber), its words, opened its fields and links.
@@ -1508,7 +1609,7 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
         return None;
     }
     let now = send_now_tip(m.send_now_stops(&chat.subject));
-    let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
+    let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
     Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
 }
 
@@ -1885,6 +1986,8 @@ pub enum Ask {
     Comment,
     /// The model's chip: its picker.
     Model,
+    /// The effort's chip: its picker.
+    Effort,
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -1931,6 +2034,8 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
+    Mention(usize),
     /// The new-task box (`TaskBox`): its closed line's click opens it.
     Open,
     /// Dropdown `mark`'s click: its picker's list.
@@ -2060,6 +2165,7 @@ impl Ask {
             | Ask::Mic
             | Ask::Comment
             | Ask::Model
+            | Ask::Effort
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
@@ -2072,6 +2178,7 @@ impl Ask {
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
+            | Ask::Mention(_)
             | Ask::Open
             | Ask::More(_)
             | Ask::Worktree
@@ -2221,12 +2328,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "comment" => foot.comment,
                 "model" => foot.switch,
+                "effort" => foot.effort.is_some(),
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
@@ -2238,6 +2346,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "mic" => Ask::Mic,
                 "comment" => Ask::Comment,
                 "model" => Ask::Model,
+                "effort" => Ask::Effort,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
@@ -2251,6 +2360,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.menu.as_ref().ok_or("no menu")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
+        Some("mention") => {
+            let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Mention(n.ok_or("not a row on show")?))
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
@@ -2465,6 +2579,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-message" => {
+                        view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
+                    }
                     _ => None,
                 }
             };
@@ -2527,7 +2644,7 @@ fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
             let on = task.picks.iter().any(|pick| pick.mark == mark);
             on.then_some(Ask::More(mark)).ok_or_else(|| "no such dropdown".into())
         }
-        "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
+        "worktree" if task.place.is_some() => Ok(Ask::Worktree),
         "tool" => {
             let id = value["id"].as_str().ok_or("no tool")?;
             let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
@@ -2552,7 +2669,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
-        "pick:worktree" => task.worktree.is_some(),
+        "pick:worktree" => task.place.is_some(),
         _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }
 }
@@ -2580,6 +2697,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-effort" => foot.effort.is_some(),
         "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
@@ -2658,6 +2776,7 @@ mod tests {
             row_open: row,
             drilled: None,
             repo: Some("/r"),
+            place: Some("r"),
             now: 61_000,
             calm: false,
             still: false,
@@ -2669,6 +2788,7 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::You { .. } => "you",
+                Row::Message(_) => "message",
                 Row::Say { .. } => "say",
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",
@@ -2734,6 +2854,35 @@ mod tests {
         assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn a_memory_save_is_its_own_quiet_row_its_words_shown_open() {
+        let mut t = Transcript::default();
+        let note = json!({"note": "tests run with --locked", "key": "tests", "scope": "repo"});
+        let events = [
+            start("a", "Bash", json!({"command": "ls"}), None),
+            end("a", false),
+            start("m", crate::memory::TOOL, note, None),
+            end("m", false),
+            start("b", "Bash", json!({"command": "pwd"}), None),
+            end("b", false),
+        ];
+        for event in events {
+            t.fold(event, 1);
+        }
+        // Never folded into a run of calls: a row of its own, the repository's name, no words.
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["call", "call", "call"]);
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(
+            (saved.words.as_str(), saved.code.as_deref(), saved.input.as_deref()),
+            ("Remembered · r", None, None)
+        );
+        // Opened: the note's words.
+        let view = super::view(&t, &look(&|_| false, &|_| true));
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(saved.input.as_deref(), Some("tests run with --locked"));
     }
 
     #[test]
@@ -3024,7 +3173,11 @@ mod tests {
             draft: Some(Draft { text: "héllo 👋".into(), ..Default::default() }),
             ghost: true,
             chips: vec![Chip { text: "Yes".into(), lit: true }],
-            queue: Some(Queue { when: None, now: Some("tip"), rows: vec![Queued { id: 7, text: "q".into() }] }),
+            queue: Some(Queue {
+                when: None,
+                now: Some("tip"),
+                rows: vec![Queued { id: 7, text: "q".into(), edit: true }],
+            }),
             brief: Some(Brief {
                 state: BriefState::Ready,
                 needs: false,
@@ -3069,7 +3222,7 @@ mod tests {
         let task = TaskBox {
             native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
-            worktree: Some(false),
+            place: Some("this checkout"),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
             tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
             ..Default::default()
@@ -3313,6 +3466,18 @@ mod tests {
         let many =
             json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
         assert!(ask(&many.to_string(), &view, "1").is_err());
+        // An agent's message's own control, for its own row alone.
+        let mut view = view;
+        let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
+        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        let of = |id: u64| {
+            ask(
+                &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),
+                &view,
+                "1",
+            )
+        };
+        assert!(of(900).is_ok() && of(ids[1]).is_err());
     }
 
     fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {
@@ -3853,7 +4018,12 @@ mod tests {
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
-        shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
+        shown.menu = Some(MenuView {
+            head: "Model",
+            rows: vec![row(false), row(true)],
+            selected: None,
+            foot: "From the next turn",
+        });
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");

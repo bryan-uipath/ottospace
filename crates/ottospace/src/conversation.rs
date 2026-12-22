@@ -618,16 +618,19 @@ impl Workspace {
                 let told = launch.instructions.as_deref();
                 let mut added = agents::run_args(launch.runner, server.as_ref(), told);
                 added.extend(launch.mode_args());
+                added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
             }
-            Start::Resume { runner, session, model } => {
+            Start::Resume { runner, session, model, .. } => {
                 let own = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let added = crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                let mut added =
+                    crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                added.extend(start.effort_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -694,26 +697,53 @@ impl Workspace {
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
         let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
-        let task = subject.task().and_then(|id| self.model.tasks.get(id)).ok_or("a worker runs tasks only")?;
-        // The worker grants a folder by its repository's name: the alias its routing checked.
-        let alias = task.alias.clone().ok_or("a worker needs its repository")?;
-        let job = crate::talk::new_uuid().ok_or("no random bytes for a job id")?;
-        let job = ottospace_link::msg::JobId(job);
-        let msg = ottospace_link::msg::ToWorker::Start {
-            job: job.clone(),
-            runner: launch.runner.spec().terminal.program.into(),
-            model: launch.model.clone(),
-            alias,
-            mode: None,
-            prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
-            policy_rev: w.policy_rev,
+        let task_id = subject.task().ok_or("a worker runs tasks only")?;
+        let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
+        // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
+        let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
+        let fresh = kept.is_none();
+        let record = match kept {
+            Some(record) => record,
+            None => {
+                // The worker grants a folder by its repository's name: the alias its routing checked.
+                let alias = task.alias.clone().ok_or("a worker needs its repository")?;
+                ottospace_core::workers::Job {
+                    id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    worker,
+                    runner: launch.runner.spec().terminal.program.into(),
+                    model: launch.model.clone(),
+                    alias,
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
+                    policy_rev: w.policy_rev,
+                    stage: ottospace_core::workers::JobState::Unsent,
+                    stopped: false,
+                }
+            }
         };
-        let name = w.name.clone();
-        let remote = self.workers.jobs.start(worker, msg).ok_or("no job")?;
+        let job = ottospace_link::msg::JobId(record.id.clone());
+        let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
+        let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
+        let remote = self.workers.jobs.start(worker, task_id, record);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if launch.instructions.is_some() || !launch.images.is_empty() {
+        if fresh && (launch.instructions.is_some() || !launch.images.is_empty()) {
             let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
             self.workers.jobs.note(&job, text);
+        }
+        if let Some(level) = &launch.effort {
+            self.workers
+                .jobs
+                .note(&job, &format!("Its effort ({level}) stays on this Mac: the worker's CLI uses its own."));
+        }
+        // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
+        if !up {
+            let text = match unsent {
+                true => format!(
+                    "Waiting for {name}: it starts there once {name} connects. {}",
+                    crate::workers::job::RUN_HERE
+                ),
+                false => format!("Waiting for {name}: it may be running there; followed again once {name} connects."),
+            };
+            self.workers.jobs.note(&job, &text);
         }
         let model = launch.model.clone().unwrap_or_else(|| format!("{} on {name}", launch.runner.name()));
         let native = Native {
@@ -1069,7 +1099,8 @@ impl Workspace {
         let subject = chat.subject.clone();
         let (key, mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
         // ↵ held on a question card: one answer, not the next tab's and Send's too.
-        if event.is_held && key == "enter" && chat.form().is_some() {
+        // Nor, on the `@` dropdown or the tag it just finished, the send of a tag alone.
+        if event.is_held && key == "enter" && (chat.form().is_some() || self.model.mention_holds()) {
             return cx.stop_propagation();
         }
         // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
@@ -1080,7 +1111,9 @@ impl Workspace {
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
-        let what = self.model.suggestion_key(key, mods).or_else(queued);
+        // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
+        let suggested = || self.model.suggestion_key(key, mods);
+        let what = self.model.mention_key(key, mods).or_else(suggested).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
@@ -1835,6 +1868,10 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
+        // An agent's message, sent or received: neither a call nor the user's words.
+        if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
+            return self.message(subject, key, message);
+        }
         match &item.entry {
             Entry::User { text, images } => {
                 let copy = text.text().to_string();
@@ -1895,9 +1932,17 @@ impl Workspace {
                 let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
                 let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
-                let row = match gist {
-                    Some(gist) => {
-                        let repo = self.repo_of(subject);
+                // A save to the agent's memory: what and where, its note's words when open.
+                let repo = self.repo_of(subject);
+                let memory = (tool == ottospace_core::memory::TOOL)
+                    .then(|| {
+                        let place = repo.as_deref().and_then(|repo| self.model.memory_place(repo));
+                        ottospace_core::memory::row(detail.text(), *state, place)
+                    })
+                    .flatten();
+                let row = match (memory, gist) {
+                    (Some((line, words)), _) => self.row(subject, key, id, mark, line, &words, time, cx),
+                    (None, Some(gist)) => {
                         let line = gist.line(repo.as_deref());
                         let words = match gist.kind {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
@@ -1963,7 +2008,7 @@ impl Workspace {
                         });
                         self.gist_row(subject, key, id, mark, head, body, time, cx)
                     }
-                    None => {
+                    (None, None) => {
                         let line = ottospace_core::chat_page::tool_line(tool, label);
                         self.row(subject, key, id, mark, line, detail.text(), time, cx)
                     }
@@ -3042,6 +3087,30 @@ impl Workspace {
             .children(stale)
     }
 
+    /// A message between agents: who, its status, and its words beside the sender's colour. Plain
+    /// text: data, never followed.
+    fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+        div()
+            .relative()
+            .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
+            .pl_2()
+            .border_l_2()
+            .border_color(rgb(colour))
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(muted(row.who).flex_1().min_w_0())
+                    .children(row.status.map(|status| muted(status.into()).flex_none())),
+            )
+            .children(row.reply.map(muted))
+            .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
+            .into_any_element()
+    }
+
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
     pub(crate) fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
         let (task, t) = (subject.task()?, self.model.kept_transcript(subject)?);
@@ -3726,6 +3795,8 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // Its last message tagged several agents: sent as typed; a call of them comes later.
+        let hint = self.model.mention_hint(subject).filter(|_| !editing && !card).unwrap_or(hint);
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
@@ -3828,6 +3899,76 @@ impl Workspace {
             )
             .children(foot)
             .children(strip)
+            .children(self.mention_list(cx))
+    }
+
+    /// The `@` dropdown over the composer (`Model::mention_menu`): each agent's dot, its name,
+    /// what it runs. A click takes the row, as ↵ does; the field keeps the keyboard.
+    fn mention_list(&self, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
+        let menu = self.model.mention_menu()?;
+        let most = ottospace_core::complete::MAX_ROWS;
+        let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
+        let rows = menu.rows.iter().enumerate().skip(from).take(most).map(|(index, row)| {
+            let colour = self.model.mention_colour(&row.name);
+            let dot = div()
+                .size(px(10.))
+                .flex_none()
+                .children(colour.map(|colour| crate::home::dot(theme::identity(Some(colour))).size(px(10.))));
+            let control = format!("talk:mention:{index}");
+            div()
+                .id(("talk-mention", index))
+                .relative()
+                .h(px(theme::CONTROL))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .cursor_pointer()
+                .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(dot)
+                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(format!("@{}", row.name)))
+                .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(row.detail.clone()))
+                .child(self.controls.mark(control))
+                // On the press: the field keeps the keyboard and its cursor.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        let act = ottospace_core::model::mention::Mention::Take { index };
+                        this.dispatch(Action::TalkMention { act }, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        });
+        let list = div()
+            .absolute()
+            .left_3()
+            .bottom_full()
+            .mb_1()
+            .w(px(340.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .bg(rgb(theme::BACKGROUND))
+            .border_1()
+            .border_color(rgb(theme::BORDER_STRONG))
+            .shadow(crate::dialog::shadow())
+            .occlude()
+            .children(rows)
+            .children(menu.rows.len().checked_sub(most).filter(|more| *more > 0).map(|more| {
+                let note = format!("{more} more: ↑ ↓");
+                div()
+                    .h(px(theme::CONTROL))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child(note)
+            }));
+        Some(gpui::deferred(list))
     }
 
     /// The brief's choices over the empty composer, the recommended one lit: a click or ⌥1–3 puts
@@ -3897,14 +4038,19 @@ impl Workspace {
                     .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
             };
             // One line of it: the first, cut; its actions beside it, not at the far edge.
-            let line = queued.text.lines().next().unwrap_or_default().to_string();
+            let line = self.model.queued_line(queued);
+            // An agent's words are never the user's to edit.
+            let own = queued.draft.is_none();
             div()
                 .group("queue-row")
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
-                .child(hover("queue-edit", "Edit", "Back in the composer, unsent", Action::QueueEdit { id: at }))
+                .when(own, |row| {
+                    let tip = "Back in the composer, unsent";
+                    row.child(hover("queue-edit", "Edit", tip, Action::QueueEdit { id: at }))
+                })
                 .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
         });
         let head = div()
@@ -3982,6 +4128,15 @@ impl Workspace {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
+                    }
+                    // A test run's: a memory row's act once done, never its words or where.
+                    if let Entry::Tool { tool, detail, state: state @ ottospace_core::transcript::Call::Done, .. } =
+                        &item.entry
+                        && test_run
+                        && tool == ottospace_core::memory::TOOL
+                        && let Some((line, _)) = ottospace_core::memory::row(detail.text(), *state, None)
+                    {
+                        entry["memory"] = line.split(' ').next().unwrap_or_default().to_lowercase().into();
                     }
                     if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
                         entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });

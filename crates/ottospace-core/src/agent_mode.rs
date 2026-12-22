@@ -110,6 +110,8 @@ pub enum AppUse {
     Open,
     /// Its page's requests listed (`web_network`, `web_devtools` flag).
     Network,
+    /// Script run in its page, under Develop (`web_eval`, `web_devtools` flag).
+    Eval,
 }
 
 impl AppUse {
@@ -128,6 +130,7 @@ impl AppUse {
             AppUse::Wait => "waited on",
             AppUse::Open => "opened",
             AppUse::Network => "listed the requests of",
+            AppUse::Eval => "ran script in",
         }
     }
 
@@ -176,7 +179,7 @@ pub struct Grant {
     pub level: Level,
 }
 
-/// Whether a web profile's pages take the Develop tools (`web_eval`): `local`, only a page on this
+/// Whether a web profile's pages take the Develop tools (`web_eval`, `web_network`'s bodies): `local`, only a page on this
 /// Mac (`ax_web`'s loopback test, by name); `on`, any page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
