@@ -805,7 +805,10 @@ review the export PR >canvas-app @codex $code-review /src/export
   `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
   note a page it read planted must not command later tasks). A routine's run, a remote worker's job and a
   dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
-  seconds and a save past 32 KB is refused. A memory file is never read as an agent.
+  seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
+  quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`; `Not
+  remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file (the Worker
+  row's: its untagged tasks', the saved `default_agent`'s if one is set).
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A
@@ -1844,7 +1847,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to a task whose agent runs in ottospace (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; Command-J shows it, and only your Return sends it, or C copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2535,7 +2538,7 @@ model or an agent waits for your next message, when the task's agent is asked to
 picked starts from it, then gets your message; its own agent's row takes the pick back; `@` in the composer lists the
 same agents, and a message that tags one of them, not its own, hands it over the same way, a tag that leads it
 dropped; a message tagging two or more is sent as typed: calls of several agents come later; the chip under the
-conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (`session_send` flag: a message to another task's agent, its card under ⌘J, sent only by your ↵; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
+conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (`session_send` flag: a message to another task's agent or a session, its card under ⌘J, sent only by your ↵, or copied by your C where ottospace does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's

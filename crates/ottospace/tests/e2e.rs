@@ -21584,6 +21584,66 @@ fn a_session_send_waits_in_a_working_agents_queue() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A message to a session no task has, which runs in the user's own terminal: its card offers C
+/// alone. ↵ sends nothing, C puts the fenced words on the clipboard, and nothing is ever written to
+/// that terminal. A session of another repository is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
+    let fixtures = [("turn1.jsonl", said("On it."))];
+    let (root, record, otto, pass) = two_agents("session-send-copy", &fixtures);
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let kept = |cwd: &Path, id: &str| {
+        let dir = root.join("sessions/claude/projects").join(ottospace_sessions::claude::slug(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = json!({"type":"user","message":{"role":"user","content":"made-up question"},
+            "timestamp":"2026-12-01T09:00:00Z","cwd":cwd,"sessionId":id});
+        std::fs::write(dir.join(format!("{id}.jsonl")), format!("{said}\n")).unwrap();
+    };
+    let (here, there) = ("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002");
+    kept(&app, here);
+    kept(&other.canonicalize().unwrap(), there);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send = |id: &str| {
+        let to = json!({"runner": "claude", "session": id});
+        ask(json!({"cmd": "session_send", "to": to, "text": "the made-up cause", "why": "it asked"}))
+    };
+    assert!(send(there)["error"].as_str().is_some_and(|e| e.contains("no such session")));
+    // The user's terminal, where that session would run: whatever is typed there shows.
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    // The chat's composer keeps the keyboard: the new pane is the one terminal.
+    let pane = otto.wait_for("the terminal", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["terminals"].as_object()?.keys().next()?.parse::<u64>().ok()
+    });
+    otto.call(json!({"cmd": "type", "pane": pane, "text": "cat\r"}));
+    assert_eq!(send(here), json!({"ok": true, "status": "pending", "draft": 1}));
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(opened["state"]["decisions"]["week"], json!({"draft": 1}));
+    let status = || ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"].clone();
+    otto.user_key("enter");
+    otto.call(json!({"cmd": "key", "keys": "c"}));
+    assert_eq!(status(), "pending", "↵, or a client's C, took it");
+    let copied = otto.user_key("c");
+    assert_eq!((status(), &copied["state"]["decisions"]), (json!("copied"), &Value::Null));
+    let shown = || otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string()).to_string();
+    assert!(!shown().contains("made-up cause"), "typed into the user's terminal");
+    assert!(!std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("from-agent"));
+    otto.user_click(at(otto.bounds(&[pane])[0], 0.5, 0.5));
+    otto.user_key("cmd-v");
+    otto.wait_for("the fenced words pasted by the user", |_| {
+        let text = shown();
+        (text.contains("from-agent") && text.contains("made-up cause")).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The same pass in the terminal view: the TUI's environment has it, and its end kills it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -33513,6 +33573,75 @@ fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
     otto.wait_for("the picture beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
     // Opening a piece leaves the keyboard in the conversation.
     assert_eq!(keys(&otto), true, "the keyboard stays");
+}
+
+/// An agent's `agent_memory` calls in its transcript: each a quiet row of its own, a save's and a
+/// forget's, never their words in the state. Its Agents row's Memory opens its memory's file.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_memory_saves_are_quiet_rows_and_its_memory_opens_from_agents() {
+    let call = |id: &str, input: Value| {
+        let tool = "mcp__ottospace_task__agent_memory";
+        let content = json!([{"type": "tool_use", "id": id, "name": tool, "input": input}]);
+        json!({"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130007", "parent_tool_use_id": null,
+            "message": {"content": content}})
+        .to_string()
+    };
+    let result = |id: &str| {
+        let content =
+            json!([{"type": "tool_result", "tool_use_id": id, "is_error": false, "content": "made-up reply"}]);
+        json!({"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130007", "message": {"content": content}})
+            .to_string()
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let turn = [
+        call("toolu_a", json!({"note": "made-up note-7f3a", "key": "terse", "scope": "repo"})),
+        result("toolu_a"),
+        call("toolu_b", json!({"key": "terse"})),
+        result("toolu_b"),
+        done.to_string(),
+    ]
+    .join("\n");
+    let (root, _, env) = native_setup("memory-row", &[("turn1.jsonl", turn)], &[]);
+    let agents = root.join("home/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("bob.md"), "---\nrunner: claude\n---\nMade-up Bob.\n").unwrap();
+    let otto = launch_env("memory-row", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app @bob"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // A row each, the save's and the forget's, never folded into a group: drawn as rows.
+    let transcript = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    let acts = |t: &Value| -> Vec<Value> {
+        let entries = t["entries"].as_array().cloned().unwrap_or_default();
+        entries.into_iter().filter(|e| e["kind"] == "tool").map(|e| e["memory"].clone()).collect()
+    };
+    let shown = otto.wait_for("the memory rows", |o| Some(transcript(o)).filter(|t| acts(t).len() == 2));
+    assert_eq!(acts(&shown), [json!("remembered"), json!("forgot")], "{shown}");
+    assert!(shown["groups"].as_array().is_none_or(|g| g.is_empty()), "{shown}");
+    let rows = otto.controls().into_iter().filter(|(id, _)| id.starts_with("chat-row:1:")).count();
+    assert_eq!(rows, 2, "drawn as rows");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the note's words in the state");
+    // Bob's Memory, hovered and clicked as the user's: his memory's file, its source.
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    let last = std::cell::Cell::new(None);
+    let word = otto.wait_for("Memory at rest", |o| {
+        let now = o.control_opt("agent-memory:@bob")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    assert!(
+        otto.control_opt("agent-memory:dispatcher").is_none() && otto.control_opt("agent-memory:briefer").is_none()
+    );
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": word[0], "y": word[1], "as": "user"}));
+    otto.user_click(word);
+    let file = json!({"type": "file", "path": agents.join("bob.memory.md").to_str().unwrap()});
+    otto.wait_for("Bob's memory", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == file).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

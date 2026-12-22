@@ -3,6 +3,7 @@
 //! rail are on the card's task. It closes itself after the last card. Only the user opens it,
 //! answers, skips, puts off or closes it. Design: `docs/ai/attention/decisions.md`.
 
+use crate::drafts::Choice;
 use serde::Serialize;
 
 use super::chat::{self, Key};
@@ -310,7 +311,12 @@ impl Model {
                 super::focus::WeekCard::Proposal(revision) => (On::Week, revision),
                 super::focus::WeekCard::Carry => (On::Week, 0),
                 super::focus::WeekCard::Setting(revision) => (On::Setting, revision),
-                super::focus::WeekCard::Draft(id) => (On::Draft(id), 0),
+                super::focus::WeekCard::Draft(id) => {
+                    // Send or Copy: a key pressed on the one drawn before does not do the other.
+                    let copy =
+                        self.message_draft(id).is_some_and(|d| self.draft_way(d) == Ok(super::drafts::Way::Copy));
+                    (On::Draft(id), copy.into())
+                }
             });
         }
         if let Some(sort) = &run.sort {
@@ -408,8 +414,9 @@ impl Model {
             ("n", WeekCard::Carry) if bare => Action::FocusCarry { keep: false, at: now },
             ("enter", WeekCard::Setting(revision)) => Action::SettingAccept { revision },
             ("n", WeekCard::Setting(revision)) if bare => Action::SettingDecline { revision },
-            ("enter", WeekCard::Draft(draft)) => Action::SessionSendDecide { draft, send: true },
-            ("n", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, send: false },
+            ("enter", WeekCard::Draft(draft)) => Action::SessionSendDecide { draft, choice: Choice::Send },
+            ("n", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, choice: Choice::Decline },
+            ("c", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, choice: Choice::Copy },
             _ => return Key::Pass,
         };
         Key::Act(action)
