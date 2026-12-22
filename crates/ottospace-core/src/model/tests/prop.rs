@@ -5354,13 +5354,11 @@ fn check(m: &Model) -> Result<(), String> {
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane or a slot, or a web pane with cookie import.
+            // A pane's ⋯: on show, an app pane, a slot or a web pane.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
-                let web = m.features.on(Feature::CookieImport);
                 match m.pane(*id).map(|pane| &pane.kind) {
-                    Some(Kind::App { .. } | Kind::Slot { .. }) => shown,
-                    Some(Kind::Web { .. }) => shown && web,
+                    Some(Kind::App { .. } | Kind::Slot { .. } | Kind::Web { .. }) => shown,
                     _ => false,
                 }
             }
