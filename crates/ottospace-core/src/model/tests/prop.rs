@@ -8843,7 +8843,9 @@ impl Run {
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                    // At the clock's very end its cap is now: ended as it starts.
+                    let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
+                    ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
