@@ -2543,8 +2543,8 @@ impl Workspace {
         };
         // Chromium for web panes starts with the app (`web::Pages::start`); a page's paint draws
         // the workspace again.
-        // With the cookie import on, session cookies outlive a quit (an imported sign-in's often are).
-        this.web.start(this.model.features.on(ottospace_core::features::Feature::CookieImport));
+        // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
+        this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;

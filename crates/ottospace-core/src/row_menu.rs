@@ -405,9 +405,7 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
-                    &[Item::CookieImport]
-                }
+                Some(Kind::Web { .. }) => &[Item::CookieImport],
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page's also opened in the browser.

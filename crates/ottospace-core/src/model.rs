@@ -4598,16 +4598,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::CookieImportOpen { .. }
-            | Action::CookieImportListed { .. }
-            | Action::CookieImportSource { .. }
-            | Action::CookieImportTick { .. }
-            | Action::CookieImportTickShown
-            | Action::CookieImportGo
-            | Action::CookieImportRows { .. }
-            | Action::CookieImportWritten { .. }
-            | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4690,7 +4680,17 @@ impl Action {
             | Action::Brief { .. }
             | Action::PaneTabNew
             | Action::PaneTabStep { .. }
-            | Action::PaneTabAt { .. } => None,
+            | Action::PaneTabAt { .. }
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -11687,9 +11687,6 @@ impl Model {
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
-        }
-        if !self.features.on(Feature::CookieImport) {
-            self.cookie_import_off(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {

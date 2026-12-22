@@ -1,4 +1,4 @@
-//! What reading a Chromium browser's cookies needs from macOS (`cookie_import` flag): its "Safe
+//! What reading a Chromium browser's cookies needs from macOS (`cookie_import`): its "Safe
 //! Storage" password from the Keychain (macOS asks the user), and CommonCrypto's PBKDF2 and AES to
 //! turn it into the key and decrypt with it. Nothing here is kept or written.
 

@@ -1,4 +1,4 @@
-//! Chrome's cookies read for an import (`cookie_import` flag, `docs/ai/web-sign-in-via-chrome.md`)
+//! Chrome's cookies read for an import (`docs/ai/web-sign-in-via-chrome.md`)
 //! on a thread of their own: its profiles listed, one's cookie file and WAL copied into a 0700
 //! folder of ottospace's (Chrome's live file is never opened), its sites listed, and on the user's
 //! Import the ticked sites' rows decrypted with the Keychain's key. Values stay here, by row, for
