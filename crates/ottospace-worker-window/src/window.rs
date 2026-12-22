@@ -68,6 +68,10 @@ const MAC_PORT: u16 = 7879;
 
 /// `host:port` as typed, or `host` with the Mac's port: `192.168.1.20` → `192.168.1.20:7879`.
 fn with_port(addr: &str) -> String {
+    // A bare IPv6 address, `::` ending one included: bracketed, the Mac's port added.
+    if let Ok(ip) = addr.trim().parse::<std::net::Ipv6Addr>() {
+        return format!("[{ip}]:{MAC_PORT}");
+    }
     let addr = addr.trim().trim_end_matches(':');
     let bracketed = addr.starts_with('[');
     let has_port = match addr.rsplit_once(':') {
@@ -81,6 +85,24 @@ fn with_port(addr: &str) -> String {
         // A bare IPv6 address: its colons are not a port.
         (_, true) => format!("[{addr}]:{MAC_PORT}"),
         (false, false) => format!("{addr}:{MAC_PORT}"),
+    }
+}
+
+/// The policy with the Mac's approval of commands off, saved with no worker running: Allow with
+/// the box unchecked at a first pairing. Through `ottospace-worker policy`, which checks it.
+fn narrow_offline() -> Result<(), String> {
+    let out = login_command(&["policy"]).map_err(|e| format!("ottospace-worker: {e}"))?;
+    let mut policy: Policy = serde_json::from_slice(&out.stdout).map_err(|e| format!("the policy: {e}"))?;
+    policy.main_approves_shell = false;
+    let file = home().join("worker-window-policy.json");
+    let text = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(home()).and_then(|_| std::fs::write(&file, text)).map_err(|e| e.to_string())?;
+    let saved = login_command(&["policy", &file.to_string_lossy()]);
+    let _ = std::fs::remove_file(&file);
+    match saved {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(format!("ottospace-worker: {e}")),
     }
 }
 
@@ -130,6 +152,10 @@ impl Panel {
         let done = self.pairing.as_ref().filter(|p| p.outcome.as_ref().is_some_and(|(ok, _)| *ok)).map(|p| p.id);
         if let Some(id) = done.filter(|id| self.started_for != Some(*id)) {
             (self.started_for, self.paired) = (Some(id), true);
+            // Start at login as the box shows: checked unless unchecked, the worker running or not.
+            if self.login == "unset" {
+                self.set_login(self.login_box);
+            }
             if self.state.is_none() {
                 self.start_worker();
             }
@@ -210,8 +236,12 @@ impl Panel {
         if pairing.shell_by_main {
             return pairing.answer(true);
         }
+        // No worker running (a first pairing): the policy narrowed on disk, as `policy <file>` does.
         let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()) else {
-            self.said = Some((false, "start the worker first, to change what it allows".into()));
+            match narrow_offline() {
+                Ok(()) => pairing.answer(true),
+                Err(e) => self.said = Some((false, e)),
+            }
             return;
         };
         let id = pairing.id;
@@ -295,6 +325,16 @@ impl Panel {
         });
     }
 
+    /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
+    fn save_now(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.draft.clone() else { return };
+        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
+            if this.draft.as_ref() == Some(&d) {
+                this.draft = None;
+            }
+        });
+    }
+
     /// No main paired: the window opens to pairing.
     fn fresh(&self) -> bool {
         self.state.as_ref().map_or(!self.paired, |s| s.mains.is_empty())
@@ -317,7 +357,7 @@ impl Panel {
                     });
                 }
                 if save {
-                    this.save(cx);
+                    this.save_now(cx);
                 }
                 cx.notify();
             });
@@ -815,6 +855,7 @@ mod tests {
             (" 192.168.1.20:9000 ", "192.168.1.20:9000"),
             ("mac.tail1234.ts.net", "mac.tail1234.ts.net:7879"),
             ("fe80::1", "[fe80::1]:7879"),
+            ("2001:db8::", "[2001:db8::]:7879"),
             ("[fe80::1]", "[fe80::1]:7879"),
             ("[fe80::1]:9000", "[fe80::1]:9000"),
             ("mac:", "mac:7879"),
