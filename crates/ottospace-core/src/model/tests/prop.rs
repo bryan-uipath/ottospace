@@ -15287,14 +15287,8 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
 #[test]
 fn closing_one_of_two_panes_of_the_chat_typed_in_keeps_its_keys() {
     replay(&[
-        Action::TaskAdd {
-            title: "b".into(),
-            priority: 1,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign::default(),
-        }
-        .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
