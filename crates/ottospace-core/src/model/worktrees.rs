@@ -108,13 +108,14 @@ impl Model {
     /// The listed checkout `dir` is in or below: a repository's own folder or a worktree, the longest.
     pub fn checkout_at(&self, dir: &str) -> Option<&str> {
         // By bytes, `..` looked for once: every Repos row asks this of every task each frame, and
-        // `sessions::below` splits both paths each time. Listed paths are resolved (`repos::arrange`).
+        // `sessions::below` splits both paths each time. A `dir` not in one form (`/code//app`) goes there.
         if dir.split('/').any(|part| part == "..") {
             return None;
         }
-        let inside = |path: &&str| {
-            let rest = dir.strip_prefix(path.trim_end_matches('/'));
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        let plain = !dir.contains("//") && !dir.contains("/./");
+        let inside = |path: &&str| match plain {
+            true => crate::talk::below(dir, path).is_some(),
+            false => sessions::below(dir, path),
         };
         self.repos.iter().flat_map(paths).filter(inside).max_by_key(|path| path.len())
     }
@@ -819,6 +820,9 @@ mod tests {
         for (dir, at) in [
             ("/code/app", Some("/code/app")),
             ("/code/app/", Some("/code/app")),
+            ("/code//app/src", Some("/code/app")),
+            ("/code/./app-2", Some("/code/app-2")),
+            ("/code/app/.", Some("/code/app")),
             ("/code/app/src/a..b", Some("/code/app")),
             ("/code/app-2/src", Some("/code/app-2")),
             ("/code/app/.trees/fix/src", Some("/code/app/.trees/fix")),
@@ -833,6 +837,20 @@ mod tests {
             assert_eq!(m.checkout_at(dir), at, "{dir}");
             let below = m.repos.iter().flat_map(paths).filter(|path| sessions::below(dir, path));
             assert_eq!(below.max_by_key(|path| path.len()), at, "{dir}");
+        }
+    }
+
+    /// A task's folder is kept as written: one with `//` still keeps its worktree from being deleted.
+    #[test]
+    fn a_task_in_a_folder_written_unevenly_keeps_its_worktree() {
+        let mut m = Model::default();
+        let tree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
+        m.repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![tree] }];
+        let id = m.tasks.add("t".into(), 3, crate::tasks::State::NeedsYou);
+        for folder in ["/code//app-2/src", "/code/./app-2"] {
+            m.tasks.set_folder(id, Some(folder.into()));
+            assert_eq!(m.worktree_busy("/code/app-2"), Some(crate::repos::TASK_IN), "{folder}");
+            assert_eq!(m.repo_task("/code/app-2"), Some(id), "{folder}");
         }
     }
 }
