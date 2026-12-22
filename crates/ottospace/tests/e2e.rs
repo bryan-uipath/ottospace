@@ -27057,7 +27057,9 @@ fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
     std::fs::write(&huge, &bmp).unwrap();
     let cut = dir.join("cut.gif");
     std::fs::write(&cut, b"GIF89a\x10\x00").unwrap();
-    for (n, (path, said)) in [(huge, "too_many_pixels"), (cut, "broken")].into_iter().enumerate() {
+    let not = dir.join("not.gif");
+    std::fs::write(&not, b"GI").unwrap();
+    for (n, (path, said)) in [(huge, "too_many_pixels"), (cut, "broken"), (not, "binary")].into_iter().enumerate() {
         let reply = otto.call(json!({"cmd": "open_file", "path": path}));
         let id = pane_ids(&reply).into_iter().max().unwrap();
         otto.wait_for(said, |o| (state(o)["state"]["viewers"][id.to_string()]["read"]["status"] == said).then_some(()));

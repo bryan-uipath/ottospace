@@ -594,7 +594,7 @@ impl Workspace {
             let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
             let Body::Picture(picture) = &view.body else { return None };
             playing(core).then(|| match &picture.stream {
-                Some(stream) => Some(stream.borrow().next_change(Instant::now())),
+                Some(stream) => stream.borrow().next_change(Instant::now()),
                 None => picture.next_change(view.began.elapsed()).map(|at| view.began + at),
             })?
         });
@@ -753,6 +753,8 @@ impl Workspace {
         }
         // An animation on show moves to its next frame when its time comes; none at rest, none
         // off show, none paused (or under Reduce Motion, until played).
+        // SAFETY: GPUI's own view, on the main thread.
+        let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         for id in self.animated_panes() {
             let (Some(view), Some(core)) = (self.viewers.get(&id), self.model.viewer(id)) else { continue };
             let Body::Picture(picture) = &view.body else { continue };
@@ -760,6 +762,10 @@ impl Workspace {
             let mut left = Vec::new();
             let at = match &picture.stream {
                 _ if !playing(core) => view.frame.get(),
+                Some(stream) if !seen => {
+                    stream.borrow_mut().hold(Instant::now());
+                    view.frame.get()
+                }
                 Some(stream) => {
                     let mut stream = stream.borrow_mut();
                     left = stream.advance(Instant::now());
@@ -1193,6 +1199,9 @@ impl Workspace {
                 return if image { picture_said(text) } else { said(text) };
             }
             Read::NotFile => return said("Not a regular file".into()),
+            Read::Binary if self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image) => {
+                return picture_said("This picture could not be read".into());
+            }
             Read::Binary => return said("Not text: the viewer shows text, markdown and pictures".into()),
             Read::Unreadable => return said("Could not be read".into()),
             Read::TooManyPixels { width, height, frames } => {

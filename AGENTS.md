@@ -693,6 +693,10 @@ Design note: `docs/ai/attention/plan.md`.
   default) plus any the change needs, and the body names them (`scripts/shot` prints them).
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
+- Before pictures need no build of the base: give the installed app,
+  `--bin-before ~/Applications/ottospace.app/Contents/MacOS/ottospace` (saves minutes and gigabytes). Only
+  while it stands for the base: `git log <commit>..origin/main -- <paths shown>` is empty (`commit` in
+  `~/.ottospace/install/current`), or it is the build the bug was reported on. The body names its commit.
 - Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes a pull request's pictures. Add
   a scenario under `scripts/shots/` for a view none covers. A change to `scripts/shot` or its scenarios runs
   `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.

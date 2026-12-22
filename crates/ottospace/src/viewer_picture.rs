@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
@@ -54,6 +54,8 @@ pub(crate) struct Stream {
     /// Frames seen so far, and whether that is all of them (it has looped).
     count: u32,
     whole: bool,
+    /// Its decoder ended (a panic): it stands on the frame on show.
+    ended: bool,
 }
 
 struct Streamed {
@@ -71,7 +73,7 @@ impl Stream {
         let (send, ahead) = sync_channel((MAX_FRAME_PIXELS / pixels.max(1)).clamp(1, AHEAD) as usize);
         std::thread::spawn(move || std::panic::catch_unwind(|| while pass(&bytes, format, &send) {}));
         let shown = ahead.recv().ok()?;
-        Some(Stream { ahead, due: Instant::now() + shown.shows, shown, count: known, whole: false })
+        Some(Stream { ahead, due: Instant::now() + shown.shows, shown, count: known, whole: false, ended: false })
     }
 
     /// Moves to the frame `now` shows, if decoded; the frames it leaves, to go from GPUI's atlas.
@@ -81,7 +83,13 @@ impl Stream {
             self.due = now;
         }
         while self.due <= now {
-            let Ok(next) = self.ahead.try_recv() else { break };
+            let next = match self.ahead.try_recv() {
+                Ok(next) => next,
+                Err(err) => {
+                    self.ended = err == TryRecvError::Disconnected;
+                    break;
+                }
+            };
             if next.at == 0 {
                 (self.count, self.whole) = (self.shown.at + 1, true);
             }
@@ -92,9 +100,14 @@ impl Stream {
         left
     }
 
-    /// When to `advance` next.
-    pub(crate) fn next_change(&self, now: Instant) -> Instant {
-        if self.due > now { self.due } else { now + AGAIN }
+    /// Stands on its frame a while longer: its window is hidden, and nothing more is decoded.
+    pub(crate) fn hold(&mut self, now: Instant) {
+        self.due = self.due.max(now + LATE);
+    }
+
+    /// When to `advance` next; `None` once its decoder ended.
+    pub(crate) fn next_change(&self, now: Instant) -> Option<Instant> {
+        (!self.ended).then(|| if self.due > now { self.due } else { now + AGAIN })
     }
 
     pub(crate) fn frame(&self) -> (usize, Arc<RenderImage>) {
@@ -421,6 +434,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!((stream.frame().0, stream.due), (2, now + Duration::from_millis(50)));
+        // Held (its window hidden): the same frame, looked at again later.
+        let held = stream.due;
+        stream.hold(held);
+        assert!(stream.advance(held).is_empty());
+        assert_eq!(stream.next_change(held), Some(held + LATE));
+        // Its decoder gone: it stands still, and asks for no more looks.
+        assert!(stream.next_change(now).is_some());
+        stream.ahead = sync_channel(1).1;
+        assert!(stream.advance(stream.due).is_empty());
+        assert_eq!(stream.next_change(stream.due), None);
         // Past what is kept: it streams, or its frames are too large even for that.
         let long = |streamed| decode_as(&bytes, ImageFormat::Gif, Caps { frames: 3, streamed, ..Caps::VIEWER });
         assert!(long(16).is_ok_and(|picture| picture.stream.is_some()));
