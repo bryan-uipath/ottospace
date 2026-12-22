@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
-use ottospace_core::hosts::{self, Host, HostId, Stage};
+use ottospace_core::hosts::{self, Ask, Host, HostId, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
 
@@ -24,6 +24,9 @@ use super::keys;
 /// How long one SSH command may take, its connection made; the upload has longer.
 const TIMEOUT: Duration = Duration::from_secs(60);
 const UPLOAD: Duration = Duration::from_secs(5 * 60);
+/// How long a provider may take to make a machine, or delete one.
+const MAKE: Duration = Duration::from_secs(40 * 60);
+const DELETE: Duration = Duration::from_secs(10 * 60);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -49,6 +52,8 @@ const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
+    /// A machine made, or deleted.
+    Done(Ask, Result<(), String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -102,6 +107,22 @@ impl Machines {
                 .and_then(|list| run_most(list, &[], TIMEOUT, LIST_MOST))
                 .and_then(|json| hosts::parse(&key, &provider, &json));
             let _ = tx.send(News::Listed(key, provider, listed));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// The provider's `create`, or its `delete` of one, to its end.
+    pub(crate) fn act(&self, ask: Ask, provider: Box<Provider>) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let (argv, within) = match &ask {
+                Ask::Create(_) => (provider.create.clone(), MAKE),
+                Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
+                Ask::Connect(_) => return,
+            };
+            let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
+            let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
+            let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();
         });
     }
