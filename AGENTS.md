@@ -28,6 +28,10 @@ Rules:
   changes go through `Workspace::dispatch`. No second copy of model state in the shell.
 - **New behaviour starts as a core test.** Add the `Action`/`Effect`, test it, then wire the shell.
 - **Core stays pure.** If the core needs time, randomness or system data, pass it in the `Action`.
+- **A new animation plays on the shared clock** (`motion::Clock` in the shell, its name in
+  `ottospace_core::motion::Anim`): no frames at rest, over at once under Reduce Motion, its start, end,
+  restart and cut in the bug report's brief. A unit test counts who asks for frames otherwise; the
+  count only goes down. See `docs/ai/motion.md`.
 - **Every action says who sent it.** `Workspace::dispatch(action, origin, ..)`: `Origin::User` (the
   person's keys, clicks and menu items: pass `self.input`), `Socket` (a control-socket request, also
   a key or click it injects) or `System` (timers, a shell that exited, lists read again). A rule
