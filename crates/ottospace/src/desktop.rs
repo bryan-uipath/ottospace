@@ -17,6 +17,8 @@ use crate::{Workspace, control};
 
 /// How often the windows are read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// How long the window server may take to list a window where it was moved.
+const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
 /// The reads of the desktop's windows.
 #[derive(Default)]
@@ -37,6 +39,12 @@ fn movable(host_only: Option<i32>) -> Option<Option<i32>> {
         Some(_) => host_only.map(Some),
         None => Some(None),
     }
+}
+
+/// Whether the window server lists each window where `moves` sent it.
+fn shown(moves: &[desktop::Move]) -> bool {
+    let windows = ottospace_mac::on_screen::windows();
+    moves.iter().all(|m| windows.iter().any(|w| w.id == m.window && desktop::near(w.frame, m.frame)))
 }
 
 impl Workspace {
@@ -63,8 +71,8 @@ impl Workspace {
             let windows = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.desktop.busy = false;
-                // Read mid-move, a frame is neither where it was nor where it goes: read again after.
-                if this.desktop.moving {
+                // A move ran meanwhile (its end clears `last`): these frames may be from before or midway.
+                if this.desktop.moving || this.desktop.last.is_none() {
                     return;
                 }
                 let changed = this.model.desktop().windows() != windows.as_slice();
@@ -100,13 +108,21 @@ impl Workspace {
         let Some(moves) = self.desktop.queue.pop_front() else { return };
         self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
+            let mut placed = Vec::new();
             for m in moves {
-                if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
-                    crate::event_log::event(
+                match ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
+                    Ok(()) => placed.push(m),
+                    Err(why) => crate::event_log::event(
                         "window_move_failed",
                         serde_json::json!({ "window": m.window, "why": why }),
-                    );
+                    ),
                 }
+            }
+            // The app replies before the window server lists the new frame: the read that follows
+            // would take the old one for the user's own move, and refuse an undo.
+            let until = Instant::now() + SHOWN_WITHIN;
+            while !shown(&placed) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
             }
         });
         cx.spawn(async move |this, cx| {
@@ -153,9 +169,7 @@ impl Workspace {
             Ok(action) => action,
             Err(why) => return control::error(why),
         };
-        // An undo asks where each window is now: the last read may have caught it on its way there.
-        let settled = matches!(action, Action::LayoutUndo) && !self.desktop.moving;
-        self.read_now(settled, window, cx);
+        self.read_front_now(window, cx);
         if let Some(why) = self.model.refusal(&action, Origin::Socket) {
             return control::error(why);
         }
@@ -171,8 +185,8 @@ impl Workspace {
     }
 
     /// Reads the desktop again, here, if the window the user is in changed since the last read (up
-    /// to two seconds old), or if `always`: an agent never moves the window the user just went to.
-    fn read_now(&mut self, always: bool, window: &Window, cx: &mut Context<Self>) {
+    /// to two seconds old): an agent never moves the window the user just went to.
+    fn read_front_now(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
         let (skip, titled) = self.desktop_skip_titled();
         let front = ottospace_mac::on_screen::front_window(&skip).filter(|id| {
@@ -180,10 +194,17 @@ impl Workspace {
             only.is_none_or(|only| pid == Some(only))
         });
         let known = self.model.desktop().windows().iter().find(|w| w.front).map(|w| w.id);
-        if front == known && !always {
+        if front == known {
             return;
         }
-        let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
+        let mut windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
+        // Mid-move, only the front is news: each frame stays where the core sent it.
+        if self.desktop.moving {
+            for w in &mut windows {
+                let known = self.model.desktop().windows().iter().find(|known| known.id == w.id);
+                w.frame = known.map_or(w.frame, |known| known.frame);
+            }
+        }
         self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
     }
 

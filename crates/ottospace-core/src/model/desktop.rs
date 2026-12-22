@@ -187,6 +187,11 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
     }
 }
 
+/// Whether a window at `a` is where `b` says: a point or two of rounding apart at most.
+pub fn near(a: Frame, b: Frame) -> bool {
+    [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
+}
+
 /// Whether `region` is one a window can go to: a rect needs a size.
 fn sized(region: Region) -> bool {
     match region {
@@ -424,7 +429,6 @@ impl Model {
     /// the user moved since is theirs.
     fn undoable(&self, origin: Origin) -> Vec<Move> {
         let Some(last) = self.desktop.undo.last() else { return Vec::new() };
-        let near = |a: Frame, b: Frame| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.);
         let unmoved = |m: &Move| {
             origin == Origin::User
                 || last
