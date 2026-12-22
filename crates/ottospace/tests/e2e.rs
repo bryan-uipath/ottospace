@@ -11604,7 +11604,7 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
     otto.user_key("cmd-n");
     let filed = otto.user_key("z o o m cmd-shift-enter");
     let task = &filed["state"]["tasks"]["list"][0];
-    assert_eq!((&task["fresh"], &task["repo"]), (&json!(true), &json!(app)), "{task}");
+    assert_eq!((&task["fresh"]["repo"], &task["repo"]), (&json!(app), &json!(app)), "{task}");
     assert!(!home.join("worktrees").exists() && agent_argv(&bin, "claude").is_none(), "it waits");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));

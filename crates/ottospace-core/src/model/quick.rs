@@ -150,7 +150,8 @@ impl Model {
         if starts {
             match choice {
                 Some(new) if fresh && !self.on_worker(&Subject::Task(id)) => self.start_in_worktree(id, new, effects),
-                Some(_) => self.start_sharing(id, true, true, joins, effects),
+                // A worker's task takes no folder of this Mac's.
+                Some(_) => self.start_sharing(id, true, !fresh, joins, effects),
                 None => self.talk_to(Subject::Task(id), true, effects),
             }
             self.act(Action::TaskGo { id: Some(id) }, effects);

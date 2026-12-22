@@ -574,10 +574,10 @@ pub struct Task {
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bug_saved: bool,
-    /// Filed for later with the box's "new worktree": the user's start makes one of `repo` first
-    /// (`Model::fresh_start`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub fresh: bool,
+    /// Filed for later with the box's "new worktree": the user's start makes it first
+    /// (`Model::fresh_start`). With a time, `Later::worktree` says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<crate::later::Fresh>,
     /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatched: bool,
@@ -1103,7 +1103,7 @@ impl Tasks {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
-            fresh: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
@@ -1754,7 +1754,7 @@ mod tests {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
-            fresh: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,

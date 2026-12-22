@@ -1633,7 +1633,10 @@ impl Model {
     /// waited on a start that did not come (it failed, was stopped, or its session was busy when
     /// read) goes back to its composer.
     pub(super) fn settle_chats(&mut self) {
-        let waiting = self.chats.iter().filter(|c| c.queued.is_some() && !self.talk_live(&c.subject));
+        // Its worktree being made: its agent starts after, and takes them.
+        let making = |subject: &Subject| subject.task().is_some_and(|id| self.worktree_making(id));
+        let idle = |subject: &Subject| !self.talk_live(subject) && !making(subject);
+        let waiting = self.chats.iter().filter(|c| c.queued.is_some() && idle(&c.subject));
         let waiting: Vec<Subject> = waiting.map(|c| c.subject.clone()).collect();
         for subject in waiting {
             if let Some(chat) = self.chat_mut(&subject) {

@@ -1,7 +1,6 @@
 # Each way into a new task, what each offers side by side. From a made-up repository's workspace: ⌘N, the
 # comment, the capture key, the quick note, a new routine, a new agent; ⌘N where there is no
-# repository; Ask. (The bug report: `bug-report`.)
-{"env": {"OTTOSPACE_SAY": "{ROOT}/router.sh", "OTTOSPACE_SAY_WARM": "{ROOT}/kept.sh"}}
+# repository. (The bug report: `bug-report`.)
 {"commit": "repos/app"}
 {"cmd": "section", "section": "repos"}
 {"until": "repos_bar.0"}
@@ -64,7 +63,3 @@
 {"cmd":"key","keys":"p l a n space t h e space w e e k","as":"user"}
 {"settle":500}
 {"shot":"no-repository"}
-{"cmd":"key","keys":"escape","as":"user"}
-{"cmd":"ask_bar","text":"what is waiting on me?"}
-{"sleep_ms":1600}
-{"shot":"ask"}
