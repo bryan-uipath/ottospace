@@ -533,6 +533,30 @@ impl Gen<'_> {
         }
     }
 
+    fn host_id(&mut self) -> String {
+        self.rng.pick(&["h1", "h2", "gone"]).into()
+    }
+
+    fn hosts(&mut self) -> Vec<crate::hosts::Host> {
+        let host = |g: &mut Self, id: &str| crate::hosts::Host {
+            id: id.into(),
+            name: id.into(),
+            os: g.rng.pick(&[Os::Linux, Os::Linux, Os::Windows]),
+            ready: g.rng.below(4) > 0,
+            status: String::new(),
+        };
+        vec![host(self, "h1"), host(self, "h2")]
+    }
+
+    fn host_step(&mut self) -> crate::hosts::Step {
+        use crate::hosts::{Stage, Step};
+        match self.rng.below(3) {
+            0 => Step::At(self.rng.pick(&[Stage::Installing, Stage::Pairing, Stage::Starting])),
+            1 => Step::Failed { why: "no".into() },
+            _ => Step::Joined { worker: self.worker() },
+        }
+    }
+
     fn worker(&mut self) -> Worker {
         let since = self.time();
         let link = self.rng.pick(&[WorkerLink::Up, WorkerLink::Lost { since }, WorkerLink::New { since }]);
@@ -549,6 +573,7 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: self.rng.coin().then(|| self.rng.pick(&["h1", "h2"]).to_string()),
         };
         if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
@@ -1774,6 +1799,22 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| {
+        use crate::model::call_rows::{Go, Opened};
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
+        }
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
+        }
+        let opened = if g.rng.coin() {
+            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string(), page: g.rng.coin() }
+        } else {
+            let url = g.rng.pick(&["https://example.com/a", "http://example.com", "javascript:x"]).to_string();
+            Opened::Web { url, profile: g.rng.coin().then(|| "work".into()) }
+        };
+        Action::CallGo { go: Go::Pane(opened) }
+    },
     |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -1981,6 +2022,11 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
+    |_| Action::HostsRead,
+    |g| Action::HostsSaid { result: if g.rng.coin() { Ok(g.hosts()) } else { Err("janus: no".into()) } },
+    |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
+    |g| Action::HostConnect { host: g.host_id() },
+    |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
         jobs: (0..g.rng.below(2)).map(|_| (g.task(), g.job())).collect(),
@@ -3780,6 +3826,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -6691,12 +6738,14 @@ impl Run {
             ensure!(main == into, "left the overview of {was:?} for tab {main}, not {into}");
         }
         // Only the user's own act opens Decisions: ⌘J, or Done (its key, the header's, or yes to its
-        // question) that hid its workspace (#642: what needs you next shows instead).
+        // question) that hid its workspace (#642: what needs you next shows instead), or a proposed
+        // setting's row.
         let opened = !decisions_before && m.decisions.is_some();
         let done = matches!(action, Action::TaskDone { .. } | Action::TaskDoneAsked { .. })
             || (action == Action::QuitConfirm && done_asked.is_some());
         let hid = done && m.finish.offer.as_ref().is_some_and(|offer| offer.hid == Some(true));
-        let by_user = action == Action::DecisionsOpen || hid;
+        let row = matches!(action, Action::CallGo { go: crate::model::call_rows::Go::Setting { .. } });
+        let by_user = action == Action::DecisionsOpen || hid || row;
         ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
@@ -7542,7 +7591,10 @@ impl Run {
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
         let opens = |action: Option<&Action>| {
-            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+            matches!(
+                action,
+                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+            )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
@@ -7915,6 +7967,18 @@ impl Run {
                 Effect::WorkerPairCancel => {
                     let flag = matches!(action, Action::SetFeatures { .. });
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
+                }
+                // The user's own `janus` runs on the user's word alone; one set up at a time, one that can be.
+                Effect::HostsRead => {
+                    ensure!(user && matches!(action, Action::HostsRead) && m.hosts.reading, "{origin:?} listed hosts")
+                }
+                Effect::HostConnect { host, .. } => {
+                    let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
+                    let fit = host.ready && host.os == Os::Linux;
+                    ensure!(
+                        user && matches!(action, Action::HostConnect { .. }) && at && fit,
+                        "{origin:?}'s {action:?} set up {host:?}"
+                    )
                 }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
@@ -9842,6 +9906,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("then", "crate::later::Then"),
+        ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
@@ -10189,6 +10254,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            // What a call's pane showed, inside `go`.
+            _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
+                out += &format!("crate::model::call_rows::Opened::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()

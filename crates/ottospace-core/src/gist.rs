@@ -241,15 +241,15 @@ impl Gist {
     }
 }
 
-/// A tool result's text: a string, or the text of its blocks, one a line; images and the
+/// A tool result's text: a string, or the text of its blocks (Codex's file: `input_text`), one a line; images and the
 /// rest left out. At most `MAX_OUTPUT` bytes.
 pub fn output(content: &Value) -> Text {
     let mut out = String::new();
     match content {
         Value::String(text) => out.push_str(cut(text, MAX_OUTPUT)),
         Value::Array(blocks) => {
-            for text in blocks.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str())
-            {
+            let texts = blocks.iter().filter(|block| block["type"] == "text" || block["type"] == "input_text");
+            for text in texts.filter_map(|block| block["text"].as_str()) {
                 if out.len() >= MAX_OUTPUT {
                     break;
                 }
@@ -266,7 +266,7 @@ pub fn output(content: &Value) -> Text {
 
 /// A path as its row shows it, relative to `repo`, only if neither form holds a secret; the short
 /// one is read by its names too: `src/Feature2/…/main.rs` alone reads as a token.
-fn path_line(path: &str, repo: Option<&str>) -> String {
+pub(crate) fn path_line(path: &str, repo: Option<&str>) -> String {
     let (full, short) = (one_line(path), one_line(&shown_path(path, repo)));
     match (hide(&full), hide(&short)) {
         (hidden, _) if hidden != full => hidden,

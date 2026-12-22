@@ -1375,6 +1375,10 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
+    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    CallGo {
+        go: call_rows::Go,
+    },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
     SetHeads {
@@ -1579,6 +1583,25 @@ pub enum Action {
     MachinesReach {
         interface: String,
         on: bool,
+    },
+    /// The user's Show my agents (or Refresh): the provider's machines listed (`hosts`).
+    HostsRead,
+    /// What the listing said. The shell's alone.
+    HostsSaid {
+        result: Result<Vec<crate::hosts::Host>, String>,
+    },
+    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    HostAsk {
+        host: Option<String>,
+    },
+    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
+    HostConnect {
+        host: String,
+    },
+    /// How that goes (`hosts::Step`). The shell's alone.
+    HostStepped {
+        host: String,
+        step: crate::hosts::Step,
     },
     /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
     /// (`workers/jobs.json`). The shell's alone.
@@ -4149,6 +4172,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
@@ -4331,6 +4355,11 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -4647,6 +4676,11 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -4996,6 +5030,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -5365,6 +5400,12 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
+    /// The user asked for the provider's machines: list them (`Action::HostsSaid`).
+    HostsRead,
+    /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
+    HostConnect {
+        host: crate::hosts::Host,
+    },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
     WorkerJobDrop(TaskId),
@@ -6228,6 +6269,7 @@ pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
+pub mod call_rows;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -6704,6 +6746,9 @@ pub struct Model {
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
+    /// The provider's machines (Janus's agents) as listed, and the one being set up.
+    #[serde(skip)]
+    pub hosts: crate::hosts::Hosts,
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
@@ -7213,6 +7258,7 @@ impl Default for Model {
             cookie_import: None,
             workers: Vec::new(),
             pairing: None,
+            hosts: Default::default(),
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
             next_route: 0,
@@ -7931,6 +7977,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
             | Action::WebProfile { .. }
@@ -9313,6 +9360,7 @@ impl Model {
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -11672,6 +11720,11 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -11860,6 +11913,7 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
+            self.hosts = Default::default();
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -17007,6 +17061,7 @@ mod tests {
         Action::PageReload { .. },
         Action::WebAt { .. },
         Action::LinkOpen { .. },
+        Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
@@ -17314,6 +17369,11 @@ mod tests {
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
+        Action::HostsRead,
+        Action::HostsSaid { .. },
+        Action::HostAsk { .. },
+        Action::HostConnect { .. },
+        Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
         Action::TaskSuggest { .. },
@@ -17510,6 +17570,7 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: None,
         }
     }
 
@@ -17645,6 +17706,7 @@ mod tests {
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -18005,6 +18067,11 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
+            Action::HostsRead,
+            Action::HostsSaid { result: Ok(Vec::new()) },
+            Action::HostAsk { host: None },
+            Action::HostConnect { host: "h".into() },
+            Action::HostStepped { host: "h".into(), step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
@@ -18793,11 +18860,16 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead
+                    | Action::HostAsk { .. }
+                    | Action::HostConnect { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }
@@ -18976,6 +19048,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }
@@ -29348,11 +29421,16 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead
+                    | Action::HostAsk { .. }
+                    | Action::HostConnect { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }
@@ -29531,6 +29609,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }

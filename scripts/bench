@@ -4,6 +4,7 @@
   scripts/bench [--bin PATH] [--release] [--runs N] [--out DIR]
   scripts/bench --compare <base-ref> [--bin-before PATH --bin-after PATH] [--runs N] [--out DIR]
   scripts/bench --panes [..]    the side panes alone, about 40 s a side
+  scripts/bench --gif [..]      the long GIF alone, about 45 s a side
 
 Each instance is scripts/shot's (`Instance`): OTTOSPACE_E2E, its home and socket in a fresh
 temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the user's.
@@ -56,6 +57,12 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
   editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer (`editor`) at CI's window:
                        each key's request to its reply, which waits for the frame that draws it (ms),
                        p50 / p95 / max. Reported, no threshold.
+
+  long GIF             a GIF too long to keep decoded (960 × 872, 160 frames, 10 a second: scripts/shots/
+                       viewer-long-gif) in a viewer, at CI's window. Held to a threshold, as a busy
+                       machine moves them little: the app's CPU until it plays, its CPU per frame
+                       shown over 10 s, and the footprint it adds (a few frames, never all 535 MB).
+                       Reported: opened to playing, frames missed, a frame's p95 on the main thread.
 
   side panes           each side pane open over a large made-up home (`make_large`: 5 repositories with
                        114 checkouts, 307 tasks, 32 not done, a merged pull request a branch, 50
@@ -129,13 +136,17 @@ LIVE_REPEATS = 12
 # The side panes timed, and what a frame with one open may take (p95) in a release build.
 PANES = ["closed", "tasks", "repos", "agents", "routines", "skills", "history", "changes", "marks", "projects", "calendar", "machines"]
 PANE_LIMIT_MS = 10
+# The long GIF: its frames a second, and how long it is watched.
+GIF, GIF_FPS, GIF_S = os.path.join(SHOTS, "viewer-long-gif", "clip.gif"), 10, 10
 PANE_MOVES = 12
 THRESHOLDS += [(f"pane_{pane}_p50_ms", 0.25, 2.0, 0) for pane in PANES]
+THRESHOLDS += [("gif_first_cpu_ms", 0.5, 1000, 0), ("gif_frame_cpu_ms", 0.25, 10, 0), ("gif_added_mb", 0.5, 100, 0)]
 LIMITS = ("startup median +20% and +50 ms; RSS +25% and +10 MB; idle CPU above 2% of a core and +1 point; "
           "code city +25% and +100 ms (20,000 files: +150 ms); "
           "a spin of 9,500 files: a new picture's wait p50 +25% and +3 ms, repeated frames above 24 and +24; "
           "a spin the base made and this side did not; typing's key to screen p99 +25% and +4 ms (each run); "
           "the app's own share of a key (p99) above 8.3 ms on this side; typing the base timed and this side did not; "
+          "a long GIF's CPU until it plays +50% and +1 s, per frame +25% and +10 ms, the footprint it adds +50% and +100 MB; "
           f"a side pane's frame p50 +25% and +2 ms, or its p95 above {PANE_LIMIT_MS} ms in a release build.")
 
 
@@ -720,6 +731,55 @@ def editor_typing(binary, scratch):
         inst.close()
 
 
+def long_gif(binary):
+    """A GIF too long to keep decoded, playing in a viewer: see `long GIF` above. None: a build
+    that refuses it."""
+    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674"})
+    try:
+        read = lambda: shot.path_get(inst.state(), "state.viewers.1.read.status")
+        time.sleep(2)
+        idle = usage(inst.proc.pid)
+        start = time.perf_counter()
+        inst.ok({"cmd": "open_file", "path": GIF})
+        shown = lambda: inst.state()["counts"]["picture_frames"]
+        # Until it moves: its first frame may stand while the decoder starts.
+        inst.wait("the GIF playing", lambda: shown() or read() not in (None, "reading", "picture"), timeout=60, fail=False)
+        first, used = (time.perf_counter() - start) * 1000, usage(inst.proc.pid)
+        if not shown():
+            say(f"the long GIF never played: {read()}")
+            return None
+        begin = trace_events(inst)[-1]["ms"]
+        before, u0, since = shown(), usage(inst.proc.pid), time.perf_counter()
+        time.sleep(GIF_S)
+        frames, u1, wall = shown() - before, usage(inst.proc.pid), time.perf_counter() - since
+        if not frames:
+            say("the long GIF stopped")
+            return None
+        took = [e["took_ms"] for e in trace_events(inst) if e.get("ev") == "frame" and e["ms"] >= begin]
+        return {"first_cpu_ms": (used["cpu_s"] - idle["cpu_s"]) * 1000, "first_ms": first,
+                "frame_cpu_ms": (u1["cpu_s"] - u0["cpu_s"]) * 1000 / frames,
+                "missed": max(0, round(wall * GIF_FPS) - frames), "frame_p95_ms": pct(took, 95) or 0,
+                "added_mb": u1["footprint_mb"] - idle["footprint_mb"]}
+    finally:
+        inst.close()
+
+
+def gifs_of(sides):
+    """Each side's long GIF as metrics: the median of the runs it played in, and how many did."""
+    say(f"a long GIF ({MOTION_RUNS} runs a side) ...")
+    runs = {name: [] for name in sides}
+    for i in range(MOTION_RUNS):
+        for name in order_of(list(sides), i):
+            runs[name].append(long_gif(sides[name]))
+    out = {}
+    for name, rs in runs.items():
+        played = [r for r in rs if r]
+        out[name] = {"gif_played": len(played)}
+        if played:
+            out[name].update({f"gif_{key}": round(v, 1) for key, v in median_of(played).items()})
+    return out
+
+
 def stats(values):
     values = sorted(values)
     p90 = values[min(len(values) - 1, max(0, -(-len(values) * 9 // 10) - 1))]  # nearest rank
@@ -777,6 +837,8 @@ def startup_stats(r):
 def bench(sides, args, scratch):
     """`sides`: {name: binary}. Returns each side's numbers."""
     names = list(sides)
+    if args.gif:
+        return {name: {"release": args.release, **gif} for name, gif in gifs_of(sides).items()}, []
     timed = panes_of(sides, scratch)
     if args.panes:
         result = {name: {"release": args.release} for name in names}
@@ -833,6 +895,7 @@ def bench(sides, args, scratch):
     typed = {name: {kind: typing(sides[name], full, busy) for kind, full, busy in TYPING} for name in names}
     say("editor typing ...")
     edited = {name: editor_typing(sides[name], scratch) for name in names}
+    gifs = gifs_of(sides)
     result = {}
     for name in names:
         say(f"memory and CPU, {name} ({IDLE_S + STREAM_S + 20} s) ...")
@@ -857,6 +920,7 @@ def bench(sides, args, scratch):
             result[name]["editor_typing_p50_ms"] = round(edited[name]["p50"], 1)
             result[name]["editor_typing_p95_ms"] = round(edited[name]["p95"], 1)
             result[name]["editor_typing_max_ms"] = round(edited[name]["max"], 1)
+        result[name].update(gifs[name])
         result[name]["release"] = args.release
         add_panes(result[name], timed[name])
     return result, sorted(held)
@@ -894,6 +958,13 @@ ROWS = [
     ("editor_typing_p50_ms", "typing in a 2 MB Rust file: key to drawn, p50 (ms)"),
     ("editor_typing_p95_ms", "  p95 (ms)"),
     ("editor_typing_max_ms", "  max (ms)"),
+    ("gif_played", f"a long GIF: runs it played in, of {MOTION_RUNS}"),
+    ("gif_first_cpu_ms", "  CPU until it plays (ms)"),
+    ("gif_first_ms", "  opened to playing (ms)"),
+    ("gif_frame_cpu_ms", "  CPU a frame shown (ms)"),
+    ("gif_missed", f"  frames missed of {GIF_S * GIF_FPS} due"),
+    ("gif_frame_p95_ms", "  a frame on the main thread, p95 (ms)"),
+    ("gif_added_mb", "  footprint it adds (MB)"),
 ]
 
 
@@ -939,6 +1010,9 @@ def regressions(before, after, held):
     # A spin the base made and this side did not (no city, a failed spin): never a pass by absence.
     if "spin_9500_p99_ms" in before and "spin_9500_p99_ms" not in after:
         found.append("spin_9500: the base spun, this side did not")
+    played, base = after.get("gif_played", 0), before.get("gif_played", 0)
+    if played < base:
+        found.append(f"gif: played in {played} of {MOTION_RUNS} runs, the base in {base}")
     for kind in ("typing", "typing_busy", "typing_full"):
         if f"{kind}_total_p99_ms" in before and f"{kind}_total_p99_ms" not in after:
             found.append(f"{kind}: the base timed it, this side did not (or its run failed)")
@@ -1027,20 +1101,28 @@ def panes_table(result):
 def table(result, meta):
     names = list(result)
     first = result[names[0]]
-    if "startup_warm_ms" not in first:
+    # `--gif` alone: its rows, and no other table.
+    alone = "startup_warm_ms" not in first and "panes" not in first
+    rows = [row for row in ROWS if row[0].startswith("gif_") or not alone]
+    if "startup_warm_ms" not in first and not alone:
         lines = [f"Build: {meta['profile']}."] + panes_table(result)
         found = regressions(first, result[names[1]], []) if len(names) == 2 else slow_panes(first)
         lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
         return "\n".join(lines) + "\n"
-    runs, cold = len(first["startup_warm_ms"]["runs"]), len(first["startup_cold_ms"]["runs"])
-    lines = [f"Build: {meta['profile']}. Startups: median / p90 of {runs} runs (cold: {cold}).", ""]
+    if alone:
+        head, rest = f"Build: {meta['profile']}. The median of {MOTION_RUNS} runs a side.", []
+    else:
+        runs, cold = len(first["startup_warm_ms"]["runs"]), len(first["startup_cold_ms"]["runs"])
+        head = f"Build: {meta['profile']}. Startups: median / p90 of {runs} runs (cold: {cold})."
+        rest = motion_table(result) + spin_table(result) + typing_table(result) + panes_table(result)
+    lines = [head, ""]
     if len(names) == 1:
         lines += ["| | value |", "|---|---|"]
-        lines += [f"| {label} | {cell(result[names[0]], key)} |" for key, label in ROWS]
-        return "\n".join(lines + motion_table(result) + spin_table(result) + typing_table(result) + panes_table(result)) + "\n"
+        lines += [f"| {label} | {cell(result[names[0]], key)} |" for key, label in rows]
+        return "\n".join(lines + rest) + "\n"
     b, a = result[names[0]], result[names[1]]
     lines += [f"| | {names[0]} | {names[1]} | Δ |", "|---|---|---|---|"]
-    for key, label in ROWS:
+    for key, label in rows:
         vb, va = value(b, key), value(a, key)
         if vb is None or va is None:
             delta = ""
@@ -1050,7 +1132,7 @@ def table(result, meta):
     found = regressions(b, a, meta["startup_held"])
     lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
     lines += ["", "Thresholds: " + LIMITS]
-    lines += motion_table(result) + spin_table(result) + typing_table(result) + panes_table(result)
+    lines += rest
     return "\n".join(lines) + "\n"
 
 
@@ -1066,6 +1148,7 @@ def main():
     parser.add_argument("--out", default=os.path.join(REPO, ".bench"))
     parser.add_argument("--city-large", action="store_true", help="also spin 50,000, 60,000, 200,000 and 600,000 files (slow)")
     parser.add_argument("--panes", action="store_true", help="the side panes alone")
+    parser.add_argument("--gif", action="store_true", help="the long GIF alone")
     args = parser.parse_args()
     if args.runs < 1 or args.cold_runs < 1:
         parser.error("--runs and --cold-runs: at least 1")

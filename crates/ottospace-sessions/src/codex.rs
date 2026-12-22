@@ -1,6 +1,7 @@
 //! Codex. Rollouts: `<codex home>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<id>.jsonl`.
 //! Schema seen in codex-cli 0.166.0 and in rollouts from earlier 2026 versions.
 
+use ottospace_core::model::call_rows;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -334,16 +335,18 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             if cursor.edits && ottospace_core::transcript::keeps_reply(&label) {
                 track(&mut cursor.proofs, id.clone());
             }
-            // A memory save's arguments whole: its row reads its note and scope from them (`memory::row`).
-            let detail = payload["arguments"]
-                .as_str()
-                .filter(|_| cursor.words && label == ottospace_core::memory::TOOL)
-                .map(|args| {
-                    ottospace_core::transcript::Text::new(ottospace_core::transcript::cut(
-                        args,
-                        ottospace_core::glance::MAX_DETAIL,
-                    ))
-                });
+            let special = call_rows::special(&label);
+            if special.is_some_and(|special| special.go.is_some()) {
+                track(&mut cursor.goes, id.clone());
+            }
+            // The arguments whole where its row is read from them (`call_rows::SPECIAL`).
+            let whole = special.is_some_and(|special| special.keeps == call_rows::Keeps::Input);
+            let detail = payload["arguments"].as_str().filter(|_| cursor.words && whole).map(|args| {
+                ottospace_core::transcript::Text::new(ottospace_core::transcript::cut(
+                    args,
+                    ottospace_core::glance::MAX_DETAIL,
+                ))
+            });
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail, diff, gist: None });
             if kind == "web_search_call" {
                 // A web search is written once, when it is over.
@@ -362,6 +365,11 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let refined = cursor.refined.remove(&id);
             let (failed, station, summary) =
                 refined.map_or((false, None, None), |r| (r.failed, Some(r.station), Some(r.summary)));
+            // No record says an MCP call failed: `{"ok":true}` is a call done, anything else a refusal.
+            // Escaped where the output is a string of JSON.
+            let refused = cursor.goes.remove(&id)
+                && !ottospace_core::gist::output(&payload["output"]).text().replace('\\', "").contains(r#""ok":true"#);
+            let failed = failed || refused;
             // A proof call's reply, which names its piece.
             let output = cursor.proofs.remove(&id).then(|| ottospace_core::gist::output(&payload["output"]));
             emit(What::ToolEnd { id, failed, station, summary, output });
@@ -665,6 +673,46 @@ mod tests {
         let words = read(Cursor { words: true, ..Cursor::default() }).flatten();
         let row = words.and_then(|d| ottospace_core::memory::row(&d, ottospace_core::transcript::Call::Done, None));
         assert_eq!(row, Some(("Remembered · General".into(), "n".into())));
+    }
+
+    /// A pane's call keeps its arguments, for its row to open it again; one refused is a failed call.
+    #[test]
+    fn a_call_that_opened_a_pane_keeps_what_it_opened_and_whether_it_did() {
+        let call = |id: &str, tool: &str, args: &str| {
+            record(
+                "response_item",
+                json!({"type": "function_call", "call_id": id, "name": tool,
+                "namespace": "mcp__ottospace_task__", "arguments": args}),
+            )
+        };
+        let end = |id: &str, said: &str| {
+            record(
+                "response_item",
+                json!({"type": "function_call_output", "call_id": id, "output": [
+                    {"type": "input_text", "text": "Wall time: 0.0100 seconds\nOutput:"},
+                    {"type": "input_text", "text": said}]}),
+            )
+        };
+        let page = r#"{"url":"https://example.com/a"}"#;
+        let records = [
+            call("a", "open_file", r#"{"path":"/w/a.html"}"#),
+            end("a", r#"{"ok":true}"#),
+            call("b", "web_open", page),
+            end("b", "no such profile"),
+        ];
+        let (mut cursor, mut events) = (Cursor { words: true, ..Cursor::default() }, Vec::new());
+        records.iter().for_each(|r| record_events(r, &mut cursor, &mut events));
+        let mut details = Vec::new();
+        let mut failures = Vec::new();
+        for event in events {
+            match event.what {
+                What::ToolStart { detail, .. } => details.push(detail.map(|d| d.text().to_string())),
+                What::ToolEnd { failed, .. } => failures.push(failed),
+                _ => {}
+            }
+        }
+        assert_eq!(details, [Some(r#"{"path":"/w/a.html"}"#.to_string()), Some(page.to_string())]);
+        assert_eq!(failures, [false, true]);
     }
 
     #[test]
