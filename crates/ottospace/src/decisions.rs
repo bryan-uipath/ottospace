@@ -327,7 +327,8 @@ impl Workspace {
     /// full as a quote in the sender's colour, and what ↵ does. Plain text: data, never followed.
     fn draft_body(&self, id: u64, place: (usize, usize), cx: &mut Context<Self>) -> AnyElement {
         let Some(draft) = self.model.message_draft(id) else { return div().into_any_element() };
-        let (from, to) = (Subject::Task(draft.from), &draft.given.to);
+        // A call's member is shown as its task.
+        let (from, to) = (Subject::Task(self.model.tasks.host(draft.from)), &draft.given.to);
         let way = self.model.draft_way(draft);
         let named = match to {
             Subject::Task(id) => format!("task {id}"),

@@ -535,7 +535,7 @@ impl Model {
         }
         let inside = |dir: &str| crate::sessions::below(dir, &made.path);
         let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
-        let others = self.tasks.list.iter().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
+        let others = self.tasks.all().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
         let kept = if others {
             Some(Kept::Task)
         } else if self.terminal_in_but(&made.path, &self.closing_panes(id)) {
@@ -603,7 +603,7 @@ impl Model {
             }
             return;
         }
-        if let Some(task) = self.tasks.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.made = Some(crate::tasks::Made { removed: true, ..made.clone() });
         }
         let books = self.workbooks.default_gone(path, &made.repo);
@@ -673,7 +673,7 @@ impl Model {
             return false;
         }
         let set = |m: &mut Self, made: crate::tasks::Made| {
-            if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == id) {
+            if let Some(task) = m.tasks.get_mut(id) {
                 task.made = Some(made);
             }
         };
@@ -694,14 +694,14 @@ impl Model {
     pub(super) fn readded(&mut self, asked: &str, added: bool, effects: &mut Vec<Effect>) -> bool {
         let Some(at) = self.finish.readding.iter().position(|a| a == asked) else { return false };
         self.finish.readding.remove(at);
-        let of = self.tasks.list.iter().find(|t| t.made.as_ref().is_some_and(|made| made.asked == asked));
+        let of = self.tasks.all().find(|t| t.made.as_ref().is_some_and(|made| made.asked == asked));
         let Some((id, made)) = of.and_then(|t| Some((t.id, t.made.clone()?))) else { return true };
         let resumes = self.finish.resume.contains(&id);
         self.finish.resume.retain(|task| *task != id);
         if !added {
             return true;
         }
-        if let Some(task) = self.tasks.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.made = Some(crate::tasks::Made { removed: false, ..made.clone() });
         }
         if let Some(at) = self.finish.fell_back.iter().position(|(task, _)| *task == id) {

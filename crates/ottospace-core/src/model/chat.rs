@@ -425,7 +425,7 @@ impl Model {
     pub(crate) fn task_handoff(&mut self, id: crate::tasks::TaskId, given: crate::handoff::Given, at: u64) {
         let Ok(given) = given.checked() else { return };
         let runner = self.runner_of(&Subject::Task(id)).map(|runner| runner.name().to_string());
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
         // A new one comes folded, as the first: only the user's click opens it.
@@ -1151,7 +1151,7 @@ impl Model {
 
     pub(super) fn queue_mut(&mut self, subject: &Subject) -> Option<&mut Vec<Queued>> {
         let id = subject.task()?;
-        self.tasks.list.iter_mut().find(|task| task.id == id).map(|task| &mut task.queued)
+        self.tasks.get_mut(id).map(|task| &mut task.queued)
     }
 
     /// The composer emptied: what it held, its images too, was queued.
@@ -1223,7 +1223,7 @@ impl Model {
     /// `text` as a queued message, with an id no other has had in this run, nor in the tasks read
     /// back.
     pub(super) fn queued(&mut self, text: String, images: Vec<Pasted>) -> Queued {
-        let kept = self.tasks.list.iter().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
+        let kept = self.tasks.all().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
         let id = self.queue_next.max(kept.map_or(1, |id| id + 1));
         self.queue_next = id + 1;
         Queued { id, text, images, device: false, draft: None }
@@ -2297,8 +2297,8 @@ impl Model {
             self.compose_images.clear();
         }
         // A done task's may come back with it (undone): kept until it is cleaned away, or gone.
-        let tasks = self.tasks.list.iter().filter(|task| task.state != State::Cleaned);
-        let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().flat_map(|q| q.images.iter()));
+        let tasks = self.tasks.all().filter(|task| task.state != State::Cleaned);
+        let queued = self.tasks.all().flat_map(|task| task.queued.iter().flat_map(|q| q.images.iter()));
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
