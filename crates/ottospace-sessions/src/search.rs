@@ -544,7 +544,7 @@ mod tests {
         assert!(!same_repository(&app, &other) && !same_repository(&app, &nested));
         // A folder whose `.git`, a file or a link, points into a repository that does not name it.
         let [file, link, wt_link] = ["file", "link", "wt-link"].map(|name| root.0.join(name));
-        [&file, &link, &wt_link].map(|dir| fs::create_dir_all(dir).unwrap());
+        [&file, &link, &wt_link].iter().for_each(|dir| fs::create_dir_all(dir).unwrap());
         fs::copy(wt.join(".git"), file.join(".git")).unwrap();
         std::os::unix::fs::symlink(app.join(".git"), link.join(".git")).unwrap();
         std::os::unix::fs::symlink(wt.join(".git"), wt_link.join(".git")).unwrap();
