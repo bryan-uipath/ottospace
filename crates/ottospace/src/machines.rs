@@ -519,7 +519,7 @@ impl Workspace {
                 ));
             children.push(buttons.into_any_element());
         }
-        if listing.making {
+        if hosts.making.contains(key) {
             children.push(hint("Making one… it can take minutes. It is listed once it is there."));
         }
         if listing.list.is_none() {
@@ -529,6 +529,7 @@ impl Workspace {
             let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
             line.child(why.to_string()).into_any_element()
         };
+        children.extend(hosts.unmade.get(key).map(|why| failed(&format!("Not made: {why}"))));
         children.extend(listing.why.as_deref().map(failed));
         if listing.list.as_ref().is_some_and(Vec::is_empty) {
             children.push(hint("None listed."));
@@ -559,8 +560,9 @@ impl Workspace {
                 (Some(_), _) => Vec::new(),
                 _ if going => Vec::new(),
                 _ if ending => vec![
-                    button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
+                    // Keep where ⋯ was: a double-click on ⋯ deletes nothing.
                     button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
+                    button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
                 ],
                 (None, true) => vec![
                     button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),

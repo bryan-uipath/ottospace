@@ -1607,8 +1607,6 @@ pub enum Action {
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
         ask: crate::hosts::Ask,
-        /// The commands it ran by, as `HostsSaid`'s.
-        by: Box<crate::settings::Provider>,
         result: Result<(), String>,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
@@ -4679,6 +4677,8 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            // A command begun ends, the flag on or off.
+            Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4694,7 +4694,6 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostDo { .. }
-            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -11942,7 +11941,9 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
-            self.hosts = Default::default();
+            // A making or a deletion goes on: its end is still told.
+            let was = std::mem::take(&mut self.hosts);
+            (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -12023,6 +12024,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its machine is being deleted: no task starts there.
+            Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
             // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
             // the same job, which the worker's journal runs once.
@@ -18102,11 +18105,7 @@ mod tests {
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
-            Action::HostDone {
-                ask: crate::hosts::Ask::Create("p".into()),
-                by: Default::default(),
-                result: Err(text()),
-            },
+            Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },

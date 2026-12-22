@@ -997,7 +997,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
-                hosts::News::Done(ask, by, result) => Action::HostDone { ask, by, result },
+                hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
                     let now = self.model.workers_reach.providers.get(&host.provider);
@@ -1250,7 +1250,8 @@ impl Workspace {
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();
             let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
-            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": of.making, "why": of.why })
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": h.making.contains(key),
+                    "unmade": h.unmade.get(key), "why": of.why })
         };
         serde_json::json!({
             "providers": providers.iter().map(provider).collect::<Vec<_>>(),

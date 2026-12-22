@@ -58,6 +58,7 @@ impl Model {
             }
             Action::HostsRead { provider } => {
                 let Some(by) = self.workers_reach.providers.get(&provider).cloned() else { return };
+                self.hosts.unmade.remove(&provider);
                 let listing = self.hosts.of.entry(provider.clone()).or_default();
                 if !listing.reading {
                     listing.why = None;
@@ -71,10 +72,14 @@ impl Model {
                 }
                 let Some(listing) = self.hosts.of.get_mut(&provider).filter(|l| l.reading) else { return };
                 listing.reading = false;
+                if std::mem::take(&mut listing.again) {
+                    return self.read_hosts(provider, by, effects);
+                }
                 match result {
                     Ok(list) => (listing.list, listing.why) = (Some(list), None),
                     Err(why) => listing.why = Some(why),
                 }
+                self.host_gone(&provider, effects);
                 self.hosts.prune();
             }
             Action::HostAsk { ask } => {
@@ -87,33 +92,24 @@ impl Model {
                     self.host_do(ask, effects);
                 }
             }
-            Action::HostDone { ask, by, result } => {
-                let (HostAsk::Create(provider) | HostAsk::Delete(HostId { provider, .. })) = &ask else { return };
-                if self.workers_reach.providers.get(provider) != Some(&*by) {
-                    return;
-                }
-                match ask {
-                    HostAsk::Create(provider) => {
-                        let Some(listing) = self.hosts.of.get_mut(&provider).filter(|l| l.making) else { return };
-                        listing.making = false;
-                        listing.why = result.err().map(|why| format!("Not made: {why}"));
-                        // Made or not, what is there now: a machine may be half made.
-                        self.read_hosts(provider, by, effects);
+            Action::HostDone { ask, result } => {
+                let provider = match ask {
+                    HostAsk::Create(provider) if self.hosts.making.remove(&provider) => {
+                        self.hosts.unmade.extend(result.err().map(|why| (provider.clone(), why)));
+                        provider
                     }
                     HostAsk::Delete(host) if self.hosts.deleting.as_ref() == Some(&host) => {
-                        self.hosts.deleting = None;
-                        if let Err(why) = result {
-                            self.hosts.failed = Some((host, format!("Not deleted: {why}")));
-                            return;
-                        }
-                        if let Some(worker) = self.host_worker(&host).map(|w| w.id) {
-                            self.remove_worker(worker, effects);
-                        }
-                        let lists = self.hosts.of.values_mut().filter_map(|l| l.list.as_mut());
-                        lists.for_each(|list| list.retain(|h| h.id != host));
-                        self.hosts.prune();
+                        self.hosts.ended = Some(result);
+                        host.provider
                     }
-                    _ => {}
+                    _ => return,
+                };
+                // Well or not, the list says what is there now. None on show (the settings changed): none read.
+                match self.workers_reach.providers.get(&provider).cloned() {
+                    Some(by) if self.hosts.of.contains_key(&provider) => {
+                        self.read_hosts(provider, by.into(), effects);
+                    }
+                    _ => self.host_gone(&provider, effects),
                 }
             }
             Action::HostStepped { host, step } => {
@@ -189,7 +185,7 @@ impl Model {
             Action::RunHere { .. } => {}
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
-                if paired && !self.task_started(task) {
+                if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
                     self.tasks.set_machine(task, machine);
                     self.keep_alias(task);
                 }
@@ -258,6 +254,9 @@ impl Model {
     pub(crate) fn worker_takes(&self, w: &Worker, repo: Option<&str>, agent: Option<&str>) -> Result<(), String> {
         if w.link != Link::Up {
             return Err(format!("{} is {}", w.name, w.state(self.now).word()));
+        }
+        if self.leaving(w.id) {
+            return Err(format!("{} is being deleted", w.name));
         }
         let alias = repo.map(|name| self.repo_of(name).unwrap_or(name));
         let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
@@ -389,12 +388,14 @@ impl Model {
         match ask {
             HostAsk::Connect(id) => self.hosts.connecting.is_none() && self.host_fits(id).is_some(),
             HostAsk::Create(key) => {
-                let making = self.hosts.of.get(key).is_none_or(|l| l.making || l.list.is_none());
-                provider(key).is_some_and(|p| p.create.is_some()) && !making
+                let listed = self.hosts.of.get(key).is_some_and(|l| l.list.is_some());
+                provider(key).is_some_and(|p| p.create.is_some()) && listed && !self.hosts.making.contains(key)
             }
             HostAsk::Delete(id) => {
-                let busy = self.host_worker(id).is_some_and(|w| w.state(self.now) == workers::State::Busy);
-                let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| at == id);
+                // By its id alone: two providers may list the same machine.
+                let same = |at: &HostId| at.id == id.id;
+                let busy = self.workers.iter().any(|w| w.host.as_ref().is_some_and(same) && self.worker_in_use(w));
+                let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| same(at));
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
@@ -412,8 +413,9 @@ impl Model {
                 effects.push(Effect::HostConnect { host });
             }
             HostAsk::Create(provider) => {
-                let (Some(by), Some(listing)) = (by(&provider), self.hosts.of.get_mut(&provider)) else { return };
-                (listing.making, listing.why) = (true, None);
+                let Some(by) = by(&provider) else { return };
+                self.hosts.unmade.remove(&provider);
+                self.hosts.making.insert(provider.clone());
                 effects.push(Effect::HostCreate { provider, by });
             }
             HostAsk::Delete(host) => {
@@ -426,8 +428,49 @@ impl Model {
     }
 
     fn read_hosts(&mut self, provider: String, by: Box<crate::settings::Provider>, effects: &mut Vec<Effect>) {
-        self.hosts.of.entry(provider.clone()).or_default().reading = true;
+        let listing = self.hosts.of.entry(provider.clone()).or_default();
+        if listing.reading {
+            listing.again = true;
+            return;
+        }
+        listing.reading = true;
         effects.push(Effect::HostsRead { provider, by });
+    }
+
+    /// `provider`'s list read (or none to read) once a deletion ended: the machine gone, its worker
+    /// goes; else its row says so.
+    fn host_gone(&mut self, provider: &str, effects: &mut Vec<Effect>) {
+        let Some(host) = self.hosts.deleting.clone().filter(|h| h.provider == provider) else { return };
+        let Some(ended) = self.hosts.ended.take() else { return };
+        self.hosts.deleting = None;
+        let unread = self.hosts.of.get(provider).is_some_and(|l| l.why.is_some());
+        let why = match ended {
+            Err(why) => format!("Not deleted: {why}"),
+            Ok(()) if unread => "Deleted, but the list could not be read: Refresh.".into(),
+            Ok(()) if self.hosts.find(&host).is_some() => "Its delete ended, but it is still listed: Refresh.".into(),
+            Ok(()) => {
+                if let Some(worker) = self.host_worker(&host).map(|w| w.id) {
+                    self.remove_worker(worker, effects);
+                }
+                return;
+            }
+        };
+        self.hosts.failed = Some((host, why));
+    }
+
+    /// Whether `worker` runs a task, or may: one sent or waiting for its link, or its last word's
+    /// jobs; until its lease, its link lost, has ended them.
+    pub(crate) fn worker_in_use(&self, w: &Worker) -> bool {
+        let over = matches!(w.link, Link::Lost { since }
+            if w.offline_limit > 0 && self.now >= since.saturating_add(w.offline_limit));
+        let job = |t: &crate::tasks::Task| t.job.as_ref().is_some_and(workers::Job::resumes);
+        let tasks = || self.worker_tasks(w.id).into_iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
+        !over && (w.vitals.is_some_and(|v| v.jobs > 0) || tasks())
+    }
+
+    /// Whether `worker`'s machine is being deleted.
+    pub(crate) fn leaving(&self, worker: WorkerId) -> bool {
+        self.hosts.deleting.as_ref().and_then(|host| self.host_worker(host)).is_some_and(|w| w.id == worker)
     }
 
     /// The tasks on `worker` not done, oldest first: what its row shows open.
@@ -524,7 +567,8 @@ impl Model {
     /// Where `draft` would run and why: its chip (`workers::suggest`). This Mac with the flag off.
     pub fn machine_for(&self, draft: &Draft) -> Choice {
         let on = self.features.on(crate::features::Feature::Workers);
-        let workers = if on { self.workers.as_slice() } else { &[] };
+        let staying = self.workers.iter().filter(|w| on && !self.leaving(w.id));
+        let workers: Vec<Worker> = staying.cloned().collect();
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // A worktree's `>name` asks for its repository: a worker grants a repository by its name.
         let alias = draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name));
@@ -545,7 +589,7 @@ impl Model {
             last,
             words: &draft.title,
         };
-        workers::suggest(workers, &ask)
+        workers::suggest(&workers, &ask)
     }
 
     /// The machine a task filed from the user's own line takes: its `%` tag's, if that worker
@@ -1189,7 +1233,10 @@ mod tests {
         m.update(settings(r#", "create": ["vms", "new"], "delete": ["vms", "rm", "{id}"]"#));
         list(&mut m);
         let by = Box::new(m.workers_reach.providers["lab"].clone());
-        let done = |ask: &HostAsk, result| Action::HostDone { ask: ask.clone(), by: by.clone(), result };
+        let done = |ask: &HostAsk, result| Action::HostDone { ask: ask.clone(), result };
+        let here = Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
+        let said =
+            |list: &[Host]| Action::HostsSaid { provider: "lab".into(), by: by.clone(), result: Ok(list.to_vec()) };
         assert!(user(&mut m, yes(&create)).is_empty(), "not before its confirm shows");
         user(&mut m, ask(&delete));
         assert!(user(&mut m, yes(&create)).is_empty(), "another's confirm");
@@ -1201,25 +1248,63 @@ mod tests {
         // Made or not, the list is read again.
         let read = [Effect::HostsRead { provider: "lab".into(), by: by.clone() }];
         assert_eq!(shell(&mut m, done(&create, Err("no quota".into()))), read);
-        assert_eq!(m.hosts.of["lab"].why.as_deref(), Some("Not made: no quota"));
+        shell(&mut m, said(&[here.clone()]));
+        assert_eq!(m.hosts.unmade["lab"], "no quota", "said once the list is read too");
         assert!(shell(&mut m, done(&create, Ok(()))).is_empty(), "none is being made");
-        // Its worker: busy, it stays.
+        // A list asked for before the making ended is of before it: read once more.
+        user(&mut m, ask(&create));
+        user(&mut m, yes(&create));
+        user(&mut m, Action::HostsRead { provider: "lab".into() });
+        assert!(shell(&mut m, done(&create, Ok(()))).is_empty(), "one read at a time");
+        assert_eq!(shell(&mut m, said(&[])), read);
+        assert_eq!(m.hosts.all().count(), 1, "the older list is not taken");
+        shell(&mut m, said(&[here.clone()]));
+        // Its worker in use, it stays: by its last word, the link up or lost until the lease ends; by a job
+        // sent; under another provider's name.
         let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
-        m.workers.push(Worker { host: Some(id.clone()), vitals: Some(busy), ..atlas() });
-        user(&mut m, ask(&delete));
-        assert_eq!(m.hosts.asked, None, "a task runs there");
-        m.workers[0].vitals = None;
+        m.workers.push(Worker { host: Some(id.clone()), vitals: Some(busy), offline_limit: 50, ..atlas() });
+        m.now = 100;
+        let may = |m: &Model| m.host_may(&delete);
+        assert!(!may(&m), "a task runs there");
+        m.workers[0].link = Link::Lost { since: 60 };
+        assert!(!may(&m), "it runs on for its lease");
+        m.workers[0].host = Some(HostId { provider: "other".into(), ..id.clone() });
+        assert!(!may(&m), "the same machine");
+        m.workers[0].host = Some(id.clone());
+        m.now = 110;
+        assert!(may(&m), "its lease ended them");
+        (m.workers[0].vitals, m.workers[0].link) = (None, Link::Up);
+        let task = on_atlas(&mut m, workers::JobState::Sent);
+        assert!(!may(&m), "sent, not in its vitals yet");
+        m.tasks.set_job(task, None);
+        m.agents.clear();
         user(&mut m, ask(&delete));
         assert_eq!(user(&mut m, yes(&delete)), [Effect::HostDelete { host: id.clone(), by: by.clone() }]);
+        // As it goes: not set up, given no task, and the settings changed do not end it.
         user(&mut m, ask(&HostAsk::Connect(id.clone())));
-        assert_eq!(m.hosts.asked, None, "not as it goes");
-        shell(&mut m, done(&delete, Err("no".into())));
-        assert_eq!((m.workers.len(), m.hosts.all().count()), (1, 1), "still there");
-        assert_eq!(m.hosts.failed, Some((id.clone(), "Not deleted: no".into())));
+        assert_eq!(m.hosts.asked, None);
+        let worker = m.workers[0].clone();
+        assert_eq!(m.worker_takes(&worker, Some("web"), None), Err("atlas is being deleted".into()));
+        assert_eq!(m.machine_for(&m.draft("fix it %atlas >web")).machine, None);
+        assert_eq!(m.agent_start(&Subject::Task(task)), None);
+        let renamed = r#", "name": "Lab", "create": ["vms", "new"], "delete": ["vms", "rm", "{id}"]"#;
+        m.update(settings(renamed));
+        assert_eq!(m.hosts.deleting, Some(id.clone()));
+        m.update(settings(r#", "create": ["vms", "new"], "delete": ["vms", "rm", "{id}"]"#));
+        list(&mut m);
+        // Failed, or still listed: its worker stays.
+        for (result, why) in [(Err("no".into()), "Not deleted: no"), (Ok(()), "still listed")] {
+            m.hosts.deleting = Some(id.clone());
+            assert_eq!(shell(&mut m, done(&delete, result)), read);
+            shell(&mut m, said(&[here.clone()]));
+            assert_eq!((m.workers.len(), m.hosts.deleting.clone()), (1, None));
+            assert!(m.hosts.failed.as_ref().is_some_and(|(_, said)| said.contains(why)), "{:?}", m.hosts.failed);
+        }
         user(&mut m, ask(&delete));
         user(&mut m, yes(&delete));
         let gone = m.workers[0].id;
-        assert_eq!(shell(&mut m, done(&delete, Ok(()))), [Effect::WorkerForget(gone)]);
+        assert_eq!(shell(&mut m, done(&delete, Ok(()))), read);
+        assert_eq!(shell(&mut m, said(&[])), [Effect::WorkerForget(gone)]);
         assert_eq!((m.workers.len(), m.hosts.all().count(), m.hosts.deleting.clone()), (0, 0, None));
     }
 

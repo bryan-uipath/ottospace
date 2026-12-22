@@ -1014,7 +1014,7 @@ pub struct Provider {
     /// Makes one, and ends once it is made: `["vms", "create", "--wait"]`. Asks nothing.
     #[serde(default)]
     pub create: Option<Vec<String>>,
-    /// Deletes `{id}` for good. Asks nothing: the user has confirmed.
+    /// Deletes `{id}` for good, and ends once it is gone. Asks nothing: the user has confirmed.
     #[serde(default)]
     pub delete: Option<Vec<String>>,
 }

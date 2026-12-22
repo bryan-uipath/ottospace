@@ -408,15 +408,12 @@ impl Workspace {
                     _ => Action::WorkerRemove { worker },
                 })
             }
-            ("host-list", _) => {
+            ("host-list" | "host-new" | "host-create", _) => {
                 let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
-                provider.cloned().map(|provider| Action::HostsRead { provider })
-            }
-            ("host-new" | "host-create", _) => {
-                let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
-                provider.cloned().map(Ask::Create).map(|ask| match kind {
-                    "host-new" => Action::HostAsk { ask: Some(ask) },
-                    _ => Action::HostDo { ask },
+                provider.cloned().map(|provider| match kind {
+                    "host-list" => Action::HostsRead { provider },
+                    "host-new" => Action::HostAsk { ask: Some(Ask::Create(provider)) },
+                    _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
             ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),

@@ -2150,7 +2150,7 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
-| `delete` | optional: deletes `{id}` for good, asking nothing: ottospace has asked |
+| `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
@@ -2163,7 +2163,8 @@ runs there. Tasks there run as you, with the sign-ins the machine holds (`claude
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker; not while a task runs there.
+`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.
 

@@ -53,7 +53,7 @@ const CARRY: &str = r#"exec "$b" carry"#;
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
     /// A machine made, or deleted.
-    Done(Ask, Box<Provider>, Result<(), String>),
+    Done(Ask, Result<(), String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -122,7 +122,7 @@ impl Machines {
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
-            let _ = tx.send(News::Done(ask, provider, done));
+            let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();
         });
     }

@@ -2,7 +2,7 @@
 //! a command their settings name (`workers.providers`), one of them set up as a worker over the SSH
 //! command beside it, on the user's word. Pure: the shell runs both and says what came of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,9 +84,9 @@ pub struct Listing {
     /// `None`: never listed; the user asks (`Action::HostsRead`).
     pub list: Option<Vec<Host>>,
     pub reading: bool,
-    /// Its `create` runs.
-    pub making: bool,
-    /// Why the last listing, or making, failed.
+    /// The one being read is of before a machine was made or deleted: read once more after it.
+    pub again: bool,
+    /// Why the last listing failed.
     pub why: Option<String>,
 }
 
@@ -98,7 +98,14 @@ pub struct Hosts {
     /// The confirm on show.
     pub asked: Option<Ask>,
     pub connecting: Option<(HostId, Stage)>,
+    /// The providers whose `create` runs. This and `deleting` outlive a change of the settings: the
+    /// command goes on.
+    pub making: BTreeSet<String>,
+    /// Why a provider's last making failed, until the next, or its list is asked for.
+    pub unmade: BTreeMap<String, String>,
     pub deleting: Option<HostId>,
+    /// How that deletion's command ended: the list read now says whether the machine is gone.
+    pub ended: Option<Result<(), String>>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
@@ -121,7 +128,10 @@ impl Hosts {
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
-        self.deleting = self.deleting.take().filter(|id| was.get(&id.provider) == now.get(&id.provider));
+        // Its command ended, and no list is coming to say it is gone.
+        if self.ended.is_some() && self.deleting.as_ref().is_some_and(|id| !self.of.contains_key(&id.provider)) {
+            (self.deleting, self.ended) = (None, None);
+        }
     }
 
     /// A confirm of what is listed no more goes.
