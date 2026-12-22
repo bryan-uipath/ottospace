@@ -408,14 +408,15 @@ cargo build --release -p ottospace-worker --bin ottospace-worker --target x86_64
 Copy `target/x86_64-unknown-linux-musl/release/ottospace-worker` there (static: any distribution), then on it:
 
 ```sh
-ottospace-worker pair <the Mac's address>   # the code, then the digits, as on Windows
+ottospace-worker pair <the Mac's address>:7879   # the code, then the digits, as on Windows
 ottospace-worker policy policy.json         # {"folders":[{"alias":"app","path":"/home/me/app","write":true}],"main_approves_shell":true}
 ottospace-worker start-at-login on          # a systemd user unit
 systemctl --user daemon-reload && systemctl --user start ottospace-worker
 loginctl enable-linger                      # start at boot, before any login
 ```
 
-Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's address `127.0.0.1` there.
+Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's address
+`127.0.0.1:7879` there. Else an IP or a DNS name: the static build resolves no `.local` name.
 
 ## Releasing
 

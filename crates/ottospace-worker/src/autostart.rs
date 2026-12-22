@@ -8,6 +8,9 @@
 #[cfg(unix)]
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
+use ottospace_core::runner::RunnerId;
+
 use crate::home::{self, Home};
 
 #[cfg(target_os = "macos")]
@@ -64,11 +67,26 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
     if on {
         std::fs::create_dir_all(&wants).map_err(|e| said(&wants, e))?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let vars = ["OTTOSPACE_HOME", "PATH"].iter().filter_map(|k| Some((*k, std::env::var(k).ok()?)));
-        home::write_private(&entry, unit(&exe.to_string_lossy(), vars).as_bytes()).map_err(|e| said(&entry, e))?;
+        home::write_private(
+            &entry,
+            unit(&exe.to_string_lossy(), kept(|k| std::env::var(k).ok()).into_iter()).as_bytes(),
+        )
+        .map_err(|e| said(&entry, e))?;
         std::os::unix::fs::symlink(PathBuf::from("..").join(UNIT), &link).map_err(|e| said(&link, e))?;
     }
     Ok(entry.display().to_string())
+}
+
+/// The variables the unit keeps: `PATH`, and the folders named for the worker and for each runner
+/// (its sign-in is there, and no job may be given it), absolute: a unit starts elsewhere.
+#[cfg(target_os = "linux")]
+fn kept(var: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
+    let runners = RunnerId::ALL.iter().filter_map(|r| Some(r.spec().confined?.config_env));
+    let folders = std::iter::once("OTTOSPACE_HOME").chain(runners).filter_map(|k| {
+        let folder = std::path::absolute(var(k).filter(|v| !v.is_empty())?).ok()?;
+        Some((k, folder.to_str()?.to_string()))
+    });
+    folders.chain(var("PATH").map(|v| ("PATH", v))).collect()
 }
 
 /// The user's own units; a test run's in its home, never the user's.
@@ -220,6 +238,17 @@ mod unit_tests {
         assert!(u.contains("\nExecStart=\"/opt/a b/50%%/\\\"w\\\"\" run\n"), "{u}");
         assert!(u.contains("\nEnvironment=\"PATH=/x\\\\y:/bin\"\n"), "{u}");
         assert_eq!(unit_word("a\nExecStart=x"), r#""a\nExecStart=x""#, "one line, whatever it holds");
+    }
+
+    #[test]
+    fn the_unit_keeps_the_folders_named_here_absolute() {
+        let here = std::env::current_dir().unwrap().join("mine").to_str().unwrap().to_string();
+        let kept = kept(|k| match k {
+            "OTTOSPACE_HOME" | "CLAUDE_CONFIG_DIR" => Some("mine".into()),
+            "PATH" => Some("/bin".into()),
+            _ => None,
+        });
+        assert_eq!(kept, [("OTTOSPACE_HOME", here.clone()), ("CLAUDE_CONFIG_DIR", here), ("PATH", "/bin".into())]);
     }
 }
 

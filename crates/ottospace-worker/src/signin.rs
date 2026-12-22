@@ -147,11 +147,16 @@ fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
 }
 
 /// Every confined runner's config folder of the user's, the default too (it may still hold a
-/// sign-in): no job's folder holds one or is in one.
+/// sign-in), and the sign-in's file, which may be a link elsewhere: no job's folder holds one or is
+/// in one.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn user_dirs() -> Vec<PathBuf> {
     let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
-    dirs.flat_map(|c| user_dir_list(&c.sign_in, c.config_env)).collect()
+    dirs.flat_map(|c| {
+        let dirs = user_dir_list(&c.sign_in, c.config_env);
+        dirs.into_iter().flat_map(move |d| [d.join(c.sign_in.file), d])
+    })
+    .collect()
 }
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,
@@ -176,6 +181,13 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sign-in's file may be a link into a folder that would be granted.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_sign_ins_file_is_kept_from_jobs_too() {
+        assert!(user_dirs().iter().any(|d| d.ends_with(".claude/.credentials.json")));
+    }
 
     /// `sh` for a child that outlives it: unix only.
     #[cfg(unix)]

@@ -58,9 +58,12 @@ pub(crate) fn guard(program: &str, args: &[&str]) -> Result<(), String> {
     std::process::exit(status.code().unwrap_or(1));
 }
 
-/// The CLI's exit. Every other child is reaped on the way: on Linux the job's orphans are the
+/// The CLI's exit. On Linux every other child is reaped on the way: the job's orphans are the
 /// guard's, and would stay as zombies until the job ends.
 fn wait(mut child: Child) -> std::io::Result<ExitStatus> {
+    #[cfg(target_os = "macos")]
+    return child.wait();
+    #[cfg(target_os = "linux")]
     loop {
         let mut status = 0;
         // SAFETY: an int it writes.

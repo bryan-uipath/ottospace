@@ -125,7 +125,7 @@ mod creds {
             format!("no secure store: systemd-creds {verb} (systemd 256 or later): {why}; the worker stays offline")
         };
         let mut child = Command::new("systemd-creds")
-            .args([verb, "--user", "--name=ottospace-worker", "-", "-"])
+            .args(["--user", "--name=ottospace-worker", verb, "-", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

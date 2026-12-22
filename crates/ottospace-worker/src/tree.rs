@@ -4,7 +4,7 @@
 //! `proc_pidfdinfo`, on Linux `/proc/<pid>/fd`); its leader's process group and session; and the parent links from any
 //! process found. (An environment variable would not do: macOS shows no other process's
 //! environment.) Each is stopped (`SIGSTOP`) as found, so it cannot fork while the search goes on;
-//! once a full pass finds no more, all are killed, then looked for again.
+//! once a full pass finds no more, all are killed, the leader last, then looked for again.
 //!
 //! Not found, so not ended: a process with none of the three, i.e. one that both left the tree
 //! (its parent gone, a session of its own) and closed the mark (Python's `subprocess` closes
@@ -12,10 +12,12 @@
 //! `launchctl`, an XPC service), or one forked after a pass's list that leaves the tree just as
 //! its parent ends. On Linux the guard is the job's subreaper (`guard.rs`): what leaves the tree
 //! becomes its child, so only what another service started (`systemd-run`, `at`) is not found while
-//! the guard lives. A process found but not ended (another user's: setuid) is a
+//! the guard lives. A process found but not ended (another user's: setuid, `sudo`) is a
 //! survivor: listed, never called stopped.
 
 use std::collections::BTreeSet;
+use std::os::fd::AsRawFd;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
@@ -28,19 +30,31 @@ pub(crate) const MARK_FD: i32 = 4;
 pub(crate) struct Mark {
     dev: u32,
     ino: u64,
+    /// Its mount, as `fdinfo` says it: told without asking a filesystem.
+    #[cfg(target_os = "linux")]
+    mnt: u64,
 }
 
 impl Mark {
     pub(crate) fn of(path: &Path) -> Option<Self> {
-        let m = std::fs::metadata(path).ok()?;
-        Some(Self { dev: m.dev() as u32, ino: m.ino() })
+        Self::at(std::fs::File::open(path).ok()?.as_raw_fd())
     }
 
     /// The mark this process holds on `MARK_FD`, if any.
     pub(crate) fn held() -> Option<Self> {
+        Self::at(MARK_FD)
+    }
+
+    fn at(fd: i32) -> Option<Self> {
         // SAFETY: `fstat` only writes the buffer it is given.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        (unsafe { libc::fstat(MARK_FD, &mut st) } == 0).then_some(Self { dev: st.st_dev as u32, ino: st.st_ino })
+        (unsafe { libc::fstat(fd, &mut st) } == 0).then_some(())?;
+        Some(Self {
+            dev: st.st_dev as u32,
+            ino: st.st_ino,
+            #[cfg(target_os = "linux")]
+            mnt: fd_field(&std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?, "mnt_id:")?,
+        })
     }
 }
 
@@ -62,7 +76,7 @@ pub(crate) struct Proc {
 
 /// The system's processes and signals; a fake in the tests.
 pub(crate) trait Procs {
-    /// This user's processes, `marked` for `mark`.
+    /// This user's processes (Linux: everyone's), `marked` for `mark`.
     fn list(&self, mark: Option<Mark>) -> Vec<Proc>;
     /// False if it could not be signalled (gone, or not ours).
     fn signal(&self, pid: i32, signal: i32) -> bool;
@@ -70,7 +84,7 @@ pub(crate) trait Procs {
 
 /// Ends the job of `mark` (none: its mark is gone); `leader`: its group's and session's id while
 /// the leader is known to be its own (not yet reaped). `between`: called once every process found
-/// is stopped, before the kills (the driver's own `killpg`). Never touches `me`. Returns the
+/// but the leader is killed (the driver's own `killpg`). Never touches `me`. Returns the
 /// survivors.
 pub(crate) fn sweep(
     procs: &impl Procs,
@@ -112,6 +126,17 @@ pub(crate) fn sweep(
             procs.signal(pid, libc::SIGSTOP);
             found.insert(pid);
         }
+    }
+    // All but the leader first: on Linux it is the guard, and what leaves the tree becomes its child
+    // only while it lives. Until none left can be signalled.
+    for _ in 0..40 {
+        let left: Vec<i32> =
+            procs.list(mark).iter().filter(|p| Some(p.pid) != leader && ours(p, &found)).map(|p| p.pid).collect();
+        found.extend(&left);
+        if left.into_iter().filter(|pid| procs.signal(*pid, libc::SIGKILL)).count() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
     between();
     for _ in 0..40 {
@@ -166,20 +191,17 @@ impl Procs for System {
         }
     }
 
+    /// Every user's, by bytes: a name may be no UTF-8, and a `sudo` in the job's tree is a survivor,
+    /// never missed.
     #[cfg(target_os = "linux")]
     fn list(&self, mark: Option<Mark>) -> Vec<Proc> {
-        // SAFETY: no arguments, no failure.
-        let uid = unsafe { libc::getuid() };
         let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
         entries
             .flatten()
             .filter_map(|e| {
                 let pid: i32 = e.file_name().to_str()?.parse().ok()?;
-                let status = std::fs::read_to_string(e.path().join("status")).ok()?;
-                // The real uid, as on macOS: a setuid descendant is still listed.
-                (real_uid(&status)? == uid).then_some(())?;
-                let stat = std::fs::read(e.path().join("stat")).ok()?;
-                Some(Proc { marked: mark.is_some_and(|m| holds(pid, m)), ..parse_stat(pid, &stat)? })
+                let p = parse_stat(pid, &std::fs::read(e.path().join("stat")).ok()?)?;
+                Some(Proc { marked: mark.is_some_and(|m| holds(pid, m)), ..p })
             })
             .collect()
     }
@@ -190,12 +212,6 @@ impl Procs for System {
     }
 }
 
-/// The real uid in `/proc/<pid>/status`: `Uid:` real, effective, saved, filesystem.
-#[cfg(target_os = "linux")]
-fn real_uid(status: &str) -> Option<u32> {
-    status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
-}
-
 /// `/proc/<pid>/stat`: `pid (name) state ppid pgrp session …`. Read from the last `)`: the name is
 /// the process's own, any bytes, a `)` too.
 #[cfg(target_os = "linux")]
@@ -204,16 +220,33 @@ fn parse_stat(pid: i32, stat: &[u8]) -> Option<Proc> {
     let mut fields = std::str::from_utf8(&stat[after..]).ok()?.split_whitespace();
     let state = fields.next()?;
     let mut id = || fields.next()?.parse().ok();
-    // X: dead, on its way out.
-    Some(Proc { pid, ppid: id()?, pgid: id()?, sid: id()?, zombie: matches!(state, "Z" | "X"), marked: false })
+    let (ppid, pgid, sid) = (id()?, id()?, id()?);
+    // `num_threads`, the 20th field. A first thread that ended is `Z` while the others run on.
+    let threads: i32 = fields.nth(13)?.parse().ok()?;
+    Some(Proc { pid, ppid, pgid, sid, zombie: matches!(state, "Z" | "X") && threads <= 1, marked: false })
 }
 
-/// Whether `pid` holds `mark` open, on any fd. Its fds unreadable (it ended, or is setuid): no.
+/// Whether `pid` holds `mark` open, on any fd of any thread: a first thread that ended has none,
+/// the others keep theirs. Unreadable (it ended, or is another user's): no.
 #[cfg(target_os = "linux")]
 fn holds(pid: i32, mark: Mark) -> bool {
-    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return false };
-    // The link followed: the open file itself, though its name is gone.
-    fds.flatten().any(|fd| Mark::of(&fd.path()) == Some(mark))
+    let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return false };
+    threads.flatten().any(|t| {
+        let Ok(fds) = std::fs::read_dir(t.path().join("fd")) else { return false };
+        fds.flatten().any(|fd| {
+            // `fdinfo` first: it asks no filesystem, and a stat of a hung mount's file never returns.
+            let info = std::fs::read_to_string(t.path().join("fdinfo").join(fd.file_name())).unwrap_or_default();
+            fd_field(&info, "mnt_id:") == Some(mark.mnt)
+                && fd_field(&info, "ino:").is_none_or(|ino| ino == mark.ino)
+                && std::fs::metadata(fd.path()).is_ok_and(|m| m.dev() as u32 == mark.dev && m.ino() == mark.ino)
+        })
+    })
+}
+
+/// A number in `/proc/<pid>/fdinfo/<fd>` (`ino:` from Linux 5.14).
+#[cfg(target_os = "linux")]
+fn fd_field(info: &str, name: &str) -> Option<u64> {
+    info.lines().find_map(|l| l.strip_prefix(name))?.trim().parse().ok()
 }
 
 /// `proc_fileinfo` then `vnode_info`: `<sys/proc_info.h>`'s `vnode_fdinfo`, which libc lacks.
@@ -365,6 +398,15 @@ mod tests {
         assert_eq!(sweep(&f, None, Some(10), 99, || ()), vec![11]);
     }
 
+    /// The guard (Linux's subreaper) outlives the rest: what they leave behind is still given to it.
+    #[test]
+    fn the_leader_is_the_last_to_end() {
+        let f = fake(vec![p(10, 1, 10, true), p(11, 10, 10, false), p(12, 11, 12, false)], vec![], vec![]);
+        let left = || f.procs.borrow().iter().map(|q| q.pid).collect::<Vec<_>>();
+        assert!(sweep(&f, None, Some(10), 99, || assert_eq!(left(), vec![10])).is_empty());
+        assert!(left().is_empty());
+    }
+
     #[test]
     fn without_a_leader_only_marks_and_their_trees_count() {
         let f = fake(vec![p(10, 1, 10, false), p(11, 10, 10, false), p(12, 1, 12, true)], vec![], vec![]);
@@ -386,12 +428,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_process_is_read_from_proc_whatever_its_name() {
-        let stat = |s: &str| parse_stat(7, s.as_bytes());
+        let stat = |name: &[u8], state: &str, threads: i32| {
+            let rest = format!(") {state} 3 5 4 0 -1 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 99");
+            parse_stat(7, &[b"7 (", name, rest.as_bytes()].concat())
+        };
         let read = |zombie| Some(Proc { pid: 7, ppid: 3, pgid: 5, sid: 4, zombie, marked: false });
-        assert_eq!(stat("7 (sleep) S 3 5 4 0 -1"), read(false));
-        assert_eq!(stat("7 (a) Z 1 1 1) Z 3 5 4 0 -1"), read(true), "its name is not its state");
-        assert_eq!(stat("7 (sleep) S 3"), None);
-        assert_eq!(real_uid("Name:\tx\nUid:\t1000\t0\t0\t0\n"), Some(1000), "the real one");
+        assert_eq!(stat(b"sleep", "S", 1), read(false));
+        assert_eq!(stat(b"a) S 1 1 1", "Z", 1), read(true), "its name is not its state");
+        assert_eq!(stat(b"\xff\xfe", "S", 1), read(false), "a name of any bytes");
+        assert_eq!(stat(b"sleep", "Z", 2), read(false), "its first thread ended, another runs");
+        assert_eq!(parse_stat(7, b"7 (sleep) S 3"), None);
     }
 
     /// The real thing: a process that holds the mark, in a session of its own, its parent gone,

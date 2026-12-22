@@ -765,8 +765,11 @@ impl Worker<'_> {
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
                 // macOS, Linux: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
-                #[cfg(unix)]
+                #[cfg(target_os = "macos")]
                 let mut command = Command::new(std::env::current_exe()?);
+                // This very binary, though an upgrade replaced its file (`current_exe` then names none).
+                #[cfg(target_os = "linux")]
+                let mut command = Command::new("/proc/self/exe");
                 #[cfg(unix)]
                 command.arg("guard").arg("--").arg(argv.program);
                 #[cfg(windows)]
