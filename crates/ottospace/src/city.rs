@@ -67,7 +67,7 @@ const EASE: Duration = Duration::from_millis(200);
 const GLIDE_IN: Duration = Duration::from_millis(450);
 /// A new task's city held at its glide's start this long after its first picture, before it eases.
 const GLIDE_HOLD: Duration = Duration::from_millis(100);
-/// A glide not started this long after its pane opened is given up: its city shows as it would.
+/// A glide not started this long after its folder is there is given up: its city shows as it would.
 const GLIDE_WAIT: Duration = Duration::from_secs(5);
 
 /// How long `git ls-files` may take, how much it may say, and how many files a city has. Past
@@ -2501,11 +2501,13 @@ impl Workspace {
     /// A new task's city pane: its camera eases in from where the city stood across the workspace,
     /// nearer and over the conversation, to its own. Its own folder's city is held at that start
     /// (none at its end shows, to jump back from) until its first picture paints, then eased.
-    /// Given up after `GLIDE_WAIT`: the city shows as it would.
+    /// Given up `GLIDE_WAIT` after its folder is there (a worktree may take longer to make): the
+    /// city shows as it would.
     fn city_glide_start(&self, floor: Floor, at: At) {
         let city = ottospace_core::Kind::City;
         (self.city_glide.borrow_mut()).retain(|(pane, since)| {
-            since.elapsed() < GLIDE_WAIT && self.model.pane(*pane).is_some_and(|p| p.kind == city)
+            since.is_none_or(|since| since.elapsed() < GLIDE_WAIT)
+                && self.model.pane(*pane).is_some_and(|p| p.kind == city)
         });
         let hold = |glide| {
             if let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&floor) {
@@ -2525,6 +2527,9 @@ impl Workspace {
             || own.is_some_and(|own| shows.as_ref().is_none_or(|shows| !std::path::Path::new(&own).starts_with(shows)));
         if making {
             return hold(Some(Hold::Hidden));
+        }
+        for (_, since) in self.city_glide.borrow_mut().iter_mut().filter(|(p, _)| *p == pane) {
+            since.get_or_insert_with(std::time::Instant::now);
         }
         let Some(from) = self.city_glide_from(floor, at, pane) else { return hold(Some(Hold::Fit)) };
         hold(Some(Hold::At(bits(&from))));
