@@ -1,0 +1,5 @@
+running 812 tests
+test chart::legend_sits_outside_the_bars ... ok
+test chart::bars_stay_inside_the_axis ... ok
+
+test result: ok. 812 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.21s

@@ -305,10 +305,12 @@ impl Model {
     /// The user's `act` on task `id`'s summary row.
     pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
         use crate::summary::{Act, Row};
-        // The shelf's own: drawn with the brief, its piece opens while on it.
+        // The shelf's own: drawn with the brief, its piece opens while on it, an older code's too.
         if let Act::Proof(n) = act {
-            let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
-            if shelf.is_some_and(|shelf| shelf.shows(n)) {
+            let drawn = self.evidence.statuses(id).is_some_and(|pieces| {
+                crate::evidence::shelf(&pieces).shows(n) || crate::evidence::stale(&pieces).iter().any(|p| p.n == n)
+            });
+            if drawn {
                 effects.push(Effect::OpenEvidence { task: id, n });
             }
             return;
