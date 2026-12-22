@@ -346,7 +346,7 @@ impl Model {
         let of = Owner::Task { id };
         let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
         let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
-        let making = self.making.iter().any(|making| making.task == id && !making.bug && making.own);
+        let making = self.making.iter().any(|making| making.task == id && !making.bug);
         let made = making || self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|made| made.own);
         alone && made && self.shown_spaces().iter().any(|space| space.of == of)
     }
@@ -1602,8 +1602,7 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
-        // It joined the repository's workspace: Done leaves that open.
-        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
+        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
         assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
@@ -1783,9 +1782,8 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!(state(&m, 1), Some(State::Done));
         assert!(removes(&effects), "removed as its Done would have: {effects:?}");
-        // The workspace it joined stays, as the user left it.
-        assert!(m.workbooks.bound_to(1).is_some());
-        assert!(m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
+        assert_eq!(m.workbooks.bound_to(1), None, "its workspace with it");
+        assert!(!m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
     }
 
     fn adds_back(effects: &[Effect]) -> bool {

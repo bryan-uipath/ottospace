@@ -11460,13 +11460,12 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     assert_eq!(chosen["compose_status"], said);
-    let count = |reply: &Value| reply["spaces"].as_array().map_or(0, Vec::len);
-    let before = count(&chosen);
+    assert!(chosen["compose_target"]["name"].is_null(), "a new workspace: {}", chosen["compose_target"]);
+    let was = space(&chosen)["of"].clone();
 
-    // ↵: it joins the repository's workspace, in place; the worktree is made, the agent starts
-    // there; the workspace keeps its checkout.
+    // ↵: a new workspace, selected; the worktree is made, the agent starts there, its default follows it.
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -11475,11 +11474,13 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     otto.wait_for("the agent, in the new worktree", started(made.clone()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
-    assert_eq!(space(&state)["worktree"], json!(app), "{}", space(&state));
-    // No workspace made for it.
+    assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    // Named for the task, not its branch.
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
-    assert!(!books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
-    assert_eq!(count(&state), before, "{}", state["spaces"]);
+    assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
+    let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
+    let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
+    assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
