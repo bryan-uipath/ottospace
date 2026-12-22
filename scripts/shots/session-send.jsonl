@@ -1,0 +1,34 @@
+# An agent's message to another task's agent (`session_send` flag): its draft waits as a card under
+# ⌘J; the user's ↵ makes it the other agent's next turn, fenced. Its pass: the stand-in `claude`'s,
+# started last (`FAKE_SAY_PASS`).
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":1}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there. The guard is in src/auth/refresh.ts, line 48.","why":"Your retry policy is about to retry 401; that causes this loop."}
+{"settle":500}
+{"shot":"waiting"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"until":"state.decisions.week"}
+{"settle":500}
+{"shot":"card"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.decisions","is":null}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"settle":800}
+{"shot":"delivered"}

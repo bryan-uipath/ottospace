@@ -1917,6 +1917,7 @@ impl Model {
             // (its row says so; no notice: the shell's news interrupts nobody).
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
+                self.draft_failed(&subject, &text);
                 if subject.task().is_some() {
                     let queued = self.queued(text, images);
                     if let Some(queue) = self.queue_mut(&subject) {

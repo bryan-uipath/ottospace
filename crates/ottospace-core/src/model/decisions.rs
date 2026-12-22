@@ -107,7 +107,7 @@ pub struct Run {
     /// The week's card was answered or left in this run: it does not come again.
     #[serde(skip)]
     pub(crate) weeked: bool,
-    /// Setting cards answered in this run: each one done in "n of m".
+    /// Setting cards and agents' messages answered in this run: each one done in "n of m".
     #[serde(skip)]
     pub(crate) settings_done: usize,
     /// The card on show changed since it was first drawn (a newer proposal, its filer's update):
@@ -125,6 +125,8 @@ pub enum On {
     Ask(TaskId, u64),
     Week,
     Setting,
+    /// An agent's message, by its draft: its words never change.
+    Draft(u64),
     Sort(Option<u64>),
 }
 
@@ -308,6 +310,7 @@ impl Model {
                 super::focus::WeekCard::Proposal(revision) => (On::Week, revision),
                 super::focus::WeekCard::Carry => (On::Week, 0),
                 super::focus::WeekCard::Setting(revision) => (On::Setting, revision),
+                super::focus::WeekCard::Draft(id) => (On::Draft(id), 0),
             });
         }
         if let Some(sort) = &run.sort {
@@ -405,6 +408,8 @@ impl Model {
             ("n", WeekCard::Carry) if bare => Action::FocusCarry { keep: false, at: now },
             ("enter", WeekCard::Setting(revision)) => Action::SettingAccept { revision },
             ("n", WeekCard::Setting(revision)) if bare => Action::SettingDecline { revision },
+            ("enter", WeekCard::Draft(draft)) => Action::SessionSendDecide { draft, send: true },
+            ("n", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, send: false },
             _ => return Key::Pass,
         };
         Key::Act(action)
@@ -704,15 +709,14 @@ impl Model {
         // The week's card on show stays while it waits (a newer proposal takes its place); answered,
         // it does not come again this run.
         if let Some(prev) = self.decisions.as_ref().and_then(|run| run.week) {
-            use super::focus::WeekCard::Setting;
             let weeked = self.decisions.as_ref().is_some_and(|run| run.weeked);
             let card = self.next_week_card(weeked);
             // The week's own card left (answered): it does not come again this run. A setting's
             // leaving is counted where it is answered (`settings_done`).
             // A newer revision, or the week's other card, is no answer.
-            let own = |card: Option<super::focus::WeekCard>| card.is_some_and(|card| !matches!(card, Setting(_)));
+            let own = |card: Option<super::focus::WeekCard>| card.is_some_and(super::focus::WeekCard::weekly);
             let weeked = weeked || (own(Some(prev)) && !own(card));
-            let card = if weeked { self.setting_card() } else { card };
+            let card = if weeked { self.next_week_card(true) } else { card };
             let (queue, sorts, weeks) = (self.decision_queue(), usize::from(self.sortable()), self.week_cards(weeked));
             if let Some(run) = self.decisions.as_mut() {
                 (run.week, run.weeked) = (card, weeked);
@@ -850,6 +854,7 @@ pub(super) fn answers(action: &Action) -> bool {
             | Action::FocusEditSave { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::SessionSendDecide { .. }
     )
 }
 

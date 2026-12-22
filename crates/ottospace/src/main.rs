@@ -4619,6 +4619,42 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::SessionSend { to, text, why } => {
+                    let Caller::Task(from) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_send requires a live task pass"));
+                        continue;
+                    };
+                    let given = ottospace_core::drafts::Given { to: to.task, text, why };
+                    let refused = match self.model.features.on(Feature::SessionSend) {
+                        false => Some(Feature::SessionSend.off().to_string()),
+                        true => self.model.draft_refusal(from, &given),
+                    };
+                    let message = match refused {
+                        Some(why) => control::error(&why),
+                        None => {
+                            let draft = Action::SessionSendDraft { from, given: Box::new(given), at: now_ms() };
+                            self.dispatch(draft, Origin::Socket, window, cx);
+                            let id = self.model.drafts.of(from).last().map(|d| d.id);
+                            serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
+                        }
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
+                Request::SessionDrafts => {
+                    let message = match self.caller(pass.as_ref()) {
+                        _ if !self.model.features.on(Feature::SessionSend) => {
+                            control::error(Feature::SessionSend.off())
+                        }
+                        Caller::Task(from) => {
+                            let drafts: Vec<_> = self.model.drafts.of(from).map(|d| d.seen()).collect();
+                            serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
+                        }
+                        _ => control::error("session_drafts requires a live task pass"),
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));

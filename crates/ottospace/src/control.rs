@@ -358,6 +358,19 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// A task's agent (its pass) drafts a message to another task's agent, of the same repository
+    /// (`session_send` flag): a card in Decisions, sent only by the user's ↵. `text`: up to 4000
+    /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
+    /// "draft":3}`, not the state. Refused: its own task, another repository's, one whose agent is
+    /// not idle in ottospace (so far), a fourth waiting.
+    SessionSend {
+        to: SendTo,
+        text: String,
+        why: String,
+    },
+    /// The caller's own drafts (its pass), oldest first, never their words: `{"ok":true,"drafts":
+    /// [{"draft":3,"to":{"task":7},"status":"delivered","at":..}]}`, not the state. Read-only.
+    SessionDrafts,
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
@@ -1119,6 +1132,13 @@ pub enum Request {
     /// the state. Names, counts, times and ids only. Read-only.
     Trace,
     Quit,
+}
+
+/// Whom `session_send` writes to: `{"task":7}`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendTo {
+    pub task: TaskId,
 }
 
 fn opaque() -> f32 {

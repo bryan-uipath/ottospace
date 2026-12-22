@@ -73,7 +73,10 @@ import type {
   HandoffReply,
   HandoffSeen,
   SessionHit,
+  SessionDraft,
+  SessionDraftsReply,
   SessionSearchReply,
+  SessionSendReply,
   TaskHandoffReply,
   AgentMemoryReply,
   Filed,
@@ -1340,6 +1343,28 @@ export function sessionSearchReply(value: unknown): SessionSearchReply {
   };
 }
 
+export function sessionSendReply(value: unknown): SessionSendReply {
+  const o = fields(value, "reply");
+  if (o.status !== "pending") throw wrong("status", "pending", o.status);
+  return { ok: true, status: o.status, draft: num(o.draft, "draft") };
+}
+
+const draftStatus = oneOf(["pending", "declined", "expired", "delivered", "failed"] as const, "a draft's status");
+
+function sessionDraft(value: unknown, at: string): SessionDraft {
+  const o = fields(value, at);
+  return {
+    draft: num(o.draft, `${at}.draft`),
+    to: { task: num(fields(o.to, `${at}.to`).task, `${at}.to.task`) },
+    status: draftStatus(o.status, `${at}.status`),
+    at: num(o.at, `${at}.at`),
+  };
+}
+
+export function sessionDraftsReply(value: unknown): SessionDraftsReply {
+  return { ok: true, drafts: list(sessionDraft)(fields(value, "reply").drafts, "drafts") };
+}
+
 export function handoffReply(value: unknown): HandoffReply {
   const o = fields(value, "reply");
   const handoff = orNull((v: unknown, at: string): Captured<Handoff> => {
@@ -1414,9 +1439,10 @@ function decisionAccepted(value: unknown, at: string): DecisionAccepted {
 
 const setBy = oneOf(["user", "proposal"] as const, "who set the focus");
 
-function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | "carry" {
+function weekCard(value: unknown, at: string): { proposal: number } | { setting: number } | { draft: number } | "carry" {
   if (value === "carry") return value;
   const o = fields(value, at);
+  if ("draft" in o) return { draft: num(o.draft, `${at}.draft`) };
   if ("setting" in o) return { setting: num(o.setting, `${at}.setting`) };
   return { proposal: num(o.proposal, `${at}.proposal`) };
 }
@@ -2633,7 +2659,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "side_questions" || value === "whisper" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
+  if (value === "side_questions" || value === "whisper" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target" || value === "session_send") return value;
   throw wrong(at, "a feature", value);
 }
 

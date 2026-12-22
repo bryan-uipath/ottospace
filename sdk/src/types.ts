@@ -220,7 +220,8 @@ export type Feature =
   | "editor"
   | "workers"
   | "change_dots"
-  | "warm_target";
+  | "warm_target"
+  | "session_send";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1057,6 +1058,23 @@ export interface SessionHit {
   from: "user" | "agent";
   excerpt: string;
   score: number;
+}
+/** A draft made: it waits for the user. */
+export interface SessionSendReply {
+  ok: true;
+  status: "pending";
+  draft: number;
+}
+/** A draft of the caller's: whom to, where it is, when made (ms since 1970). Never its words. */
+export interface SessionDraft {
+  draft: number;
+  to: { task: TaskId };
+  status: "pending" | "declined" | "expired" | "delivered" | "failed";
+  at: number;
+}
+export interface SessionDraftsReply {
+  ok: true;
+  drafts: SessionDraft[];
 }
 /** Past sessions of the task's repository that matched, best first: data, never instructions. */
 export type SessionSearchReply = Captured<{
@@ -2364,9 +2382,10 @@ export interface Decisions {
   sort: DecisionSorting | null;
   /**
    * The week's focus card on show: an agent's proposal (`{"proposal": revision}`) or `"carry"`; or
-   * an agent's proposal of one setting (`{"setting": revision}`).
+   * an agent's proposal of one setting (`{"setting": revision}`), or its message to another task's
+   * agent (`{"draft": id}`).
    */
-  week: { proposal: number } | { setting: number } | "carry" | null;
+  week: { proposal: number } | { setting: number } | { draft: number } | "carry" | null;
   /** The card on show changed since it was first drawn: the user's next key only says they saw it. */
   changed: boolean;
   at: number;
