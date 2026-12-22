@@ -1706,7 +1706,6 @@ mod tests {
         submit(&mut m, "what is next?");
         m.update(Action::AskBarClose.sent_by(Origin::User));
         // As after a restart: the task kept, its ask not.
-        let kept = m.dispatches.clone();
         m.dispatches.clear();
         tick(&mut m, 5_000);
         assert_eq!(state(&m, 2), Some((State::Done, true)));
