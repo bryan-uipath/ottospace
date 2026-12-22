@@ -395,6 +395,28 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact.
 
+## The worker on Linux
+
+A remote worker on a Linux machine or VM, x86-64, with no window: its console alone. It needs systemd 256
+or later (`systemd-creds --user` seals its key) and the native `claude` on `PATH`. No download yet; built on a Mac or Linux:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
+```
+
+Copy `target/x86_64-unknown-linux-musl/release/ottospace-worker` there (static: any distribution), then on it:
+
+```sh
+ottospace-worker pair <the Mac's address>   # the code, then the digits, as on Windows
+ottospace-worker policy policy.json         # {"folders":[{"alias":"app","path":"/home/me/app","write":true}],"main_approves_shell":true}
+ottospace-worker start-at-login on          # a systemd user unit
+systemctl --user daemon-reload && systemctl --user start ottospace-worker
+loginctl enable-linger                      # start at boot, before any login
+```
+
+Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's address `127.0.0.1` there.
+
 ## Releasing
 
 1. Bump `version` in the workspace `Cargo.toml` and merge it to `main`.

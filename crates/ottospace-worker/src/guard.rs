@@ -1,13 +1,14 @@
 //! `ottospace-worker guard -- <program> <args>`: a job's first process, between the driver and the
 //! runner CLI. It holds the read end of the worker's lifeline on fd 3: if the worker dies (a
 //! crash, `kill -9`), the lifeline closes and the guard ends the job's every process (`tree`).
-//! When the CLI exits by itself, the guard ends what it left, then exits as the CLI did. Its stdio
+//! On Linux it is the job's subreaper: a process whose parent ends becomes its child, not init's,
+//! so none leaves the job's tree. When the CLI exits by itself, the guard ends what it left, then exits as the CLI did. Its stdio
 //! is the CLI's: the driver speaks through it.
 
 use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::process::ExitStatusExt;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus};
 
 use crate::tree;
 
@@ -18,7 +19,12 @@ pub(crate) fn guard(program: &str, args: &[&str]) -> Result<(), String> {
     let mark = tree::Mark::held().ok_or("guard: no job mark on fd 4")?;
     // SAFETY: fd 3 is the lifeline the worker put there; the CLI must not inherit it.
     unsafe { libc::fcntl(LIFELINE, libc::F_SETFD, libc::FD_CLOEXEC) };
-    let mut child = Command::new(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
+    // SAFETY: plain integers. Before the CLI starts, so nothing it starts is missed.
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err(format!("guard: subreaper: {}", std::io::Error::last_os_error()));
+    }
+    let child = Command::new(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
     let (me, leader) = (std::process::id() as i32, unsafe { libc::getpgrp() });
     std::thread::spawn(move || {
         // SAFETY: ours alone from here on.
@@ -36,7 +42,7 @@ pub(crate) fn guard(program: &str, args: &[&str]) -> Result<(), String> {
         }
         std::process::exit(137);
     });
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = wait(child).map_err(|e| e.to_string())?;
     let survivors = tree::sweep(&tree::System, Some(mark), Some(leader), me, || ());
     if !survivors.is_empty() {
         let _ =
@@ -50,4 +56,19 @@ pub(crate) fn guard(program: &str, args: &[&str]) -> Result<(), String> {
         }
     }
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// The CLI's exit. Every other child is reaped on the way: on Linux the job's orphans are the
+/// guard's, and would stay as zombies until the job ends.
+fn wait(mut child: Child) -> std::io::Result<ExitStatus> {
+    loop {
+        let mut status = 0;
+        // SAFETY: an int it writes.
+        match unsafe { libc::waitpid(-1, &mut status, 0) } {
+            -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            -1 => return child.wait(),
+            pid if pid == child.id() as i32 => return Ok(ExitStatus::from_raw(status)),
+            _ => {}
+        }
+    }
 }

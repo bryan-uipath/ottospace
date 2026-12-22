@@ -126,29 +126,29 @@ fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
     ok.then_some(out)
 }
 
-/// `<file>` in the user's config folder.
-#[cfg(windows)]
+/// `<file>` in the user's config folder (Windows, Linux).
+#[cfg(not(target_os = "macos"))]
 fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
     std::fs::read(user_dir(s, config_env)?.join(s.file)).ok()
 }
 
-/// The user's config folders: the one they name (`config_env`, not empty), and `~\<config_dir>`,
+/// The user's config folders: the one they name (`config_env`, not empty), and `~/<config_dir>`,
 /// as `ottospace_sessions::config_dirs` reads them. The first is the runner's.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn user_dir_list(s: &SignIn, config_env: &str) -> Vec<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let default = set("USERPROFILE").map(|home| home.join(s.config_dir));
+    let default = set(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| home.join(s.config_dir));
     set(config_env).into_iter().chain(default).collect()
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
     user_dir_list(s, config_env).into_iter().next()
 }
 
 /// Every confined runner's config folder of the user's, the default too (it may still hold a
 /// sign-in): no job's folder holds one or is in one.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn user_dirs() -> Vec<PathBuf> {
     let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
     dirs.flat_map(|c| user_dir_list(&c.sign_in, c.config_env)).collect()

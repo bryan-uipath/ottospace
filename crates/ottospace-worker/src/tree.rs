@@ -1,7 +1,7 @@
-//! Ending a job's every process on macOS, which has no Job Object or cgroup (plan §1, "Stopping
+//! Ending a job's every process on macOS and Linux, which have no Job Object (plan §1, "Stopping
 //! reaches every descendant"). A job's processes are found three ways: its mark, a file each holds
 //! open on fd 4 (`MARK_FD`; inherited across fork, exec and a new session; read back with
-//! `proc_pidfdinfo`); its leader's process group and session; and the parent links from any
+//! `proc_pidfdinfo`, on Linux `/proc/<pid>/fd`); its leader's process group and session; and the parent links from any
 //! process found. (An environment variable would not do: macOS shows no other process's
 //! environment.) Each is stopped (`SIGSTOP`) as found, so it cannot fork while the search goes on;
 //! once a full pass finds no more, all are killed, then looked for again.
@@ -10,7 +10,9 @@
 //! (its parent gone, a session of its own) and closed the mark (Python's `subprocess` closes
 //! inherited files by default; a daemon may close them all), or one launchd started (`open`,
 //! `launchctl`, an XPC service), or one forked after a pass's list that leaves the tree just as
-//! its parent ends. A process found but not ended (another user's: setuid) is a
+//! its parent ends. On Linux the guard is the job's subreaper (`guard.rs`): what leaves the tree
+//! becomes its child, so only what another service started (`systemd-run`, `at`) is not found while
+//! the guard lives. A process found but not ended (another user's: setuid) is a
 //! survivor: listed, never called stopped.
 
 use std::collections::BTreeSet;
@@ -81,7 +83,10 @@ pub(crate) fn sweep(
         p.pid != me
             && p.pid > 1
             && !p.zombie
-            && (p.marked || found.contains(&p.ppid) || leader.is_some_and(|l| p.pid == l || p.pgid == l || p.sid == l))
+            && (p.marked
+                || found.contains(&p.ppid)
+                // `ppid`: Linux gives the guard, `me` in its own sweep, what left the tree.
+                || leader.is_some_and(|l| p.pid == l || p.ppid == l || p.pgid == l || p.sid == l))
     };
     let mut found = BTreeSet::new();
     // Bounded: each pass stops what it finds, and stopped processes start nothing.
@@ -126,10 +131,11 @@ pub(crate) fn sweep(
     found.into_iter().filter(|pid| left.iter().any(|p| p.pid == *pid && !p.zombie)).collect()
 }
 
-/// This Mac's processes.
+/// This machine's processes.
 pub(crate) struct System;
 
 impl Procs for System {
+    #[cfg(target_os = "macos")]
     fn list(&self, mark: Option<Mark>) -> Vec<Proc> {
         // SAFETY: plain calls; each buffer is ours and sized as passed.
         unsafe {
@@ -160,13 +166,58 @@ impl Procs for System {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn list(&self, mark: Option<Mark>) -> Vec<Proc> {
+        // SAFETY: no arguments, no failure.
+        let uid = unsafe { libc::getuid() };
+        let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+                let status = std::fs::read_to_string(e.path().join("status")).ok()?;
+                // The real uid, as on macOS: a setuid descendant is still listed.
+                (real_uid(&status)? == uid).then_some(())?;
+                let stat = std::fs::read(e.path().join("stat")).ok()?;
+                Some(Proc { marked: mark.is_some_and(|m| holds(pid, m)), ..parse_stat(pid, &stat)? })
+            })
+            .collect()
+    }
+
     fn signal(&self, pid: i32, signal: i32) -> bool {
         // SAFETY: plain integers.
         unsafe { libc::kill(pid, signal) == 0 }
     }
 }
 
+/// The real uid in `/proc/<pid>/status`: `Uid:` real, effective, saved, filesystem.
+#[cfg(target_os = "linux")]
+fn real_uid(status: &str) -> Option<u32> {
+    status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
+}
+
+/// `/proc/<pid>/stat`: `pid (name) state ppid pgrp session …`. Read from the last `)`: the name is
+/// the process's own, any bytes, a `)` too.
+#[cfg(target_os = "linux")]
+fn parse_stat(pid: i32, stat: &[u8]) -> Option<Proc> {
+    let after = stat.iter().rposition(|b| *b == b')')? + 1;
+    let mut fields = std::str::from_utf8(&stat[after..]).ok()?.split_whitespace();
+    let state = fields.next()?;
+    let mut id = || fields.next()?.parse().ok();
+    // X: dead, on its way out.
+    Some(Proc { pid, ppid: id()?, pgid: id()?, sid: id()?, zombie: matches!(state, "Z" | "X"), marked: false })
+}
+
+/// Whether `pid` holds `mark` open, on any fd. Its fds unreadable (it ended, or is setuid): no.
+#[cfg(target_os = "linux")]
+fn holds(pid: i32, mark: Mark) -> bool {
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return false };
+    // The link followed: the open file itself, though its name is gone.
+    fds.flatten().any(|fd| Mark::of(&fd.path()) == Some(mark))
+}
+
 /// `proc_fileinfo` then `vnode_info`: `<sys/proc_info.h>`'s `vnode_fdinfo`, which libc lacks.
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct VnodeFdInfo {
     openflags: u32,
@@ -178,9 +229,11 @@ struct VnodeFdInfo {
 }
 
 /// `PROC_PIDFDVNODEINFO`.
+#[cfg(target_os = "macos")]
 const PIDFD_VNODE: i32 = 1;
 
 /// Whether `pid` holds `mark` open: on `MARK_FD`, else on any fd (it may have moved it).
+#[cfg(target_os = "macos")]
 fn holds(pid: i32, mark: Mark) -> bool {
     let is = |fd: i32| {
         // SAFETY: a zeroed plain struct and its size.
@@ -318,6 +371,27 @@ mod tests {
         assert!(sweep(&f, None, None, 99, || ()).is_empty());
         let left: Vec<i32> = f.procs.borrow().iter().map(|q| q.pid).collect();
         assert_eq!(left, vec![10, 11], "the group is the driver's killpg's, run between");
+    }
+
+    /// The guard's own sweep on Linux: `me` is the leader, and a process that left the tree and
+    /// shed the mark is its child.
+    #[test]
+    fn what_was_given_to_the_guard_ends_and_the_guard_does_not() {
+        let f = fake(vec![p(10, 1, 10, true), p(13, 10, 13, false), p(14, 13, 14, false)], vec![], vec![]);
+        assert!(sweep(&f, None, Some(10), 10, || ()).is_empty());
+        let left: Vec<i32> = f.procs.borrow().iter().map(|q| q.pid).collect();
+        assert_eq!(left, vec![10]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_is_read_from_proc_whatever_its_name() {
+        let stat = |s: &str| parse_stat(7, s.as_bytes());
+        let read = |zombie| Some(Proc { pid: 7, ppid: 3, pgid: 5, sid: 4, zombie, marked: false });
+        assert_eq!(stat("7 (sleep) S 3 5 4 0 -1"), read(false));
+        assert_eq!(stat("7 (a) Z 1 1 1) Z 3 5 4 0 -1"), read(true), "its name is not its state");
+        assert_eq!(stat("7 (sleep) S 3"), None);
+        assert_eq!(real_uid("Name:\tx\nUid:\t1000\t0\t0\t0\n"), Some(1000), "the real one");
     }
 
     /// The real thing: a process that holds the mark, in a session of its own, its parent gone,
