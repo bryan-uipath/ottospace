@@ -257,7 +257,8 @@ in the layout file (`layout.json`'s `cameras`, a moved one only) so a restart sh
 moved by `Action::CityCamera` from the user only (a client's is refused), clamped (pitch 12° to
 80°, zoom 0.05 to 1, the point looked at over the plan; checked by the property test). The shell
 translates: a middle drag pans by the ground under the pointer (`Camera::ground`), the wheel's
-lines zoom about it, a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
+lines zoom in about it (out: back to the city's middle, there at the whole city; from 0.8 out a
+turn is about that middle too, wherever it was panned), a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
 ⌥ turns, ⌘ zooms (GPUI 0.2.2 delivers no pinch or rotate). Esc during a drag cancels it to where
 it began (`Grab`, `Cancel`); a moved camera shows a quiet "Reset view" button at the place's
 corner, which brings back the fitted view, eased over 200 ms (at once under Reduce Motion;

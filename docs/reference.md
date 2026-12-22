@@ -2254,10 +2254,10 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   no beam is drawn over them. Hovering draws, and renders nothing again.
 - Its camera is yours to move, your pointer's only: drag with the middle button held (the
   wheel, pressed) to pan: across, the ground under the pointer follows it; up and down, the
-  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms about the point under the pointer; a left drag
+  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in about the point under the pointer, and out back to the whole city, on its middle; a left drag
   (past a click: under 4 points is still a click, which focuses the pane) turns it round the
-  point it looks at. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
-  zooms about the pointer (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
+  point it looks at, or round its own middle while the whole city is in view. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
+  zooms as the wheel does (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
   moved camera shows Reset view at the place's corner, which brings back the fitted view (from
   above a corner, 38° down, the city's middle 0.66 of the way down the place (0.72 of the room above the new-task box), the room over it for
   beams, names and agents), eased (at once under Reduce Motion). Pitch stays between 12° and 80°, zoom between a building filling the tab and

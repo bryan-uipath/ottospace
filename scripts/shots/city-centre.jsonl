@@ -1,0 +1,21 @@
+# The code city stays on its middle: zoomed in at one side and out at the other by the mouse
+# wheel, then turned by a left drag. 400 made-up files in a repository's tab, its terminal closed.
+{"tree":"repos/app","files":400}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"section","section":"repos"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"city.picture"}
+{"settle":800}
+{"wheel":{"rect":"city.bounds"},"at":[0.25,0.75],"dy":8}
+{"settle":500}
+{"wheel":{"rect":"city.bounds"},"at":[0.75,0.75],"dy":-20}
+{"settle":800}
+{"print":"city.view"}
+{"shot":"out-again"}
+{"drag":{"rect":"city.bounds"},"at":[0.3,0.9],"by":[300,0]}
+{"settle":800}
+{"print":"city.view"}
+{"shot":"turned"}
