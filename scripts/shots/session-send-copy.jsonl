@@ -1,0 +1,24 @@
+# An agent's message to a session in the user's own terminal (`session_send` flag): ottospace never
+# writes there, so its card offers Copy (C) in Send's place.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"session_send","pass":"{PASS}","to":{"runner":"claude","session":"11111111-1111-4111-8111-111111111111"},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nFixed in src/auth/refresh.ts, line 48.","why":"That session asked why the login loops."}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"until":"state.decisions.week"}
+{"settle":500}
+{"shot":"card"}

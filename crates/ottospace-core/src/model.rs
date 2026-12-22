@@ -2711,14 +2711,16 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
-        /// The two tasks' folders (`Model::draft_dirs`), if the shell found one repository holds both.
+        /// The sender's folder and the recipient's, if the shell found one repository holds both.
         dirs: Option<[String; 2]>,
+        /// A session's title, as the shell read it.
+        title: Option<String>,
         at: u64,
     },
-    /// ↵ (`send`) or N on draft `draft`'s card. Only the user's.
+    /// ↵, N or C on draft `draft`'s card. Only the user's.
     SessionSendDecide {
         draft: u64,
-        send: bool,
+        choice: crate::drafts::Choice,
     },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
@@ -5335,7 +5337,7 @@ pub enum Effect {
     DraftStatus {
         draft: u64,
         from: TaskId,
-        to: TaskId,
+        to: talk::Subject,
         status: crate::drafts::Status,
     },
     Opened(PaneId),
@@ -18014,11 +18016,12 @@ mod tests {
             Action::SettingDecline { revision: 1 },
             Action::SessionSendDraft {
                 from: 1,
-                given: Box::new(crate::drafts::Given { to: 2, text: text(), why: text() }),
+                given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
                 dirs: None,
+                title: None,
                 at: 0,
             },
-            Action::SessionSendDecide { draft: 1, send: true },
+            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },

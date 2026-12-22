@@ -21549,6 +21549,66 @@ fn a_session_send_waits_in_a_working_agents_queue() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A message to a session no task has, which runs in the user's own terminal: its card offers C
+/// alone. ↵ sends nothing, C puts the fenced words on the clipboard, and nothing is ever written to
+/// that terminal. A session of another repository is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
+    let fixtures = [("turn1.jsonl", said("On it."))];
+    let (root, record, otto, pass) = two_agents("session-send-copy", &fixtures);
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let kept = |cwd: &Path, id: &str| {
+        let dir = root.join("sessions/claude/projects").join(ottospace_sessions::claude::slug(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = json!({"type":"user","message":{"role":"user","content":"made-up question"},
+            "timestamp":"2026-12-01T09:00:00Z","cwd":cwd,"sessionId":id});
+        std::fs::write(dir.join(format!("{id}.jsonl")), format!("{said}\n")).unwrap();
+    };
+    let (here, there) = ("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002");
+    kept(&app, here);
+    kept(&other.canonicalize().unwrap(), there);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send = |id: &str| {
+        let to = json!({"runner": "claude", "session": id});
+        ask(json!({"cmd": "session_send", "to": to, "text": "the made-up cause", "why": "it asked"}))
+    };
+    assert!(send(there)["error"].as_str().is_some_and(|e| e.contains("no such session")));
+    // The user's terminal, where that session would run: whatever is typed there shows.
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    // The chat's composer keeps the keyboard: the new pane is the one terminal.
+    let pane = otto.wait_for("the terminal", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["terminals"].as_object()?.keys().next()?.parse::<u64>().ok()
+    });
+    otto.call(json!({"cmd": "type", "pane": pane, "text": "cat\r"}));
+    assert_eq!(send(here), json!({"ok": true, "status": "pending", "draft": 1}));
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(opened["state"]["decisions"]["week"], json!({"draft": 1}));
+    let status = || ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"].clone();
+    otto.user_key("enter");
+    otto.call(json!({"cmd": "key", "keys": "c"}));
+    assert_eq!(status(), "pending", "↵, or a client's C, took it");
+    let copied = otto.user_key("c");
+    assert_eq!((status(), &copied["state"]["decisions"]), (json!("copied"), &Value::Null));
+    let shown = || otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string()).to_string();
+    assert!(!shown().contains("made-up cause"), "typed into the user's terminal");
+    assert!(!std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("from-agent"));
+    otto.user_click(at(otto.bounds(&[pane])[0], 0.5, 0.5));
+    otto.user_key("cmd-v");
+    otto.wait_for("the fenced words pasted by the user", |_| {
+        let text = shown();
+        (text.contains("from-agent") && text.contains("made-up cause")).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The same pass in the terminal view: the TUI's environment has it, and its end kills it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
