@@ -6240,6 +6240,11 @@ impl Run {
         let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. })
             && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
             && !m.decision_held();
+        // The panes beside Decisions' card, and it.
+        let card_panes: Vec<PaneId> = (m.tabs.iter().zip(m.tab_panes()))
+            .filter(|(tab, _)| tab.space == Owner::Decisions)
+            .flat_map(|(_, panes)| panes)
+            .collect();
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
         let books_before: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
@@ -6885,7 +6890,16 @@ impl Run {
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
         }
         // Hiding ends nothing: no agent, no pane, no tab.
-        let ends = |e: &Effect| matches!(e, Effect::StopAgent { .. } | Effect::Closed(_));
+        // But Decisions, shown by it, swaps its card's conversation for the next card's (seed 257).
+        let swapped = |pane: &Pane| {
+            matches!(pane.kind, Kind::Conversation { .. })
+                && *m.space() == Owner::Decisions
+                && card_panes.contains(&pane.id)
+        };
+        let ends = |e: &Effect| match e {
+            Effect::Closed(pane) => !swapped(pane),
+            e => matches!(e, Effect::StopAgent { .. }),
+        };
         ensure!(!hides || !effects.iter().any(ends), "{action:?} ended something: {effects:?}");
         ensure!(!hides || (m.agents.clone(), m.starting.clone()) == agents_before, "{action:?} changed an agent");
         let tabs_kept = m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() == tabs_before;
@@ -15288,6 +15302,96 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
             by: Some(1),
         }
         .into(),
+    ])
+    .unwrap();
+}
+
+/// Seed 257: a workspace hidden shows Decisions, whose card moved on meanwhile: its old conversation's
+/// pane closes for the next card's. No agent ends: the rule was wrong.
+#[test]
+fn seed_257_hiding_a_workspace_over_decisions_swaps_its_cards_conversation() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: ">>yİ@z".into(),
+            known: Known {
+                names: Names {
+                    agents: vec!["Claude Code".into(), "ß".into(), "claude-opus-5-5".into()],
+                    skills: vec![],
+                },
+                paths: vec![],
+                entries: vec!["\r\n#123".into(), "/src/export".into(), "שלום@".into()],
+            },
+            open: true,
+            body: Some("p1 $deploy $$s,/p\u{1b}[31m $code-review fix".into()),
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(2) }.sent_by(Origin::User),
+        Action::DecisionsLater { task: 2, ticket: 1, until: 1 }.sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(1) }.sent_by(Origin::User),
+        Action::Close { pane: None }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![Running { pane: 3, program: None, background: false }] }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }
