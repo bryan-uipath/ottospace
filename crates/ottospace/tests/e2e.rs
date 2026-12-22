@@ -33444,6 +33444,73 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
 }
 
 #[test]
+fn a_routines_run_done_out_of_sight_takes_a_message_in_its_pane_and_resumes() {
+    // Its `normal` verdict comes while the user is in another task's space, so it is put away. Back
+    // at its pane, a click in the composer takes the keyboard and ↵ resumes it (task 549).
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let root = support::temp(&format!("ottospace-e2e-routine-resume-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up outcome."}}]}}}}"#
+    );
+    // Long enough at work for the user to go elsewhere.
+    let turn = [r#"{"_sleep":4}"#, &said, r#"{"type":"result","subtype":"success","is_error":false}"#];
+    std::fs::write(fixtures.join("turn1.jsonl"), turn.join("\n") + "\n").unwrap();
+    let verdict = root.join("verdict.json");
+    std::fs::write(&verdict, r#"{"level":"normal","headline":"made-up all green"}"#).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-resume", &settings.to_string());
+    std::fs::create_dir_all(home.join("routines")).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(home.join("routines/made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("FAKE_VERDICT", verdict.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-resume", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"].clone();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let play = otto.wait_for("▶ at rest", |o| {
+        let now = o.control_opt("routine-run:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(play);
+    let pane = otto.wait_for("the run's pane, its agent at work", |o| {
+        let state = state(o);
+        let pane = state["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].as_u64()?;
+        (!state["agents"].as_array()?.is_empty()).then_some(pane)
+    });
+    // Back to the space it was started from, until the run is done.
+    otto.user_key("ctrl--");
+    otto.wait_for("the run out of sight", |o| o.control_opt(&format!("pane:{pane}")).is_none().then_some(()));
+    otto.wait_for("the run done, its agent gone", |o| {
+        let state = state(o);
+        (state["tasks"]["list"][0]["state"] == "done" && state["agents"].as_array()?.is_empty()).then_some(())
+    });
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    let rect = otto.wait_for("its pane on show", |o| o.control_opt(&format!("pane:{pane}")));
+    otto.user_click(at(rect, 0.3, 0.94));
+    assert_eq!(state(&otto)["tasks"]["list"][0]["state"], "done", "a click resumes nothing");
+    otto.user_key("g o");
+    otto.user_key("enter");
+    let sent = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("the message at its resumed agent", |_| sent().contains(r#""go""#).then_some(()));
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(argv.contains("--resume"), "{argv}");
+}
+
+#[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     // A made-up routine whose stand-in agent writes a made-up verdict to `$OTTO_VERDICT` and ends
