@@ -493,7 +493,7 @@ impl Model {
                     }
                     // Paged onto the last line: the room under it on show too.
                     if near.is_some()
-                        && let Some(top) = view.follow_to_end(line as u32, end, 0)
+                        && let Some(top) = view.follow_to_end(line as u32, end, [0, 0])
                     {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }

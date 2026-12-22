@@ -46,6 +46,8 @@ pub const LINE: f32 = 18.;
 const CARET_W: f32 = 2.;
 /// How wide the glow is that says which way a caret scrolled out of sight is.
 const GLOW_W: f32 = 36.;
+/// How far a comment's or a conflict's foot reaches up from the view's bottom edge.
+const FOOT_TOP: f32 = 38.;
 /// The most characters of a line drawn; the file keeps the rest.
 pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
@@ -174,6 +176,8 @@ struct Motion {
     /// list's height), the caret's row painted, the widest text (the wheel's reach sideways), the
     /// text's size; the caret's x there differs from `x` (measured anew next frame).
     origin: Cell<Option<Point<Pixels>>>,
+    /// How far the text starts from its list's left edge.
+    gutter: Cell<f32>,
     area: Cell<[f32; 2]>,
     head: Cell<bool>,
     widest: Cell<f32>,
@@ -1361,6 +1365,7 @@ impl Workspace {
                 // The gutter's bubble on the caret's line: a comment there.
                 let plus = caret.is_some();
                 let motion = view.map(|view| view.motion.clone()).unwrap_or_default();
+                let scrolled = view.map(FileView::handle).unwrap_or_default();
                 let left = motion.shown_left.get();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -1371,7 +1376,7 @@ impl Workspace {
                     noted.borrow_mut().remove(&crate::Mark::ViewerCaret(id));
                 }
                 let notes = self.row_notes(id);
-                let foot = self.comment_foot_shows(id) || self.model.viewer(id).is_some_and(|v| v.conflict.is_some());
+                let foot = self.model.viewer_foot(id);
                 // With a caret, room under the last line: at the end it rests clear of the edge.
                 let spare = if foot {
                     FOOT_ROWS
@@ -1428,7 +1433,14 @@ impl Workspace {
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
-                                lit_canvas(lit.clone(), layout.clone(), focused, [y, rides], motion.clone())
+                                lit_canvas(
+                                    lit.clone(),
+                                    layout.clone(),
+                                    focused,
+                                    [y, rides],
+                                    motion.clone(),
+                                    scrolled.clone(),
+                                )
                             });
                             let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                             let row = div()
@@ -1531,7 +1543,7 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let spare = if self.model.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
                 let list =
                     diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id), self.insets_drawn(id), spare)
                         .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
@@ -1574,6 +1586,8 @@ impl Workspace {
             self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
         let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
+        let list = view.handle();
+        let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
         let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             let now = m.now.get();
             if let Some(noted) = &noted {
@@ -1610,13 +1624,17 @@ impl Workspace {
                     }
                     window.paint_quad(gpui::fill(drawn, rgb(theme::PRIMARY)));
                 });
-                // Scrolled out of sight: a faint glow at the edge it is past, over its column.
+                // Scrolled out of sight (or under a foot): a faint glow at the edge it is past, over its
+                // column. Placed by the list: a comment taller than the view leaves no row to go by.
+                let area = list.bounds();
+                let left = area.left() + px(m.gutter.get());
+                let (width, height) = (f32::from(area.right() - left), f32::from(area.size.height) - foot);
                 let [x, y] = m.head();
                 let away = glide::away(y + shift, height, LINE);
                 if away != 0. {
-                    let edge = if away < 0. { -px(1.) } else { px(height - 1.) };
-                    let x = x.clamp(GLOW_W / 2., (width - GLOW_W / 2.).max(GLOW_W / 2.));
-                    let glow = Bounds::new(origin + point(px(x - GLOW_W / 2.), edge), gpui::size(px(GLOW_W), px(2.)));
+                    let edge = if away < 0. { -1. } else { height - 1. };
+                    let at = point(left + px(x.clamp(0., width.max(0.)) - GLOW_W / 2.), area.top() + px(edge));
+                    let glow = Bounds::new(at, gpui::size(px(GLOW_W), px(2.)));
                     let shade = |opacity: f32, blur: f32, spread: f32| gpui::BoxShadow {
                         color: gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(opacity * away.abs()),
                         offset: point(px(0.), px(0.)),
@@ -1624,8 +1642,7 @@ impl Workspace {
                         spread_radius: px(spread),
                     };
                     let round = gpui::Corners::all(px(1.));
-                    // Over the gutter too: at the first column it spreads both ways.
-                    let clip = Bounds::from_corners(clip.origin - point(px(GLOW_W), px(0.)), clip.bottom_right());
+                    let clip = Bounds::new(area.origin, gpui::size(area.size.width, px(height)));
                     window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
                         window.paint_shadows(glow, round, &[shade(0.45, 14., 4.), shade(0.5, 3., 0.)]);
                     });
@@ -1739,15 +1756,6 @@ impl Workspace {
         Rc::new(InsetsDrawn { each, insets, gutter, closing })
     }
 
-    /// The comment foot shows: a comment typed, or a selection or a comment where its keys work
-    /// (not rendered markdown).
-    fn comment_foot_shows(&self, id: PaneId) -> bool {
-        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
-        let view = self.model.viewer(id).filter(|view| view.selectable());
-        let tray = !self.model.space_comments().is_empty() || self.model.space_discarded().is_some();
-        typing || view.is_some_and(|view| view.select.is_some() || tray)
-    }
-
     /// Viewer `id`'s rows as a comment quotes them: a file's lines, a diff's rows with their sign
     /// (`+`, `-`, ` `) or its hunk's header.
     fn row_texts(&self, id: PaneId, rows: Option<[u32; 2]>) -> Option<Vec<String>> {
@@ -1854,7 +1862,7 @@ impl Workspace {
     /// Over the viewer's foot: the comment being typed, else the selection's keys, else the tray. Over its last rows, never moving them.
     fn comment_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
-        if !self.comment_foot_shows(id) {
+        if !self.model.comment_foot_shows(id) {
             return None;
         }
         let picked = self.model.viewer(id).and_then(|view| view.selected());
@@ -1987,7 +1995,7 @@ impl Workspace {
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
         let tray = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id) && self.comment_foot_shows(id)).then_some(())?;
+            (self.model.focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(serde_json::json!({ "send": at(0), "discard": at(1), "undo": at(2) }))
@@ -2074,6 +2082,7 @@ fn lit_canvas(
     focused: bool,
     [y, rides]: [f32; 2],
     m: Rc<Motion>,
+    list: ScrollHandle,
 ) -> impl IntoElement {
     let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
         let len = layout.len();
@@ -2081,6 +2090,7 @@ fn lit_canvas(
         let Some(start) = x(0) else { return };
         let origin = point(row.left(), row.top() - px(y - m.shown_top.get()));
         m.origin.set(Some(origin));
+        m.gutter.set(f32::from(row.left() - list.bounds().left()));
         // Narrowed or widened: one more frame follows the caret in the new width.
         if m.area.get()[0] != f32::from(row.size.width) {
             m.remeasure.set(true);

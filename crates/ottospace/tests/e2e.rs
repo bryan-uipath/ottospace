@@ -26909,6 +26909,8 @@ fn a_caret_scrolled_out_of_sight_glows_at_its_edge() {
         wheel(away);
         let at = rect(&glow(&otto));
         assert!((at[1] - edge).abs() <= 2., "{key}: {at:?} at {edge}");
+        let caret = rect(&shown["viewers"]["2"]["caret_rect"]);
+        assert!((at[0] + at[2] / 2. - caret[0] - caret[2] / 2.).abs() <= 1., "{key}: {at:?} over {caret:?}");
         assert_eq!(view(&otto.drawn(), 2)["cursor"], cursor, "{key}: the caret stays");
         otto.user_key("left");
         assert_eq!(caret_shows(&otto, "back")["viewers"]["2"]["caret_glow_rect"], Value::Null, "{key}");
