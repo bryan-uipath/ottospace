@@ -1184,7 +1184,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The gutter's slot left of viewer `id`'s line `at`: a + on the caret's line, whose click
+    /// The gutter's slot left of viewer `id`'s line `at`: a speech bubble on the caret's line, whose click
     /// comments on it (`ViewerComment`); empty on the others, so the numbers stay put.
     fn gutter_plus(&self, id: PaneId, at: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Not on the empty row after a last line break: no line to comment on (`Viewer::rows`).
@@ -1192,7 +1192,7 @@ impl Workspace {
         let on = (self.model.viewer_buffer(id).zip(view.and_then(|v| v.caret.as_ref())))
             .is_some_and(|(buffer, caret)| buffer.line_of(caret.head) == at)
             && view.is_some_and(|v| at < v.rows() as usize);
-        let slot = div().flex_none().w(px(12.)).h(px(LINE));
+        let slot = div().flex_none().w(px(SLOT)).h(px(LINE));
         if !on {
             return slot.into_any_element();
         }
@@ -1202,10 +1202,10 @@ impl Workspace {
             .items_center()
             .justify_center()
             .rounded_sm()
-            .text_color(rgb(theme::PRIMARY))
             .hover(|d| d.bg(rgb(theme::SELECTED)))
             .cursor_pointer()
-            .child("+")
+            .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Comment on this line".into()))))
+            .child(gpui::svg().path("icons/comment.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
             .child(crate::shown_mark(&self.marks, crate::Mark::ViewerPlus(id)))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1356,7 +1356,7 @@ impl Workspace {
                 // The editor's caret (`editor`): rows as its text has them, a last empty one too.
                 let caret = self.model.viewer(id).and_then(|view| view.caret.clone());
                 let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
-                // The gutter's + on the caret's line: a comment there.
+                // The gutter's bubble on the caret's line: a comment there.
                 let plus = caret.is_some();
                 let motion = view.map(|view| view.motion.clone()).unwrap_or_default();
                 let left = motion.shown_left.get();
@@ -1485,13 +1485,13 @@ impl Workspace {
                                     )
                                 })
                                 .flex()
-                                .gap_3()
                                 .whitespace_nowrap()
                                 .when(plus, |row| row.child(this.gutter_plus(id, at, cx)))
                                 .child(
                                     div()
                                         .flex_none()
                                         .w(px(file_numbers(rows)))
+                                        .mr(px(NUMBERS_GAP))
                                         .text_right()
                                         .text_color(rgb(theme::MUTED))
                                         .child(SharedString::from((at + 1).to_string())),
@@ -2203,6 +2203,11 @@ impl RowNotes {
 const BRACKET: f32 = 6.;
 /// The room for who wrote an inset's words, before them.
 const WHO: f32 = 34.;
+/// The comment button's slot before a file's numbers, and the room after them (the bracket's).
+const SLOT: f32 = 14.;
+const NUMBERS_GAP: f32 = 12.;
+/// An inset's floor: a step over the page, less than `RAISED`, so its shadows stay soft.
+const FLOOR: u32 = 0x131316;
 /// Words with less room than this take that of who wrote them.
 const NARROW: f32 = 120.;
 /// An inset's words, in the interface's font.
@@ -2223,9 +2228,9 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
     match body {
         Body::Lines(lines, ..) => {
             let rows = model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
-            let plus = if model.viewer(id)?.caret.is_some() { 24. } else { 0. };
+            let plus = if model.viewer(id)?.caret.is_some() { SLOT } else { 0. };
             let end = plus + file_numbers(rows);
-            Some(Gutter { edge: end + 2., text: end + 12. })
+            Some(Gutter { edge: end + 2., text: end + NUMBERS_GAP })
         }
         Body::Diff(patch, _) => {
             let end = diff_numbers(patch) * 2. + 8.;
@@ -2260,7 +2265,10 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
             let text = SharedString::from(c.text.clone());
             let lines = window.text_system().shape_text(text, size, &[run], Some(px(room)), None).unwrap_or_default();
             let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
-            let numbers = body_lines(body, c.rows).map(lines_label);
+            // `120–134`, or `120` where the gutter has no room for both.
+            let fits = |label: &String| label.chars().count() as f32 * 7. <= SIDE + gutter.edge - 2.;
+            let numbers = body_lines(body, c.rows)
+                .map(|[first, last]| Some(lines_label([first, last])).filter(fits).unwrap_or(first.to_string()));
             let inset = Inset { id: c.id, after: c.rows[1], rows: rows.max(1) as u32 + 1 };
             Said { inset, at: [left, room], lines: numbers.unwrap_or_default().into(), words: c.text.clone().into() }
         })
@@ -2274,7 +2282,7 @@ fn lines_label([first, last]: [u32; 2]) -> String {
 
 /// How wide a file of `rows` lines draws its numbers.
 fn file_numbers(rows: usize) -> f32 {
-    rows.max(1).to_string().len() as f32 * 7. + 8.
+    rows.max(1).to_string().len().max(2) as f32 * 7. + 2.
 }
 
 /// The file's first and last line `rows` of a view are, from 1: a diff's by its numbers (the new
@@ -2391,9 +2399,9 @@ impl InsetsDrawn {
 /// shadow falling on it.
 fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
     let Gutter { edge, text } = gutter;
-    let shade = |angle: f32, dark: f32| {
+    let shade = |angle: f32, from: f32, to: f32| {
         let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
-        div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(dark, 0.), stop(0., 1.)))
+        div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
     };
     let half = LINE / 2.;
     div()
@@ -2402,7 +2410,7 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         .right_0()
         .h(px(tall.max(0.)))
         .overflow_hidden()
-        .bg(rgb(theme::RAISED))
+        .bg(rgb(FLOOR))
         .font_family(WORDS_FONT)
         .line_height(px(LINE))
         .whitespace_normal()
@@ -2437,8 +2445,10 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
                 .text_color(rgb(theme::TEXT))
                 .child(said.words.clone()),
         )
-        .child(shade(180., 0.75).top_0().h(px(half)))
-        .child(shade(0., 0.55).bottom_0().h(px(half * 0.7)))
+        // Dark at the edge alone, then faint: quick to fall off, as light does.
+        .child(shade(180., 0.6, 0.22).top_0().h(px(3.)))
+        .child(shade(180., 0.22, 0.).top(px(3.)).h(px(7.)))
+        .child(shade(0., 0.4, 0.).bottom_0().h(px(6.)))
         // The bracket's foot, turned into the words' first line.
         .child(
             div()
