@@ -3082,7 +3082,9 @@ mod cef_pages {
                 .size_full(),
             )
             .when_some(surface_now, |d, buffer| {
-                d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
+                d.child(
+                    canvas(|_, _, _| {}, move |place, _, window, _| paint(place, buffer, window)).absolute().inset_0(),
+                )
             })
             // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
             // through the page's: Chromium knows where it is.
@@ -3099,6 +3101,37 @@ mod cef_pages {
                 )
             })
             .into_any_element()
+    }
+
+    /// A page's picture in its place, never stretched (`picture_size`): one of an older size on the
+    /// page's own ground until Chromium paints the new one.
+    fn paint(place: gpui::Bounds<Pixels>, buffer: CVPixelBuffer, window: &mut gpui::Window) {
+        let points = (f32::from(place.size.width), f32::from(place.size.height));
+        let picture = (buffer.get_width(), buffer.get_height());
+        let (w, h) = ottospace_core::model::web::picture_size(points, picture, window.scale_factor());
+        if (w < points.0 || h < points.1)
+            && let Some(ground) = ground(&buffer)
+        {
+            window.paint_quad(gpui::fill(place, ground));
+        }
+        window.paint_surface(gpui::Bounds::new(place.origin, gpui::size(px(w), px(h))), buffer);
+    }
+
+    /// The page's ground: its picture's bottom left pixel, clear of its scrollbar.
+    fn ground(buffer: &CVPixelBuffer) -> Option<gpui::Rgba> {
+        use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly as READ;
+        let last = buffer.get_height().checked_sub(1)?;
+        if buffer.lock_base_address(READ) != 0 {
+            return None;
+        }
+        // SAFETY: locked; the first pixel (BGRA) of the last row.
+        let pixel = unsafe {
+            let base = buffer.get_base_address().cast::<u8>();
+            (!base.is_null()).then(|| base.add(last * buffer.get_bytes_per_row()).cast::<[u8; 4]>().read_unaligned())
+        };
+        buffer.unlock_base_address(READ);
+        let [b, g, r, a] = pixel?.map(|v| f32::from(v) / 255.);
+        Some(gpui::Rgba { r, g, b, a })
     }
 
     /// The main run loop's timer that does Chromium's work, made once Chromium started.
