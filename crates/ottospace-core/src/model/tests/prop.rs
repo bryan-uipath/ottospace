@@ -10982,6 +10982,28 @@ fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
     .unwrap();
 }
 
+/// A recording started at the clock's last ms ends in its own step (seed 42, with the mode's maker).
+#[test]
+fn a_recording_at_the_clocks_end_starts_and_stops_at_once() {
+    replay(&[
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 9,
+            state: State::Parked,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .into(),
+        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::Socket),
+        Action::Tick { now: u64::MAX }.into(),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::Terminal] }.into(),
+        Action::PickerChoose { index: None }.sent_by(Origin::Socket),
+        Action::PaneRecordStart { pane: 3, task: 1, ms: Some(0) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).
 #[test]
