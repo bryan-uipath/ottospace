@@ -139,6 +139,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
+/src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
 /src/(.*/)?(viewer|viewer_picture|diff_comments|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation

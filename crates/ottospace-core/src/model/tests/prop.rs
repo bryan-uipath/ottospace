@@ -1834,6 +1834,11 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::AgentMemory {
+        id: g.task(),
+        // A file as written: made up, now and then empty.
+        text: g.rng.pick(&["", "## General\n- [k] x\n", "## /code/app\n- [e] y\n"]).into(),
+    },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
@@ -3178,6 +3183,11 @@ const MAKERS: &[Make] = &[
             })
             .collect();
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
+    },
+    |g| {
+        // Memories read back: an agent's name of the pool's, its text made up.
+        let memories = (0..g.rng.below(3)).map(|_| (g.name(AGENTS), g.text())).collect();
+        Action::SetAgentMemories { memories }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
@@ -9850,6 +9860,15 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    if let Action::SetAgentMemories { memories } = &sent.action {
+        let memories: Vec<String> =
+            memories.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())")).collect();
+        return format!(
+            "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
+            memories.join(", "),
+            sent.origin
+        );
+    }
     if let Action::TaskDecision { id, ticket, .. } = &sent.action {
         return format!(
             r#"Action::TaskDecision {{ id: {id}, ticket: {ticket}, question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()) }}.sent_by(Origin::{:?})"#,
@@ -15311,6 +15330,18 @@ fn closing_one_of_two_panes_of_the_chat_typed_in_keeps_its_keys() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::Close { pane: Some(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The user's `AppOpen` with a rect of no size was refused before the user's move ended a mark's
+/// wait: the user's own is never refused, it opens the app placed nowhere.
+#[test]
+fn the_users_app_open_of_no_size_ends_a_marks_wait() {
+    replay(&[
+        Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }

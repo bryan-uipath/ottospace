@@ -3375,9 +3375,10 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
-        if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+        if let Some((saved, memories)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
             let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
             self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
+            self.dispatch(Action::SetAgentMemories { memories }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -4543,6 +4544,28 @@ impl Workspace {
                         Some(h) => serde_json::json!({ "ok": true, "handoff": h.seen() }).to_string(),
                         None => control::error(&format!("task {id}: no handoff saved")),
                     });
+                    continue;
+                }
+                Request::AgentMemory { note, key, scope } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("agent_memory requires a live task pass"));
+                        continue;
+                    };
+                    // Checked, then applied to the file as it reads now: the reply says if it landed.
+                    let save = ottospace_core::memory::Scope::read(scope.as_deref())
+                        .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
+                        .map_err(String::from)
+                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
+                    let (text, save) = match save {
+                        Ok(saved) => saved,
+                        Err(why) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                    };
+                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
+                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
+                    let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
                     continue;
                 }
                 Request::Handoff { id } => {
@@ -13299,4 +13322,23 @@ mod tests {
         let drawn: Vec<Section> = SECTIONS.iter().map(|(section, ..)| *section).collect();
         assert_eq!(drawn, ottospace_core::model::zones::SECTIONS);
     }
+}
+
+/// Applies `op` to agent `agent`'s memory file as it reads now, the user's edits kept, and writes
+/// it whole in its place (a link: the file it points to). The text written.
+fn memory_write(path: &Path, agent: &str, op: &ottospace_core::memory::Op) -> Result<String, String> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let most = ottospace_core::memory::FILE_MAX as u64 * 2;
+    let text = match path.exists() {
+        true => collect::read_plain(&path, most)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("over 64 KB or not UTF-8: trim it")?,
+        false => String::new(),
+    };
+    let text = ottospace_core::memory::apply(&text, agent, op)?;
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
+        return Err("no folder".into());
+    };
+    config::write_private(dir, name, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text)
 }

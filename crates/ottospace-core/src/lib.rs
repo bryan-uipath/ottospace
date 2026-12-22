@@ -73,6 +73,7 @@ pub mod list;
 pub mod listen;
 pub mod lod;
 pub mod marks;
+pub mod memory;
 pub mod model;
 pub mod new_window;
 pub mod notice;

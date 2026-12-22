@@ -1030,6 +1030,11 @@ export interface Handoff extends HandoffSeen {
   verify: string[];
   files: string[];
 }
+/** A note saved to the caller's task's agent's memory: which agent and section, never the words. */
+export interface AgentMemoryReply {
+  ok: true;
+  memory: { agent: string; section: string };
+}
 export interface TaskHandoffReply {
   ok: true;
   handoff: HandoffSeen;

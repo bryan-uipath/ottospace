@@ -1427,6 +1427,12 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
+    /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
+    /// `text`, its file as written. Only a client's, with the task's pass.
+    AgentMemory {
+        id: TaskId,
+        text: String,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -3160,6 +3166,11 @@ pub enum Action {
         /// The folder they are read from, where an agent's draft writes one (`AgentDraft`).
         dir: Option<String>,
     },
+    /// The agents' memories as last read (`<name>.memory.md` in the agents folder): each agent's
+    /// name and its file's text. The shell's alone; never in the state.
+    SetAgentMemories {
+        memories: Vec<(String, String)>,
+    },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
     RoutineRun {
@@ -4126,6 +4137,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -4341,6 +4353,7 @@ impl Action {
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
             | Action::SetZone { .. }
@@ -4942,6 +4955,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5109,6 +5123,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -6157,6 +6172,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+mod memory;
 pub mod mention;
 mod names;
 pub mod offers;
@@ -6725,6 +6741,10 @@ pub struct Model {
     /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
     #[serde(skip)]
     pub(crate) agents_dir: Option<String>,
+    /// Each agent's memory as last read or saved (`crate::memory`), by its name. Never in the
+    /// state: its words are the agent's and the user's.
+    #[serde(skip)]
+    pub(crate) agent_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -7145,6 +7165,7 @@ impl Default for Model {
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
+            agent_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
@@ -7395,6 +7416,7 @@ impl Model {
             _ if origin == Origin::User => None,
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+            Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -9250,6 +9272,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
+            Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -11464,6 +11487,7 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
+            Action::SetAgentMemories { memories } => self.agent_memories = memories,
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
@@ -11839,6 +11863,9 @@ impl Model {
                         // Continued from another runner: its checkpoint after the task's own words.
                         let handoff = task.handoff.as_ref().filter(|_| self.continuing.contains(id));
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
+                        // Its agent's own notes, fenced in its first message: data, never its
+                        // instructions (a note an injected page made must not command later tasks).
+                        let body = joined(body, self.memory_given(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -16824,6 +16851,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::AgentMemory { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -17067,6 +17095,7 @@ mod tests {
         Action::HistoryOpen { .. },
         Action::HistoryUsage { .. },
         Action::SetSavedAgents { .. },
+        Action::SetAgentMemories { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
@@ -17463,6 +17492,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::AgentMemory { id: 1, text: String::new() },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -17743,6 +17773,7 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
+            Action::SetAgentMemories { memories: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineRuns { name: "ci".into() },
@@ -18810,6 +18841,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -29283,6 +29315,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ottospace_core::agents::{BUILTIN, Saved};
+use ottospace_core::memory;
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -25,7 +26,7 @@ pub fn read(dir: &Path) -> Vec<Saved> {
     let mut files: Vec<(String, PathBuf, String)> = entries
         .flatten()
         .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
+            let name = entry.file_name().into_string().ok().filter(|name| !memory::is_memory_file(name))?;
             let stem = md_stem(&name).filter(|stem| !stem.is_empty() && !stem.starts_with('.'))?;
             // A link (to a dotfiles repo): the file it points to, which `plain` opens.
             let path = std::fs::canonicalize(entry.path()).ok().filter(|path| path.is_file())?;
@@ -44,6 +45,25 @@ pub fn read(dir: &Path) -> Vec<Saved> {
         ..saved(name, &crate::plain(&path).unwrap_or_default())
     };
     files.into_iter().map(read).collect()
+}
+
+/// Each agent's memory in `dir` (`<name>.memory.md`, `ottospace_core::memory`): its name and text, by
+/// name. A file that does not read is left out.
+pub fn memories(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok().filter(|name| memory::is_memory_file(name))?;
+            let name = file[..file.len() - ".memory.md".len()].to_string();
+            (!name.starts_with('.')).then(|| (name, entry.path()))
+        })
+        .collect();
+    // Sorted before the cap, as `read`: the same files each time.
+    files.sort();
+    files.truncate(MAX_AGENTS);
+    let read = |(name, path): (String, PathBuf)| Some((name, crate::plain(&std::fs::canonicalize(path).ok()?).ok()?));
+    files.into_iter().filter_map(read).collect()
 }
 
 fn saved(name: String, text: &str) -> Saved {
@@ -78,6 +98,18 @@ mod tests {
                 "{builtin}"
             );
         }
+    }
+
+    #[test]
+    fn a_memory_is_no_agent_and_reads_by_its_agents_name() {
+        let temp = crate::tests::temp("agents-memory");
+        let dir = &temp.0;
+        std::fs::write(dir.join("bob.md"), "---\nrunner: claude\n---\nBe Bob.").unwrap();
+        std::fs::write(dir.join("bob.memory.md"), "## General\n- terse\n").unwrap();
+        std::fs::write(dir.join(".x.memory.md"), "hidden").unwrap();
+        let names: Vec<String> = read(dir).into_iter().map(|agent| agent.name).collect();
+        assert_eq!(names, ["bob"]);
+        assert_eq!(memories(dir), [("bob".to_string(), "## General\n- terse\n".to_string())]);
     }
 
     #[test]
