@@ -30890,8 +30890,11 @@ impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
         use std::process::Stdio;
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let settings =
-            json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal"});
+        // This Mac's `app` too: Run here runs there, never in the home folder.
+        let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
+        fake_repo(&app);
+        let app = app.canonicalize().unwrap();
+        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
         let otto = Otto::launch_with(name, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
@@ -31076,12 +31079,25 @@ fn a_task_filed_while_its_worker_is_away_waits_across_a_quit_and_runs_here_on_th
     let mut rig = Rig::new("machines-here", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
     rig.stop();
     let here = rig.file("h e r e space % a t l a s space > a p p");
-    let there = rig.file("t h e r e space % a t l a s space > a p p");
-    let (here, there) = (here["id"].clone(), there["id"].clone());
+    rig.file("t h e r e space % a t l a s space > a p p");
+    let here = here["id"].clone();
     let offered = |rig: &Rig| rig.run_here().as_array().map(Vec::len) == Some(2);
     rig.otto().wait_for("Run here for both", |_| offered(&rig).then_some(()));
     // Quit and back: both kept, both still unsent.
     rig.relaunch();
+    // Kept in the user's own file, never in a task's: the tasks folder may be shared.
+    use std::os::unix::fs::PermissionsExt;
+    let private = rig.home.join("workers/jobs.json");
+    let mode = std::fs::metadata(&private).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600), "{}", private.display());
+    let jobs: Value = serde_json::from_slice(&std::fs::read(&private).unwrap_or_default()).unwrap_or_default();
+    assert_eq!(jobs.as_array().map(Vec::len), Some(2), "{jobs}");
+    let files: Vec<String> = (std::fs::read_dir(rig.home.join("tasks")).into_iter().flatten().flatten())
+        .filter(|f| f.file_name().to_str().is_some_and(|n| n.ends_with(".json") && !n.starts_with('.')))
+        .map(|f| std::fs::read_to_string(f.path()).unwrap_or_default())
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().all(|text| !text.contains("\"job\"")), "{files:?}");
     let kept = rig.tasks();
     assert!(kept.iter().all(|t| t["machine"].is_u64()), "{kept:?}");
     rig.otto().wait_for("Run here for both again", |_| offered(&rig).then_some(()));
@@ -31089,18 +31105,14 @@ fn a_task_filed_while_its_worker_is_away_waits_across_a_quit_and_runs_here_on_th
     rig.otto().user_click(at(rig.otto().control("machine:0"), 0.5, 0.5));
     let control = format!("machine-run-here:{here}");
     rig.otto().user_click(at(rig.otto().control(&control), 0.5, 0.5));
-    let moved = rig
-        .otto()
+    rig.otto()
         .wait_for("here on this Mac", |_| rig.tasks().into_iter().find(|t| t["id"] == here && t["machine"].is_null()));
-    assert!(moved["job"].is_null(), "{moved}");
     rig.start();
     let stdin = rig
         .otto()
         .wait_for("the other's prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("Task: there")));
     assert!(!stdin.contains("Task: here"), "never sent: {stdin}");
     rig.otto().wait_for("no Run here once written", |_| (rig.run_here() == json!([])).then_some(()));
-    let sent = rig.tasks().into_iter().find(|t| t["id"] == there).unwrap_or_default();
-    assert_ne!(sent["job"]["stage"], json!("unsent"), "{sent}");
 }
 
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let

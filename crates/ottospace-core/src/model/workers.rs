@@ -17,9 +17,12 @@ impl Model {
     pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::WorkerPaired { worker } => self.add_worker(worker),
-            Action::WorkersRestore { workers } => {
+            Action::WorkersRestore { workers, jobs } => {
                 self.workers.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
+                for (task, job) in jobs {
+                    self.keep_job(task, Some(job));
+                }
                 self.prune_open();
                 self.resume_jobs(effects);
             }
@@ -95,20 +98,15 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
-            Action::TaskJob { task, job } => {
-                if self.tasks.get(task).is_some_and(|t| t.machine.is_some()) {
-                    self.tasks.set_job(task, job);
-                }
-            }
+            Action::TaskJob { task, job } => self.keep_job(task, job),
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
             Action::RunHere { task } if self.run_here(task) => {
                 self.tasks.set_machine(task, None);
-                self.tasks.set_job(task, None);
                 effects.push(Effect::WorkerJobDrop(task));
                 match self.agent_runs(&Subject::Task(task)) {
                     true => self.runs_here.push(task),
-                    false => self.run_here_now(task, effects),
+                    false => self.start_now(task, effects),
                 }
             }
             Action::RunHere { .. } => {}
@@ -122,15 +120,21 @@ impl Model {
         }
     }
 
-    /// Whether *Run here* is offered for a worker's task: its job's `Start` never written, or the
-    /// worker said it has none (plan §7). A lost `Accepted` never means two runs.
+    /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
+    /// job's `Start` never written (none kept: the shell writes one only once kept), or the worker
+    /// refused it (plan §7). A lost `Accepted` never means two runs.
     pub fn run_here(&self, task: TaskId) -> bool {
-        let t = self.tasks.get(task);
-        t.is_some_and(|t| t.machine.is_some() && t.job.as_ref().is_some_and(|j| j.stage.not_there()))
+        let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.undone() && t.dir().is_some()) else {
+            return false;
+        };
+        match &t.job {
+            Some(j) => j.stage.not_there() && !j.stopped,
+            None => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
+        }
     }
 
-    /// A task taken from its worker starts on this Mac.
-    pub(super) fn run_here_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+    /// A task starts now: taken from its worker to this Mac, or its kept job taken up again.
+    pub(super) fn start_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(task);
         let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
         if let Some(start) = self.agent_start(&subject) {
@@ -138,22 +142,26 @@ impl Model {
         }
     }
 
-    /// Kept jobs taken up again once their workers are listed (after a quit): each one's `Start`
-    /// goes out again, or it is followed again, under the same job id.
+    /// Kept only on a task that still names the job's worker.
+    fn keep_job(&mut self, task: TaskId, job: Option<crate::workers::Job>) {
+        let machine = self.tasks.get(task).and_then(|t| t.machine);
+        if machine.is_some() && job.as_ref().is_none_or(|j| Some(j.worker) == machine) {
+            self.tasks.set_job(task, job);
+        }
+    }
+
+    /// Kept jobs of tasks not done taken up again once their workers are listed (after a quit):
+    /// each one's `Start` goes out again, or it is followed again, under the same job id. One the
+    /// user stopped is not: its worker's lease ends it.
     fn resume_jobs(&mut self, effects: &mut Vec<Effect>) {
         let kept: Vec<TaskId> = (self.tasks.list.iter())
-            .filter(|t| t.job.as_ref().is_some_and(|j| j.stage != crate::workers::JobState::Gone))
+            .filter(|t| t.undone() && t.job.as_ref().is_some_and(crate::workers::Job::resumes))
             .filter(|t| t.machine.is_some_and(|m| self.workers.iter().any(|w| w.id == m)))
             .map(|t| t.id)
             .collect();
         for task in kept {
-            let subject = Subject::Task(task);
-            if self.agent_runs(&subject) || self.starting.iter().any(|(s, _)| *s == subject) {
-                continue;
-            }
-            let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
-            if let Some(start) = self.agent_start(&subject) {
-                self.launch(subject, start, brief, effects);
+            if !self.agent_runs(&Subject::Task(task)) {
+                self.start_now(task, effects);
             }
         }
     }
@@ -296,12 +304,23 @@ mod tests {
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
         let (id, runner, alias, prompt) = ("j".into(), "claude".into(), "app".into(), "fix it".into());
-        Some(crate::workers::Job { id, runner, model: None, alias, prompt, policy_rev: 1, stage: state })
+        Some(crate::workers::Job {
+            id,
+            worker: WorkerId(9),
+            runner,
+            model: None,
+            alias,
+            prompt,
+            policy_rev: 1,
+            stage: state,
+            stopped: false,
+        })
     }
 
     /// A started task of atlas's, its job kept as `state`.
     fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
         let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.tasks.set_folder(id, Some("/code/app".into()));
         m.tasks.set_machine(id, Some(WorkerId(9)));
         m.tasks.started(id, Some(1_000));
         m.update(Action::TaskJob { task: id, job: kept(state) }.sent_by(Origin::System));
@@ -341,6 +360,39 @@ mod tests {
         assert!(!starts(&effects) && effects.iter().any(|e| matches!(e, Effect::WorkerJobDrop(_))));
         let effects = m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
         assert!(starts(&effects), "{effects:?}");
+        // Stopped meanwhile: it stays stopped.
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.agents.push(Subject::Task(id));
+        m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        m.update(Action::TaskStop { id: Subject::Task(id) }.sent_by(Origin::User));
+        let effects = m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(!starts(&effects), "{effects:?}");
+    }
+
+    /// Not offered for a task this Mac has no folder for (it would run in the home folder), one
+    /// done, or a job the user stopped. A started task with no job kept: its `Start` was never
+    /// written (the shell writes one only once kept), so offered once its conversation ended.
+    #[test]
+    fn run_here_needs_a_folder_here_and_a_task_still_to_do() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        assert!(m.run_here(id));
+        m.tasks.set_folder(id, None);
+        assert!(!m.run_here(id), "no folder here");
+        let id = on_atlas(&mut m, JobState::Gone);
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        assert!(!m.run_here(id), "done");
+        let id = on_atlas(&mut m, JobState::Unsent);
+        let stopped = crate::workers::Job { stopped: true, ..kept(JobState::Unsent).expect("kept") };
+        m.update(Action::TaskJob { task: id, job: Some(stopped) }.sent_by(Origin::System));
+        assert!(!m.run_here(id), "stopped");
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.update(Action::TaskJob { task: id, job: None }.sent_by(Origin::System));
+        assert!(m.run_here(id), "none kept: never written");
+        m.agents.push(Subject::Task(id));
+        assert!(!m.run_here(id), "its conversation still open");
     }
 
     /// After a quit, a kept job is taken up again once its worker is listed: its `Start` again
@@ -351,15 +403,40 @@ mod tests {
         let mut m = paired();
         let sent = on_atlas(&mut m, JobState::Unsent);
         let gone = on_atlas(&mut m, JobState::Gone);
-        let effects = m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        let done = on_atlas(&mut m, JobState::Running);
+        m.tasks.set_state(done, crate::tasks::State::Done);
+        let stopped = on_atlas(&mut m, JobState::Running);
+        let job = crate::workers::Job { stopped: true, ..kept(JobState::Running).expect("kept") };
+        m.update(Action::TaskJob { task: stopped, job: Some(job) }.sent_by(Origin::System));
+        let effects =
+            m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         let started: Vec<&Subject> = (effects.iter())
             .filter_map(|e| if let Effect::StartAgent { task, .. } = e { Some(task) } else { None })
             .collect();
-        assert_eq!(started, [&Subject::Task(sent)], "{effects:?}");
+        assert_eq!(started, [&Subject::Task(sent)], "not one gone, done or stopped: {effects:?}");
         assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
-        // A task's file keeps it.
-        let json = serde_json::to_value(m.tasks.get(sent)).expect("json");
-        assert_eq!(json["job"]["stage"], "unsent", "{json}");
+    }
+
+    /// The tasks folder may be shared: a job named in a task's file is never read, so it sends
+    /// nothing to a worker. Only the shell's own record (`workers/jobs.json`) is taken up.
+    #[test]
+    fn a_job_a_task_file_names_is_never_sent_only_one_kept_here() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        let mut file = m.tasks.get(id).expect("filed").file_json();
+        assert!(file.get("job").is_none(), "never written: {file}");
+        file["job"] = serde_json::to_value(kept(JobState::Unsent)).expect("json");
+        let read: crate::tasks::Task = serde_json::from_value(file).expect("a task");
+        assert_eq!(read.job, None, "never read");
+        // After a quit: the task as read, its job not.
+        let mut m = paired();
+        m.update(Action::RestoreTasks { tasks: vec![read], floor: 0 }.sent_by(Origin::System));
+        let restore = |jobs| Action::WorkersRestore { workers: vec![atlas()], jobs }.sent_by(Origin::System);
+        assert!(!starts(&m.update(restore(Vec::new()))), "nothing kept here: nothing sent");
+        let other = crate::workers::Job { worker: WorkerId(10), ..kept(JobState::Unsent).expect("kept") };
+        assert!(!starts(&m.update(restore(vec![(id, other)]))), "another worker's: not this task's");
+        assert!(starts(&m.update(restore(vec![(id, kept(JobState::Unsent).expect("kept"))]))));
     }
 
     #[test]
@@ -475,8 +552,11 @@ mod tests {
         );
         assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)).is_empty());
         let twin = Worker { id: WorkerId(10), name: "ATLAS".into(), ..atlas() };
-        assert!(m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::User)).is_empty());
-        m.update(Action::WorkersRestore { workers: vec![atlas(), twin] }.sent_by(Origin::System));
+        assert!(
+            m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::User))
+                .is_empty()
+        );
+        m.update(Action::WorkersRestore { workers: vec![atlas(), twin], jobs: Vec::new() }.sent_by(Origin::System));
         assert_eq!(m.workers, [atlas()]);
     }
 
@@ -493,16 +573,16 @@ mod tests {
         m.update(open.clone().sent_by(Origin::User));
         assert!(m.machines_open.is_empty(), "again: closed");
         m.update(open.sent_by(Origin::User));
-        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         assert_eq!(m.machines_open, [WorkerId(9)], "a restore keeps a row its worker still has");
         // Re-paired under a name another worker has: refused, and its row goes with it.
         let mini = Worker { id: WorkerId(10), name: "mini".into(), ..atlas() };
-        m.update(Action::WorkersRestore { workers: vec![atlas(), mini] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas(), mini], jobs: Vec::new() }.sent_by(Origin::System));
         m.pairing = Some(Pairing::Confirmed { peer: peer() });
         let renamed = Worker { name: "mini".into(), ..atlas() };
         m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: renamed } }.sent_by(Origin::System));
         assert!(m.machines_open.is_empty(), "{:?}", m.workers);
-        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
         m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
         assert!(m.machines_open.is_empty());

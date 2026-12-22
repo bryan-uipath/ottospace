@@ -87,7 +87,8 @@ impl Process for Remote {
 /// `op` once). `stopping`: Stop pressed, said again at each connection until it ends. `asks`: the
 /// worker's requests shown here as cards. `rev`: the worker's policy revision, for answers.
 /// `link`: its connections counted. `held`: connected again, its answers wait for the worker's list.
-/// `record`: what its task keeps. `misses`: the worker's job lists in a row without it, once it ran.
+/// `again`: connected again, what it may have missed not yet said again. `record`: what its task
+/// keeps. `misses`: the worker's job lists in a row without it, once it ran.
 struct Job {
     worker: WorkerId,
     task: TaskId,
@@ -107,6 +108,7 @@ struct Job {
     rev: u64,
     link: u64,
     held: bool,
+    again: bool,
 }
 
 /// A worker's pending request, a card here (`n`: its number here). `answer`: ours, and the
@@ -126,17 +128,20 @@ pub(crate) struct Jobs {
     asked: Receiver<(JobId, Asked)>,
     /// Each task's job as it is to be kept now (`Action::TaskJob`), for the shell to tell the core.
     changes: Vec<(TaskId, Option<Kept>)>,
+    /// Changes taken, not yet on disk (`saved`): no `Start` is written meanwhile, so a quit never
+    /// leaves a job the worker has kept as unsent.
+    saving: bool,
 }
 
 impl Default for Jobs {
     fn default() -> Self {
         let (out, asked) = channel();
-        Self { jobs: HashMap::new(), out, asked, changes: Vec::new() }
+        Self { jobs: HashMap::new(), out, asked, changes: Vec::new(), saving: false }
     }
 }
 
-/// The worker's job lists in a row that may lack a job it ran before this Mac takes it as gone:
-/// the first after a connection may come before what it replays.
+/// The worker's job lists in a row that may lack a job it ran before this Mac asks it again: the
+/// first after a connection may come before what it replays.
 const MISSES: u8 = 2;
 
 /// Its record's state now; a change is the task's to keep.
@@ -185,14 +190,22 @@ impl Jobs {
             rev,
             link: 0,
             held: false,
+            again: false,
         };
         self.jobs.insert(job.clone(), entry);
-        Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) }
+        // Ops count up from now: after a quit, above those the worker had (it takes each once).
+        Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(crate::now_ms()) }
     }
 
-    /// What each task is to keep of its job, since last asked.
+    /// What each task is to keep of its job, since last asked; `saved` once on disk.
     pub(crate) fn take_changes(&mut self) -> Vec<(TaskId, Option<Kept>)> {
+        self.saving |= !self.changes.is_empty();
         std::mem::take(&mut self.changes)
+    }
+
+    /// The changes taken are on disk: a `Start` may be written.
+    pub(crate) fn saved(&mut self) {
+        self.saving = false;
     }
 
     /// The user's *Run here* (`Effect::WorkerJobDrop`): its job dropped unsent, its conversation
@@ -206,18 +219,15 @@ impl Jobs {
     }
 
     /// `worker`'s job list (`Vitals`): a job it ran, missing from `MISSES` lists in a row with
-    /// nothing heard of it between, is gone there (the worker restarted and lost it).
+    /// nothing heard of it between (the worker restarted), has its `Start` sent again. The
+    /// worker's journal answers it (ended: `Exited`), or, without a record, runs it once; a
+    /// refusal offers Run here. The list names only live jobs, so a missing one may have ended.
     pub(crate) fn vitals(&mut self, worker: WorkerId, running: &[JobId]) {
-        let missing: Vec<JobId> = (self.jobs.iter_mut())
-            .filter(|(_, j)| j.worker == worker && j.answered)
-            .filter_map(|(job, j)| {
-                j.misses = if running.contains(job) { 0 } else { j.misses + 1 };
-                (j.misses >= MISSES).then(|| job.clone())
-            })
-            .collect();
-        for job in missing {
-            self.note(&job, &format!("Its worker no longer has it. {RUN_HERE}"));
-            self.end_as(&job, None, Some(JobState::Gone));
+        for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker && j.answered) {
+            j.misses = if running.contains(job) { 0 } else { j.misses + 1 };
+            if j.misses >= MISSES {
+                (j.answered, j.sent, j.misses) = (false, false, 0);
+            }
         }
     }
 
@@ -251,6 +261,9 @@ impl Jobs {
                     continue;
                 }
                 j.stopping = true;
+                // Kept: never taken up again after a quit.
+                j.record.stopped = true;
+                self.changes.push((j.task, Some(j.record.clone())));
             }
             j.queued.push(msg);
         }
@@ -261,15 +274,25 @@ impl Jobs {
     /// pressed Stop again; the worker replays what was not acked by itself.
     pub(crate) fn outgoing(&mut self, worker: WorkerId, connected: bool) -> Vec<ToWorker> {
         let mut out = Vec::new();
+        // Changes not yet taken are not on disk either.
+        let saving = self.saving || !self.changes.is_empty();
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
-            if !j.answered && (connected || !j.sent) {
+            j.again |= connected;
+            if !j.answered && (j.again || !j.sent) {
+                // Kept as sent before it is: written once that is on disk, at a later call.
+                if j.record.stage == JobState::Unsent {
+                    set(j, JobState::Sent, &mut self.changes);
+                    continue;
+                }
+                if saving {
+                    continue;
+                }
                 out.push(j.start.clone());
-                set(j, JobState::Sent, &mut self.changes);
             }
             j.sent = true;
-            if connected {
+            if std::mem::take(&mut j.again) {
                 out.extend(j.kept.iter().cloned());
                 if j.stopping && !j.queued.iter().any(|m| matches!(m, ToWorker::Stop { .. })) {
                     out.push(ToWorker::Stop { job: job.clone() });
@@ -612,7 +635,23 @@ mod tests {
 
     fn kept(job: &str, state: JobState) -> Kept {
         let (runner, alias, prompt) = ("claude".into(), "app".into(), "hi".into());
-        Kept { id: job.into(), runner, model: None, alias, prompt, policy_rev: 1, stage: state }
+        Kept {
+            id: job.into(),
+            worker: WorkerId(1),
+            runner,
+            model: None,
+            alias,
+            prompt,
+            policy_rev: 1,
+            stage: state,
+            stopped: false,
+        }
+    }
+
+    /// Its changes on disk, as the shell does each frame.
+    fn on_disk(jobs: &mut Jobs) {
+        jobs.take_changes();
+        jobs.saved();
     }
 
     #[test]
@@ -620,7 +659,10 @@ mod tests {
         let mut jobs = Jobs::default();
         let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         assert_eq!(jobs.outgoing(WorkerId(2), true), [], "another worker's");
-        assert_eq!(jobs.outgoing(WorkerId(1), false), [start("a")], "a new job's, at once");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [], "kept as sent first");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [], "written once that is on disk");
+        on_disk(&mut jobs);
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [start("a")], "a new job's, then at once");
         assert_eq!(jobs.outgoing(WorkerId(1), false), [], "once");
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")]);
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")], "again at the next connection");
@@ -628,13 +670,18 @@ mod tests {
         assert_eq!(jobs.outgoing(WorkerId(1), true), [], "answered: the worker replays by itself, never a Resume");
         remote.send(Input::Send { text: "more".into(), images: Vec::new() }).unwrap();
         jobs.take_asked();
-        let sent = ToWorker::Send { job: JobId("a".into()), op: 0, text: "more".into() };
-        assert_eq!(jobs.outgoing(WorkerId(1), false), std::slice::from_ref(&sent), "queued until its link is up");
+        let out = jobs.outgoing(WorkerId(1), false);
+        let [sent @ ToWorker::Send { op, .. }] = &out[..] else { panic!("queued until its link is up: {out:?}") };
+        // Counted from now: after a quit, above what the worker had.
+        assert!(*op >= 1_700_000_000_000, "{op}");
+        let sent = sent.clone();
         assert_eq!(jobs.outgoing(WorkerId(1), false), []);
         let mut remote = remote;
         remote.stop();
         jobs.take_asked();
         let stop = ToWorker::Stop { job: JobId("a".into()) };
+        let stopped = jobs.take_changes().iter().any(|(_, j)| j.as_ref().is_some_and(|j| j.stopped));
+        assert!(stopped, "kept stopped: never taken up after a quit");
         assert_eq!(jobs.outgoing(WorkerId(1), false), std::slice::from_ref(&stop));
         assert_eq!(jobs.outgoing(WorkerId(1), true), [sent, stop], "a Send and a Stop said again: either may be lost");
         assert_eq!(jobs.of(WorkerId(1)), [JobId("a".into())]);
@@ -870,29 +917,35 @@ mod tests {
         assert_eq!(state(&mut jobs), Some(Some(JobState::Gone)));
         // Kept as written (after a quit): its `Start` again at the connection, never at once.
         let _remote = jobs.start(WorkerId(1), 3, kept("c", JobState::Sent));
+        on_disk(&mut jobs);
         assert_eq!(jobs.outgoing(WorkerId(1), false), []);
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("c")]);
     }
 
-    /// A worker that restarted and lost a job it ran: gone after two job lists without it, with
-    /// nothing of it between; a list naming it, or its events, keep it.
+    /// A worker that restarted: a job it ran, missing from two job lists with nothing of it
+    /// between, is asked for again by its `Start`, never offered to Run here: the worker's journal
+    /// may say it ended. A list naming it, or its events, keep it.
     #[test]
-    fn a_job_its_worker_no_longer_lists_is_gone() {
+    fn a_job_its_worker_no_longer_lists_is_asked_for_again() {
         let mut jobs = Jobs::default();
         let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Running));
+        on_disk(&mut jobs);
         let job = JobId("a".into());
         jobs.vitals(WorkerId(1), &[]);
         jobs.heard(WorkerId(1), ToMain::Ev { job: job.clone(), seq: 1, event: msg::Event::TurnStarted });
         jobs.vitals(WorkerId(1), &[]);
         jobs.vitals(WorkerId(1), std::slice::from_ref(&job));
         jobs.vitals(WorkerId(1), &[]);
-        assert!(jobs.has(&job) && !remote.reaped());
         jobs.vitals(WorkerId(2), &[]);
         jobs.vitals(WorkerId(2), &[]);
-        assert!(jobs.has(&job), "another worker's list");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [], "listed, heard of, or another worker's list");
         jobs.vitals(WorkerId(1), &[]);
+        assert_eq!(jobs.outgoing(WorkerId(1), false), [start("a")]);
+        assert!(jobs.take_changes().is_empty(), "kept as running: no Run here");
+        // It ended while away: the journal says so.
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: job.clone() });
+        jobs.heard(WorkerId(1), ToMain::Exited { job: job.clone(), code: Some(0), signal: None });
         assert!(!jobs.has(&job) && remote.reaped());
-        assert_eq!(jobs.take_changes().last().cloned().and_then(|(_, j)| j).map(|j| j.stage), Some(JobState::Gone));
     }
 
     /// *Run here*: a job never written is dropped, its conversation ended; one written is not.
@@ -904,6 +957,7 @@ mod tests {
         assert!(jobs.has(&JobId("a".into())) && !remote.reaped());
         let remote = jobs.start(WorkerId(1), 2, kept("b", JobState::Unsent));
         jobs.drop_task(2);
+        on_disk(&mut jobs);
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")], "b's Start never goes");
         assert!(remote.reaped());
     }

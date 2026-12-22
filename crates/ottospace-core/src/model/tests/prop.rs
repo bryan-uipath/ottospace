@@ -484,12 +484,14 @@ impl Gen<'_> {
         let id = format!("j{}", self.rng.below(3));
         crate::workers::Job {
             id,
+            worker: self.worker_id(),
             runner: "claude".into(),
             model: None,
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
             stage,
+            stopped: self.rng.coin(),
         }
     }
 
@@ -1941,7 +1943,10 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
-    |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
+    |g| Action::WorkersRestore {
+        workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
+        jobs: (0..g.rng.below(2)).map(|_| (g.task(), g.job())).collect(),
+    },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| Action::TaskJob { task: g.task(), job: g.rng.coin().then(|| g.job()) },
     |g| Action::RunHere { task: g.task() },
@@ -4254,9 +4259,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
-    // A kept job is a worker's: a task on this Mac has none.
-    if let Some(t) = m.tasks.list.iter().find(|t| t.job.is_some() && t.machine.is_none()) {
-        return Err(format!("task {} keeps a job with no worker", t.id));
+    // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
+    if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
+        return Err(format!("task {} keeps a job not its worker's", t.id));
     }
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
@@ -6025,6 +6030,7 @@ impl Run {
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
         let continuing = m.continuing.clone();
+        let runs_here = m.runs_here.clone();
         let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -7294,8 +7300,10 @@ impl Run {
         if let Some(before) = &worker_foreign {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
-        // A started task is never re-routed. Tasks read again from their files are as their files say.
-        for (id, machine) in started.iter().filter(|_| !matches!(action, Action::RestoreTasks { .. })) {
+        // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
+        // again from their files are as their files say.
+        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
+        for (id, machine) in started.iter().filter(|_| !moves) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
         }
@@ -8188,8 +8196,24 @@ impl Run {
                             later_before.iter().any(|arm| arm.task == id)
                                 && m.later.started.iter().any(|(of, _)| *of == id)
                         });
+                    // And a task the user started on a worker, its kept job taken up again after a quit;
+                    // or the user's Run here, once its worker's conversation ended.
+                    let task = subject.task().and_then(|id| m.tasks.get(id));
+                    let kept = origin == Origin::System
+                        && matches!(action, Action::WorkersRestore { .. })
+                        && task.is_some_and(|t| t.job.as_ref().is_some_and(crate::workers::Job::resumes));
+                    let here = origin == Origin::System
+                        && matches!(action, Action::AgentExited { .. })
+                        && subject.task().is_some_and(|id| runs_here.contains(&id));
                     ensure!(
-                        user || made || fired || timed || device || handed || ((asked || switched) && resumes),
+                        user || made
+                            || fired
+                            || timed
+                            || device
+                            || handed
+                            || kept
+                            || here
+                            || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");

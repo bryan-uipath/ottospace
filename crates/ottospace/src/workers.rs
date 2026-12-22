@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::runner::RunnerId;
+use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
     self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
 };
@@ -105,6 +106,8 @@ pub(crate) struct Link {
     /// When loading it last failed: tried again on the user's Pair, or after `KEY_RETRY`.
     key_failed: Option<Instant>,
     book: Option<Book>,
+    /// The tasks' jobs as `workers/jobs.json` holds them.
+    kept: Vec<(TaskId, core_workers::Job)>,
     /// The window the user's code opened, and the connection holding it once one does.
     window: Option<PairingWindow>,
     held: Option<ConnId>,
@@ -136,6 +139,7 @@ impl Default for Link {
             keys: None,
             key_failed: None,
             book: None,
+            kept: Vec::new(),
             window: None,
             held: None,
             code: String::new(),
@@ -385,6 +389,20 @@ impl Link {
     }
 }
 
+const JOBS: &str = "jobs.json";
+
+/// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
+/// write, so no task file sends a prompt to a worker.
+fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+fn write_jobs(home: &std::path::Path, jobs: &[(TaskId, core_workers::Job)]) -> std::io::Result<()> {
+    let text = serde_json::to_vec_pretty(jobs).map_err(std::io::Error::other)?;
+    crate::config::write_private(&home.join("workers"), JOBS, &text)
+}
+
 impl Workspace {
     /// Each frame: the listener kept to the flag and the settings, the threads' news handled, the
     /// pairing's time checked.
@@ -408,7 +426,9 @@ impl Workspace {
             }
             let workers = book.paired.iter().filter(|p| !p.revoked).map(|p| restored(p, now)).collect();
             self.workers.book = Some(book);
-            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+            let jobs = read_jobs(&home);
+            self.workers.kept = jobs.clone();
+            self.dispatch(Action::WorkersRestore { workers, jobs }, Origin::System, window, cx);
         }
         // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
         if self.workers.paired() {
@@ -439,6 +459,12 @@ impl Workspace {
         // What each task keeps of its job: a `Start` written, answered, refused, ended.
         for (task, job) in self.workers.jobs.take_changes() {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
+        }
+        // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
+        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
+            self.workers.kept = jobs;
+            self.workers.jobs.saved();
         }
         let now = now_ms();
         for conn in self.workers.gate.expired(now) {
@@ -618,7 +644,8 @@ impl Workspace {
                         {
                             let mut workers = self.model.workers.clone();
                             workers.push(restored(p, now));
-                            self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
+                            let jobs = Vec::new();
+                            self.dispatch(Action::WorkersRestore { workers, jobs }, Origin::System, window, cx);
                         }
                         // One connection a worker: an older one is gone.
                         let older: Vec<ConnId> = (self.workers.conns.iter())

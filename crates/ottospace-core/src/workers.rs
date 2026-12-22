@@ -32,11 +32,14 @@ pub struct Vitals {
     pub at: u64,
 }
 
-/// A task's job on its worker, kept with the task (plan §7): its `Start`, as sent, so one never
-/// written survives a quit, and what the worker said of it.
+/// A task's job on its worker (plan §7): its `Start`, as sent, so one never written survives a
+/// quit, and what the worker said of it. Kept in the user's own `workers/jobs.json`, never in the
+/// task's file: a task file written by another must not send a prompt to a worker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
+    /// The worker it was made for: kept only while the task still names it.
+    pub worker: WorkerId,
     pub runner: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -44,6 +47,17 @@ pub struct Job {
     pub prompt: String,
     pub policy_rev: u64,
     pub stage: JobState,
+    /// The user stopped it: never taken up again after a quit (its worker's lease ends it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
+impl Job {
+    /// Whether it is taken up again under its id after a quit: the worker may have it, or its
+    /// `Start` waits.
+    pub fn resumes(&self) -> bool {
+        self.stage != JobState::Gone && !self.stopped
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

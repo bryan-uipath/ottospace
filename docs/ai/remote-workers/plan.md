@@ -209,7 +209,9 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
   `Rejected` (a lost `Accepted` must never mean two runs). A `Start` never answered is sent again
-  at the next connection: the worker's journal makes the retry safe.
+  at the next connection: the worker's journal makes the retry safe. The `Start` is kept, as sent,
+  in the main's own `workers/jobs.json` (never the task's file, which may be shared) before it is
+  written; a job the worker's list lacks is asked for again by its `Start`.
 
 ## 8. Threats
 

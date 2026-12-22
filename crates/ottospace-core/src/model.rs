@@ -1570,12 +1570,13 @@ pub enum Action {
         interface: String,
         on: bool,
     },
-    /// The paired workers as the shell keeps them, read at start. The shell's alone.
+    /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
+    /// (`workers/jobs.json`). The shell's alone.
     WorkersRestore {
         workers: Vec<crate::workers::Worker>,
+        jobs: Vec<(TaskId, crate::workers::Job)>,
     },
-    /// A task's job on its worker as the link knows it, kept with the task; `None`: ended. The
-    /// shell's alone.
+    /// A task's job on its worker as the link knows it; `None`: ended. The shell's alone.
     TaskJob {
         task: TaskId,
         job: Option<crate::workers::Job>,
@@ -11210,7 +11211,7 @@ impl Model {
                 // Its worker's conversation ended for *Run here*: it starts on this Mac now.
                 if let Some(task) = subject.task().filter(|id| self.runs_here.contains(id)) {
                     self.runs_here.retain(|id| *id != task);
-                    return self.run_here_now(task, effects);
+                    return self.start_now(task, effects);
                 }
                 let Some(task) = subject.task() else {
                     if resume {
@@ -11278,6 +11279,7 @@ impl Model {
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 self.continuing.retain(|task| Subject::Task(*task) != id);
+                self.runs_here.retain(|task| Subject::Task(*task) != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
                     if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
@@ -11740,7 +11742,7 @@ impl Model {
             // the same job, which the worker's journal runs once.
             Subject::Task(id)
                 if self.tasks.get(*id).is_some_and(|t| {
-                    let kept = t.job.as_ref().is_some_and(|j| j.stage != crate::workers::JobState::Gone);
+                    let kept = t.job.as_ref().is_some_and(crate::workers::Job::resumes);
                     t.machine.is_some() && t.started_at.is_some() && !(kept && self.features.on(Feature::Workers))
                 }) =>
             {
@@ -17653,7 +17655,7 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
-            Action::WorkersRestore { workers: vec![sample_worker()] },
+            Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::RunHere { task: 1 },
             Action::ActStarted {

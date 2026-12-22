@@ -697,7 +697,7 @@ impl Workspace {
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
-        let kept = task.job.clone().filter(|j| j.stage != ottospace_core::workers::JobState::Gone);
+        let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
         let record = match kept {
             Some(record) => record,
@@ -706,16 +706,19 @@ impl Workspace {
                 let alias = task.alias.clone().ok_or("a worker needs its repository")?;
                 ottospace_core::workers::Job {
                     id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
                     alias,
                     prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
                     policy_rev: w.policy_rev,
                     stage: ottospace_core::workers::JobState::Unsent,
+                    stopped: false,
                 }
             }
         };
         let job = ottospace_link::msg::JobId(record.id.clone());
+        let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
         let remote = self.workers.jobs.start(worker, task_id, record);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
@@ -723,9 +726,15 @@ impl Workspace {
             let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
             self.workers.jobs.note(&job, text);
         }
+        // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
-            let text =
-                format!("Waiting for {name}: it starts there once {name} connects. {}", crate::workers::job::RUN_HERE);
+            let text = match unsent {
+                true => format!(
+                    "Waiting for {name}: it starts there once {name} connects. {}",
+                    crate::workers::job::RUN_HERE
+                ),
+                false => format!("Waiting for {name}: it may be running there; followed again once {name} connects."),
+            };
             self.workers.jobs.note(&job, &text);
         }
         let model = launch.model.clone().unwrap_or_else(|| format!("{} on {name}", launch.runner.name()));
