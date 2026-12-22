@@ -2,6 +2,7 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
+use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
 use ottospace_worker_core::policy::folds;
@@ -68,7 +69,7 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% · memory 40%`), or how long its jobs
+/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% · memory 40% · 120 GB free`), or how long its jobs
 /// go on without this Mac.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
@@ -87,7 +88,8 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     match worker.vitals.filter(|_| up) {
         Some(v) => {
             let battery = if v.on_battery { " · on battery" } else { "" };
-            format!("{os} · CPU {}% · memory {}%{battery}", v.cpu, v.memory)
+            let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
+            format!("{os} · CPU {}% · memory {}%{disk}{battery}", v.cpu, v.memory)
         }
         None => os,
     }
@@ -95,13 +97,7 @@ fn detail_line(worker: &Worker, now: u64) -> String {
 
 /// Its state in a word, for the state: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
 pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
-    match worker.state(now) {
-        State::Online => "online",
-        State::Busy => "busy",
-        State::Reconnecting => "reconnecting",
-        State::Connecting => "connecting",
-        State::Offline { .. } => "offline",
-    }
+    worker.state(now).word()
 }
 
 impl Workspace {

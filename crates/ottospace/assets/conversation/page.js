@@ -297,6 +297,7 @@
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
+      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); d.style.borderColor = r.colour; const h = el("div", "amsg-h", r.who); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); d.appendChild(h); if (r.reply) d.appendChild(el("div", "amsg-h", r.reply)); d.appendChild(el("div", null, r.text)); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);
@@ -1060,8 +1061,8 @@
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.worktree != null) {
-        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+      if (p.mark === ">" && t.place) {
+        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
         w.lastChild.textContent = "⇄";
         w.dataset.act = "worktree";
       }

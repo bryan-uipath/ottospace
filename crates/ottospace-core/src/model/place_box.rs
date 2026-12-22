@@ -232,6 +232,7 @@ mod tests {
     fn arrival_opens_no_drawer() {
         let mut m = workspace();
         m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeSubmit { open: true });
         m.update(Action::TalkToggle);
         assert!(!m.drawer_open);

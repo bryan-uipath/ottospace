@@ -27,7 +27,7 @@ ottospace            # opens on the Repos list
 | Give an app the room its window needs | ⌘⌃0, or `fit` in the pane header: shown when the app refused the pane's size and a split can move |
 | Swap the pane with its neighbour | ⌘⌃ arrows or ⌘⌃ H J K L |
 | Move the pane to another tab | ⌘⇧⌥1 … ⌘⇧⌥9. US keyboard layout only (US, ABC): on others the keys do nothing |
-| Read a file | ⌘E, File…; ⌘-click a path in a terminal (`a.rs:12-14`: those lines marked; Esc unmarks) or a file link in the chat; `open_file`. `j`/`k`, `10j`, `gg`/`G`, `3G`, ⌃D/⌃U · ⌃G or Edit: your editor beside it. It reloads when the file changes |
+| Read a file | ⌘E, File…; ⌘-click a path in a terminal (`a.rs:12-14`: those lines marked; Esc unmarks) or a file link in the chat; `open_file`. `j`/`k`, `10j`, `gg`/`G`, `3G`, ⌃D/⌃U · ⌃G or Edit: your editor beside it (with `editor` on, type in the file instead; a diff's Edit opens its after). It reloads when the file changes |
 | Open a link in a terminal | Hold ⌘ over it: underlined (an OSC 8 link shows its address); ⌘-click opens it in a web pane beside, ⌘⇧-click in the browser. `http`/`https` only. A chat's link, a brief's chip or a pull request's mark opens in a web pane on a click, in the browser on ⌘-click |
 | Read a pane's header | A terminal's directory, and its program while one runs (`app-api · cargo test`); an app's icon and window title |
 | Rearrange with the mouse | Drag a pane by its header: onto another pane's edge to split there, its centre to swap, a tab to move there. Esc cancels. Dragging an app you are in parks it: click it to go back in |
@@ -172,7 +172,7 @@ Key Counts forgets it.
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
 | See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); "?" or ⌘/ shows the tags, ⌘/ again every key |
-| Start a task where the box was opened | It always is: switch space with the box open and it says "This task goes to A · Switch to B"; ↵ starts it in A, Switch (or ⌘N) sends it to B. With a new worktree it gets its own workspace, of A's repository |
+| Start a task where the box was opened | It always is: switch space with the box open and it says "This task goes to A · Switch to B"; ↵ starts it in A, Switch (or ⌘N) sends it to B. By default (a new worktree or workspace) it gets its own workspace, of A's repository or folder |
 | Use the bar while writing a task | Click as usual: a rail icon or a fold leaves the box as it is; a click on a tab or a pane puts the line aside until the next ⌘N; a switch of space keeps the box open, pinned where it was opened |
 | Write a message in your editor | ⌃G in the composer or the new-task box: `$VISUAL`/`$EDITOR` opens in the drawer on the text. Save and quit puts it back (not sent; ↵ sends); quit with an error keeps it as it was. A permission card meanwhile shows under the editor: click it to answer, ⌃G back |
 | Talk to a task's agent | Click the task (or ↵ on it): its conversation shows in the drawer. Not running: Start agent, or Resume session once it ended (a click never starts one). ⌘L moves the keyboard in and out; ⌘⇧R (or → in its header, or a click on its item on the rail) collapses the drawer into its rail, or opens it again; Stop the Agent (palette) ends the agent; drag its left edge to resize; ⌘⌥R (or \|← in its header) pulls it out over the panes to an edge, and back |
@@ -196,7 +196,7 @@ Key Counts forgets it.
 | Add files to the task | Drag them from Finder onto the box, click +, or copy in Finder and ⌘V: each becomes a `/path` |
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
-| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) in a workspace (one you made, or a task's) puts it there (a new worktree's: in its own), tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
+| A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`this checkout`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
 | The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |

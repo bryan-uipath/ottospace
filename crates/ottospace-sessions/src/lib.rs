@@ -107,8 +107,8 @@ pub struct Cursor {
     open: BTreeSet<String>,
     /// What a call's command turned out to be, by opaque call id, held until the call's output record.
     refined: BTreeMap<String, Refined>,
-    /// Codex `task_evidence` calls with no output yet, by opaque call id: their reply names their
-    /// piece (the proof row's). At most `MAX_OPEN`.
+    /// Codex `task_evidence` and `session_send` calls with no output yet, by opaque call id: their
+    /// reply names the piece or draft their row draws. At most `MAX_OPEN`.
     proofs: BTreeSet<String>,
     /// Edit calls carry their change (`What::ToolStart.diff`), every call its gist and a call's
     /// end its output (`gist`, `output`).

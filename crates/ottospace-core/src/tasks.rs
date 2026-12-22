@@ -449,6 +449,10 @@ pub struct Task {
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
+    /// The worker an agent suggested when it filed it (`task_new`'s `machine`): a chip the user
+    /// picks before ↵, never a move by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::workers::WorkerId>,
     /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -492,6 +496,10 @@ pub struct Task {
         deserialize_with = "valid_each"
     )]
     pub drafts: Vec<crate::drafts::Draft>,
+    /// Tasks whose message was the last delivered between them and this one: its next to one of them
+    /// is a reply.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub to_answer: std::collections::BTreeSet<TaskId>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -1060,6 +1068,7 @@ impl Tasks {
             persona: None,
             effort,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths,
@@ -1070,6 +1079,7 @@ impl Tasks {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -1278,6 +1288,13 @@ impl Tasks {
     pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.job = job;
+        }
+    }
+
+    /// The worker an agent suggested for it.
+    pub fn set_suggested(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.suggested = machine;
         }
     }
 
@@ -1701,6 +1718,7 @@ mod tests {
             persona: None,
             effort: None,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths: Vec::new(),
@@ -1711,6 +1729,7 @@ mod tests {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,

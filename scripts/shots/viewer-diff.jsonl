@@ -20,3 +20,8 @@
 {"cmd":"key","keys":"] c","as":"user"}
 {"settle":300}
 {"shot":"next-hunk"}
+# Its Edit: with `editor` on, the file's after beside it, to type into; off, your editor in a terminal.
+{"click":"viewer-edit:3"}
+{"settle":800}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"edit"}

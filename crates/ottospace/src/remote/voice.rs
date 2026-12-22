@@ -1,5 +1,5 @@
 //! A device's spoken clip turned into words on the Mac (`POST voice`): Apple's on-device
-//! recogniser, as dictation uses it (`dictate_live`). The sound is fed once and dropped; nothing
+//! recogniser, in this process (a clip fed at once would overrun `speech_helper`'s queue). The sound is fed once and dropped; nothing
 //! keeps or logs it, nor the words. In a test run, a fixture stands for the recogniser.
 
 use std::sync::atomic::{AtomicBool, Ordering};

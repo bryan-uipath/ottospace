@@ -616,6 +616,14 @@ impl Workspace {
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
+            // The machine chip's label: as its click, the user's alone.
+            ("talk", "talk-machine", _) => {
+                let Some((task, (worker, _, picked))) = task.and_then(|t| Some((t, self.model.machine_chip(t)?)))
+                else {
+                    return true;
+                };
+                Action::TaskMachine { task, machine: (!picked).then_some(worker) }
+            }
             ("talk", "talk-model", _) => {
                 if let Some(subject) = shown {
                     self.open_row_menu(MenuOf::Model(subject), true, window, cx);
@@ -903,6 +911,36 @@ impl Workspace {
         // Nothing would start, its agent moved into another worktree: it works there now.
         let moved = subject.task().and_then(|id| self.model.task_moved(id)).map(String::from);
         ran.or_else(|| self.model.agent_dir(subject)).or(moved).or(dir).or_else(home)
+    }
+
+    /// An agent's suggestion of a worker for a task not started (`Model::machine_chip`): the
+    /// user's click runs it there, again here; ↵ then starts it where the chip says. Under the
+    /// page's composer too: never hidden with the native foot.
+    fn machine_chip(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        let task = subject.task()?;
+        let (worker, name, picked) = self.model.machine_chip(task)?;
+        let (text, tip) = match picked {
+            true => (format!("Runs on {name} · run here instead"), "It starts on that worker: click to run it here"),
+            false => (format!("Suggested: run on {name}"), "Its agent suggested this worker: click to run it there"),
+        };
+        let machine = (!picked).then_some(worker);
+        let button = div()
+            .id("talk-machine")
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .text_color(rgb(if picked { theme::TEXT } else { theme::MUTED }))
+            .when(picked, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(text)
+            .child(self.controls.mark("talk:talk-machine"))
+            // The press must not reach the drawer, which takes the keyboard on a press.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                drop(this.dispatch(Action::TaskMachine { task, machine }, this.input, window, cx))
+            }))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))));
+        Some(div().flex_none().px_3().pb_1().w_full().text_xs().flex().child(button))
     }
 
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
@@ -1425,7 +1463,8 @@ impl Workspace {
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
             // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)));
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)))
+            .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {

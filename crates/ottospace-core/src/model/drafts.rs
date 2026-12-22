@@ -180,13 +180,36 @@ impl Model {
     /// Draft `id` (none: a message of the user's) goes to `status`.
     pub(super) fn draft_set(&mut self, id: Option<u64>, status: Status, effects: &mut Vec<Effect>) {
         let Some(id) = id else { return };
+        let owed = self.message_draft(id).is_some_and(|d| {
+            d.given.to.task().and_then(|to| self.tasks.get(to)).is_some_and(|task| task.to_answer.contains(&d.from))
+        });
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
-        if let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) {
-            let draft = Draft { status, ..task.drafts.remove(at) };
-            effects.push(Effect::DraftStatus { draft: id, from: draft.from, to: draft.given.to.clone(), status });
-            task.drafts.push(draft);
+        let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) else { return };
+        let mut was = task.drafts.remove(at);
+        if status == Status::Delivered {
+            was.again = owed;
         }
+        let again = was.again;
+        let (from, to, answers) = (was.from, was.given.to.clone(), was.answers);
+        let failed = (was.status, status) == (Status::Delivered, Status::Failed);
+        task.drafts.push(Draft { status, ..was });
         crate::drafts::trim(&mut task.drafts);
+        // Delivered: its recipient's next to the sender is the reply. Failed after that: as before it.
+        if let Some(to) = to.task().filter(|_| failed || status == Status::Delivered) {
+            for task in &mut self.tasks.list {
+                let (other, owes) = match task.id {
+                    id if id == to => (from, !failed || again),
+                    id if id == from => (to, failed && answers.is_some()),
+                    _ => continue,
+                };
+                if owes {
+                    task.to_answer.insert(other);
+                } else {
+                    task.to_answer.remove(&other);
+                }
+            }
+        }
+        effects.push(Effect::DraftStatus { draft: id, from, to, status });
     }
 
     pub(super) fn drafts_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -198,12 +221,25 @@ impl Model {
                 // As the card shows it whole: one short line, each character one that shows.
                 let name = shown(&self.row_named(&Subject::Task(from)));
                 let title = title.as_deref().map(shown);
+                let owes = |to: &TaskId| self.tasks.get(from).is_some_and(|task| task.to_answer.contains(to));
+                let answers = given.to.task().filter(owes);
                 let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
                 let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
                 self.draft_next = id + 1;
                 if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == from) {
-                    task.drafts.push(Draft { id, from, name, title, dirs, given: *given, at, status: Status::Pending });
+                    task.drafts.push(Draft {
+                        id,
+                        from,
+                        name,
+                        title,
+                        answers,
+                        again: false,
+                        dirs,
+                        given: *given,
+                        at,
+                        status: Status::Pending,
+                    });
                 }
             }
             // Only the draft on show, and only while it waits.
@@ -734,5 +770,120 @@ mod tests {
         m.ending.push(Subject::Task(b));
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(RESTARTING));
         assert!(m.drafts_ready().is_empty());
+    }
+
+    /// B's own draft to A, after A's was delivered, says inside its fence what it answers; one more
+    /// from A is no answer until B wrote.
+    #[test]
+    fn a_reply_says_whose_message_it_answers() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "x");
+        send(&mut m);
+        assert_eq!(status(&m, 1), Some(Status::Delivered));
+        draft(&mut m, a, b, "y");
+        draft(&mut m, b, a, "z");
+        let answers = |m: &Model, id| m.message_draft(id).unwrap().answers;
+        assert_eq!((answers(&m, 1), answers(&m, 2), answers(&m, 3)), (None, None, Some(a)));
+        assert!(m.message_draft(3).unwrap().message().contains(&format!("\nIn reply to task {a}'s message\n")));
+    }
+
+    /// By what was delivered last, not drafted last: A's first waits in B's queue while B's own to A
+    /// goes; and a long history forgotten changes nothing.
+    #[test]
+    fn a_reply_goes_by_the_last_delivery() {
+        let (mut m, a, b) = two();
+        m.chat_mut(&Subject::Task(b)).unwrap().held = true;
+        draft(&mut m, a, b, "first");
+        send(&mut m);
+        draft(&mut m, b, a, "second");
+        send(&mut m);
+        assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Queued), Some(Status::Delivered)));
+        m.queue_send_all(&Subject::Task(b), false, &mut Vec::new());
+        for _ in 0..25 {
+            draft(&mut m, a, b, "x");
+            m.update(Action::DecisionsOpen);
+            key(&mut m, "n");
+        }
+        draft(&mut m, a, b, "no reply");
+        draft(&mut m, b, a, "a reply");
+        let last = |m: &Model, at: usize| m.tasks.list[at].drafts.last().unwrap().answers;
+        assert_eq!((last(&m, 0), last(&m, 1)), (None, Some(a)));
+    }
+
+    /// One that failed after it was sent leaves no reply owed; a failed reply is owed still.
+    #[test]
+    fn a_failed_delivery_is_not_answered() {
+        let (mut m, a, b) = two();
+        let owes = |m: &Model, at: usize| m.tasks.list[at].to_answer.iter().copied().collect::<Vec<_>>();
+        draft(&mut m, a, b, "x");
+        send(&mut m);
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![], vec![a]));
+        m.draft_set(Some(1), Status::Failed, &mut Vec::new());
+        assert!(owes(&m, 1).is_empty());
+        m.draft_set(Some(1), Status::Delivered, &mut Vec::new());
+        draft(&mut m, b, a, "reply");
+        m.draft_set(Some(2), Status::Delivered, &mut Vec::new());
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![b], vec![]));
+        m.draft_set(Some(2), Status::Failed, &mut Vec::new());
+        assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![], vec![a]));
+        // A second to a task that owes the first an answer: failed, the first is still unanswered.
+        draft(&mut m, a, b, "y");
+        m.draft_set(Some(3), Status::Delivered, &mut Vec::new());
+        m.draft_set(Some(3), Status::Failed, &mut Vec::new());
+        assert_eq!(owes(&m, 1), vec![a]);
+    }
+
+    /// In both transcripts it is a message, never a call nor the user's words: the sender's has its
+    /// status, the recipient's has it only once delivered.
+    #[test]
+    fn both_transcripts_draw_it_as_a_message() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "the <cause>");
+        let start = |id: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: crate::drafts::TOOL.into(),
+            station: crate::activity::Station::Mcp,
+            label: String::new(),
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        let end = |id: &str, output: &str| Event::ToolEnd {
+            id: id.into(),
+            failed: false,
+            output: Some(crate::transcript::Text::new(output)),
+        };
+        events(&mut m, a, start("c1"));
+        events(&mut m, a, end("c1", r#"{"ok":true,"status":"pending","draft":1}"#));
+        let rows = |m: &Model, id| {
+            let of = Subject::Task(id);
+            let items = m.chat(&of).unwrap().transcript.items();
+            items.filter_map(|item| crate::chat_page::message_row(m, &of, item)).collect::<Vec<_>>()
+        };
+        let sent = rows(&m, a);
+        assert_eq!((sent.len(), sent[0].status, sent[0].text.as_str()), (1, Some("Waiting for you"), "the <cause>"));
+        assert!(sent[0].who.starts_with(&format!("To task {b} ")) && rows(&m, b).is_empty());
+        send(&mut m);
+        let got = rows(&m, b);
+        assert_eq!((rows(&m, a)[0].status, got.len(), got[0].status), (Some("Delivered"), 1, None));
+        assert!(got[0].who.starts_with(&format!("From task {a} ")) && got[0].text == "the <cause>");
+        // The summarizer's and the dispatcher's too: never as the user's words.
+        assert!(m.exchanges(b).any(|(tag, text)| tag == "other-agent" && text.contains("cause")));
+        assert!(!m.exchanges(b).any(|(tag, text)| tag == "user" && text.contains("cause")));
+        // One with a comment's heading in it is kept whole; one cut short is still not the user's.
+        let noted = crate::capture::with_comments("a", &[(1, "The user commented on x".into())]);
+        draft(&mut m, a, b, &noted);
+        send(&mut m);
+        let sent = m.message_draft(2).unwrap().message();
+        let user = |text: &str| Event::UserText { text: crate::transcript::Text::new(text), images: Vec::new() };
+        events(&mut m, b, user(&sent));
+        assert_eq!(rows(&m, b).last().unwrap().text, noted);
+        events(&mut m, b, user(&sent[..sent.len() - 20]));
+        assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
+        // A refused call is a call as any other.
+        events(&mut m, a, start("c2"));
+        events(&mut m, a, end("c2", r#"{"ok":false,"error":"no such task"}"#));
+        assert_eq!(rows(&m, a).len(), 1);
     }
 }

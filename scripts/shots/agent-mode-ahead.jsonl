@@ -7,6 +7,7 @@
 {"shot":"picked-ahead"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"p l a n space t h e space w e e k","as":"user"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":500}
 {"shot":"task-started"}

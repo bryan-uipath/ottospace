@@ -17,6 +17,8 @@ use crate::{Workspace, control};
 
 /// How often the windows are read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// How long the window server may take to list a window where it was moved.
+const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
 /// The reads of the desktop's windows.
 #[derive(Default)]
@@ -37,6 +39,12 @@ fn movable(host_only: Option<i32>) -> Option<Option<i32>> {
         Some(_) => host_only.map(Some),
         None => Some(None),
     }
+}
+
+/// Whether the window server lists each window where `moves` sent it.
+fn shown(moves: &[desktop::Move]) -> bool {
+    let windows = ottospace_mac::on_screen::windows();
+    moves.iter().all(|m| windows.iter().any(|w| w.id == m.window && desktop::near(w.frame, m.frame)))
 }
 
 impl Workspace {
@@ -63,6 +71,10 @@ impl Workspace {
             let windows = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.desktop.busy = false;
+                // A move ran meanwhile (its end clears `last`): these frames may be from before or midway.
+                if this.desktop.moving || this.desktop.last.is_none() {
+                    return;
+                }
                 let changed = this.model.desktop().windows() != windows.as_slice();
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
@@ -96,13 +108,19 @@ impl Workspace {
         let Some(moves) = self.desktop.queue.pop_front() else { return };
         self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
-            for m in moves {
+            for m in &moves {
                 if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
                     crate::event_log::event(
                         "window_move_failed",
                         serde_json::json!({ "window": m.window, "why": why }),
                     );
                 }
+            }
+            // The window server lists a move late, even one whose call timed out: read before then, the
+            // old frame would pass for the user's own move, and refuse an undo.
+            let until = Instant::now() + SHOWN_WITHIN;
+            while !shown(&moves) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
             }
         });
         cx.spawn(async move |this, cx| {

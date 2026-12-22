@@ -372,8 +372,13 @@ impl Workspace {
         // The device stops waiting then; a router started later would answer no one.
         let gives_up = Instant::now() + ROUTE_TIMEOUT.saturating_sub(call.age());
         let Ask::Say { text, context, propose } = call.ask else { return };
-        let context =
-            remote_say::Context { task: context.task, pane: context.pane, repo: context.repo, note: context.note };
+        let context = remote_say::Context {
+            task: context.task,
+            pane: context.pane,
+            repo: context.repo,
+            note: context.note,
+            machines: false,
+        };
         // A repository cloned since the last scan is a candidate, as `remote_file` reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());

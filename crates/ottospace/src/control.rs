@@ -399,16 +399,24 @@ pub enum Request {
     TaskUndo,
     /// The inbox, in order: `{"ok":true,"inbox":[{"group":"needs_you","id":1,..}]}`, not the state.
     TaskList,
+    /// The machines a task may run on (`workers` flag), this Mac first:
+    /// `{"ok":true,"machines":[{"id":null,"name":"this Mac","here":true,"os":"macOS","state":"online",..}]}`
+    /// (`workers::Listed`), not the state. Read-only; never an address, a key or a policy.
+    Machines,
     /// Files a task from one line, as the new-task box does: `#project`, `>repo` (a listed
     /// repository), `@agent`, `/path`, `$skill`, `p1`..`p9`; the rest is the title. The reply is
     /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start"). `body`:
-    /// lines its agent is asked after the title, as typed under it; no tags read.
+    /// lines its agent is asked after the title, as typed under it; no tags read. `machine`: a paired
+    /// worker's name (`workers` flag), online and sharing its repository: suggested, a chip the user
+    /// picks before ↵, never where it runs by itself; else refused, saying why.
     TaskNew {
         line: String,
         #[serde(default)]
         open: bool,
         #[serde(default)]
         body: Option<String>,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
     /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line

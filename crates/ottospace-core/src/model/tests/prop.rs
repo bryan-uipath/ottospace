@@ -514,7 +514,8 @@ impl Gen<'_> {
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
-            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
         }
     }
 
@@ -1102,6 +1103,7 @@ impl Gen<'_> {
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
+            suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
             job: None,
             paths: self.names(DIRS, 2),
@@ -1112,6 +1114,7 @@ impl Gen<'_> {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -1984,6 +1987,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| Action::TaskJob { task: g.task(), job: g.rng.coin().then(|| g.job()) },
+    |g| Action::TaskSuggest { task: g.task(), machine: g.worker_id() },
+    |g| Action::AskRouted { route: g.rng.below(3) as u64 },
     |g| Action::RunHere { task: g.task() },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -4338,6 +4343,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+        // A disk said has a size and no more free than it.
+        let disk = w.vitals.and_then(|v| v.disk);
+        ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -6131,6 +6139,7 @@ impl Run {
         };
         let started: Vec<(TaskId, Option<WorkerId>)> =
             m.tasks.list.iter().filter(|t| m.task_started(t.id)).map(|t| (t.id, t.machine)).collect();
+        let here: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.machine.is_none()).map(|t| t.id).collect();
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
@@ -6214,6 +6223,7 @@ impl Run {
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
+        let box_shared = m.box_shared_place().0;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -6316,6 +6326,11 @@ impl Run {
         let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. })
             && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
             && !m.decision_held();
+        // The panes beside Decisions' card, and it.
+        let card_panes: Vec<PaneId> = (m.tabs.iter().zip(m.tab_panes()))
+            .filter(|(tab, _)| tab.space == Owner::Decisions)
+            .flat_map(|(_, panes)| panes)
+            .collect();
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
         let books_before: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
@@ -6607,8 +6622,8 @@ impl Run {
         // No draft is sent or declined but by the user's key on it.
         for was in drafts_before.iter().filter(|d| d.status == crate::drafts::Status::Pending) {
             use crate::drafts::Status;
-            // Its sender's task gone, it went with it.
-            if m.tasks.get(was.from).is_none() {
+            // Its sender's task gone, it went with it; or the tasks read back from disk, drafts kept with them.
+            if m.tasks.get(was.from).is_none() || matches!(action, Action::RestoreTasks { .. }) {
                 continue;
             }
             let now = m.message_draft(was.id).map(|d| d.status);
@@ -6981,7 +6996,16 @@ impl Run {
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
         }
         // Hiding ends nothing: no agent, no pane, no tab.
-        let ends = |e: &Effect| matches!(e, Effect::StopAgent { .. } | Effect::Closed(_));
+        // But Decisions, shown by it, swaps its card's conversation for the next card's (seed 257).
+        let swapped = |pane: &Pane| {
+            matches!(pane.kind, Kind::Conversation { .. })
+                && *m.space() == Owner::Decisions
+                && card_panes.contains(&pane.id)
+        };
+        let ends = |e: &Effect| match e {
+            Effect::Closed(pane) => !swapped(pane),
+            e => matches!(e, Effect::StopAgent { .. }),
+        };
         ensure!(!hides || !effects.iter().any(ends), "{action:?} ended something: {effects:?}");
         ensure!(!hides || (m.agents.clone(), m.starting.clone()) == agents_before, "{action:?} changed an agent");
         let tabs_kept = m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() == tabs_before;
@@ -7442,6 +7466,13 @@ impl Run {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
         }
+        // A task here goes to a worker only by the user's act, or the dispatcher's task the user
+        // sent (`AskRouted`, the shell's); tasks read again are as their files say. A suggestion moves none.
+        let routes = origin == Origin::User
+            || matches!(action, Action::AskRouted { .. } | Action::RestoreTasks { .. } | Action::WorkersRestore { .. });
+        if let Some(t) = m.tasks.list.iter().find(|t| here.contains(&t.id) && t.machine.is_some()).filter(|_| !routes) {
+            return Err(format!("{origin:?}'s {action:?} moved task {} to a worker", t.id));
+        }
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
             ensure!(
@@ -7785,7 +7816,9 @@ impl Run {
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined && !box_no_repo;
+                // So does one started in its own workspace from there.
+                let own = task.repo.is_some() && task.repo == box_shared;
+                let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
@@ -10542,6 +10575,62 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
+/// machine suggestion's makers).
+#[test]
+fn tasks_read_back_take_their_drafts_with_them() {
+    let task = r#"[{"id":7,"title":"zoom","state":"triaged","priority":3,"dismissed":false,"project":null,"agent":null,"paths":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
+    let given = crate::drafts::Given {
+        to: Subject::Session { runner: "claude".into(), id: "none".into() },
+        text: "the cause is X".into(),
+        why: "it helps".into(),
+    };
+    replay(&[
+        restore_tasks(task, 5).sent_by(Origin::User),
+        Action::SessionSendDraft { from: 7, given: Box::new(given), dirs: None, title: None, at: 60000 }
+            .sent_by(Origin::System),
+        restore_tasks(task, 0).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The user's app open with a rect of no size is refused, and keeps the inspector's filter (seed
+/// 598, with the machine suggestion's makers).
+#[test]
+fn the_users_app_open_of_no_size_changes_nothing() {
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::Open {
+            kind: Kind::App {
+                window: 2,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Down,
+            beside: Some(1),
+        }
+        .into(),
+        Action::Open {
+            kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::InspectorOpen { pane: 5, app: "Fixture".into() }.into(),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .into(),
+    ])
+    .unwrap();
+}
+
 /// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
 /// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).
 #[test]
@@ -12721,23 +12810,39 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
     .unwrap();
 }
 
+/// xreview, #1350: a task in its own workspace shares the folder of the one it was started from. The
+/// rule took a shared folder for a joined workspace: the rule was wrong.
+#[test]
+fn a_task_in_its_own_workspace_shares_the_folder_it_was_started_from() {
+    let app = repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+    let mut run = Run::default();
+    for sent in [
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::System),
+        Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::OpenCompose { text: "fix".into() }.into(),
+        Action::ComposeSubmit { open: true }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    let task = &run.m.tasks.list[0];
+    assert_eq!((task.repo.as_deref(), run.m.workbooks.bound_to(task.id)), (Some("/code/app"), None));
+}
+
 /// Seed 1088: a client's tasks read again without a workspace's own task; a task that had joined
 /// it is its heir and takes its kept workspace's link, as built ("Several tasks in one
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
-    let line = |line: &str| Action::TaskFromLine {
-        line: line.into(),
-        known: Known::default(),
-        open: true,
-        body: None,
-        by: None,
-    };
     let mut run = Run::default();
     for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
-        line("first").into(),
-        line("second").into(),
+        Action::OpenCompose { text: "first".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
+        Action::OpenCompose { text: "second".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
     ] {
         run.step(sent).unwrap();
     }
@@ -15416,6 +15521,96 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
             by: Some(1),
         }
         .into(),
+    ])
+    .unwrap();
+}
+
+/// Seed 257: a workspace hidden shows Decisions, whose card moved on meanwhile: its old conversation's
+/// pane closes for the next card's. No agent ends: the rule was wrong.
+#[test]
+fn seed_257_hiding_a_workspace_over_decisions_swaps_its_cards_conversation() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: ">>yİ@z".into(),
+            known: Known {
+                names: Names {
+                    agents: vec!["Claude Code".into(), "ß".into(), "claude-opus-5-5".into()],
+                    skills: vec![],
+                },
+                paths: vec![],
+                entries: vec!["\r\n#123".into(), "/src/export".into(), "שלום@".into()],
+            },
+            open: true,
+            body: Some("p1 $deploy $$s,/p\u{1b}[31m $code-review fix".into()),
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(2) }.sent_by(Origin::User),
+        Action::DecisionsLater { task: 2, ticket: 1, until: 1 }.sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(1) }.sent_by(Origin::User),
+        Action::Close { pane: None }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![Running { pane: 3, program: None, background: false }] }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }

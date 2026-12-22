@@ -109,7 +109,8 @@ workspace.
 - **The user's act on Home makes a workspace.** A pane put there, ⌘T, a Repos click: a NEW
   workspace, selected, named as + names one ("Workspace 2"), or for the folder a Repos click
   opened. Listed like one made with +: temporary, but for a Repos click's (its worktree keeps it).
-- **⌘N on Home**: the task gets a space of its own, as before. In a workspace it joins.
+- **⌘N on Home**: the task gets a space of its own, as before. In a workspace too, unless the box's
+  choice is `this checkout` or `this workspace`.
 - **Anything else goes to the workspace selected last**: a client's pane or tab, a stray tab (its
   task dismissed, its workspace deleted, a session's after a restart), a tab of no space read
   from `layout.json`. Else the first workspace on the row; else the last selected that is still
@@ -187,9 +188,9 @@ tab never saved with ⌘⇧S is gone), and a tab closed with ⌘⇧W.
   panes, terminals stay; hosted windows stay parked as for any tab not on show. Its row in Tasks
   (`TaskTalk`), `TaskGo`, its Workspaces row (`WorkbookOpen`) or `SpaceOpen` bring it back where
   it was. Selecting one of its tabs (`SelectTab`, a pane focused, a mark) shows it too.
-- **New task** (⌘N, ↵ in the box): started in a kept workspace or a task's space, the task is
-  in that workspace (below, "A task started in a workspace", "Several tasks in one
-  workspace"). Else (from Home or a session's) its space is made at the row's end
+- **New task** (⌘N, ↵ in the box): with `this checkout` or `this workspace` picked, or in an empty
+  kept workspace, the task is in that workspace (below, "A task started in a workspace", "Several
+  tasks in one workspace"). Else its space is made at the row's end
   with one empty tab and selected.
 - **A task gone** gives its tabs to the workspace it was bound to, else to the workspace
   selected last (Home's rule, below).
@@ -312,7 +313,8 @@ command+n for a new task and specify the task - the active workspace should now 
 the task (right now - a new task/workspace gets created for the task)".
 
 - **The user's ↵ in the new-task box** (the one that adds the task and starts its agent), while
-  the selected space is a workspace of no task: that workspace is the task's space from then
+  the selected space is a workspace of no task and is empty, or `this checkout` or `this workspace`
+  is picked (since 2026-12-21; else the task gets its own): that workspace is the task's space from then
   on (`Model::bind_space`). In place on the top row, with all its tabs and panes: no pane
   moves, nothing closes, no space is made. The drawer shows the task's conversation there.
   This replaces the one-tab exception (`bind_tab`).
@@ -332,9 +334,8 @@ the task (right now - a new task/workspace gets created for the task)".
 - **Nothing else binds.** ⇧↵ (for later; no agent), a line whose agent would not start, a
   client's `task_new` (it never takes the user's workspace), a task started from the first
   space or a session's: a space of its own at the row's end.
-- **The box says so.** While ↵ would start it in a workspace that holds a pane or a task: "↵
-  starts it in this workspace" (after the plan, when there is one: "↵ will start codex in app
-  on main, in this workspace"). An empty workspace is bound with nothing said.
+- **The box says so.** From a workspace that holds a pane or a task: "↵ start in its own
+  workspace", or "in this workspace" once picked. An empty workspace is bound with nothing said.
 - `>repo` on the line is as before: the agent runs where the line says. Binding changes no folder.
 - **How it is modelled.** The smallest thing that gives the behaviour: the space changes kind
   in place (`Owner::Workbook` → `Owner::Task`), and the kept workspace records the link
@@ -353,7 +354,7 @@ could add a note 'This task will be dispatched in Workspace A. Switch To B?'"
 
 - **Its target** (`Model::compose_to`, `compose_space`): opening the box records the space on
   show, by one of its tabs (so a rename, a workspace bound to its task, keeps it). ↵ starts the
-  task there, or in its own workspace with a new worktree (`compose_joined`; `joins`, and with it the folder and the new-worktree offer), whatever the view shows
+  task there, or in its own workspace by default (`compose_joined`; `joins`, and with it the folder and the new-worktree offer), whatever the view shows
   later; the view then goes to it, as for any task started. Its space gone (closed or hidden),
   the box goes where the user is, and says nothing (the new-worktree choice checked again there).
   A capture's draft (its title in the bar) is not pinned: its task goes where the user is.
@@ -378,12 +379,16 @@ workspace (a task is always associated with a workspace, but a workspace may hav
 tasks)"; "lets join the workspace and share the checkout"; "switching between them is enough
 right now"; "i'd expect < 5 so the ui should be suitable for that".
 
-- **↵ joins**, but for a new worktree's task (its own workspace). The user's ↵ in the new-task
-  box, in a workspace made with + or in a task's space, with or without tasks: the task is in that workspace. No space is made, no pane
+- **↵ makes its own workspace** (the owner, 2026-12-21: every started task, unless "this workspace"
+  is picked; before, only a new worktree's). The box's toggle (`compose_where`, ⌥⌘N, back to the
+  first when the box closes) says `new worktree` / `this checkout`, or, with no worktree to offer,
+  `new workspace` / `this workspace`. Its own works in the same folder. An empty workspace has
+  nothing to choose: the task takes it.
+- **`this checkout` and `this workspace` join.** The user's ↵ with it in the new-task
+  box, in a workspace made with + or in a task's space: the task is in that workspace. No space is made, no pane
   moves, nothing closes; its conversation is in front. It works in the folder of the task
-  that was in front, unless its line names a repository or a folder. The box says "↵ starts
-  it in this workspace" (after the plan when there is one) while the workspace holds a pane or
-  a task. Not from Home (a space of its own) nor a session's.
+  that was in front, unless its line names a repository or a folder. The box says "↵ start
+  in this workspace", or "in its own workspace", while the workspace holds a pane or a task. Not from Home (a space of its own) nor a session's.
 - **↵ on a row of the dropdown** takes the row: no task, nothing joined, and the box says
   "↵ completes", not "starts it in this workspace". A click on a tag's cap joins nothing.
 - **⇧↵ (for later) joins nothing**: it has no agent and no conversation to put in front, so it

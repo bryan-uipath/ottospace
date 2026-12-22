@@ -451,6 +451,7 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
         otto.user_key("cmd-n");
         let typed: Vec<String> = title.chars().map(|c| if c == ' ' { "space".into() } else { c.to_string() }).collect();
         otto.user_key(&typed.join(" "));
+        otto.user_key("cmd-alt-n");
         otto.user_key("enter");
     }
     let pill = otto.wait_for("2 tasks ▾", |o| o.control_opt("space-tasks"));
@@ -2132,7 +2133,8 @@ fn cmd_shift_o_opens_the_explorer_below() {
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
 /// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
 /// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
-/// the rows and hunks, never a line.
+/// the rows and hunks, never a line. With the editor (`editor`), the diff's Edit opens its after
+/// beside it to type into, which draws no Edit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
@@ -2158,7 +2160,12 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     let home = user_folder("review-diff", &settings);
     let otto = Otto::launch_with(
         "review-diff",
-        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("OTTOSPACE_FEATURES", "editor"),
+        ],
     );
     let app_path = app.to_string_lossy().into_owned();
     otto.wait_for("the checkout listed", |o| {
@@ -2211,6 +2218,16 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert!(top(&otto) > Some(0));
     otto.user_key("[ c");
     assert_eq!(top(&otto), Some(0));
+    // Edit: its after beside it, the file not its diff, focused, typed into in place: no Edit.
+    otto.user_click(at(otto.control(&format!("viewer-edit:{id}")), 0.5, 0.5));
+    let after = otto.wait_for("the after opened", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let after = s["state"]["focused"].as_u64().filter(|&f| f != id)?;
+        let view = s["state"]["viewers"][after.to_string()].clone();
+        (view["diff"] != true && view["read"]["status"] == "shown").then_some(after)
+    });
+    assert_eq!(otto.control_opt(&format!("viewer-edit:{after}")), None);
+    assert!(otto.control_opt(&format!("viewer-edit:{id}")).is_some());
 }
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
@@ -7844,9 +7861,9 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
         ("plan my week ~/notes/2026/", &json!("~/notes/2026/"))
     );
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
-    // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
+    // ↵ starts it in a workspace of its own, by default.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -11303,7 +11320,8 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
         // The user's ↵: the box says what it will take; then the workspace is the task's, where
         // it was, with its tabs and panes, and the drawer is on the task.
         otto.user_key("cmd-n");
-        let typed = otto.user_key("m i n e");
+        otto.user_key("m i n e");
+        let typed = otto.user_key("cmd-alt-n");
         assert!(binds(&typed), "{}", typed["compose_status"]);
         let bound = otto.user_key("enter");
         let task = bound["state"]["talk"]["task"].as_u64().expect("the drawer is on the new task");
@@ -11763,7 +11781,11 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     let shown = otto.call(json!({"cmd": "select_space", "index": 0}));
     let (a, b) = (of(&shown, 0), of(&shown, 1));
     otto.user_key("cmd-n");
-    let typed = otto.user_key("o n e");
+    let own = otto.user_key("o n e");
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
+    assert_eq!((&own["compose_target"]["name"], &own["compose_status"]), (&Value::Null, &json!(said)));
+    // "This workspace": it joins A.
+    let typed = otto.user_key("cmd-alt-n");
     assert_eq!((&typed["compose_target"]["space"], &typed["compose_target"]["elsewhere"]), (&a, &json!(false)));
     // A client's switch waits behind the box; the user's click on B keeps it, still A's, and it says so.
     otto.call(json!({"cmd": "select_space", "index": 1}));
@@ -11784,6 +11806,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     // Again, the user goes to B; their Switch brings the box there: ↵ starts it in B.
     otto.user_key("cmd-n");
     otto.user_key("t w o");
+    otto.user_key("cmd-alt-n");
     let pinned = otto.user_key("ctrl--");
     let switch = at(rect(&pinned["compose_target"]["switch"]), 0.5, 0.5);
     let refused = otto.click(switch, 1);
@@ -21489,7 +21512,15 @@ fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Ott
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
-    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    // The first turn has the call whose reply names draft 1, as the agent's own would.
+    const S: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let call = json!([{"type": "tool_use", "id": "m1", "name": "mcp__ottospace_task__session_send", "input": {}}]);
+    let call = json!({"type": "assistant", "session_id": S, "parent_tool_use_id": null, "message": {"content": call}});
+    let reply = json!({"ok": true, "status": "pending", "draft": 1}).to_string();
+    let reply = json!([{"type": "tool_result", "tool_use_id": "m1", "is_error": false, "content": reply}]);
+    let reply = json!({"type": "user", "session_id": S, "message": {"content": reply}});
+    let turn = format!("{call}\n{reply}\n{}", said("On it."));
+    let fixtures = [("turn1.jsonl", turn), ("turn2.jsonl", said("Noted."))];
     let (root, record, otto, pass) = two_agents("session-send", &fixtures);
     let ask = |mut line: Value| {
         line["pass"] = json!(pass);
@@ -21518,6 +21549,15 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     assert!(prompt.contains("The agent of task 1 sent you") && prompt.contains("the made-up cause"), "{prompt}");
     let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
     assert_eq!(status(0), "delivered");
+    // In both transcripts it is a message of its own: the sender's call, the recipient's prompt.
+    for n in [1, 2] {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.user_click(at(otto.control(&format!("task:{n}")), 0.3, 0.3));
+        otto.wait_for("its message row", |o| {
+            let rows = o.controls().into_iter().filter(|(id, _)| id.starts_with(&format!("chat-message:{n}:")));
+            (rows.count() == 1).then_some(())
+        });
+    }
 
     // Its agent answered: idle again. N: nothing goes.
     otto.wait_for("its second turn over", |o| {
@@ -23016,6 +23056,7 @@ fn agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes() {
     // The user's task in this workspace: the pane keeps See.
     otto.user_key("cmd-n");
     otto.user_key("p l a n space t h e space w e e k");
+    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     otto.wait_for("the task there", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -31556,6 +31597,8 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(otto.control_opt("rail:machines"), None, "no cell with the flag off");
     let reply = otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
+    let listed = otto.raw(r#"{"cmd":"machines"}"#);
+    assert_eq!(listed["error"], ottospace_core::workers::NO_WORKERS, "nor an agent's `machines`: {listed}");
 }
 
 /// Trusted networks: the user's check of an interface writes `workers.interfaces` (a port set by
@@ -31718,11 +31761,20 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // Its run dials with its pinned key and says hello: online.
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    // Its load comes every few seconds; a click on its row shows its tasks (none), the user's alone.
+    // Its load comes every few seconds, but no disk: no folder shared. A click on its row shows
+    // its tasks (none), the user's alone.
     let row = otto.wait_for("its load", |o| {
         let w = o.drawn()["machines"]["workers"][0].clone();
         (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
     });
+    assert_eq!(row["disk"], Value::Null, "{row}");
+    // `machines` (an agent's read): this Mac first, then the worker by name, never its address.
+    let listed = otto.call(json!({"cmd": "machines"}));
+    let (mac, w) = (&listed["machines"][0], &listed["machines"][1]);
+    assert_eq!((&mac["here"], &mac["name"], &mac["id"]), (&json!(true), &json!("this Mac"), &Value::Null), "{listed}");
+    assert_eq!((&w["name"], &w["state"], &w["here"]), (&row["name"], &json!("online"), &json!(false)), "{listed}");
+    assert!(w["id"].is_u64() && w["disk"].is_null() && w["cpu"].is_u64(), "{listed}");
+    assert!(!listed.to_string().contains("127.0.0.1"), "no address: {listed}");
     assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
     otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");
@@ -31955,9 +32007,47 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 1).then_some(c)
     });
     assert_eq!(chat["native"], true, "{chat}");
-    // Its row in Machines lists it while it is not done.
+    // Its row in Machines lists it while it is not done, and its shared folder's free disk.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);
+    let disk = otto
+        .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
+    let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
+    assert!(total > 0 && free <= total, "{disk}");
+}
+
+/// An agent's `machine` on `task_new` is only a suggestion (plan rule 7): the task stays here, a
+/// chip in its drawer; a client's click on it moves nothing, the user's does, and its Start then
+/// runs it on that worker. A machine that is not there, or a task with no folder it shares, is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_machine_is_a_chip_the_user_picks_and_then_it_runs_there() {
+    let rig =
+        Rig::new("machines-suggest", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
+    let otto = rig.otto();
+    let refused = |line: &str, machine: &str| {
+        let reply = otto.raw(&json!({"cmd": "task_new", "line": line, "machine": machine}).to_string());
+        reply["error"].as_str().map(str::to_string).unwrap_or_else(|| panic!("{reply}"))
+    };
+    assert!(refused("say hi >app", "nope").contains("no machine named nope"));
+    assert!(refused("say hi", "atlas").contains("needs a repository"));
+    assert!(rig.tasks().is_empty(), "nothing filed");
+    otto.call(json!({"cmd": "task_new", "line": "say hi >app", "machine": "atlas"}));
+    let task = rig.tasks()[0].clone();
+    assert!(task["suggested"].is_u64() && task["machine"].is_null(), "{task}");
+    // Its drawer, the user's click on its row: the chip. A client's click moves nothing.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
+    otto.talk_back();
+    let chip = otto.wait_for("the chip", |o| o.control_opt("talk:talk-machine"));
+    otto.click(at(chip, 0.5, 0.5), 1);
+    assert!(rig.tasks()[0]["machine"].is_null(), "a client routes nothing");
+    otto.user_click(at(chip, 0.5, 0.5));
+    let task = rig.tasks()[0].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
+    // Started: on the worker.
+    otto.user_start();
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
 }
 
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so

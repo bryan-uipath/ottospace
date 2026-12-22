@@ -957,6 +957,7 @@ mod tests {
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         for title in ["one", "two", "three"] {
             m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeWorktree { new: Some(false) });
             m.update(Action::ComposeSubmit { open: true });
         }
         let of = m.space().clone();
@@ -985,6 +986,7 @@ mod tests {
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         for title in ["one", "two"] {
             m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeWorktree { new: Some(false) });
             m.update(Action::ComposeSubmit { open: true });
         }
         let of = m.space().clone();

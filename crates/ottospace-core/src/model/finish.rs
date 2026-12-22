@@ -1153,6 +1153,7 @@ mod tests {
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
         for title in ["one", "two", "three"] {
             m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeWorktree { new: Some(false) });
             m.update(Action::ComposeSubmit { open: true });
         }
         let front = |m: &Model| m.front(m.space());
