@@ -1,7 +1,7 @@
 //! Feature flags in the shell: which are on at start, and the user's Features… choice written to
 //! the settings and applied. The registry and the rule are the core's (`ottospace_core::features`).
 
-use gpui::{App, actions};
+use gpui::actions;
 use ottospace_core::features::{Feature, Features};
 use ottospace_core::settings::Settings;
 use ottospace_core::{Action, Origin};
@@ -17,7 +17,7 @@ pub fn startup() -> Features {
 }
 
 /// The features on as `settings` say, or in a test run as `OTTOSPACE_FEATURES` lists them
-/// (`place_box,task_names`), which no other run reads, and which wins over the file. A test run
+/// (`whisper,remote`), which no other run reads, and which wins over the file. A test run
 /// that names none has only those its file turns on: a preview flag is off there too.
 fn of(settings: &Settings) -> Features {
     match listed().map(|list| Features::parse_list(&list)) {
@@ -37,40 +37,31 @@ fn listed() -> Option<String> {
 impl Workspace {
     /// Carries out `Effect::SaveFeature`: `features.<name>` in the settings file, then live. A
     /// test run that named no folder writes none, and the flag turns for the run.
-    pub fn save_feature(&mut self, feature: Feature, on: bool, cx: &mut App) {
+    pub fn save_feature(&mut self, feature: Feature, on: bool) {
         if let Err(why) = config::save_feature(feature.name(), on) {
             self.broke(format!("{}{why}", Self::NOT_WRITTEN));
             return;
         }
-        self.set_features(self.model.features.with(feature, on), cx);
+        self.set_features(self.model.features.with(feature, on));
     }
 
     /// `settings.json` read again and right (`Effect::ApplySettings`): its flags apply at once.
     /// Not in a test run that named its flags: they were set at start, and Features… since.
-    pub fn apply_features(&mut self, settings: &Settings, cx: &mut App) {
+    pub fn apply_features(&mut self, settings: &Settings) {
         let features = of(settings);
         if listed().is_none() && features != self.model.features {
-            self.set_features(features, cx);
+            self.set_features(features);
         }
     }
 
-    fn set_features(&mut self, features: Features, cx: &mut App) {
+    fn set_features(&mut self, features: Features) {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
         // A flag's change may end a mode: its accessibility writes go off.
         self.ax_mode_effects(&effects);
-        cx.set_menus(menus::app_menus(&self.model.features));
     }
 
     /// Whether `feature` is on: a key of one that is off is no key of ottospace's.
     pub fn on(&self, feature: Feature) -> bool {
         self.model.features.on(feature)
-    }
-
-    /// ⌘} / ⌘{: the focused pane's next tab with `pane_tabs`, else the space's.
-    pub fn tab_step(&self, delta: i32) -> Action {
-        match self.on(Feature::PaneTabs) {
-            true => Action::PaneTabStep { delta },
-            false => Action::CycleTab { delta },
-        }
     }
 }

@@ -1,4 +1,4 @@
-//! Parakeet TDT v3 (`parakeet` flag) as a recogniser in place of Apple's: Whisper's worker
+//! Parakeet TDT v3 as a recogniser in place of Apple's: Whisper's worker
 //! (`whisper::Recogniser::with`) decoding with `ottospace_mac::parakeet`. Its files are downloaded
 //! once, by the user's own start, each checked against its SHA-256 (`speech::PARAKEET`).
 

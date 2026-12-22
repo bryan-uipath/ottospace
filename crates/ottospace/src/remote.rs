@@ -105,10 +105,14 @@ pub(crate) fn token(home: &Path) -> io::Result<String> {
 /// Loopback and each named interface's IPv4 addresses, on `port`. An interface that is down or
 /// unknown gives none.
 fn addresses(remote: &settings::Remote) -> Vec<SocketAddr> {
-    let port = remote.port();
+    addresses_on(remote.port(), &remote.interfaces)
+}
+
+/// Loopback and `interfaces`' IPv4 addresses on `port`: remote devices' listener's, and workers'.
+pub(crate) fn addresses_on(port: u16, interfaces: &[String]) -> Vec<SocketAddr> {
     let mut addrs = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)];
     for (name, ip) in interface_ips() {
-        if remote.interfaces.contains(&name) && !ip.is_loopback() {
+        if interfaces.contains(&name) && !ip.is_loopback() {
             addrs.push(SocketAddr::new(IpAddr::V4(ip), port));
         }
     }
@@ -117,7 +121,7 @@ fn addresses(remote: &settings::Remote) -> Vec<SocketAddr> {
 }
 
 /// Every up interface's IPv4 addresses, by name (`getifaddrs`).
-fn interface_ips() -> Vec<(String, Ipv4Addr)> {
+pub(crate) fn interface_ips() -> Vec<(String, Ipv4Addr)> {
     let mut found = Vec::new();
     let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs fills `first` with a list freed below; each entry is read before then.
@@ -344,7 +348,8 @@ impl Workspace {
         let settings = config::live();
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
-        say::sweep(self.remote.running.is_some());
+        // Wanted by a listener's says, or by Ask's (`ask_warm`).
+        say::sweep(self.remote.running.is_some() || self.on(Feature::Ask), self.remote.running.is_some());
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {

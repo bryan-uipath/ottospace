@@ -17,7 +17,7 @@ const MARGIN: f32 = 24.;
 const DIM: f32 = 0.45;
 
 /// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, the pane it
-/// grows into (a new task's, `pane_tabs`), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
+/// grows into (a new task's), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
 /// `shown`: ms into the fill when that pane's page painted (`fly::fill` waits for it).
 pub(crate) struct Flying {
     left: Instant,
@@ -49,7 +49,7 @@ impl Workspace {
         let unseen = self.box_page_unseen();
         let at = self.model.compose_centred().then(|| self.controls.bounds("new-task-centred")).flatten();
         let at = at.filter(|_| !unseen)?;
-        Some((at, self.model.compose_line()?.clone(), self.model.compose_at_foot(), self.box_page_shown()))
+        Some((at, self.model.compose_line()?.clone(), self.model.compose_placed(), self.box_page_shown()))
     }
 
     /// After it: the box closed or was put aside. A task it started grows into its pane (`into`);
@@ -79,7 +79,7 @@ impl Workspace {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         // The box at an empty place's foot is the place's own (`home::place_box`).
-        if self.model.compose_at_foot() {
+        if self.model.compose_placed() {
             self.fly.now = None;
             return None;
         }

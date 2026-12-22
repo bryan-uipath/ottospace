@@ -24,7 +24,8 @@ pub struct Choices {
     pub place: Option<String>,
     pub agent: String,
     pub default: bool,
-    /// The clock's words (`later`): `now`, `at 22:00`. None: the flag is off.
+    /// The clock's words: `now`, `at 22:00`. None: this instance keeps no `later.json` (another
+    /// one read it).
     pub when: Option<String>,
 }
 
@@ -38,9 +39,7 @@ impl Model {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
             // A time only where it can be kept: this instance holds later.json.
-            (Some(_), None) if self.features.on(crate::features::Feature::Later) && self.later.read => {
-                &['#', '>', '@', '~']
-            }
+            (Some(_), None) if self.later.read => &['#', '>', '@', '~'],
             (Some(_), None) => &['#', '>', '@'],
         }
     }
@@ -131,9 +130,8 @@ impl Model {
                 // Personas first: the default, then the saved agents, then each runner and its models.
                 let saved = |name: &String| self.is_saved(name);
                 names.sort_by_key(|name| (!name.eq_ignore_ascii_case(default), !saved(name)));
-                // The default is the worker (`agents` on), unless a saved agent is the default.
-                let agents = self.features.on(crate::features::Feature::Agents);
-                let worker = if agents && !self.is_saved(default) { "worker · default" } else { "default" };
+                // The default is the worker, unless a saved agent is the default.
+                let worker = if self.is_saved(default) { "default" } else { "worker · default" };
                 let detail = |name: &str| match name.eq_ignore_ascii_case(default) {
                     true => worker.into(),
                     false => self.agent_kind(name),

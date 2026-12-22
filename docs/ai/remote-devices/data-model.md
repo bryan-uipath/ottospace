@@ -208,9 +208,9 @@ app holds it: the read never asks it. Unknown task: `404`.
 | Field | Type | Meaning |
 |---|---|---|
 | `task`, `title` | | The task and its title as typed |
-| `name` | string or null | A few words for a long title (`task_names` flag). Null: not named |
+| `name` | string or null | A few words for a long title (`summarize.task_names`). Null: not named |
 | `needs` | string or null | What its agent's last reply needs from the user, one line, while it needs you |
-| `summary` | object or null | Its brief's row (`task_summaries` flag), while it needs you for a reply |
+| `summary` | object or null | Its brief's row (`summarize.task_summaries`), while it needs you for a reply |
 | `summary.state` | string | `pending` (asked, or about to be), `ready`, `failed` (none will come) |
 | `summary.brief` | object or null | `status`, `next`, `needs_you` (string or null), `artifacts[]`, `reply` (string or null), `choices[]`, `recommended` (number or null). While `pending`, the previous reply's, if any |
 | `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, or a stale brief: shown as text) |

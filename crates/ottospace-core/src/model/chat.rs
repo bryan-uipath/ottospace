@@ -311,9 +311,15 @@ impl Model {
     /// ended and ↵ can go on with it (`talk_resumes`). Not a watched one.
     pub fn shown_draft_chat(&self) -> Option<&Chat> {
         let talk = self.talk.as_ref().filter(|talk| talk.open)?;
-        let chat = self.chat(&talk.task)?;
-        let native = self.talk_view(&talk.task) == View::Native;
-        (chat.transcript.live || (native && !chat.transcript.watched && self.talk_resumes().is_some())).then_some(chat)
+        self.chat(&talk.task).filter(|_| self.draft_open(&talk.task))
+    }
+
+    /// True if `subject`'s composer takes a message, shown or kept in a pane: its agent runs, or it
+    /// ended and ↵ can go on with it (`resumes`). Not a watched one.
+    pub fn draft_open(&self, subject: &Subject) -> bool {
+        let Some(chat) = self.chat(subject) else { return false };
+        let native = self.talk_view(subject) == View::Native;
+        chat.transcript.live || (native && !chat.transcript.watched && self.resumes(subject).is_some())
     }
 
     fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
@@ -436,14 +442,11 @@ impl Model {
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
-    /// What a task's model menu hands it to (`agents` on): the worker and each saved agent that runs
+    /// What a task's model menu hands it to: the worker and each saved agent that runs
     /// something, then another runner's models. Never the dispatcher or the briefer: theirs are
     /// ottospace's jobs. Its own runner's models are `talk_models`: those switch in place.
     pub fn talk_agents(&self, subject: &Subject) -> Vec<Handover> {
         let Subject::Task(_) = subject else { return Vec::new() };
-        if !self.features.on(crate::features::Feature::Agents) {
-            return Vec::new();
-        }
         // Its own runner's never: those switch in place, or not at all (Codex).
         let here = self.runner_of(subject);
         let models = RunnerId::ALL.into_iter().filter(|runner| Some(*runner) != here).flat_map(|runner| {
@@ -464,11 +467,10 @@ impl Model {
         agents.chain(models).collect()
     }
 
-    /// A model as the model menu names it: `opus-5.5`; with `agents` on, its runner's name before
-    /// it, as the other runner's beside it: `claude · opus-5.5`.
+    /// A model as the model menu names it, its runner's name before it: `claude · opus-5.5`.
     pub(crate) fn model_label(&self, runner: Option<RunnerId>, id: &str) -> String {
         let short = crate::sessions::short_model(id).unwrap_or_else(|| id.to_string());
-        match runner.filter(|_| self.features.on(crate::features::Feature::Agents)) {
+        match runner {
             Some(runner) => format!("{} · {short}", runner.name()),
             None => short,
         }
@@ -744,6 +746,10 @@ impl Model {
     pub fn talk_view(&self, subject: &Subject) -> View {
         let picked = self.views.iter().find(|(of, _)| of == subject).map(|(_, view)| *view);
         let native = self.drawable(subject);
+        // A worker's task is drawn from its events: it has no terminal here.
+        if self.on_worker(subject) {
+            return View::Native;
+        }
         picked.filter(|_| native).unwrap_or(if native { self.conversation_view } else { View::Terminal })
     }
 
@@ -754,7 +760,7 @@ impl Model {
         let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return false };
         let busy = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Stopping: the stop stands; a switch now would start it again in the other view.
-        self.drawable(subject) && !busy && !self.is_ending(subject)
+        self.drawable(subject) && !busy && !self.is_ending(subject) && !self.on_worker(subject)
     }
 
     /// "Try another account" under a turn that failed on its account's limit (`limit_stopped`), while
@@ -1613,8 +1619,14 @@ impl Model {
                     },
                     now,
                 );
+                let proof = !question.proof.is_empty();
                 if let Some(form) = t.form_mut() {
                     form.panes = question.panes;
+                    form.proof = question.proof;
+                }
+                // Its pieces as they are now: a copy gone or code changed since the last look.
+                if proof {
+                    self.evidence_check(id, effects);
                 }
                 self.chat_state(&subject);
             }
@@ -2424,6 +2436,8 @@ pub(in crate::model) mod tests {
         let said = |state, line: &str| Some((state, line.to_string()));
         assert_eq!(chip(&m), None, "open: no chip");
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         // Its turn over, its task under Needs you: the next word is the user's.
         assert_eq!(chip(&m), said(Pulse::NeedsYou, "Needs you"));
         assert_eq!(m.agent_chip().map(|chip| chip.task), Some(one.clone()));
@@ -2515,7 +2529,11 @@ pub(in crate::model) mod tests {
         let entries = |m: &Model, s: &Subject| -> Vec<Entry> {
             m.chat(s).map(|chat| chat.transcript.items().map(|i| i.entry.clone()).collect()).unwrap_or_default()
         };
-        assert_eq!(m.update(Action::TaskTalk { id }), []);
+        let effects = m.update(Action::TaskTalk { id });
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::StartAgent { .. } | Effect::AgentSend { .. })),
+            "{effects:?}"
+        );
         let user = |text: &str| Entry::User { text: Text::new(text), images: Vec::new() };
         assert_eq!(entries(&m, &one), [user("fix login"), Entry::Notice(Notice::Paused)]);
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.preview && !chat.transcript.live));
@@ -2572,73 +2590,28 @@ pub(in crate::model) mod tests {
     fn the_agent_chip_of_a_conversation_in_a_terminal_goes_by_its_task() {
         use crate::activity::Pulse;
         let mut m = Model::default();
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Terminal });
         add(&mut m, "fix login");
         let (one, id) = (first(&m), m.tasks.list[0].id);
         let chip = |m: &Model| m.agent_chip().map(|chip| (chip.state, chip.line));
         let said = |state, line: &str| Some((state, line.to_string()));
         m.update(Action::TaskTalk { id });
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         assert_eq!(chip(&m), said(Pulse::Ended, "Ended"), "not started");
         m.update(Action::TalkToggle);
         m.update(Action::TalkStart);
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 1 }.sent_by(Origin::System));
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         m.update(Action::TaskSetState { id, state: State::Triaged }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::Idle, "Idle"));
         m.update(Action::TaskSetState { id, state: State::Running }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::Running, "Working"));
         m.update(Action::TaskSetState { id, state: State::NeedsYou }.sent_by(Origin::System));
         assert_eq!(chip(&m), said(Pulse::NeedsYou, "Needs you"));
-    }
-
-    /// The transcript in the drawer's place: no chip, so the user's click on the selected space
-    /// only selects it, and leaves the transcript shown (⌘⇧R would collapse it).
-    #[test]
-    fn no_agent_chip_while_the_transcript_is_in_the_drawer() {
-        let mut m = two_live();
-        m.update(Action::TalkToggle);
-        let at = m.agent_chip().and_then(|chip| chip.space);
-        assert!(at.is_some());
-        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        m.update(Action::ListenFixture.sent_by(Origin::System));
-        let source = crate::listen::Source::Pane(m.focused.unwrap_or_default());
-        m.update(Action::ListenStart { source, mic: false, id: "t".into(), at: 1 });
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown());
-        assert_eq!(m.agent_chip(), None);
-        m.update(Action::SpaceClick { index: at.unwrap_or_default() });
-        assert!(m.listen_shown() && m.talk.as_ref().is_some_and(|talk| !talk.open));
-    }
-
-    /// A session looked at over Home: its chip names no place on the row (Home is off it), and
-    /// its click is the drawer's own key.
-    #[test]
-    fn a_session_over_home_has_a_chip_whose_click_opens_it() {
-        let mut m = Model::default();
-        let found = |id: &str| crate::sessions::Found {
-            runner: "claude".into(),
-            id: id.into(),
-            cwd: "/code/app".into(),
-            repo: "/code/app".into(),
-            started: Some(1),
-            last_activity: Some(5),
-            len: None,
-            active: false,
-            station: None,
-            label: None,
-            title: None,
-            model: None,
-            held: false,
-            subagents: 0,
-            sub_files: vec![],
-        };
-        m.update(Action::SetSessions { found: vec![found("s1"), found("s2")], day: 0 });
-        m.update(Action::SessionOpen { runner: "claude".into(), id: "s2".into() });
-        m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() });
-        assert_eq!(m.space(), &crate::model::spaces::Owner::Home);
-        let chip = m.agent_chip().expect("a chip on Home");
-        assert_eq!((chip.space, chip.click()), (None, Action::TalkToggle));
     }
 
     /// The user's click on the selected space (or the chip) opens its closed conversation, as
@@ -2649,6 +2622,8 @@ pub(in crate::model) mod tests {
         let open = |m: &Model| m.talk.as_ref().map(|talk| (talk.task.clone(), talk.open, talk.keys));
         let (one, two) = (first(&m), second(&m));
         m.update(Action::TalkToggle);
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
         let at = m.agent_chip().and_then(|chip| chip.space).unwrap();
         assert_eq!(m.shown_spaces()[at].of, crate::model::spaces::Owner::of(&one));
         for origin in [Origin::Socket, Origin::System] {
@@ -2665,13 +2640,13 @@ pub(in crate::model) mod tests {
         // Open already: a click changes nothing. It closes nothing.
         m.update(Action::SpaceClick { index: at });
         assert_eq!(format!("{m:?}"), format!("{key:?}"));
-        // Another space: selected, the drawer as it was; closed, it stays closed.
+        // Another space: selected, its conversation in its pane as left there, the keyboard not in it.
         let other = m.shown_spaces().iter().position(|space| space.of == crate::model::spaces::Owner::of(&two));
         m.update(Action::TalkToggle);
         m.update(Action::SpaceClick { index: other.unwrap() });
-        assert_eq!(open(&m), Some((two.clone(), false, false)));
+        assert_eq!(open(&m), Some((two.clone(), true, false)));
         // Under the user's keys in the chat a client's click on another space waits, as its select.
-        m.update(Action::SpaceClick { index: other.unwrap() });
+        m.update(Action::TalkKeys { on: true });
         assert_eq!(open(&m), Some((two, true, true)));
         let theirs = Action::SpaceClick { index: at };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(crate::model::spaces::CHAT_TYPING));
@@ -2707,15 +2682,15 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk_view(&one), View::Native);
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.live));
         m.update(Action::SetAgents {
-            claude: vec![],
-            codex: vec![],
+            claude: Some(vec![]),
+            codex: Some(vec![]),
             default: Some("codex".into()),
             shows: View::Native,
         });
         add(&mut m, "codex one");
         let codex = Subject::Task(m.tasks.list.last().map(|task| task.id).unwrap_or_default());
         assert_eq!(m.talk_view(&codex), View::Native);
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Terminal });
         assert_eq!(m.talk_view(&second(&m)), View::Terminal);
     }
 
@@ -3819,6 +3794,71 @@ pub(in crate::model) mod tests {
         assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
     }
 
+    /// `task_decision`'s `proof`: up to two pieces the task kept, drawn on its card, a before
+    /// and its after one tile; old or gone said on the tile, a gone copy not opened.
+    #[test]
+    fn a_task_decision_carries_the_proof_it_names() {
+        use crate::ask::task_question;
+        use crate::evidence::{Kind, Proof, Role};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let piece = |kind, subject: &str, role| Proof {
+            task: id,
+            n: 0,
+            kind,
+            summary: format!("the {subject}"),
+            name: format!("{subject}.{}", if kind == Kind::Html { "html" } else { "png" }),
+            file: format!("{subject}"),
+            commit: Some("abc".into()),
+            dirty: false,
+            tree: Some("t1".into()),
+            at: 5,
+            created: None,
+            subject: Some(subject.into()),
+            role,
+            verdict: None,
+            text: None,
+        };
+        for p in [
+            piece(Kind::Screenshot, "chart", Some(Role::Before)),
+            piece(Kind::Html, "paths", None),
+            piece(Kind::Screenshot, "chart", Some(Role::After)),
+        ] {
+            m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        }
+        let q =
+            || task_question("Honor Retry-After?", "They differ", "Honor it", vec!["Yes".into(), "No".into()], false);
+        let asked = |m: &Model, proof: Vec<u32>| m.proof_question(id, q().unwrap(), proof).map(|q| q.proof);
+        assert_eq!(asked(&m, vec![1, 2, 3]), Err("proof: 3 named, at most 2".into()));
+        assert_eq!(asked(&m, vec![2, 2]), Err("proof: piece 2 named twice".into()));
+        assert!(asked(&m, vec![9]).unwrap_err().contains("piece 9"));
+        assert_eq!(asked(&m, vec![]), Ok(vec![]), "none: the card as before");
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        let question = m.proof_question(id, q().unwrap(), vec![2, 1]).unwrap();
+        let effects =
+            m.update(Action::TaskDecision { id, ticket: 1, question: Box::new(question) }.sent_by(Origin::Socket));
+        assert!(effects.iter().any(|e| matches!(e, Effect::CheckEvidence { .. })), "its pieces looked at again");
+        let shelf = crate::chat_page::card_shelf(&m, id).expect("its proof");
+        let tiles: Vec<_> = shelf.tiles.iter().map(|t| (t.n, t.before, t.old, t.gone)).collect();
+        assert_eq!(tiles, [(2, None, false, false), (3, Some(1), false, false)], "the before named: its after's tile");
+        assert_eq!(shelf.glyphs, "▤ ◧");
+        // Code changed since: the page is old; a before always counts as current, its after not.
+        let check = |m: &mut Model, tree: &str, gone: Vec<u32>| {
+            let check = m.evidence.checks;
+            m.update(Action::EvidenceChecked { task: id, check, tree: Some(tree.into()), gone }.sent_by(Origin::System))
+        };
+        check(&mut m, "t2", vec![]);
+        let old: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.old).collect();
+        assert_eq!(old, [true, true]);
+        check(&mut m, "t1", vec![1]);
+        let gone: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.gone).collect();
+        assert_eq!(gone, [false, true], "the pair's before, named, gone");
+        let said: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.said.clone()).collect();
+        assert_eq!(said, [None, Some("its copy is gone".into())]);
+        assert!(m.proof_question(id, q().unwrap(), vec![1]).is_err(), "a gone copy is no proof");
+    }
+
     #[test]
     fn task_decision_waits_once_for_the_user_without_switching_chats() {
         use crate::ask::{Act, task_question};
@@ -3980,6 +4020,61 @@ pub(in crate::model) mod tests {
         // A permission card is not declined by it.
         events(&mut m, &one, vec![card(3, false)]);
         assert_eq!(m.update(Action::TalkAsk { ticket: 3, act: Act::Decline }), []);
+    }
+
+    /// The owner: "learn which models are available at startup, and a command to recheck". The
+    /// CLI's list replaces the built-in one in the menu and `@`; one not read keeps the last; the
+    /// user's recheck says what was read, the start's says nothing; an older ask's answer is
+    /// dropped; an open model menu closes on a new list; `agent_models` wins.
+    #[test]
+    fn the_models_the_cli_offers_replace_the_built_in_ones() {
+        use crate::row_menu::{Item, MenuOf};
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = two_live();
+        let one = first(&m);
+        let read = |m: &mut Model, asked: u64, claude: &[&str]| {
+            let claude = claude.iter().map(|id| id.to_string()).collect();
+            let models = vec![(Claude, claude), (Codex, Vec::new())];
+            m.update(Action::ModelsRead { asked, models }.sent_by(Origin::System))
+        };
+        let labels = |m: &mut Model| {
+            m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+            let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+            // Its own runner's models (the agents and Codex's are `Persona`s).
+            let labels: Vec<String> =
+                items.iter().filter(|item| matches!(item, Item::Model(_))).map(|item| m.menu_label(*item)).collect();
+            m.update(Action::RowMenuClose);
+            labels
+        };
+        // The `@` names as the shell read them: the built-in lists, and a saved agent.
+        let names =
+            crate::compose::Names { agents: crate::agents::names(&m.models, vec!["ana".into()]), skills: vec![] };
+        let line = String::new();
+        m.update(Action::SetKnown { line, typing: None, names: Some(names), paths: vec![], entries: vec![] });
+        // At start: every runner asked, under its account switch; nothing told.
+        let ask = Action::RecheckModels { told: true }.sent_by(Origin::System);
+        assert_eq!(m.update(ask), [Effect::ReadModels { asked: 1, runners: vec![(Claude, None), (Codex, None)] }]);
+        // The menu open meanwhile closes: its rows would name other models.
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        assert_eq!(read(&mut m, 1, &["claude-opus-5-6", "claude-fable-5-2"]), []);
+        assert_eq!(m.row_menu(), None);
+        assert_eq!(labels(&mut m), ["claude · opus-5.6", "claude · fable-5.2"]);
+        assert_eq!(m.known.names.agents[..4], ["claude", "claude-opus-5-6", "claude-fable-5-2", "codex"]);
+        assert_eq!(m.known.names.agents.last().map(String::as_str), Some("ana"));
+        // The user's recheck is told; a list not read keeps the last; the older ask's answer is dropped.
+        m.update(Action::RecheckModels { told: false });
+        assert_eq!(read(&mut m, 1, &["claude-opus-5-5"]), []);
+        let told = Effect::Told { text: "Models: Claude Code not read · Codex not read".into() };
+        assert_eq!(read(&mut m, 2, &[]), [told]);
+        assert_eq!(labels(&mut m), ["claude · opus-5.6", "claude · fable-5.2"]);
+        // A client's list is refused.
+        let forged = Action::ModelsRead { asked: 2, models: vec![(Claude, vec!["made-up".into()])] };
+        assert_eq!(m.update(forged.sent_by(Origin::Socket)), []);
+        assert_eq!(labels(&mut m), ["claude · opus-5.6", "claude · fable-5.2"]);
+        // The settings' list wins.
+        let named = Some(vec!["claude-haiku-5-5".into()]);
+        m.update(Action::SetAgents { claude: named, codex: None, default: None, shows: View::Native });
+        assert_eq!(labels(&mut m), ["claude · haiku-5.5"]);
     }
 
     /// The foot's model menu lists the runner's models, its current one checked; a pick asks
@@ -4218,7 +4313,7 @@ pub(in crate::model) mod tests {
     #[test]
     fn a_path_the_line_names_is_in_what_the_agent_is_asked() {
         let mut m = Model::default();
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Native });
         let found = crate::compose::PathFound { typed: "~/notes".into(), resolved: "/Users/me/notes".into() };
         let known = crate::compose::Known { paths: vec![found], ..Default::default() };
         let line = "plan my week ~/notes folder".to_string();
@@ -4226,9 +4321,11 @@ pub(in crate::model) mod tests {
         let task = m.tasks.list[0].id;
         assert_eq!(m.tasks.list[0].title, "plan my week ~/notes folder");
         let effects = started(&mut m, Action::TaskTalk { id: task });
-        let Some(Effect::StartAgent { start: crate::agents::Start::New(launch), .. }) = effects.first() else {
-            panic!("{effects:?}")
-        };
+        let launch = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let Some(launch) = launch else { panic!("{effects:?}") };
         assert_eq!(launch.title, "plan my week ~/notes folder");
         m.update(Action::AgentStarted { task: Subject::Task(task), session: None, at: 1 }.sent_by(Origin::System));
         let shown = m.chat(&Subject::Task(task)).and_then(|chat| chat.transcript.items().next().cloned());

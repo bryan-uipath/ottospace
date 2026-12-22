@@ -4,6 +4,7 @@
 
 use crate::runner::{Instructions, Introduced, McpAttach, RunnerId, SessionId};
 use crate::settings::AgentModels;
+use std::collections::BTreeMap;
 
 /// The longest model id, or what follows `claude-` in one typed outright.
 pub const MAX_MODEL: usize = 64;
@@ -17,22 +18,23 @@ pub struct Models {
 
 impl Default for Models {
     fn default() -> Self {
-        let list = |runner: RunnerId| runner.spec().models.iter().map(|id| id.to_string()).collect();
-        Self { claude: list(RunnerId::Claude), codex: list(RunnerId::Codex) }
+        Self::with(None, &BTreeMap::new())
     }
 }
 
 impl Models {
-    /// The defaults, with each runner's list the settings name in place of its own. Only ids
-    /// that are names (`is_name`) count.
-    pub fn with(settings: Option<&AgentModels>) -> Self {
-        let named = |list: &Option<Vec<String>>, default: Vec<String>| match list {
+    /// Each runner's list: the settings' (`agent_models`), else what its CLI said (`found`), else
+    /// its spec's. Only ids that are names (`is_name`) count.
+    pub fn with(settings: Option<&AgentModels>, found: &BTreeMap<RunnerId, Vec<String>>) -> Self {
+        let pick = |runner: RunnerId, named: Option<&Vec<String>>| match named.or(found.get(&runner)) {
             Some(ids) => ids.iter().filter(|id| is_name(id)).cloned().collect(),
-            None => default,
+            None => runner.spec().models.iter().map(|id| id.to_string()).collect(),
         };
-        let default = Self::default();
-        let Some(settings) = settings else { return default };
-        Self { claude: named(&settings.claude, default.claude), codex: named(&settings.codex, default.codex) }
+        let settings = settings.cloned().unwrap_or_default();
+        Self {
+            claude: pick(RunnerId::Claude, settings.claude.as_ref()),
+            codex: pick(RunnerId::Codex, settings.codex.as_ref()),
+        }
     }
 
     pub(crate) fn of(&self, runner: RunnerId) -> &[String] {
@@ -41,6 +43,20 @@ impl Models {
             RunnerId::Codex => &self.codex,
         }
     }
+}
+
+/// The most models a CLI's list keeps (`Action::ModelsRead`).
+pub(crate) const MAX_FOUND: usize = 32;
+
+/// A CLI's list as kept: its names (`is_name`), each once, at most `MAX_FOUND`.
+pub(crate) fn found(ids: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for id in ids.into_iter().filter(|id| is_name(id)) {
+        if kept.len() < MAX_FOUND && !kept.contains(&id) {
+            kept.push(id);
+        }
+    }
+    kept
 }
 
 /// True if `id` can be a model's id: letters, digits, and `.`, `-` or `_` between them one at a
@@ -746,8 +762,10 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
 /// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 21] = [
+pub const MCP_TOOLS: [&str; 26] = [
     "workspace",
+    "windows",
+    "displays",
     "open_file",
     "task_new",
     "task_rename",
@@ -759,11 +777,14 @@ pub const MCP_TOOLS: [&str; 21] = [
     "web_wait",
     "capture",
     "pane_snapshot",
+    "pane_record_start",
+    "pane_record_stop",
     "wait",
     "task_brief",
     "task_decision",
     "pane_focus",
     "tasks",
+    "session_search",
     "calendar",
     "settings",
     "settings_propose",
@@ -772,8 +793,22 @@ pub const MCP_TOOLS: [&str; 21] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 9] =
-    ["city_focus", "app_press", "app_set", "web_click", "web_type", "web_key", "web_scroll", "web_go", "web_open"];
+pub const MCP_ACTS: [&str; 14] = [
+    "city_focus",
+    "app_press",
+    "app_set",
+    "web_click",
+    "web_type",
+    "web_key",
+    "web_scroll",
+    "web_go",
+    "web_open",
+    "web_network",
+    "window_place",
+    "window_tile",
+    "layout_undo",
+    "app_open",
+];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools.
@@ -880,17 +915,18 @@ mod tests {
     #[test]
     fn the_settings_replace_a_runners_models() {
         let settings = AgentModels { claude: Some(list(&["opus", "claude-next-1", "-bad", "a b"])), codex: None };
-        let models = Models::with(Some(&settings));
+        let models = Models::with(Some(&settings), &BTreeMap::new());
         assert_eq!(
             (models.claude.clone(), models.codex.clone()),
             (list(&["opus", "claude-next-1"]), Models::default().codex)
         );
-        assert_eq!(Models::with(None), Models::default());
+        assert_eq!(Models::with(None, &BTreeMap::new()), Models::default());
         // A listed id is given back as listed: `opus` is what the CLI takes, not `claude-opus`.
         assert_eq!(read("claude-opus", &models), agent("claude", Some("opus")));
         assert_eq!(read("claude-next-1", &models), agent("claude", Some("claude-next-1")));
         // An empty list: the runner alone.
-        let none = Models::with(Some(&AgentModels { claude: Some(Vec::new()), codex: Some(Vec::new()) }));
+        let none =
+            Models::with(Some(&AgentModels { claude: Some(Vec::new()), codex: Some(Vec::new()) }), &BTreeMap::new());
         assert_eq!(names(&none, Vec::new()), ["claude", "codex"]);
         // Codex names a model after itself too.
         let codex = Models { claude: Vec::new(), codex: list(&["codex-mini-latest", "gpt-6-codex"]) };
@@ -902,6 +938,20 @@ mod tests {
             names(&long, Vec::new()).iter().map(|name| kind(name)).filter(|kind| kind.ends_with("model")).count(),
             2
         );
+    }
+
+    /// The owner: "learn which models are available at startup". The settings' list wins, then
+    /// the CLI's, then the built-in one.
+    #[test]
+    fn a_runners_models_are_the_settings_then_its_clis_then_its_own() {
+        let cli = BTreeMap::from([(RunnerId::Claude, list(&["claude-opus-5-6", "-x"]))]);
+        let models = Models::with(None, &cli);
+        assert_eq!((models.claude, models.codex), (list(&["claude-opus-5-6"]), Models::default().codex));
+        let settings = AgentModels { claude: Some(list(&["opus"])), codex: None };
+        assert_eq!(Models::with(Some(&settings), &cli).claude, list(&["opus"]));
+        // A list is kept as names, each once, at most `MAX_FOUND`.
+        let many = (0..40).map(|n| format!("m{n}")).chain(list(&["m1", "a b", ""]));
+        assert_eq!(found(many.collect()), (0..MAX_FOUND).map(|n| format!("m{n}")).collect::<Vec<_>>());
     }
 
     #[test]

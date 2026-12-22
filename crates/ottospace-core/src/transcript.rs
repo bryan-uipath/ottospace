@@ -426,6 +426,16 @@ pub enum By {
 }
 
 impl By {
+    /// Each: `By::named` reads their serde names back.
+    const ALL: [By; 9] =
+        [By::Settings, By::Mode, By::AutoMode, By::Hook, By::Folder, By::Safety, By::Sandbox, By::Nobody, By::Other];
+
+    /// By its serde name (`auto_mode`), as a worker's link carries it; another is `Other`.
+    pub fn named(name: &str) -> By {
+        let of = |by: &By| serde_json::to_value(by).ok().is_some_and(|v| v.as_str() == Some(name));
+        By::ALL.into_iter().find(of).unwrap_or(By::Other)
+    }
+
     /// Claude's `decision_reason_type`. `None`: `permissionPromptTool`, the user's own answer
     /// here, which the card's notice already says.
     pub fn claude(reason: Option<&str>) -> Option<Self> {
@@ -2332,6 +2342,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_by_reads_back_by_its_serde_name() {
+        for by in By::ALL {
+            let name = serde_json::to_value(by).unwrap();
+            assert_eq!(By::named(name.as_str().unwrap()), by);
+        }
+        assert_eq!(By::named("\u{1b}[31m"), By::Other);
+    }
 
     fn text(s: &str) -> Text {
         Text::new(s)

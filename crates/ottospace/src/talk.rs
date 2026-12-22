@@ -180,6 +180,11 @@ impl Workspace {
         brief: Option<&str>,
         command_text: Option<&str>,
     ) -> Result<Option<String>, String> {
+        // A worker's task runs there (`workers` flag), never here.
+        let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
+        if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
+            return self.start_remote(subject, worker, start);
+        }
         folder_there(cwd)?;
         let task = subject.task();
         let brief =
@@ -549,6 +554,14 @@ impl Workspace {
                         Action::DecisionsLater { task, ticket, until }
                     }
                 }
+            }
+            // A task decision's proof tile: its piece, beside.
+            ("talk" | "decision", _, _)
+                if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) =>
+            {
+                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
+                let Some(task) = host.or(task) else { return true };
+                Action::EvidenceOpen { task, n }
             }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`. The drawer's, or the
             // Decisions card's (`decision:`), whose card is the run's.
@@ -929,7 +942,7 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
-    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`): it is the
+    /// The top row's header shows `subject`'s checkout (`header_where`): it is the
     /// header's task (`header_task`).
     pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
         subject.task().is_some_and(|id| self.header_task() == Some(id)) && self.header_checkout().is_some()
@@ -1127,7 +1140,7 @@ impl Workspace {
     pub(crate) fn head_name(&self, subject: &Subject, title: &str) -> (String, Option<String>) {
         let one_line = |text: &str| text.replace('\n', " ");
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
-        match task.map(|task| task.shown_name(self.on(ottospace_core::features::Feature::TaskNames))) {
+        match task.map(|task| task.shown_name(self.model.briefing().names)) {
             Some(name) if name != title => (one_line(name), Some(one_line(title))),
             _ => (one_line(title), None),
         }
@@ -1199,6 +1212,12 @@ impl Workspace {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
+        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
+            if let Some(view) = self.ask_preamble_view(preamble, cx) {
+                return div().relative().flex_1().child(record).child(view).into_any_element();
+            }
+        }
         // Drawn natively, or watched read-only: the transcript.
         if self.is_native(subject) {
             return div()
@@ -1297,7 +1316,7 @@ impl Workspace {
     }
 
     /// The drawer on a task's conversation, `width` points wide. A press in it gives it the
-    /// keyboard. No width: drawn in its pane (`pane_tabs`), which gives the keyboard itself.
+    /// keyboard. No width: drawn in its pane, which gives the keyboard itself.
     pub(crate) fn render_talk(&self, width: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
@@ -1499,7 +1518,7 @@ impl Workspace {
                 let at = self.drawer.body.get().origin;
                 [f32::from(at.x), f32::from(at.y)]
             }),
-            // The other conversation panes' pages (`pane_tabs`), each with its pane. No word.
+            // The other conversation panes' pages, each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
             // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
             "task_box_page": self.box_page_snapshot(),

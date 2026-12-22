@@ -8,8 +8,8 @@ fn item(name: &'static str, action: impl Action) -> MenuItem {
     MenuItem::action(name, action)
 }
 
-/// The menu bar. A feature that is off has no item.
-pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
+/// The menu bar.
+pub fn app_menus() -> Vec<Menu> {
     let transcribe = [
         MenuItem::separator(),
         item("Start or Stop Transcribing", listen::Transcribe),
@@ -23,8 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
-    let curtain = features.on(ottospace_core::features::Feature::Curtain);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -37,11 +35,11 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
                 MenuItem::separator(),
-            ]
-            .into_iter()
-            .chain(curtain.then(|| item("Draw the Curtain", commands::DrawCurtain)))
-            .chain([item("Hide ottospace", Hide), MenuItem::separator(), item("Quit ottospace", Quit)])
-            .collect(),
+                item("Draw the Curtain", commands::DrawCurtain),
+                item("Hide ottospace", Hide),
+                MenuItem::separator(),
+                item("Quit ottospace", Quit),
+            ],
         },
         Menu {
             name: "File".into(),
@@ -110,9 +108,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Go Back", GoBack),
                 item("Go Forward", GoForward),
             ])
-            // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
-            .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
-            .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))
             .chain([
                 item("Next in the Drawer's Rail", NextChat),
                 item("Previous in the Drawer's Rail", PrevChat),
@@ -179,6 +174,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 ])
                 .chain([item("Pull the Drawer Out or Back", TalkWide)])
                 .chain([item("Stop the Agent", StopAgent), item("Toggle Agent Dial", DialToggle)])
+                .chain([item("Recheck Models", commands::RecheckModels)])
                 .collect(),
         },
         Menu {

@@ -67,7 +67,7 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
-4. `feat(agents): an Agents section in the rail`, behind the `agents` flag. Adds
+4. `feat(agents): an Agents section in the rail`, behind the `agents` flag (retired 2026-12-20: stable). Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The briefer's jobs in flight are not shown yet.
 5. `feat(agents): a task keeps its persona`. Adds `Task.persona`: the saved agent a task was filed

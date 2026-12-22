@@ -2,7 +2,7 @@
 # target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.4: opened while idle (`idle`), and
 # while a turn runs, a pick waiting for its end (`turn`). The stand-in `claude` replays
 # chat-page-model/fixtures.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"agents"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"add a cache to the login service >app"}
 {"cmd":"section","section":"tasks"}

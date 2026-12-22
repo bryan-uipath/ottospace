@@ -813,7 +813,7 @@ impl Marks {
         self.forget(tab, false);
     }
 
-    /// Tab `from` folded into `to` (`pane_tabs`): its marks go to `to`, never rebuilding it.
+    /// Tab `from` folded into `to`: its marks go to `to`, never rebuilding it.
     pub(crate) fn retarget_tab(&mut self, from: u32, to: u32) {
         let marks = self.list.iter_mut().chain(self.removed.as_mut().map(|(_, mark)| mark));
         let marks = marks.filter(|mark| matches!(mark.target, Target::Tab(_)) && mark.live == Some(from));
@@ -1302,10 +1302,6 @@ impl Model {
             let (Some(tabs), Some(shown)) = (tabs.into_iter().map(new_id).collect(), new_id(shown)) else { continue };
             self.stacks.push(crate::model::stacks::Stack { tabs, shown });
         }
-        // The flag off: tabs kept behind are splits beside the shown one, as when it is turned off.
-        if !self.features.on(crate::features::Feature::PaneTabs) {
-            self.unstack_all();
-        }
         self.retry_unfilled(effects);
         let tab = &mut self.tabs[self.active];
         tab.title = record.title.clone();
@@ -1574,6 +1570,12 @@ mod tests {
         m.update(Action::RestoreMarks { marks: loaded.marks, extra: loaded.extra }.sent_by(Origin::System));
     }
 
+    /// Another place: a new workspace, its box put aside.
+    fn elsewhere(m: &mut Model) {
+        m.update(Action::WorkbookNew { uid: format!("{:016x}", 0xa0 + m.workbooks.list.len()) });
+        m.update(Action::ComposeEscape);
+    }
+
     fn open(m: &mut Model, kind: Kind) -> PaneId {
         m.update(Action::Open { kind, axis: Right, beside: None });
         m.focused.expect("a focused pane")
@@ -1595,6 +1597,7 @@ mod tests {
         m.update(add.sent_by(Origin::Socket));
         let task = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
         m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id: task } });
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let level = |m: &Model| {
@@ -1653,8 +1656,9 @@ mod tests {
         let third = open(&mut m, Kind::Terminal);
         mark(&mut m, MarkOf::Pane(Some(third)), &[]);
         assert_eq!(names(&m)[3..], ["notes 2", "shell"]);
-        // What cannot be marked says why, and adds nothing.
-        m.update(Action::NewTab);
+        // What cannot be marked says why, and adds nothing: an empty workspace, its box put aside.
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.update(Action::ComposeEscape);
         assert_eq!(m.mark_refusal(MarkOf::Tab(None)), Some("a tab with nothing in it has nothing to mark".into()));
         assert_eq!(m.mark_refusal(MarkOf::Pane(None)), Some("no pane to mark".into()));
         assert_eq!(m.mark_refusal(MarkOf::Pane(Some(99))), Some("no pane 99".into()));
@@ -1737,7 +1741,7 @@ mod tests {
         let mut m = Model::default();
         let app = open(&mut m, slack(7, "general"));
         mark(&mut m, MarkOf::Pane(Some(app)), &[]);
-        m.update(Action::NewTab);
+        elsewhere(&mut m);
         open(&mut m, Kind::Terminal);
         assert_eq!(m.active, 1);
         let rows = m.mark_rows();
@@ -1923,7 +1927,7 @@ mod tests {
         assert_eq!((m.tabs[m.active].title.as_str(), m.focused), ("Tab 1", Some(new_left)));
         assert_eq!((m.tabs.len(), m.space()), (2, &Owner::Workbook { id: 1 }), "a new tab, in a workspace made for it");
         // The shell fills the pane, wherever the user is by then.
-        m.update(Action::NewTab);
+        elsewhere(&mut m);
         let filled = m.update(Action::Fill { pane: new_app, kind: slack(9, "general") }.sent_by(Origin::System));
         assert_eq!((filled, m.active), (vec![Effect::Opened(new_app)], 1));
         assert_eq!(m.update(Action::Fill { pane: new_app, kind: slack(10, "x") }.sent_by(Origin::System)), []);
@@ -1976,10 +1980,13 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let picked = open(&mut m, slack(7, "general"));
         assert_eq!(m.agent.level(picked), Level::Act, "the default");
         mark(&mut m, MarkOf::Tab(None), &[]);
         m.update(Action::CloseTab { index: None });
+        m.update(Action::ComposeEscape);
         let into = go(&mut m, "fix zoom").iter().find_map(|effect| match effect {
             Effect::HostWindow { into: Some(pane), .. } => Some(*pane),
             _ => None,
@@ -1999,6 +2006,8 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let slack = open(&mut m, slack(7, "general"));
         let mail =
             Kind::App { window: 8, title: "Inbox".into(), bundle: Some("com.apple.mail".into()), name: "Mail".into() };
@@ -2032,6 +2041,8 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let mail = |window: u32, title: &str| Kind::App {
             window,
             title: title.into(),
@@ -2053,6 +2064,7 @@ mod tests {
         assert_eq!((kept("Private"), kept("Work")), (Some(serde_json::json!({ "level": "off" })), None));
         // Reopened: a title is only a hint (either window may fill either pane), so both are Off (#820).
         m.update(Action::CloseTab { index: None });
+        m.update(Action::ComposeEscape);
         let into: Vec<(PaneId, String)> = (go(&mut m, "fix zoom").iter())
             .filter_map(|effect| match effect {
                 Effect::HostWindow { into: Some(pane), title, .. } => Some((*pane, title.clone())),
@@ -2077,15 +2089,20 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let picked = open(&mut m, slack(7, "general"));
         m.update(Action::AgentLevel { pane: Some(picked), level: Level::See });
         mark(&mut m, MarkOf::Tab(None), &[]);
         let rebuilt = |m: &mut Model| {
             m.update(Action::CloseTab { index: None });
+            m.update(Action::ComposeEscape);
             let into = go(m, "fix zoom").iter().find_map(|effect| match effect {
                 Effect::HostWindow { into: Some(pane), .. } => Some(*pane),
                 _ => None,
             });
+            // The box its waiting pane's tab opened put aside: the level is the user's.
+            m.update(Action::ComposeEscape);
             into.expect("the app pane waits for its window")
         };
         let mut pane = rebuilt(&mut m);
@@ -2138,7 +2155,7 @@ mod tests {
         let shell = open(&mut m, Kind::Terminal);
         let of = MarkOf::Pane(Some(shell));
         m.update(Action::MarkAdd { of, name: Some("notes".into()), key: Some('n'), uid: uid(), cwds: Vec::new() });
-        m.update(Action::NewTab);
+        elsewhere(&mut m);
         m.update(Action::MarkPrefix);
         assert_eq!((m.mode(), m.keyboard_terminal()), (Mode::Mark, None));
         m.update(Action::MarkType { text: "N".into() });
@@ -2150,9 +2167,11 @@ mod tests {
             assert_eq!((m.update(leave), m.mode(), m.focused), (vec![], Mode::Normal, Some(shell)));
         }
         // Out of the wait a letter is no jump.
-        m.update(Action::NewTab);
+        elsewhere(&mut m);
         m.update(Action::MarkType { text: "n".into() });
         assert_eq!(m.active, 2);
+        // A pane under the box: centred over it, not at an empty place's foot.
+        open(&mut m, Kind::Terminal);
         // It starts from normal and list mode only: not over the picker, the box or the key reference.
         m.update(Action::ToggleKeys);
         m.update(Action::MarkPrefix);
@@ -2553,7 +2572,7 @@ mod tests {
         let mut m = Model::default();
         open(&mut m, Kind::Terminal);
         mark(&mut m, MarkOf::Pane(None), &[]);
-        m.update(Action::NewTab);
+        elsewhere(&mut m);
         let go = || Action::MarkGo { mark: MarkRef::Place(0), axis: Right };
         assert_eq!(m.waits(&go()), None);
         let boxes = [

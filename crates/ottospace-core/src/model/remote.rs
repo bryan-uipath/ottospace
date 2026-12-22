@@ -254,7 +254,7 @@ impl ToolCalls {
     }
 }
 
-/// A task's workspace: its panes in reading order, each a stack of tabs (`pane_tabs`).
+/// A task's workspace: its panes in reading order, each a stack of tabs.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Workspace {
     pub task: TaskId,

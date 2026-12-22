@@ -80,27 +80,14 @@ impl Model {
         dots
     }
 
-    /// The drawer shows the transcript only while nothing that takes keys is in it: the new-task
-    /// box, the conversation with the keyboard and the editor take it back, so no key goes unseen.
-    /// Over the left rail (`tools_left`) nothing hides it, as nothing hides a section.
-    pub(crate) fn listen_hidden(&self) -> bool {
-        // Over the left rail it is a section's peer, not the drawer's: what the drawer holds hides none.
-        if self.tools_left() {
-            return false;
-        }
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
-        self.compose.is_some() || talk || self.editing.is_some()
-    }
-
     pub(super) fn settle_listen(&mut self) {
-        // Tabs in panes turned on or off: the transcript shown goes to the left rail, or back to the drawer.
-        if self.tools_left() && self.listen.shown {
+        // A start shows it (`Listen::start`): over the left rail.
+        if self.listen.shown {
             self.listen.shown = false;
             self.show_listen(true);
-        } else if !self.tools_left() && self.transcript_left() {
-            (self.on_left, self.listen.shown) = (None, true);
         }
-        if self.listen_hidden() || !self.listen_item() {
+        // There it is a section's peer: nothing hides it but its source gone.
+        if !self.listen_item() {
             self.show_listen(false);
         }
         // A past one is open only on the idle view, and only while Today lists it.
@@ -195,10 +182,7 @@ impl Model {
             // The drawer on the transcript, idle or on (the pane's dot, the menu bar's Show): in
             // its pane's tab while one is on.
             Action::ListenShow { on: true } => {
-                // Over the left rail it shows where the user is (`tools_left`), as the drawer rail's did.
-                if let Some(pane) = self.listen.pane().filter(|_| !self.tools_left()) {
-                    self.show_tab_of(pane, effects);
-                }
+                // Over the left rail it shows where the user is: its source pane's tab is not brought up.
                 self.show_listen(self.listen_item());
             }
             Action::ListenShow { on: false } => self.show_listen(false),
@@ -738,9 +722,10 @@ mod tests {
         assert_eq!(m.listen_dots(), both);
         m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         assert_ne!(*m.space(), space);
-        assert_eq!(m.listen_dots(), [listen::Dot::Space(space)], "its tab's row is not drawn");
+        assert_eq!(m.listen_dots(), [listen::Dot::Space(space.clone())], "its tab's row is not drawn");
+        // Shown over the left rail where the user is: its pane's space is not brought up.
         m.update(Action::ListenShow { on: true });
-        assert_eq!(m.listen_dots(), both);
+        assert_eq!(m.listen_dots(), [listen::Dot::Space(space)]);
         // None on, none anywhere.
         m.update(Action::ListenStop { at: 5_000 });
         assert_eq!(m.listen_dots(), []);
@@ -816,75 +801,40 @@ mod tests {
         assert_eq!(m.listen.lost, None);
     }
 
+    /// The transcript's header has no ×: its ← hides it into the left rail, as a section's.
     #[test]
-    fn the_top_rows_mark_shows_its_pane_and_the_drawer_on_it() {
+    fn the_headers_key_hides_the_transcript_and_it_goes_on() {
         let mut m = model();
         m.update(start(2));
-        assert!(m.listen_shown(), "a start opens the drawer on it");
+        assert!(m.transcript_left(), "a start shows it over the left rail");
         m.update(Action::ListenShow { on: false });
-        m.update(Action::NewTab);
-        let tab = m.active;
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown() && m.active != tab);
-        assert!(m.layout.as_ref().is_some_and(|l| l.leaves().contains(&2)));
-    }
-
-    /// The transcript's header has no ×: its → (⌘⇧R) collapses the drawer into its rail, as on a conversation.
-    #[test]
-    fn the_drawers_key_closes_the_drawer_on_the_transcript() {
-        let mut m = model();
-        m.update(start(2));
-        m.update(Action::TalkToggle);
-        assert!(!m.listen_shown() && m.listen.on.is_some(), "closed, and still on");
+        assert!(!m.listen_shown() && m.listen.on.is_some(), "hidden, and still on");
         m.update(Action::ListenShow { on: true });
         assert!(m.listen_shown());
     }
 
-    /// Pause and Resume are in the header's ⋯: one item, the one that fits its status, the user's alone.
+    /// The header's ⏸ or ▶ (`listen_pause_action`, as the palette's and the menu bar's): the one
+    /// that fits its status, the user's alone.
     #[test]
-    fn the_headers_menu_pauses_and_resumes() {
-        use crate::row_menu::{Item, MenuOf};
-        let open = Action::RowMenu { row: MenuOf::Transcript, dots: None, keys: true };
-        let items = |m: &Model| m.row_menu().map(|(_, items)| items.to_vec());
+    fn the_headers_toggle_pauses_and_resumes() {
         let mut m = model();
-        // Starting: nothing to pause, so no menu, and the palette's Pause or Resume does nothing.
+        // Starting: nothing to pause.
         assert_eq!(m.listen_pause_action(5), None);
         m.update(start(2));
-        m.update(open.clone());
-        assert_eq!((items(&m), m.listen_pause_action(5)), (None, None));
+        assert_eq!(m.listen_pause_action(5), None);
         m.update(Action::ListenBegan { id: "t2".into(), at: 1_200 }.sent_by(Origin::System));
-        m.update(open.clone());
-        assert_eq!(items(&m), Some(vec![Item::Pause]));
         assert_eq!(m.listen_pause_action(5), Some(Action::ListenPause { at: 5 }));
-        m.update(Action::Tick { now: 2_000 }.sent_by(Origin::System));
-        let effects = m.update(Action::RowMenuChoose { index: None });
+        let effects = m.update(Action::ListenPause { at: 2_000 });
         assert!(effects.contains(&Effect::ListenPauseStreams { id: "t2".into() }), "{effects:?}");
-        assert_eq!((status(&m), m.row_menu.is_none()), (Some(Status::Paused), true));
-        m.update(open.clone());
-        assert_eq!(items(&m), Some(vec![Item::Resume]));
-        assert_eq!(m.listen_pause_action(5), Some(Action::ListenResume { at: 5 }));
-        // A client neither chooses from it nor closes it.
-        let choose = Action::RowMenuChoose { index: None };
-        assert_eq!(m.refusal(&choose, Origin::Socket), Some(crate::workbook::USERS_ALONE));
-        m.update(choose.sent_by(Origin::Socket));
         assert_eq!(status(&m), Some(Status::Paused));
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.listen_pause_action(5), Some(Action::ListenResume { at: 5 }));
+        // A client's click resumes nothing.
+        let resume = Action::ListenResume { at: 2_100 };
+        assert_eq!(m.refusal(&resume, Origin::Socket), Some(listen::USERS_ALONE));
+        m.update(resume.clone().sent_by(Origin::Socket));
+        assert_eq!(status(&m), Some(Status::Paused));
+        m.update(resume);
         assert_eq!(status(&m), Some(Status::On));
-        // The transcript put away: its menu goes with it.
-        m.update(open);
-        m.update(Action::TalkToggle);
-        assert!(m.row_menu.is_none());
-    }
-
-    #[test]
-    fn what_takes_keys_in_the_drawer_takes_it_from_the_transcript() {
-        let mut m = model();
-        m.update(start(2));
-        m.update(Action::OpenCompose { text: String::new() });
-        assert!(!m.listen_shown(), "the new-task box is not typed in unseen");
-        m.update(Action::CloseCompose);
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown());
     }
 
     #[test]

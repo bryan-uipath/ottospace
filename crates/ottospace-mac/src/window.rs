@@ -489,7 +489,57 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
-/// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and
+/// Makes a `float_panel` key without activating ottospace (a non-activating panel, as Spotlight's):
+/// its keys come to it, the main window stays where it is. The app in front before it, to give
+/// the keyboard back to (`give_keys`); none if ottospace was.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn take_keys(ns_view: *mut c_void) -> Option<i32> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    let pid = front.map(|app| app.processIdentifier()).filter(|pid| *pid != std::process::id() as i32);
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.makeKeyAndOrderFront(None);
+    }
+    pid
+}
+
+/// The panel (`ns_view`, if still open) key no more, still on show (out and back); the keyboard
+/// back to `pid`, the app `take_keys` found in front, while it still is: not if the user went to
+/// another app, or to ottospace, meanwhile.
+///
+/// # Safety
+/// `ns_view`, if given, must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn give_keys(ns_view: Option<*mut c_void>, pid: Option<i32>) {
+    let window = ns_view.and_then(|view| unsafe { &*(view as *const NSView) }.window());
+    if let Some(window) = window.filter(|window| window.isKeyWindow()) {
+        window.orderOut(None);
+        window.orderFrontRegardless();
+    }
+    if let Some(pid) = pid.filter(|pid| crate::ax::is_active(*pid))
+        && let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+    {
+        app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Whether ↵ (or the keypad's enter) is held down now, whichever app its press went to: the
+/// keyboard is given back only once it is up, so its repeats never reach that app.
+pub fn return_down() -> bool {
+    use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+    [36, 76].iter().any(|key| CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, *key))
+}
+
+/// Whether the window of `ns_view` has the keyboard.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn is_key(ns_view: *mut c_void) -> bool {
+    unsafe { &*(ns_view as *const NSView) }.window().is_some_and(|window| window.isKeyWindow())
+}
+
+/// A window of the Curtain's: over every app, the menu bar, full-screen apps and
 /// every Space; out of the window cycle; a click never makes it key, so the keys stay with
 /// ottospace's window. Its blur is GPUI's (`WindowBackgroundAppearance::Blurred`).
 ///
@@ -658,7 +708,7 @@ pub unsafe fn frame(ns_view: *mut c_void) -> Option<[f64; 4]> {
 }
 
 /// An AppKit rect (from the main screen's bottom left) in Accessibility's coordinates.
-fn flipped(r: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Frame {
+pub(crate) fn flipped(r: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Frame {
     let height = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
     Frame::new(r.origin.x, height - r.origin.y - r.size.height, r.size.width, r.size.height)
 }

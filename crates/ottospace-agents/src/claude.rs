@@ -55,6 +55,49 @@ pub fn argv(model: Option<&str>, start: &Start) -> Option<Argv> {
     Some(Argv { program: cli.program, args: args.collect() })
 }
 
+/// The models' `initialize`: no tools, hooks, MCP servers or commands; nothing saved. Probe
+/// 2026-12-21 (2.1.354): answered in under a second, no API call; the account's own list.
+pub(crate) fn models_ask() -> crate::ModelsAsk {
+    let flags = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+        "--disable-slash-commands",
+        "--no-session-persistence",
+    ];
+    let argv = Argv { program: RunnerId::Claude.spec().terminal.program, args: flags.map(String::from).to_vec() };
+    let ask = json!({"type": "control_request", "request_id": MODELS, "request": {"subtype": "initialize"}});
+    crate::ModelsAsk { argv, lines: vec![ask.to_string()], read: models_of }
+}
+
+/// The models' `initialize` request id.
+const MODELS: &str = "ottospace-models";
+
+/// The models an `initialize` answer lists: each `resolvedModel` not under `overflow` (older ones),
+/// in order, once; not `default`'s (it repeats one). `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+    let record: Value = serde_json::from_str(line).ok()?;
+    let response = record.get("response").filter(|_| record["type"] == "control_response")?;
+    (response["request_id"] == MODELS).then_some(())?;
+    let listed = response["response"]["models"].as_array().into_iter().flatten();
+    let offered = listed.filter(|m| m["overflow"] != true && m["value"] != "default");
+    let mut models: Vec<String> = Vec::new();
+    for id in offered.filter_map(|m| m["resolvedModel"].as_str()) {
+        if !models.iter().any(|seen| seen == id) {
+            models.push(id.to_string());
+        }
+    }
+    Some(models)
+}
+
 /// Error codes of `system/api_retry` and an assistant message's `error`, from the headless docs.
 const ERRORS: &[&str] = &[
     "authentication_failed",
@@ -746,6 +789,36 @@ mod tests {
     use super::*;
 
     const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+
+    #[test]
+    fn the_models_are_initializes_listed_ones_not_the_older() {
+        let ask = models_ask();
+        assert!(ask.argv.args.windows(2).any(|w| w == ["--tools", ""]), "{:?}", ask.argv.args);
+        let sent: Value = serde_json::from_str(&ask.lines[0]).unwrap();
+        assert_eq!(sent["request"]["subtype"], "initialize");
+        // As 2.1.354 answered, cut down.
+        let models = json!([
+            {"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"},
+            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2"},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6"},
+            {"value": "haiku", "resolvedModel": "claude-haiku-5-5"},
+            {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5", "overflow": true},
+            {"value": "odd"}
+        ]);
+        let answer = |id: &str| {
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": id,
+                "response": {"commands": [], "models": models}}})
+            .to_string()
+        };
+        let want = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"];
+        assert_eq!((ask.read)(&answer(MODELS)), Some(want.map(String::from).to_vec()));
+        assert_eq!(models_of(&answer("other")), None);
+        assert_eq!(models_of(r#"{"type":"system","subtype":"hook_started"}"#), None);
+        assert_eq!(models_of("not json"), None);
+        let failed = json!({"type": "control_response", "response": {"subtype": "error", "request_id": MODELS}});
+        assert_eq!(models_of(&failed.to_string()), Some(Vec::new()));
+    }
 
     #[test]
     fn argv_is_the_table_a_model_and_a_session() {

@@ -32,8 +32,7 @@ same fenced brief, the same new-worktree path the new-task box takes.
    avoid), and the agent starts there once it is made. The repository need not be in
    Repos. The task has its own workspace, its conversation in the drawer.
 6. **Save for Later**, beside Send: the same task and brief, filed alone (`Task::bug_saved`): no
-   worktree, no agent, no conversation opened. It waits as a captured task (under Later with the
-   `later` flag) until the user starts it (near a usage limit, say). That start makes the
+   worktree, no agent, no conversation opened. It waits as a captured task (under Later) until the user starts it (near a usage limit, say). That start makes the
    worktree first, as Send's, and the agent starts there; nothing else starts it (a timer, a
    remote device), and never in the repository's own checkout. No folder for worktrees then:
    a toast says so, and it waits on.

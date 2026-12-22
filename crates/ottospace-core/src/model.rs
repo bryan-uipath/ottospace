@@ -93,11 +93,11 @@ pub enum Kind {
     /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
     /// network shut. Never made from an action's kind: only `PageOpen`.
     Page { page: web::Page },
-    /// A conversation (`pane_tabs`): a task's, or a session's no task owns, drawn as the drawer
+    /// A conversation: a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
     /// (`settle_talk_pane`).
     Conversation { subject: Subject },
-    /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
+    /// The accessibility inspector on pane `of`, beside it. Never made from an
     /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
     Inspector { of: PaneId },
     /// The code city of its tab's folder, as an empty place draws it, without the hints
@@ -195,12 +195,14 @@ const BINDS_TOO: &str = " in this workspace";
 /// A `task_brief` with no task to give.
 const NAME_A_TASK: &str = "name a task: {\"cmd\":\"task_brief\",\"id\":7}";
 /// A `task_brief` whose pass no live agent holds. Wrong or ended alike: which, it does not say.
-const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
+pub const STALE_PASS: &str = "this pass is no running agent's: ask the user to start the task's agent again";
 /// Why a client may not link a tab to a task, or unlink it.
 pub const TABS_USERS: &str = "only the user says which space a tab is of";
 pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one a step";
 /// Why a client's Open Settings is refused.
 pub const SETTINGS_USERS: &str = "only the user opens the settings";
+/// Why a client's `ModelsRead` is refused.
+pub const MODELS_SHELLS: &str = "only ottospace reads the models a CLI offers";
 
 /// A question's answer, as its button: its words, what it does, its look, its keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +290,7 @@ impl Confirm {
             ("q", Origin::User) if cmd => Some(Action::QuitConfirm),
             ("escape", _) if plain => Some(Action::QuitCancel),
             (_, Origin::User) => Some(Action::QuitCancel),
-            (_, Origin::Socket | Origin::System | Origin::Remote(_)) => None,
+            (_, Origin::Socket | Origin::System | Origin::Remote(_) | Origin::Worker(_)) => None,
         }
     }
 
@@ -699,7 +701,7 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 }
 
 /// What is open from the left rail, over the panes or, pinned, beside them: a section's list, or
-/// with tabs in panes (`tools_left`) the transcript. One at a time: opening one replaces the other.
+/// the transcript. One at a time: opening one replaces the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Left {
     Section(Section),
@@ -737,25 +739,11 @@ pub enum Section {
     Changes,
     /// The listed repositories' past agent sessions, newest first. Only while sessions are read.
     History,
+    /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
+    Machines,
 }
 
 impl Section {
-    /// The flag the section is behind, if any.
-    pub fn feature(self) -> Option<Feature> {
-        match self {
-            Section::Agents => Some(Feature::Agents),
-            Section::History => Some(Feature::History),
-            Section::Projects
-            | Section::Marks
-            | Section::Tasks
-            | Section::Repos
-            | Section::Calendar
-            | Section::Routines
-            | Section::Skills
-            | Section::Changes => None,
-        }
-    }
-
     /// Its name in the state: `skills`.
     pub fn name(self) -> &'static str {
         match self {
@@ -769,6 +757,7 @@ impl Section {
             Section::Marks => "marks",
             Section::Changes => "changes",
             Section::History => "history",
+            Section::Machines => "machines",
         }
     }
 
@@ -785,12 +774,21 @@ impl Section {
             Section::Marks => "Marks",
             Section::Changes => "Changes",
             Section::History => "History",
+            Section::Machines => "Machines",
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes | Section::History)
+        matches!(
+            self,
+            Section::Skills
+                | Section::Calendar
+                | Section::Marks
+                | Section::Changes
+                | Section::History
+                | Section::Machines
+        )
     }
 }
 
@@ -985,14 +983,14 @@ pub enum Action {
     CycleTab {
         delta: i32,
     },
-    /// ⌘T with `pane_tabs`: a new, empty tab in the focused pane, shown; the content there before
+    /// ⌘T: a new, empty tab in the focused pane, shown; the content there before
     /// is kept behind it. No pane on show: a first one. On Home: as `NewEmptyTab`.
     PaneTabNew,
     /// The focused pane's next (positive) or previous tab. It wraps.
     PaneTabStep {
         delta: i32,
     },
-    /// ⌘1–9 with `pane_tabs`: the focused pane's tab `index`, from 0, if it has one.
+    /// ⌘1–9: the focused pane's tab `index`, from 0, if it has one.
     PaneTabAt {
         index: usize,
     },
@@ -1495,7 +1493,7 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
-    /// Draw the Curtain over ottospace (`curtain`): the user's palette command or menu item.
+    /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
         /// A random number of the shell's: when its face peeks.
@@ -1526,6 +1524,49 @@ pub enum Action {
     SetPower {
         power: crate::awake::Power,
         battery: Option<u8>,
+    },
+    /// The user paired a worker (`workers` flag): it joins the list, its link up.
+    WorkerPaired {
+        worker: crate::workers::Worker,
+    },
+    /// The user removed a worker: it leaves the list. Its unstarted tasks run here again; started
+    /// ones keep their machine.
+    WorkerRemove {
+        worker: crate::workers::WorkerId,
+    },
+    /// What a worker says of itself, from that worker alone.
+    WorkerSaid {
+        worker: crate::workers::WorkerId,
+        said: crate::workers::Said,
+    },
+    /// A worker's link dropped at `at`. The shell's alone.
+    WorkerLost {
+        worker: crate::workers::WorkerId,
+        at: u64,
+    },
+    /// The user's choice of where a task runs: `None` this Mac. A started task stays where it is.
+    TaskMachine {
+        task: TaskId,
+        machine: Option<crate::workers::WorkerId>,
+    },
+    /// The user's *Pair a worker…*: the code field opens (the code itself is the shell's alone).
+    /// A pairing under way ends.
+    MachinesPair,
+    /// How the pairing goes (`workers::PairStep`). The shell's alone.
+    MachinesPairing {
+        pair: crate::workers::PairStep,
+    },
+    /// The user's Pair, once the worker's user allowed: the shell writes its pin.
+    MachinesPairConfirm,
+    /// The user's Cancel or Reject: the pairing ends, its code burned.
+    MachinesPairCancel,
+    /// The user's click on a worker's row: its tasks shown under it, or hidden again.
+    MachineOpen {
+        worker: crate::workers::WorkerId,
+    },
+    /// The paired workers as the shell keeps them, read at start. The shell's alone.
+    WorkersRestore {
+        workers: Vec<crate::workers::Worker>,
     },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
@@ -2118,7 +2159,7 @@ pub enum Action {
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
     /// `at`: those lines marked and in view; a viewer of the file in that tab goes there instead.
     /// `owner`: the task whose agent asked (its pass); it opens in that task's workspace (`owner_place`).
-    /// `tab` (`pane_tabs`): a pane tab in `beside`'s place, else in a file's or page's there
+    /// `tab`: a pane tab in `beside`'s place, else in a file's or page's there
     /// (`tab_target`); none, a split as without.
     OpenFile {
         path: String,
@@ -2136,8 +2177,8 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
-    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
-    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
@@ -2163,6 +2204,49 @@ pub enum Action {
         pane: PaneId,
         path: String,
         read: crate::viewer::Read,
+    },
+    /// The text of the file viewer `pane` shows, as read (`editor`): its buffer, the caret kept
+    /// within it. Never in the state. The shell's alone.
+    ViewerText {
+        pane: PaneId,
+        path: String,
+        /// Its real path, links followed: every pane on one file shares its text.
+        file: String,
+        text: std::sync::Arc<str>,
+        /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
+        stamp: crate::caret::Stamp,
+    },
+    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// or pasted. The user's alone.
+    ViewerInput {
+        input: crate::caret::Input,
+        at: u64,
+    },
+    /// What the shell's write `save` of file `file`'s text did (`Effect::SaveFile`).
+    /// The shell's alone.
+    ViewerSaved {
+        file: String,
+        save: u64,
+        saved: crate::caret::Saved,
+    },
+    /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
+    ViewerConflict {
+        pane: PaneId,
+        choice: crate::caret::Choice,
+    },
+    /// The user's click on the gutter's + of viewer `pane`'s `line` (from 0; `diff_comments`): a
+    /// comment on it, or on the caret's selected lines if it is one of them.
+    ViewerComment {
+        pane: PaneId,
+        line: u32,
+    },
+    /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
+    /// line `line` (from 0), as the shell laid the line out.
+    ViewerPoint {
+        pane: PaneId,
+        line: u32,
+        column: u32,
+        pointer: crate::caret::Pointer,
     },
     /// ⌘= ⌘- ⌘0 or a pinch over a picture in a viewer (default: the focused pane): its zoom,
     /// from `fit` (points a pixel, fitted to the pane, as the shell laid it out).
@@ -2345,14 +2429,25 @@ pub enum Action {
         index: Option<usize>,
     },
     RowMenuClose,
-    /// What the settings say of agents, read at start: each runner's models (`agent_models`)
-    /// and the agent a task with no `@agent` starts with (`default_agent`).
+    /// What the settings say of agents, read at start: each runner's models (`agent_models`; None:
+    /// it names none) and the agent a task with no `@agent` starts with (`default_agent`).
     SetAgents {
-        claude: Vec<String>,
-        codex: Vec<String>,
+        claude: Option<Vec<String>>,
+        codex: Option<Vec<String>>,
         default: Option<String>,
         /// `conversation_view`: how a Claude Code conversation shows by default.
         shows: crate::transcript::View,
+    },
+    /// Recheck Models: each runner's CLI asked which models it offers (`Effect::ReadModels`). The
+    /// shell's at start too; `told`: the user's, said when read (set by its origin, not its sender).
+    RecheckModels {
+        told: bool,
+    },
+    /// The models each runner's CLI said it offers (`agent_models` wins); an empty list: not read,
+    /// the last kept. `asked`: its `ReadModels`'; an older one's is dropped. Only the shell's.
+    ModelsRead {
+        asked: u64,
+        models: Vec<(RunnerId, Vec<String>)>,
     },
     /// What a conversation's native agent said, in order, read at `at` (ms since 1970). Only
     /// the shell's runner sends it (`Origin::System`).
@@ -2474,6 +2569,20 @@ pub enum Action {
     EvidenceOpen {
         task: TaskId,
         n: u32,
+    },
+    /// A task's agent's `pane_record_start` (a client's alone): `task` records terminal `pane` of its
+    /// own workspace for `ms` (default and most: `pane_record`), if `pane_record_check` lets it.
+    PaneRecordStart {
+        pane: PaneId,
+        task: TaskId,
+        ms: Option<u64>,
+    },
+    /// A recording stops: its agent's (a client's: `task` its pass's, only its own recording), the
+    /// user's ■ on its mark, or the shell's.
+    PaneRecordStop {
+        pane: PaneId,
+        why: pane_record::Stopped,
+        task: Option<TaskId>,
     },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
@@ -2939,6 +3048,36 @@ pub enum Action {
         enter: bool,
         chord: bool,
     },
+    /// Send (`send`) or Drop clicked on the card's proposal of ask `ask` (`Model::ask_slip`): only
+    /// while it shows that one, Send once armed, as ↵. Only the user's.
+    AskBarAnswer {
+        ask: u64,
+        send: bool,
+    },
+    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// conversation. Checked again, then carried out as the user's. Only the user's.
+    AskTaskAnswer {
+        task: crate::tasks::TaskId,
+        send: bool,
+    },
+    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
+    /// user's.
+    AskPreFold {
+        ask: u64,
+    },
+    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
+    /// it no longer offers does nothing. Only the user's.
+    AskUndo {
+        ask: u64,
+        redo: bool,
+    },
+    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
+    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
+    /// the shell's.
+    AskTaskFiled {
+        ask: crate::tasks::TaskId,
+        task: crate::tasks::TaskId,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3377,6 +3516,24 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
+    /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
+    /// (`crate::act`).
+    ActStarted {
+        pane: PaneId,
+        act: u64,
+        task: TaskId,
+        what: crate::agent_mode::AppUse,
+        target: Option<Rect>,
+        at: u64,
+    },
+    /// The shell's: act number `act` on `pane` landed (`ok`) or failed, at `at`.
+    ActEnded {
+        pane: PaneId,
+        act: u64,
+        ok: bool,
+        at: u64,
+    },
     /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
     /// `Contents/Frameworks` (`ax_mode::family`). The shell's alone: the mode is written there.
     AxFacts {
@@ -3568,6 +3725,8 @@ pub enum Origin {
     System,
     /// A device on the network (`remote` flag, `remote::refusal`): only what its grants name.
     Remote(remote::Grants),
+    /// A paired worker (`workers` flag, `workers::refusal`): its own status alone.
+    Worker(crate::workers::WorkerId),
 }
 
 /// An action and who sent it: what `Model::update` takes.
@@ -4075,8 +4234,23 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
-            | Action::SetPower { .. } => false,
+            | Action::SetPower { .. }
+            | Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
+            | Action::WorkersRestore { .. }
+            | Action::ActStarted { .. }
+            | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
+            | Action::RecheckModels { .. }
+            | Action::ModelsRead { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
             | Action::AgentSessions { .. }
@@ -4117,6 +4291,11 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4241,6 +4420,12 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRead { .. }
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
@@ -4329,6 +4514,8 @@ impl Action {
             | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
+            | Action::PaneRecordStart { .. }
+            | Action::PaneRecordStop { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4368,12 +4555,24 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
-            Action::CurtainDraw { .. }
-            | Action::CurtainStir { .. }
-            | Action::CurtainPoint { .. }
-            | Action::CurtainAnswer { .. }
-            | Action::CurtainFrontLost => Some(Feature::Curtain),
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
+            | Action::WorkersRestore { .. } => Some(Feature::Workers),
+            Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4393,14 +4592,12 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
-            Action::ToggleSection { section: Section::Agents }
-            | Action::AgentDraft { .. }
-            | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => Some(Feature::Agents),
-            Action::ToggleSection { section: Section::History }
-            | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => Some(Feature::History),
+            Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4408,11 +4605,18 @@ impl Action {
             | Action::BtwFailed { .. }
             | Action::BtwUse { .. }
             | Action::BtwClose => Some(Feature::SideQuestions),
-            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
-            Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
-            Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
-            Action::WindowGone { .. }
+            Action::AgentDraft { .. }
+            | Action::CurtainDraw { .. }
+            | Action::CurtainStir { .. }
+            | Action::CurtainPoint { .. }
+            | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost
+            | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. }
+            | Action::AgentOpen { .. }
+            | Action::AgentFold { .. }
+            | Action::WindowGone { .. }
             | Action::WindowOffered { .. }
             | Action::OfferAccept { .. }
             | Action::OfferDismiss { .. }
@@ -4439,10 +4643,20 @@ impl Action {
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::EvidenceChecked { .. }
+            | Action::PaneRecordStart { .. }
+            | Action::PaneRecordStop { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
-            | Action::AxModeOff { .. } => None,
+            | Action::AxModeOff { .. }
+            // Behind settings now (`summarize`), not a flag.
+            | Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. }
+            | Action::TaskSummarized { .. }
+            | Action::Brief { .. }
+            | Action::PaneTabNew
+            | Action::PaneTabStep { .. }
+            | Action::PaneTabAt { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4456,17 +4670,7 @@ impl Action {
             | Action::Titles { .. }
             | Action::Fill { .. }
             | Action::Unfilled { .. } => None,
-            Action::ToggleSection {
-                section:
-                    Section::Projects
-                    | Section::Marks
-                    | Section::Tasks
-                    | Section::Repos
-                    | Section::Calendar
-                    | Section::Routines
-                    | Section::Skills
-                    | Section::Changes,
-            }
+            Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
@@ -4807,6 +5011,8 @@ impl Action {
             | Action::RowMenuClose
             | Action::WorkbookUndo
             | Action::SetAgents { .. }
+            | Action::RecheckModels { .. }
+            | Action::ModelsRead { .. }
             | Action::AgentEvents { .. }
             | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
@@ -5042,11 +5248,17 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Opened(PaneId),
+    /// The user pressed Pair (`Action::MachinesPairConfirm`): send the worker the confirm.
+    WorkerPairConfirm,
+    /// The user ended the pairing: reject it and burn its code.
+    WorkerPairCancel,
+    /// The user removed a worker: forget its pin, and revoke it at its next connection.
+    WorkerForget(crate::workers::WorkerId),
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
     /// A task started now has its conversation in pane `0`: the new-task box grows into it
-    /// (`pane_tabs`, `docs/ai/pane-tabs.md`, "The new task's animation").
+    /// (`docs/ai/pane-tabs.md`, "The new task's animation").
     TaskFill(PaneId),
     Closed(Pane),
     /// Write the clipboard's text the user pasted (`Action::Paste`) to terminal `pane`.
@@ -5148,6 +5360,17 @@ pub enum Effect {
         task: TaskId,
         n: u32,
     },
+    /// Start recording terminal `pane` for `task` (`Model::recordings`): its frames into an mp4.
+    PaneRecord {
+        pane: PaneId,
+        task: TaskId,
+    },
+    /// `pane`'s recording stopped: finish its mp4.
+    PaneRecordEnd {
+        pane: PaneId,
+        task: TaskId,
+        why: pane_record::Stopped,
+    },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
         decision: Box<crate::filed::Decision>,
@@ -5246,14 +5469,16 @@ pub enum Effect {
         url: String,
     },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
-    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
+    /// again: after a crash.
     PageReload {
         pane: Option<PaneId>,
     },
-    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
+    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
+    /// of the file it shows, reloaded). `user`: the user's own, its steps never checked (`web::Guard`).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
+        user: bool,
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
@@ -5294,6 +5519,15 @@ pub enum Effect {
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
         pane: PaneId,
+    },
+    /// Write `text` to file `file` (a real path; `editor`, the user's ⌘S), as save `save` (an id
+    /// of its own): only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`,
+    /// "Writing safely"); then `ViewerSaved`.
+    SaveFile {
+        file: String,
+        text: std::sync::Arc<str>,
+        save: u64,
+        expect: crate::caret::Stamp,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
     ViewerScroll {
@@ -5501,10 +5735,15 @@ pub enum Effect {
         words: String,
         context: remote_say::Context,
     },
+    /// Ask opened or listening: the dispatcher's kept router started if none is
+    /// ready, so the words find it warm. Never a say: nothing is sent to it.
+    AskWarm,
     /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
+        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
+        ask: Option<crate::tasks::TaskId>,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -5576,8 +5815,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
-    /// own act (a page's title menu).
+    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
+    /// a web pane's ↗ on a local file).
     OpenFileInBrowser {
         path: String,
     },
@@ -5682,6 +5921,12 @@ pub enum Effect {
         cwd: Option<String>,
         brief: Option<String>,
         command: Option<String>,
+    },
+    /// Ask each runner's CLI which models it offers, under what the user's shell runs for it
+    /// (`account_switch`, `agent_commands`): answered by `ModelsRead`. Off the main thread.
+    ReadModels {
+        asked: u64,
+        runners: Vec<(RunnerId, Option<String>)>,
     },
     /// End `task`'s agent, and answer `AgentExited`.
     StopAgent {
@@ -5821,6 +6066,7 @@ mod evidence;
 mod filed;
 pub mod focus;
 pub mod inspector_pane;
+pub mod pane_record;
 pub mod rail;
 pub mod remote;
 pub mod remote_agents;
@@ -5839,11 +6085,13 @@ mod task_name;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
+mod act;
 mod agent;
 mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod canvas;
+mod caret;
 mod changes;
 pub mod chat;
 pub mod city;
@@ -5852,6 +6100,7 @@ pub mod comment;
 mod cookie_import;
 mod dictate;
 pub mod diff_comments;
+pub mod editing;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -5873,6 +6122,7 @@ mod review;
 pub mod slots;
 mod transcribe;
 mod viewer;
+mod workers;
 pub mod worktrees;
 pub mod zoom;
 pub(crate) use worktrees::subagent_path;
@@ -5892,7 +6142,7 @@ pub struct Model {
     copy_last: u64,
     /// Never empty.
     pub tabs: Vec<Tab>,
-    /// Panes holding more than one content (`pane_tabs`), in any tab.
+    /// Panes holding more than one content, in any tab.
     pub stacks: Vec<stacks::Stack>,
     /// Index into `tabs`.
     pub active: usize,
@@ -5917,6 +6167,10 @@ pub struct Model {
     /// Asks sent to the dispatcher so far: the next one's id.
     #[serde(skip)]
     ask_bar_asks: u64,
+    /// Asks moved into tasks (`ask_bar::Dispatch`): each one's preamble. Kept while the app runs;
+    /// never in the state: the words are the user's.
+    #[serde(skip)]
+    pub(crate) dispatches: Vec<ask_bar::Dispatch>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6155,6 +6409,9 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
+    /// `summarize`'s `task_names`, `task_summaries` and `suggested_reply` as the settings say now.
+    #[serde(skip)]
+    briefing: crate::settings::Briefing,
     /// The briefer's and dispatcher's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
@@ -6292,6 +6549,18 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The paired workers (`workers` flag), in pairing order.
+    #[serde(skip)]
+    pub workers: Vec<crate::workers::Worker>,
+    /// The Machines pane's pairing under way, if any.
+    #[serde(skip)]
+    pub pairing: Option<crate::workers::Pairing>,
+    /// The workers whose rows show their tasks: the user's clicks.
+    #[serde(skip)]
+    pub machines_open: Vec<crate::workers::WorkerId>,
+    /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
+    #[serde(skip)]
+    pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -6369,6 +6638,18 @@ pub struct Model {
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
     pub(crate) models: agents::Models,
+    /// The settings' lists (`agent_models`), read at start: over `models_found`.
+    #[serde(skip)]
+    models_named: crate::settings::AgentModels,
+    /// What each runner's CLI said it offers (`ModelsRead`).
+    #[serde(skip)]
+    models_found: std::collections::BTreeMap<RunnerId, Vec<String>>,
+    /// The last `ReadModels` asked: only its answer counts.
+    #[serde(skip)]
+    models_asked: u64,
+    /// The user's recheck whose answer is said, by its `asked`.
+    #[serde(skip)]
+    models_told: Option<u64>,
     /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
     /// state: its instructions are the user's.
     #[serde(skip)]
@@ -6459,7 +6740,7 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
-    /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
+    /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
@@ -6481,6 +6762,8 @@ pub struct Model {
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
     pub evidence: crate::evidence::Evidence,
+    /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
+    pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -6501,6 +6784,13 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
+    /// Each file's text the shell read and what editing it keeps, by its real path (`editor`,
+    /// `Viewer::file`), shared by every viewer on it: never in the state.
+    #[serde(skip)]
+    pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
+    /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
+    #[serde(skip)]
+    pub(crate) saves: u64,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -6621,6 +6911,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             ask_bar: None,
             ask_bar_asks: 0,
+            dispatches: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -6690,6 +6981,7 @@ impl Default for Model {
             continuing: Vec::new(),
             handing: Vec::new(),
             brief_hosts: Vec::new(),
+            briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
             found: Vec::new(),
@@ -6740,6 +7032,10 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            workers: Vec::new(),
+            pairing: None,
+            machines_open: Vec::new(),
+            acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -6768,6 +7064,10 @@ impl Default for Model {
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
+            models_named: Default::default(),
+            models_found: Default::default(),
+            models_asked: 0,
+            models_told: None,
             saved_agents: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
@@ -6818,20 +7118,18 @@ impl Default for Model {
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
             evidence: crate::evidence::Evidence::default(),
+            recordings: Default::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
-            // Every flag but `place_box`, which opens the box on every empty tab, and `pane_tabs`, which
-            // folds a space's tabs into one: their own tests turn them on.
-            features: if cfg!(test) {
-                Features::all().with(Feature::PlaceBox, false).with(Feature::PaneTabs, false)
-            } else {
-                Features::default()
-            },
+            // In this crate's tests every feature is on (a test of one that is off turns it off).
+            features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
+            buffers: Default::default(),
+            saves: 0,
             diff_comments: Vec::new(),
             next_comment: 0,
             comment_quote: None,
@@ -7006,7 +7304,10 @@ impl Model {
         if let Action::CloseTabAsked { .. } = action {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
-        if let Some(why) = remote::refusal(action, origin) {
+        if let Some(why) = remote::refusal(action, origin)
+            .or(pane_record::refusal(action, origin))
+            .or(crate::workers::refusal(action, origin))
+        {
             return Some(why);
         }
         if let Some(why) = self.desktop_refusal(action, origin).or(self.ask_bar_refusal(action, origin)) {
@@ -7031,6 +7332,9 @@ impl Model {
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+                Some(crate::act::SHELLS_ALONE)
+            }
             // What an app is and what its tree did are the shell's: a client's would aim a write
             // at another process. Turning a mode off is the user's click.
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
@@ -7052,6 +7356,8 @@ impl Model {
             | Action::CommentEnd => Some(comment::USERS_ALONE),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
+            // What a CLI offers only the shell reads: no client lists a model.
+            Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
             // What was heard, and that the mic closed, only the shell says.
             Action::DictateHeard { .. }
@@ -7090,8 +7396,25 @@ impl Model {
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
-            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(viewer::SHELLS_ALONE)
+            }
+            // A file the user edits is theirs to change and save; what a save wrote, the shell's.
+            Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                Some(editing::USERS_ALONE)
+            }
+            Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            // Nor closes text the user has not saved: the user's own close asks.
+            Action::Close { pane }
+                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
+            {
+                Some(editing::CLOSES_ALONE)
+            }
+            Action::CloseTab { index } if origin == Origin::Socket && self.tab_unsaved(*index).is_some() => {
+                Some(editing::CLOSES_ALONE)
             }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
@@ -7586,9 +7909,8 @@ impl Model {
                 if self.talk.as_ref().is_some_and(|talk| talk.keys)
                     && (action.takes_keyboard()
                         || matches!(action, Action::TalkToggle | Action::FocusList)
-                        // With tabs in panes the chat is a pane: moving one focuses it.
-                        || self.features.on(Feature::PaneTabs)
-                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
+                        // The chat is a pane: moving one focuses it.
+                        || matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
                         // Closing its pane takes the keys too (seed 237).
                         || self.closes_talk_pane(action)) =>
             {
@@ -7975,7 +8297,9 @@ impl Model {
         let sent = sent.into();
         // A remote device's action outside its grants, or a remote action from anyone else, is
         // refused before anything reads it.
-        if remote::refusal(&sent.action, sent.origin).is_some() {
+        if remote::refusal(&sent.action, sent.origin).is_some()
+            || crate::workers::refusal(&sent.action, sent.origin).is_some()
+        {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
@@ -7986,6 +8310,10 @@ impl Model {
         // A feature that is off is absent: its actions change nothing and ask for nothing.
         // Nor does a pane become a slot but by `SlotMake`.
         if self.disabled(&sent.action).is_some() || sent.action.makes_slot_kind() || sent.action.makes_unsound_file() {
+            return Vec::new();
+        }
+        // Nor do the briefer's while their setting is off (`summarize`).
+        if !self.briefing_allows(&sent.action) {
             return Vec::new();
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
@@ -8040,6 +8368,8 @@ impl Model {
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
+        let talk_was = self.talk_open_task();
+        let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -8111,22 +8441,15 @@ impl Model {
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
-        // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
-        // No drawer with tabs in panes.
-        if origin != Origin::User
-            && self.drawer_collapsed()
-            && !self.drawer_opens()
-            && self.welcome()
-            && !self.tools_left()
-        {
-            self.folded = Some(rail::Folded::Box);
-        }
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;
         }
         self.settle_compose_to();
         self.settle_agent();
+        self.settle_acts();
+        // After the agent's levels: a page lowered below See stops this step.
+        self.settle_recordings(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -8157,7 +8480,17 @@ impl Model {
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
+        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        if self.talk_open_task() != talk_was {
+            self.ask_seen(talk_was, &ended);
+        }
+        self.ask_snoozes_watch();
         effects
+    }
+
+    /// The task whose conversation the drawer shows open.
+    fn talk_open_task(&self) -> Option<TaskId> {
+        self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task())
     }
 
     fn step(&mut self, sent: Envelope) -> Vec<Effect> {
@@ -8165,11 +8498,13 @@ impl Model {
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
         // before the box's line is put aside, which would show the item under it. A conversation in its
-        // pane (`pane_tabs`) leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
+        // pane leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
         let action = match action {
             Action::RailSelect { item } if user && self.rail_shown() == Some(item) && !self.drawer_collapsed() => {
                 Action::TalkToggle
             }
+            // Only the user's recheck is told what was read; the start's is quiet.
+            Action::RecheckModels { .. } => Action::RecheckModels { told: user },
             action => action,
         };
         let mut effects = Vec::new();
@@ -8235,9 +8570,8 @@ impl Model {
         }
         // The inspector's filter gives the keyboard back on the user's other moves.
         // ← and → leave it by the zones (`zones`), which know it had the keyboard.
-        // In its pane (`pane_tabs`), a row's click or fold keeps the filter: the pane is focused.
-        let in_pane =
-            self.tools_left() && matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
+        // In its pane, a row's click or fold keeps the filter: the pane is focused.
+        let in_pane = matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
         let own_filter = in_pane
             || matches!(
                 action,
@@ -8437,8 +8771,6 @@ impl Model {
             draft.typing = false;
         }
         self.by_user = user;
-        // The inspector shows in the drawer's place: what the drawer is asked to show next takes it back.
-        let (drawer, inspecting) = (self.drawer_view(), matches!(action, Action::InspectorOpen { .. }));
         // While the user types in the drawer, no one else moves what their keys go to.
         let typing = !user && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing());
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone()));
@@ -8500,11 +8832,6 @@ impl Model {
         if let Some(talk) = self.talk.as_mut().filter(|_| failed) {
             talk.keys = false;
         }
-        let view = self.drawer_view();
-        // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
-        if !inspecting && view != drawer && view.shows() && !self.features.on(Feature::PaneTabs) {
-            self.inspector = None;
-        }
         self.by_user = false;
         self.settle_capture(&mut effects);
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
@@ -8565,7 +8892,7 @@ impl Model {
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
-                None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
+                None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
                 None if let Some(path) = &confirm.unlist => self.repos.iter().any(|r| r.path == *path),
                 // "Delete this worktree?" goes once it is not listed, or something works in it.
@@ -8625,14 +8952,11 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        let shown = self.shown_panes();
-        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-            Some(&id) => self.focus(id, effects),
+        match self.web_pane(|of| of == url) {
+            Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
-                let beside = pane.filter(|pane| shown.contains(pane));
+                let beside = pane.filter(|pane| self.shown_panes().contains(pane));
                 let profile = self.web_profile_here();
                 self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }
@@ -8741,17 +9065,20 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
-            Action::WebPopOut { pane } => {
-                if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
-                    && let Some(url) = web::web_url(url)
-                {
-                    effects.push(Effect::OpenWeb { url });
+            // A page by its address; a local file (`file:///…`) by its path.
+            Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
+                Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
+                    effects.push(Effect::OpenWeb { url })
                 }
-            }
+                Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
+                    effects.push(Effect::OpenFileInBrowser { path })
+                }
+                _ => {}
+            },
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
-                    effects.push(Effect::WebGo { pane, step });
+                    effects.push(Effect::WebGo { pane, step, user: true });
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
@@ -8825,6 +9152,7 @@ impl Model {
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
                     self.known.names = names;
+                    self.models_again();
                 }
                 // A folder's entries hold while that folder is typed, whatever else changed.
                 if let Some((folder, place)) = typing {
@@ -8988,7 +9316,7 @@ impl Model {
             Action::Close { pane } => {
                 // The user's close of an owned window with unsaved changes asks first.
                 match pane.or(self.focused) {
-                    Some(id) if self.by_user && self.edited.contains(&id) => {
+                    Some(id) if self.by_user && self.unsaved(id) => {
                         self.leave(effects);
                         self.confirm = Some(Confirm { edited: Some(id), ..Confirm::default() });
                     }
@@ -8996,13 +9324,9 @@ impl Model {
                     None => {}
                 }
             }
-            // Tabs in panes: a new tab in a workspace is one in its focused pane (a space has one
-            // layout, `settle_one_layout`).
-            Action::NewTab | Action::NewEmptyTab
-                if self.features.on(Feature::PaneTabs) && *self.space() != Owner::Home =>
-            {
-                self.pane_tab_new(effects)
-            }
+            // A new tab in a workspace is one in its focused pane (a space has one layout,
+            // `settle_one_layout`).
+            Action::NewTab | Action::NewEmptyTab if *self.space() != Owner::Home => self.pane_tab_new(effects),
             Action::NewTab => {
                 // The user's joins the selected space; a client's is no space's: `settle_home`
                 // gives it to the workspace selected last.
@@ -9050,6 +9374,11 @@ impl Model {
                 // Home's own tab stays.
                 if self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
                     return;
+                }
+                // Unsaved text in it: kept, and the user shown where.
+                if let Some(pane) = self.tab_unsaved(Some(index)).filter(|_| self.by_user) {
+                    self.act(Action::Focus { pane }, effects);
+                    return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
                 self.leave(effects);
                 self.park_active();
@@ -9180,6 +9509,8 @@ impl Model {
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
+            // Nor Machines with the `workers` flag off.
+            Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -9365,7 +9696,11 @@ impl Model {
                             let text = format!("Later · {}", when.label(self.now, &self.zone));
                             effects.push(Effect::Notice { text });
                         }
-                        (None, Some(new)) => self.start_in_worktree(id, new, effects),
+                        // A worker's task makes no worktree here: it runs in the worker's folder.
+                        (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
+                            self.start_in_worktree(id, new, effects)
+                        }
+                        (None, Some(_)) => self.start_sharing(id, open, false, effects),
                         (None, None) => self.start_sharing(id, open, shares, effects),
                     }
                 }
@@ -9994,9 +10329,8 @@ impl Model {
                     let choice = |feature| FeatureChoice { feature, on: self.features.on(feature) };
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
-                let hidden = self.hidden_commands();
                 let query = Field::new("", MAX_FILTER);
-                self.palette = Some(Palette { query, selected: 0, tasks, features, hidden, goto: None });
+                self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
             }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
@@ -10396,7 +10730,14 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes | Section::History)
+                    Some(
+                        Section::Projects
+                            | Section::Routines
+                            | Section::Skills
+                            | Section::Changes
+                            | Section::History
+                            | Section::Machines
+                    )
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -10456,6 +10797,12 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
+            Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
+            Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
+            Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
+            Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
+            Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.
@@ -10607,10 +10954,21 @@ impl Model {
                 }
             }
             Action::SetAgents { claude, codex, default, shows } => {
-                self.models = agents::Models { claude, codex };
+                self.models_named = crate::settings::AgentModels { claude, codex };
+                self.models_again();
                 self.default_agent = default;
                 self.conversation_view = shows;
             }
+            Action::RecheckModels { told } => {
+                self.models_asked += 1;
+                let asked = self.models_asked;
+                // A later ask's answer supersedes: the user's is still said, by that one.
+                self.models_told = (told || self.models_told.is_some()).then_some(asked);
+                let runners = RunnerId::ALL.into_iter().map(|runner| (runner, self.runner_command(runner))).collect();
+                effects.push(Effect::ReadModels { asked, runners });
+            }
+            Action::ModelsRead { asked, models } if asked == self.models_asked => self.models_read(models, effects),
+            Action::ModelsRead { .. } => {}
             action @ (Action::TaskDecision { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -10642,6 +11000,9 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
+            action @ (Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. }) => {
+                self.pane_record_act(action, effects)
+            }
             action @ (Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
@@ -10728,6 +11089,11 @@ impl Model {
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
                     self.tasks.started(task, Some(at).filter(|at| *at > 0));
+                    // Started here with the flag off: this Mac's now, never a worker's to resume.
+                    if !self.features.on(Feature::Workers) {
+                        self.tasks.set_machine(task, None);
+                        self.tasks.set_alias(task, None);
+                    }
                     // A runner that names its own session: look for it (`AgentSessions`).
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
                         // Where `agent_start` started it: the worktree its agent moved into, else its folder.
@@ -10961,7 +11327,12 @@ impl Model {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
-            | Action::AskBarKey { .. }) => self.ask_bar_act(action, effects),
+            | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -11047,6 +11418,18 @@ impl Model {
                 self.awake.battery = battery;
             }
             Action::SetPower { .. } => {}
+            action @ (Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
+            | Action::WorkersRestore { .. }) => self.worker_act(action, effects),
+            action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -11221,7 +11604,15 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
+        let editor = self.features.on(Feature::Editor);
         self.features = features;
+        if !self.features.on(Feature::Workers) {
+            self.end_pairing(effects);
+            self.pairing = None;
+        }
+        if !editor && self.features.on(Feature::Editor) {
+            self.editor_on(effects);
+        }
         if !self.features.on(Feature::DesktopTools) {
             self.desktop_off();
         }
@@ -11230,13 +11621,7 @@ impl Model {
         }
         if !self.features.on(Feature::Ask) {
             self.ask_bar = None;
-        }
-        if !self.features.on(Feature::Curtain) {
-            self.curtain = None;
-        }
-        if !self.features.on(Feature::PaneTabs) {
-            self.talk_panes_off(effects);
-            self.unstack_all();
+            self.ask_off();
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
@@ -11248,21 +11633,11 @@ impl Model {
         {
             self.rail_focus = Some(zones::RailFocus::Left(Section::Tasks));
         }
-        let (hidden, on) = (self.hidden_commands(), self.features.clone());
+        let on = self.features.clone();
         if let Some(palette) = &mut self.palette {
             palette.features.iter_mut().flatten().for_each(|choice| choice.on = on.on(choice.feature));
-            palette.hidden = hidden;
             palette.selected = palette.selected.min(palette.count().saturating_sub(1));
         }
-    }
-
-    /// The commands of features that are off: the palette does not list them.
-    fn hidden_commands(&self) -> Vec<Command> {
-        let off = |command: &Command| {
-            command.feature().is_some_and(|feature| !self.features.on(feature))
-                || command.retired_by().is_some_and(|feature| self.features.on(feature))
-        };
-        commands::ALL.iter().copied().filter(off).collect()
     }
 
     /// The folders and runners whose new sessions the shell should read (`AgentSessions`): an
@@ -11324,6 +11699,11 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
+            // here runs it again, the flag on or off.
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.machine.is_some() && t.started_at.is_some()) => {
+                None
+            }
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
@@ -11440,7 +11820,11 @@ impl Model {
     /// `Some(false)` start a new one (its task's prompt sent once), `None` nothing (its agent runs,
     /// or cannot be started from here: `talk_note` says why).
     pub fn talk_resumes(&self) -> Option<bool> {
-        let subject = &self.talk.as_ref().filter(|talk| talk.open)?.task;
+        self.resumes(&self.talk.as_ref().filter(|talk| talk.open)?.task)
+    }
+
+    /// As `talk_resumes`, for `subject` shown or not (a kept pane's).
+    pub fn resumes(&self, subject: &Subject) -> Option<bool> {
         if self.talk_live(subject) || self.history_inspects(subject) {
             return None;
         }
@@ -11656,6 +12040,22 @@ impl Model {
         agents::briefer(&self.saved_agents, &self.legacy_models.0)
     }
 
+    /// What the briefer is asked for as the settings say now (`summarize`).
+    pub fn briefing(&self) -> crate::settings::Briefing {
+        self.briefing
+    }
+
+    /// Whether `action`, the briefer's or its brief's, may run: its setting is on.
+    fn briefing_allows(&self, action: &Action) -> bool {
+        let b = self.briefing;
+        match action {
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => b.names,
+            Action::Brief { does: crate::summary::Act::Take(_), .. } => b.briefs && b.suggest,
+            Action::TaskSummarized { .. } | Action::Brief { .. } => b.briefs,
+            _ => true,
+        }
+    }
+
     /// `dispatcher.permission_mode`: the dispatcher's `--permission-mode` (`PermissionMode::flag`).
     pub fn dispatcher_mode(&self) -> crate::settings::PermissionMode {
         self.dispatcher_mode
@@ -11727,7 +12127,8 @@ impl Model {
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let start = match &subject {
-            Subject::Task(id) if self.by_user => {
+            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 let done = self.revive(*id, effects);
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
@@ -11785,8 +12186,8 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        // Tabs in panes: Home and Decisions hold no conversation pane, so a session gets a space of its own.
-        let paneless = self.features.on(Feature::PaneTabs) && matches!(self.space(), Owner::Home | Owner::Decisions);
+        // Home and Decisions hold no conversation pane, so a session gets a space of its own.
+        let paneless = matches!(self.space(), Owner::Home | Owner::Decisions);
         let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
@@ -11881,13 +12282,52 @@ impl Model {
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
-        let runner = start.runner();
+        let command = self.runner_command(start.runner());
+        Effect::StartAgent { task, start, cwd, brief, command }
+    }
+
+    /// What the user's shell runs for `runner`: `account_switch` before its `agent_commands` or
+    /// program (`ja` + `claude`: `ja claude`). None: its program.
+    fn runner_command(&self, runner: RunnerId) -> Option<String> {
         let command = self.agent_commands.get(&runner).cloned();
-        let command = match self.account_switch.get(&runner) {
+        match self.account_switch.get(&runner) {
             Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
             None => command,
-        };
-        Effect::StartAgent { task, start, cwd, brief, command }
+        }
+    }
+
+    /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
+    /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
+    fn models_again(&mut self) {
+        let was =
+            std::mem::replace(&mut self.models, agents::Models::with(Some(&self.models_named), &self.models_found));
+        // An open model menu's rows are places in the list: another list would pick another model.
+        let model_menu =
+            self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_)));
+        if was != self.models && model_menu {
+            self.row_menu = None;
+        }
+        if !self.models_found.is_empty() && !self.known.names.agents.is_empty() {
+            let names = std::mem::take(&mut self.known.names.agents);
+            self.known.names.agents = agents::names(&self.models, names);
+        }
+    }
+
+    /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
+    fn models_read(&mut self, models: Vec<(RunnerId, Vec<String>)>, effects: &mut Vec<Effect>) {
+        let mut said = Vec::new();
+        for (runner, ids) in models {
+            let ids = agents::found(ids);
+            let name = runner.spec().display;
+            said.push(if ids.is_empty() { format!("{name} not read") } else { format!("{name} {}", ids.len()) });
+            if !ids.is_empty() {
+                self.models_found.insert(runner, ids);
+            }
+        }
+        self.models_again();
+        if self.models_told.take().is_some() {
+            effects.push(Effect::Told { text: format!("Models: {}", said.join(" · ")) });
+        }
     }
 
     /// A session became a task's: its conversation, open or with an agent running, is the
@@ -11904,7 +12344,7 @@ impl Model {
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
-        // Its pane (`pane_tabs`) goes with it: else the task's would be a second.
+        // Its pane goes with it: else the task's would be a second.
         for pane in &mut self.panes {
             if let Kind::Conversation { subject } = &mut pane.kind {
                 rename(subject);
@@ -12016,17 +12456,18 @@ impl Model {
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
     /// own, and a `^name` may be one it kept. A line from a client is read without them.
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        compose::read(line, repo, pointed, &self.loaded(line, known, captures))
+        // A `%worker` routes only the box's own line: in a client's it stays text, never dropped.
+        let listed = |mark: char, name: &str| (mark != '%' || captures) && self.tag_listed(mark, name);
+        let pointed = |name: &str| self.pointed(name, captures).is_some();
+        compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
     /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
     /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, repo, pointed, known).agent;
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
+        let typed = compose::read(line, listed, pointed, known).agent;
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -12035,9 +12476,9 @@ impl Model {
     /// Where the tags of the line in the new-task box are: what it draws as understood.
     pub fn compose_spans(&self) -> Vec<compose::Span> {
         let Some(line) = self.compose_line() else { return Vec::new() };
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        compose::read_spans(line, repo, pointed, &self.loaded(line, &self.known, true))
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true))
     }
 
     /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
@@ -12082,13 +12523,9 @@ impl Model {
     /// Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
-        // Nor while its ✎ marks up: it is tucked away.
-        // Tabs in panes: no drawer, so a client's box and the editor's are centred too.
-        if self.tools_left() {
-            return self.compose_host() == Some(Host::Drawer) && !self.pen_marking();
-        }
-        let drawers = self.edits_compose() || self.welcome() || self.pen_marking();
-        self.compose_centred && self.compose_host() == Some(Host::Drawer) && !drawers
+        // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
+        // are centred too.
+        self.compose_host() == Some(Host::Drawer) && !self.pen_marking()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -12352,9 +12789,9 @@ impl Model {
             word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
         };
         // Only the title's tags: the body is text.
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        let head = compose::read_body_start(line, repo, pointed, &self.known).unwrap_or(line.len());
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        let head = compose::read_body_start(line, listed, pointed, &self.known).unwrap_or(line.len());
         let tags = compose::spaced(line).into_iter().filter(|word| word.start < head && tag(&line[word.clone()]));
         for word in tags {
             text.push_str(&line[at..word.start]);
@@ -12481,9 +12918,9 @@ impl Model {
     fn menu_key(&self) -> Option<(usize, char, String)> {
         let field = self.compose.as_ref()?;
         // In the body no tag is read: nothing to finish there.
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        if compose::read_body_start(field.text(), repo, pointed, &self.known).is_some_and(|at| field.cursor() >= at) {
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        if compose::read_body_start(field.text(), listed, pointed, &self.known).is_some_and(|at| field.cursor() >= at) {
             return None;
         }
         let before = &field.text()[..field.cursor()];
@@ -12777,7 +13214,18 @@ impl Model {
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // The folder the user took for the box's own line.
         let folder = self.compose_taken().filter(|_| own).map(|taken| taken.place.clone());
+        // Only the user's own line picks a worker.
+        let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
+        self.tasks.set_machine(id, machine);
+        // A repository only a worker has: kept by its alias, as this Mac has no path for it. Kept
+        // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
+        // its routing checked: a worktree's `>name` is its repository's (`machine_for`).
+        let alias = match machine {
+            Some(_) => draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name).to_string()),
+            None => draft.repo.clone().filter(|_| path.is_none()),
+        };
+        self.tasks.set_alias(id, alias);
         // The line as typed, for the first message's bubble; not a title made up for it.
         if !made_up {
             self.tasks.set_line(id, line);
@@ -12802,19 +13250,18 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, and one
-    /// behind a flag only while it is on.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
     pub fn sections(&self) -> Vec<Section> {
-        let flagged = |s: &Section| s.feature().is_none_or(|feature| self.features.on(feature));
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
+            Section::Machines => self.features.on(Feature::Workers),
             _ => true,
         };
-        zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
+        zones::SECTIONS.into_iter().filter(set).collect()
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
@@ -13260,6 +13707,7 @@ impl Model {
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
+            || self.record_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13286,6 +13734,7 @@ impl Model {
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
+        let recorded = self.record_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -13306,6 +13755,7 @@ impl Model {
             awake,
             curtain,
             ask,
+            recorded,
             self.resume_next(),
         ]
         .into_iter()
@@ -13727,17 +14177,13 @@ impl Model {
         // Done since the local day began, as the shell says it.
         let day = self.local_day;
         let today = |task: &Task| day > 0 && task.finished_at.is_some_and(|at| at >= day);
-        // `later` on: what waits is one heading, Later, in place of Snoozed.
-        let later = self.features.on(Feature::Later);
-        let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
-                // Snoozed in its header: off Needs you until its agent's news. With `later`, also
-                // while its turn runs (its row keeps the running dot).
-                Heading::NeedsYou if self.snoozed(task.id) => snoozed,
-                Heading::Running if later && self.snoozed(task.id) => Heading::Later,
+                // Snoozed in its header: under Later until its agent's news, also while its turn
+                // runs (its row keeps the running dot).
+                Heading::NeedsYou | Heading::Running if self.snoozed(task.id) => Heading::Later,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
@@ -13748,12 +14194,12 @@ impl Model {
         timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
-            places.push(TaskPlace { heading: snoozed, group, task });
+            places.push(TaskPlace { heading: Heading::Later, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         let when = |place: &TaskPlace| match self.back_at(place.task) {
-            _ if !later || place.heading != Heading::Later => (0, 0),
+            _ if place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -13902,12 +14348,7 @@ impl Model {
             section.count += 1;
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
-                if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(self.back_at(task), now));
-                } else if heading == Heading::Later
-                    && self.features.on(Feature::Later)
-                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
-                {
+                if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
@@ -14014,12 +14455,11 @@ impl Model {
         Some(Card {
             id,
             title: task.title.clone(),
-            name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
+            name: Some(task.shown_name(self.briefing.names).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
-            state: if self.features.on(Feature::Later)
-                && task.state.group().is_some_and(|g| g != tasks::Group::Done)
+            // Snoozed, captured and on hold are all Later; a done one is Done.
+            state: if task.state.group().is_some_and(|g| g != tasks::Group::Done)
                 && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
@@ -14096,9 +14536,7 @@ impl Model {
         Some(match &sent.action {
             Action::KeyUsed { binding, at } => {
                 let mut uses = self.key_use.clone();
-                if self.binding_on(*binding) {
-                    uses.press(*binding, *at);
-                }
+                uses.press(*binding, *at);
                 uses
             }
             Action::ResetKeyUse => KeyUse::default(),
@@ -14116,23 +14554,8 @@ impl Model {
             Mode::Visual => Some(key_use::Group::Visual),
             _ => None,
         };
-        let listed = |binding| has_key(binding) && self.binding_on(binding);
+        let listed = |binding| has_key(binding);
         self.key_use.reference(self.now, mode, listed, self.keys_known_open)
-    }
-
-    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off, or
-    /// a feature that retires it is on.
-    pub fn binding_on(&self, binding: Binding) -> bool {
-        // ⌘⌃1–9 go to workspaces, and are no command's: retired by tabs in panes.
-        let (feature, retired) = match binding {
-            Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
-            _ => (
-                binding.commands().iter().find_map(|command| command.feature()),
-                binding.commands().iter().find_map(|command| command.retired_by()),
-            ),
-        };
-        feature.is_none_or(|feature| self.features.on(feature))
-            && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
     /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's
@@ -14418,7 +14841,7 @@ impl Model {
         self.tasks.needs_you() - self.snoozed_needing() + cards
     }
 
-    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
         self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
@@ -14541,6 +14964,24 @@ impl Model {
     /// letters. Of two with one name, the first listed.
     fn repo_named(&self, name: &str) -> Option<String> {
         self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
+    }
+
+    /// The name of the repository a `>name` names: its own, or a worktree's repository's.
+    pub(crate) fn repo_of(&self, name: &str) -> Option<&str> {
+        let named = |r: &&crate::repos::Repo| {
+            r.name.eq_ignore_ascii_case(name) || r.worktrees.iter().any(|w| w.name.eq_ignore_ascii_case(name))
+        };
+        self.repos.iter().find(named).map(|r| r.name.as_str())
+    }
+
+    /// Whether a `>name` names a listed repository (or a folder a paired worker grants), or a
+    /// `%name` a paired worker.
+    fn tag_listed(&self, mark: char, name: &str) -> bool {
+        match mark {
+            '>' => self.repo_named(name).is_some() || self.worker_alias(name),
+            '%' => self.worker_named(name).is_some(),
+            _ => false,
+        }
     }
 
     /// The text field that is open, and whose it is: a mark's name being typed, the picker's
@@ -14701,7 +15142,7 @@ impl Model {
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
-            None => Vec::new(),
+            Some(Section::Machines) | None => Vec::new(),
         }
     }
 
@@ -15050,6 +15491,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
+            self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15067,6 +15509,7 @@ impl Model {
                 || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
             self.agent.profiles_unread = named && started.web_profiles.is_none();
             self.agent.profiles = crate::agent_mode::profile_rules(&started.web_profiles.clone().unwrap_or_default());
+            self.agent.public_only = started.web_go_loopback == Some(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -15076,6 +15519,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
+        self.briefing = crate::settings::Briefing::of(text);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15090,9 +15534,10 @@ impl Model {
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
         self.agent.profiles_unread = false;
+        self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
-        let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
+        let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
         let default = settings.default_agent.clone();
         self.act(Action::SetAgents { claude, codex, default, shows }, effects);
@@ -15148,7 +15593,7 @@ impl Model {
     }
 
     /// Pane ids of each tab, in tab order. The state dump uses it to show which tab holds a pane.
-    /// Tabs kept behind a pane's shown one too (`pane_tabs`).
+    /// Tabs kept behind a pane's shown one too.
     pub fn tab_panes(&self) -> Vec<Vec<PaneId>> {
         self.tab_leaves().into_iter().map(|leaves| self.with_stacked(leaves)).collect()
     }
@@ -15481,8 +15926,7 @@ impl Model {
     /// Tabs in panes: the selected workspace's conversation is closed.
     fn talk_closed_here(&self) -> bool {
         let here = self.space_subject(self.space());
-        self.features.on(Feature::PaneTabs)
-            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+        !matches!(self.space(), Owner::Home | Owner::Decisions)
             && self.talk.as_ref().is_some_and(|talk| !talk.open && Some(&talk.task) == here.as_ref())
     }
 
@@ -15549,17 +15993,12 @@ impl Model {
             Zone::Right => (Axis::Right, false),
             Zone::Top => (Axis::Down, true),
             Zone::Bottom => (Axis::Down, false),
-            // With `pane_tabs` it joins the pane's tabs (`docs/ai/pane-tabs.md`).
-            Zone::Center if self.features.on(Feature::PaneTabs) => {
+            // It joins the pane's tabs (`docs/ai/pane-tabs.md`).
+            Zone::Center => {
                 self.detach(source);
                 self.stack_onto(target, source);
                 return self.focus(source, effects);
             }
-            Zone::Center if !self.stacked_behind(source) => {
-                self.swap_panes(source, target);
-                return self.focus(source, effects);
-            }
-            Zone::Center => return,
         };
         // Already there: taking it out and putting it back would reset the split's ratio.
         let here = |tree: &Node| tree.is_split(target, source, axis, before);
@@ -15696,11 +16135,10 @@ impl Model {
         self.talk_pane_focused(id, effects);
         // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
         let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
-        let in_panes = self.tools_left();
         if let Some(inspector) = self.inspector.as_mut() {
             if self.by_user && inspecting {
                 inspector.filtering = true;
-            } else if in_panes && !inspecting {
+            } else if !inspecting {
                 inspector.filtering = false;
             }
         }
@@ -15779,7 +16217,14 @@ mod tests {
     pub(crate) fn started(m: &mut Model, select: Action) -> Vec<Effect> {
         let mut effects = m.update(select);
         effects.extend(m.update(Action::TalkStart));
-        effects
+        without_panes(effects)
+    }
+
+    /// `effects` without those of panes opened (a conversation's, its city's): what an agent's start
+    /// asks, e.g. `[StartAgent { .. }]`.
+    pub(crate) fn without_panes(effects: Vec<Effect>) -> Vec<Effect> {
+        let pane = |e: &Effect| matches!(e, Effect::Opened(_) | Effect::CityGlide(_) | Effect::TaskFill(_));
+        effects.into_iter().filter(|e| !pane(e)).collect()
     }
     use crate::edit::Motion;
     use crate::layout::Axis::{Down, Right};
@@ -15882,7 +16327,7 @@ mod tests {
     #[test]
     fn sneak_ends_on_the_users_moves_and_never_on_news() {
         let mut m = Model::default();
-        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::Split { axis: Right, kind: Kind::Empty }.sent_by(Origin::System));
         sneak(&mut m, 3);
         assert_eq!((m.update(Action::LeaveSneak), m.mode(), m.focused), (vec![], Mode::Normal, Some(1)));
         // Its own key again leaves.
@@ -15922,7 +16367,7 @@ mod tests {
     #[test]
     fn a_socket_clients_request_runs_without_ending_sneak_and_the_labels_follow() {
         let mut m = Model::default();
-        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::Split { axis: Right, kind: Kind::Empty }.sent_by(Origin::System));
         m.update(Action::Sneak { targets: vec![control("pane:1", 0.), control("rail:tasks", 300.)] });
         // An agent splits, moves focus and files a task while the user reads the labels.
         for request in [
@@ -16339,6 +16784,12 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerRead { .. },
+        Action::ViewerText { .. },
+        Action::ViewerPoint { .. },
+        Action::ViewerInput { .. },
+        Action::ViewerSaved { .. },
+        Action::ViewerConflict { .. },
+        Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
@@ -16371,6 +16822,8 @@ mod tests {
         Action::TaskRename { .. },
         Action::WorkbookUndo,
         Action::SetAgents { .. },
+        Action::RecheckModels { .. },
+        Action::ModelsRead { .. },
         Action::TaskTalk { .. },
         Action::TaskCard { .. },
         Action::ComposeEnter,
@@ -16416,6 +16869,11 @@ mod tests {
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
+        Action::AskBarAnswer { .. },
+        Action::AskTaskAnswer { .. },
+        Action::AskPreFold { .. },
+        Action::AskUndo { .. },
+        Action::AskTaskFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16453,6 +16911,19 @@ mod tests {
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
         Action::SetPower { .. },
+        Action::WorkerPaired { .. },
+        Action::WorkerRemove { .. },
+        Action::WorkerSaid { .. },
+        Action::WorkerLost { .. },
+        Action::TaskMachine { .. },
+        Action::MachinesPair,
+        Action::MachinesPairing { .. },
+        Action::MachinesPairConfirm,
+        Action::MachinesPairCancel,
+        Action::MachineOpen { .. },
+        Action::WorkersRestore { .. },
+        Action::ActStarted { .. },
+        Action::ActEnded { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -16488,6 +16959,8 @@ mod tests {
         Action::RestoreEvidence { .. },
         Action::EvidenceChecked { .. },
         Action::EvidenceOpen { .. },
+        Action::PaneRecordStart { .. },
+        Action::PaneRecordStop { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -16622,6 +17095,21 @@ mod tests {
         Action::OfferList { .. },
         Action::OfferGone { .. }
     );
+
+    fn sample_worker() -> crate::workers::Worker {
+        crate::workers::Worker {
+            id: crate::workers::WorkerId(1),
+            name: "atlas".into(),
+            os: crate::workers::Os::Windows,
+            arch: "x86_64".into(),
+            link: crate::workers::Link::Up,
+            runners: Vec::new(),
+            aliases: Vec::new(),
+            policy_rev: 0,
+            vitals: None,
+            offline_limit: 0,
+        }
+    }
 
     /// One of each action.
     fn samples() -> Vec<Action> {
@@ -16943,6 +17431,22 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
+            Action::ViewerText {
+                pane: 1,
+                path: "/w/a.rs".into(),
+                file: "/w/a.rs".into(),
+                text: "x".into(),
+                stamp: None,
+            },
+            Action::ViewerPoint { pane: 1, line: 0, column: 0, pointer: crate::caret::Pointer::Up },
+            Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 },
+            Action::ViewerSaved {
+                file: "/w/a.rs".into(),
+                save: 0,
+                saved: crate::caret::Saved::Written { stamp: None },
+            },
+            Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
+            Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
@@ -16979,7 +17483,9 @@ mod tests {
             Action::RowMenuChoose { index: None },
             Action::RowMenuClose,
             Action::WorkbookUndo,
-            Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: None, shows: View::Native },
+            Action::SetAgents { claude: Some(Vec::new()), codex: Some(Vec::new()), default: None, shows: View::Native },
+            Action::RecheckModels { told: false },
+            Action::ModelsRead { asked: 0, models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
             Action::ComposeEnter,
@@ -17027,6 +17533,11 @@ mod tests {
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
+            Action::AskBarAnswer { ask: 1, send: true },
+            Action::AskTaskAnswer { task: 1, send: true },
+            Action::AskPreFold { ask: 1 },
+            Action::AskUndo { ask: 1, redo: false },
+            Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17062,6 +17573,35 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::WorkerPaired { worker: sample_worker() },
+            Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
+            Action::WorkerSaid {
+                worker: crate::workers::WorkerId(1),
+                said: crate::workers::Said::Vitals(crate::workers::Vitals {
+                    cpu: 1,
+                    memory: 1,
+                    on_battery: false,
+                    jobs: 0,
+                    at: 0,
+                }),
+            },
+            Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
+            Action::TaskMachine { task: 1, machine: None },
+            Action::MachinesPair,
+            Action::MachinesPairing { pair: crate::workers::PairStep::Allowed },
+            Action::MachinesPairConfirm,
+            Action::MachinesPairCancel,
+            Action::MachineOpen { worker: crate::workers::WorkerId(1) },
+            Action::WorkersRestore { workers: vec![sample_worker()] },
+            Action::ActStarted {
+                pane: 1,
+                act: 1,
+                task: 1,
+                what: crate::agent_mode::AppUse::Click,
+                target: None,
+                at: 0,
+            },
+            Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -17239,6 +17779,8 @@ mod tests {
             Action::RestoreEvidence { kept: Vec::new() },
             Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
             Action::EvidenceOpen { task: 1, n: 1 },
+            Action::PaneRecordStart { pane: 1, task: 1, ms: None },
+            Action::PaneRecordStop { pane: 1, why: pane_record::Stopped::User, task: None },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17309,6 +17851,9 @@ mod tests {
                 Some(crate::agent_mode::USERS_ALONE)
             }
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
+                Some(crate::act::SHELLS_ALONE)
+            }
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
                 if origin == Origin::Socket =>
             {
@@ -17432,7 +17977,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inspector_takes_the_drawers_place_and_gives_it_back() {
+    fn the_inspector_waits_for_the_box_and_stays_in_its_pane_under_it() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         // Not over the new-task box while it has the keyboard: the box would type unseen.
@@ -17440,11 +17985,11 @@ mod tests {
         m.update(Action::InspectorOpen { pane: 1, app: "A".into() });
         assert!(m.inspector.is_none());
         m.update(Action::CloseCompose);
-        // A drawer that closes under it leaves it there; what the drawer is asked to show next takes the place back.
+        // In its pane it is in no drawer's place: the box opened over it leaves it open.
         m.update(Action::InspectorOpen { pane: 1, app: "A".into() });
         assert!(m.inspector.is_some());
         m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!((m.inspector.is_none(), m.compose_line().cloned()), (true, Some("fix".into())));
+        assert_eq!((m.inspector.is_none(), m.compose_line().cloned()), (false, Some("fix".into())));
     }
 
     /// Go-to's rows as listed for its query: each name.
@@ -17469,6 +18014,8 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         let assign = Assign::default();
         m.update(Action::TaskAdd { title: "fix login".into(), priority: 2, state: State::NeedsYou, tab: None, assign });
+        // The box the empty workspace opened put aside: ⌘P is the user's.
+        m.update(Action::ComposeEscape);
         m
     }
 
@@ -17732,6 +18279,8 @@ mod tests {
         });
         let id = m.tasks.list[0].id;
         m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        // The box its empty workspace opened put aside.
+        m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
             (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
         assert_eq!(m.mode(), Mode::Talk);
@@ -17796,10 +18345,28 @@ mod tests {
         for action in &samples() {
             for origin in [Origin::User, Origin::Socket, Origin::System] {
                 let mut m = Model::default();
-                m.update(Action::Split { axis: Right, kind: Kind::Empty });
+                m.update(Action::Split { axis: Right, kind: Kind::Empty }.sent_by(Origin::System));
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
+                    Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
+                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::USERS_ALONE)
+                    }
+                    Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::MachinesPair
+                    | Action::MachinesPairConfirm
+                    | Action::MachinesPairCancel
+                    | Action::MachineOpen { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::PAIRS_ALONE)
+                    }
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                        Some(crate::workers::LINKS_ALONE)
+                    }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -17864,14 +18431,21 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskBarAnswer { .. }
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -17889,6 +18463,7 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }
@@ -17938,8 +18513,23 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(viewer::SHELLS_ALONE)
+                    }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
@@ -18043,6 +18633,9 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
+                        pane_record::refusal(action, origin)
+                    }
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
@@ -18071,7 +18664,9 @@ mod tests {
                     Action::NoticeDismiss { .. } => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
-                    // Of a feature off (`pane_tabs` in these tests): it does nothing.
+                    // A worker's status, a pairing or a lost link from the wrong sender.
+                    _ if crate::workers::refusal(action, origin).is_some() => false,
+                    // Of a feature off: it does nothing.
                     _ if action.feature().is_some_and(|feature| !m.features.on(feature)) => false,
                     _ => origin == Origin::User,
                 };
@@ -18094,8 +18689,8 @@ mod tests {
     #[test]
     fn a_label_never_reaches_a_control_that_is_no_longer_drawn_or_the_one_that_took_its_place() {
         let mut m = Model::in_workspace();
-        m.update(Action::NewTab);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        new_workspace(&mut m);
         assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3, HOME_TAB]);
         m.update(Action::Sneak { targets: tab_bar(&[1, 2, 3]) });
         let second = label_of(&m, "tab-close:2").expect("a label on tab 2's ×");
@@ -18214,9 +18809,10 @@ mod tests {
         assert_eq!((home.nodes.len(), home.needs_you.len()), (1, 1));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         assert!(m.home(&[]).is_none(), "a pane makes a workspace, which is on show");
-        // A workspace's new tab has no pane yet, and is not Home.
+        // A workspace's new tab is an empty pane's, and is not Home.
         m.update(Action::NewTab);
-        assert!(m.home(&[]).is_none() && m.layout.is_none());
+        let focused = m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.clone());
+        assert!(m.home(&[]).is_none() && focused == Some(Kind::Empty));
         // Home is, with no pane ever.
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(m.home(&[]).is_some() && m.tab_panes()[m.active].is_empty());
@@ -18566,11 +19162,12 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let effects = m.update(Action::NewEmptyTab.sent_by(Origin::User));
-        assert_eq!((m.tabs.len(), m.active, m.tabs[1].title.as_str()), (3, 1, "Tab 2"));
+        // A tab of the focused pane, the terminal kept behind it.
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![1, 2], shown: 2 }]);
         assert_eq!((m.layout.as_ref().map(Node::leaves), m.focused), (Some(vec![2]), Some(2)));
         assert_eq!(
             (m.pane(2).map(|p| p.kind.clone()), m.mode(), m.picker.is_none()),
-            (Some(Kind::Empty), Mode::Normal, true)
+            (Some(Kind::Empty), Mode::Compose, true)
         );
         assert_eq!(effects, [Effect::Opened(2)]);
     }
@@ -18607,19 +19204,18 @@ mod tests {
             assert_eq!(m.update(Action::EditSettings.sent_by(origin)), []);
         }
         assert_eq!(m.tabs.len(), 2);
-        // The user's: a tab of the selected workspace, its terminal running the editor.
+        // The user's: a tab of the focused pane in the selected workspace, its terminal running the editor.
         assert_eq!(m.update(Action::EditSettings), [Effect::Opened(2), Effect::EditSettings { pane: 2 }]);
-        let settings = (m.tabs.len(), m.active, m.tabs[1].title.as_str(), &m.tabs[1].space);
-        assert_eq!(settings, (3, 1, "Settings", &WORKSPACE));
-        // Again, from another tab: that tab and its pane come forward, nothing opens.
-        m.update(Action::SelectTab { index: 0 });
+        assert_eq!((m.tabs.len(), m.space(), m.focused), (2, &WORKSPACE, Some(2)));
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
+        // Again, from another tab: that tab comes forward, nothing opens.
+        m.update(Action::Focus { pane: 1 });
         assert_eq!(m.update(Action::EditSettings), []);
-        assert_eq!((m.tabs.len(), m.active, m.focused), (3, 1, Some(2)));
+        assert_eq!((m.tabs.len(), m.focused), (2, Some(2)));
         // Its editor quit and the pane closed: the next opens another.
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
-        assert_eq!(tab_titles(&m).last(), Some(&"Settings"));
     }
 
     #[test]
@@ -18673,16 +19269,22 @@ mod tests {
     #[test]
     fn a_new_tab_takes_the_lowest_free_number() {
         let mut m = Model::in_workspace();
-        m.update(Action::NewTab);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        new_workspace(&mut m);
         assert_eq!(tab_titles(&m), ["Tab 1", "Tab 2", "Tab 3"]);
         // Close the middle one: the next tab is "Tab 2" again, not "Tab 4".
         m.update(Action::CloseTab { index: Some(1) });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         assert_eq!(tab_titles(&m), ["Tab 1", "Tab 3", "Tab 2"]);
         // Ids stay unique: they are not the number in the title.
         let ids: std::collections::HashSet<u32> = m.tabs.iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), m.tabs.len());
+    }
+
+    /// ⌘T on Home: a new workspace, its one tab on show.
+    fn new_workspace(m: &mut Model) {
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::NewTab);
     }
 
     /// The titles of the tabs on the bar: not Home's own tab, which is after them all.
@@ -18716,14 +19318,10 @@ mod tests {
         // The user's app on Home: a workspace of it alone shows the app.
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         assert_eq!((m.space(), glyphs(&m)), (&WORKSPACE, vec![slack.clone()]));
-        // An empty tab beside it holds nothing: still the app.
-        m.update(Action::NewTab);
-        assert_eq!(m.glyph(&WORKSPACE), slack);
-        // A terminal there, or an empty pane beside the app: two panes, the name.
+        // A terminal beside it, or an empty pane: two panes, the name.
         term(&mut m);
         assert_eq!(m.glyph(&WORKSPACE), Glyph::Name);
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::CloseTab { index: Some(1) });
+        m.update(Action::Close { pane: None });
         assert_eq!(m.glyph(&WORKSPACE), slack);
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         assert_eq!(m.glyph(&WORKSPACE), Glyph::Name);
@@ -18859,13 +19457,52 @@ mod tests {
     /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
     /// `off`, and the `settings` request withholds the rules.
     #[test]
+    fn a_web_page_a_task_holds_is_guarded_at_its_profiles_reach() {
+        use crate::agent_mode::{Level, WebReach};
+        let mut m = Model::default();
+        let rules = r#"{"web_profiles": {"lan": {"reach": "network"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.web_guard(page), Some(WebReach::Local), "held at the default's reach");
+        // Another profile drops the grant: unheld until the user gives one again.
+        m.update(Action::WebProfile { pane: page, profile: Some("lan".into()) });
+        assert_eq!(m.web_guard(page), None);
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.web_guard(page), Some(WebReach::Network));
+        // Off: the user's alone, never checked.
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert_eq!(m.web_guard(page), None);
+        let term = m.focused.unwrap_or_default();
+        assert_eq!(m.web_guard(term), None, "not a web page");
+    }
+
+    #[test]
+    fn a_web_pages_requests_are_recorded_only_while_granted() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert!(m.web_records(page));
+        // Off: forgotten, even a task's own `web_open` page (still guarded, not recorded).
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert!(!m.web_records(page));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert!(!m.web_records(page), "flag off");
+        let term = m.focused.unwrap_or_default();
+        assert!(!m.web_records(term), "not a web page");
+    }
+
+    #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
-        use crate::agent_mode::{Devtools, Level};
+        use crate::agent_mode::{Devtools, Level, WebReach};
         let mut m = Model::default();
         let task = add_task(&mut m, "book the flight", State::Running);
         m.update(Action::SpaceOpen { space: task_space(task) });
         let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
-            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on"}}}"#;
+            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on", "reach": "network"},
+            "Work": {}}}"#;
         m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
@@ -18877,9 +19514,18 @@ mod tests {
         let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
         assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
-        let names: Vec<(&str, Level, Devtools)> =
-            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools)).collect();
-        assert_eq!(names, [("default", Level::Act, Devtools::Local), ("work", Level::See, Devtools::On)]);
+        let names: Vec<(&str, Level, Devtools, WebReach)> =
+            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools, p.reach)).collect();
+        // Two keys for `work`: the stricter reach, an unset one `local`.
+        let work = ("work", Level::See, Devtools::On, WebReach::Local);
+        assert_eq!(names, [("default", Level::Act, Devtools::Local, WebReach::Local), work]);
+        // `web_go_loopback: false` caps every profile at `public`, and `workspace` says so.
+        let capped = rules.replacen("{\"web_profiles\"", "{\"web_go_loopback\": false, \"web_profiles\"", 1);
+        m.update(Action::SettingsRead { text: capped, written: false }.sent_by(Origin::System));
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        assert!(view.profiles.iter().all(|p| p.reach == WebReach::Public), "{view:?}");
+        assert_eq!(m.web_reach("work"), WebReach::Public);
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
         assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
         let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
         assert_eq!(pane.profile.as_deref(), Some("work"));
@@ -18956,13 +19602,15 @@ mod tests {
         // No one's keys anywhere (its conversation collapsed, no pane): behind, the keyboard to no page.
         let third = add_task(&mut m, "pay", State::Triaged);
         m.update(Action::SpaceOpen { space: task_space(third) });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         m.talk = None;
         let active = m.active;
         let action = Action::WebOpen { task: third, url: "https://example.com/".into(), profile: None };
         m.update(action.sent_by(Origin::Socket));
         let page = m.agent.opened.iter().find(|(_, t)| **t == third).map(|(p, _)| *p);
         assert!(page.is_some());
-        assert_eq!((m.keyboard_web(), m.focused, m.active), (None, None, active));
+        assert_eq!((m.keyboard_web(), m.active), (None, active));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
@@ -19010,6 +19658,9 @@ mod tests {
         // Its console too: what a page logs may carry a token.
         let console = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
         assert!(console.is_err_and(|why| why.contains("is at See")));
+        // And its requests: where a page sends what.
+        let network = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
+        assert!(network.is_err_and(|why| why.contains("is at See")));
         m.update(Action::Open { kind: app(3), axis: Right, beside: None });
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
@@ -19021,8 +19672,11 @@ mod tests {
         assert_eq!(console, Err(crate::agent_mode::NOT_A_PAGE.into()), "an app has no console");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Network, 9_000), Ok(task));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
         let off = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
+        assert_eq!(off, Err("feature off: web_devtools".into()));
+        let off = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
         assert_eq!(off, Err("feature off: web_devtools".into()));
         // A wait is a read: at See, a page's alone, behind the flag too.
         let wait = m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000);
@@ -19127,7 +19781,7 @@ mod tests {
             .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
             .collect();
         assert!(theirs.contains(&Kind::File { path: "/w/a.md".into() }), "{theirs:?}");
-        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Page { .. })), "{theirs:?}");
+        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Web { .. })), "{theirs:?}");
         assert!(opened(&m, task));
         // A file with no owner opens here, beside the focused pane, as before.
         m.update(file("/w/c.md", None).sent_by(Origin::Socket));
@@ -19223,35 +19877,14 @@ mod tests {
         assert_eq!((m.space(), m.focused), (&here, mine));
     }
 
-    /// Its workspace on show, a task's agent's split of its pane in another of its tabs goes there,
-    /// behind; one stacked behind a pane tab, beside the pane its stack draws.
+    /// A task's agent's split of its pane stacked behind a pane tab goes beside the pane its stack
+    /// draws, not the focused one.
     #[test]
-    fn a_tasks_split_of_its_pane_in_another_tab_or_a_stack_goes_there() {
+    fn a_tasks_split_of_its_pane_in_a_stack_goes_beside_the_one_drawn() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         let task = add_task(&mut m, "build on the PR", State::Running);
         m.update(Action::TaskTalk { id: task });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
-        let (id, shell) = (m.tabs[m.active].id, m.focused);
-        m.update(Action::NewTab);
-        m.update(Action::ComposeEscape);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        let (here, mine) = (m.active, m.focused);
-        assert_eq!(m.tabs[here].space, task_space(task), "a second tab of its workspace");
-        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
-        let before = m.leaves_of(theirs);
-        m.update(
-            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: shell, cwd: None, owner: task }
-                .sent_by(Origin::Socket),
-        );
-        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
-        let under = new
-            .zip(shell)
-            .is_some_and(|(new, shell)| m.tree_at(theirs).is_some_and(|t| t.is_split(shell, new, Down, false)));
-        assert!(under, "under its shell, in that tab");
-        assert_eq!((m.active, m.focused), (here, mine), "the tab on show and focus stay");
-        // A pane stacked behind a pane tab: beside the pane its stack draws, not the focused one.
-        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::PaneTabNew);
         m.update(Action::ComposeEscape);
         let drawn = m.focused;
@@ -19269,17 +19902,21 @@ mod tests {
         assert!(under, "under the pane its stack draws");
     }
 
-    /// A client's split of a pane (no pass): in a tab behind, there, the tab on show and focus left
-    /// alone; an empty split adds a pane, never fills an empty one.
+    /// A client's split of a pane (no pass): in a workspace behind, there, the one on show and focus
+    /// left alone; an empty split adds a pane, never fills an empty one.
     #[test]
     fn a_clients_split_of_a_pane_goes_where_its_tab_is() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         let (id, first) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        // Another workspace, made at Home.
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         let (here, mine) = (m.active, m.focused);
         let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        assert_ne!(here, theirs, "behind");
         let split = |kind, pane| Action::SplitBeside { kind, axis: Down, pane }.sent_by(Origin::Socket);
         m.update(split(Kind::Terminal, first));
         let new = m.leaves_of(theirs).into_iter().find(|id| *id != first);
@@ -19347,6 +19984,7 @@ mod tests {
         let mut m = Model::default();
         let task = add_task(&mut m, "write the brief", State::Running);
         m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         // A second task filed from its workspace joins it.
         m.update(Action::OpenCompose { text: "plan the week".into() });
@@ -19354,12 +19992,13 @@ mod tests {
         let joined = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
         assert_eq!(m.task_space(joined), task_space(task));
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::ComposeEscape);
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner, tab: false };
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
-        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
         assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
         let at = |first| Some(crate::viewer::Lines { first, last: first });
@@ -19392,7 +20031,7 @@ mod tests {
         let pages = |m: &Model| {
             m.shown_panes()
                 .into_iter()
-                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })))
                 .count()
         };
         m.update(
@@ -19409,7 +20048,7 @@ mod tests {
         let page = |path: &str, task, tab| {
             Action::OpenPage { path: path.into(), beside: None, owner: Some(task), tab }.sent_by(Origin::Socket)
         };
-        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. }));
+        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. }));
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all() });
         term(&mut m);
@@ -19442,9 +20081,9 @@ mod tests {
         assert_eq!(theirs.iter().map(|id| m.stack_shown(*id).map(|s| s.tabs.len())).collect::<Vec<_>>(), [Some(2)]);
     }
 
-    /// `tab` for a file: a viewer joins the pane named as a tab, focused; with the flag off it splits.
+    /// `tab` for a file: a viewer joins the pane named as a tab, focused.
     #[test]
-    fn a_file_opened_as_a_tab_joins_the_pane_named_and_splits_with_the_flag_off() {
+    fn a_file_opened_as_a_tab_joins_the_pane_named() {
         let open = |path: &str, beside| Action::OpenFile {
             path: path.into(),
             axis: Right,
@@ -19467,10 +20106,6 @@ mod tests {
         let c = m.focused.unwrap_or_default();
         assert_eq!((m.shown_panes().len(), m.stack_shown(c).map(|s| s.tabs.len())), (2, Some(2)), "on the shell's");
         assert_eq!(m.pane(c).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/c.md".into() }));
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        let panes = m.shown_panes().len();
-        m.update(open("/w/d.md", None).sent_by(Origin::Socket));
-        assert_eq!(m.shown_panes().len(), panes + 1);
     }
 
     /// With `reuse`, a viewer named `beside` takes the file itself, keeping its opener: a proof
@@ -19516,7 +20151,9 @@ mod tests {
         assert_eq!((view.task, view.tabs.len()), (Some(task), 1));
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
         let act = Grant { level: Level::Act };
-        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
+        // Its conversation's pane too.
+        let talk = (2, Kind::Conversation { subject: Subject::Task(task) }, None);
+        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None), talk]);
         assert!(view.elsewhere.is_empty(), "no other workspace yet");
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));
@@ -19595,7 +20232,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_only_a_tasks_own_space_closes_with_its_last_pane_and_only_by_the_users_close() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m);
         m.update(Action::TaskFromLine {
@@ -19631,12 +20268,6 @@ mod tests {
         m.update(Action::Close { pane: None });
         m.update(Action::Close { pane: None });
         assert_eq!((m.space(), m.layout.is_none()), (&WORKSPACE, true));
-        // Off, the user's close of a task's last pane leaves it, as before.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::SpaceOpen { space: task_space(1) });
-        term(&mut m);
-        m.update(Action::Close { pane: None });
-        assert!(has(&m, &task_space(1)));
     }
 
     #[test]
@@ -19658,27 +20289,16 @@ mod tests {
         // Opened, a task's space is made at the row's end: one empty tab, named for its repository.
         assert_eq!(m.update(Action::SpaceOpen { space: task_space(1) }), []);
         assert_eq!((m.space(), tab_titles(&m), m.layout.is_none()), (&task_space(1), vec!["Tab 1", "app-2"], true));
-        // The user's new tab joins the selected space, and so does a client's: Home takes none.
+        // The user's new tab is one of the selected space's, and so is a client's: Home takes none.
         m.update(Action::NewTab);
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2])]);
+        m.update(Action::ComposeEscape);
         m.update(Action::NewTab.sent_by(Origin::Socket));
-        assert_eq!((m.active, m.space()), (3, &task_space(1)));
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2, 3])]);
-        // ⌘1… (and ⌘⇧⌥1…) count the selected space's tabs only.
-        assert_eq!((m.visible_tab(1), m.visible_tab(3)), (Some(2), None));
-        // Cycling stays in the space; a space shows the tab it showed last.
-        m.update(Action::CycleTab { delta: 1 });
-        m.update(Action::CycleTab { delta: 1 });
-        assert_eq!(m.active, 2);
-        m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::CycleTab { delta: -1 });
-        assert_eq!(m.active, 0);
-        m.update(Action::SpaceOpen { space: Owner::Home });
-        m.update(Action::SpaceSelect { index: 1 });
-        assert_eq!(m.active, 2);
+        let tabs = m.focused.and_then(|pane| m.stack_of(pane)).map(|stack| stack.tabs.len());
+        assert_eq!((m.space(), tabs), (&task_space(1), Some(2)));
+        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1])]);
         // Going to a task opens its space; a task there is not opens none.
         m.update(Action::TaskGo { id: Some(2) });
-        assert_eq!((m.space(), m.tabs.len()), (&task_space(2), 6));
+        assert_eq!((m.space(), m.tabs.len()), (&task_space(2), 4));
         m.update(Action::TaskGo { id: Some(9) });
         assert_eq!(m.space(), &task_space(2));
     }
@@ -19717,22 +20337,16 @@ mod tests {
         m.update(Action::SpaceOpen { space: task_space(a) }); // tab 2
         m.update(Action::SpaceOpen { space: task_space(b) }); // tab 3
         m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::NewTab); // tab 4, the workspace's
         let ids = |m: &Model| m.tabs.iter().filter(|tab| tab.id != HOME_TAB).map(|tab| tab.id).collect::<Vec<_>>();
-        assert_eq!(ids(&m), [1, 4, 2, 3]);
-        // Onto another space's tab: it takes that space, before it. The tab on show stays on show,
-        // its new space selected.
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::Before(2) });
-        assert_eq!((ids(&m), m.tabs[m.active].id, m.space()), (vec![1, 4, 2, 3], 4, &task_space(a)));
-        // Onto a space: the end of its tabs. A space left with none goes.
+        assert_eq!(ids(&m), [1, 2, 3]);
+        // Onto a space: its panes join that space's one tab. A space left with none goes.
         m.update(Action::TabPlace { tab: Some(2), at: TabAt::End(task_space(b)) });
+        let moved = vec![(WORKSPACE, false, vec![0]), (task_space(b), false, vec![1])];
+        assert_eq!((ids(&m), row(&m)), (vec![1, 3], moved.clone()));
         // Home takes no tab.
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::End(Owner::Home) });
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::Before(HOME_TAB) });
-        assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &task_space(a)));
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::End(WORKSPACE) });
-        assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &WORKSPACE));
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0, 1]), (task_space(b), false, vec![2, 3])]);
+        m.update(Action::TabPlace { tab: Some(3), at: TabAt::End(Owner::Home) });
+        m.update(Action::TabPlace { tab: Some(3), at: TabAt::Before(HOME_TAB) });
+        assert_eq!((ids(&m), row(&m)), (vec![1, 3], moved));
         // A client moves nothing, and a dismissed task takes no tab.
         let theirs = Action::TabPlace { tab: Some(1), at: TabAt::End(task_space(a)) };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(TABS_USERS));
@@ -19781,6 +20395,7 @@ mod tests {
         );
         m.update(Action::TaskDismiss { id: gone });
         m.update(Action::SpaceOpen { space: task_space(a) }); // tab 1, on show
+        m.update(Action::ComposeEscape);
         let titles = |m: &Model| -> Vec<String> {
             let palette = m.palette.as_ref().map(|p| p.task_matches().into_iter().map(|c| c.title.clone()).collect());
             palette.unwrap_or_default()
@@ -19815,12 +20430,14 @@ mod tests {
         // A kept workspace is listed after the tasks, and takes the tab.
         m.update(Action::ClosePalette);
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
+        m.update(Action::ComposeEscape);
         // The task's space, after the workspaces'.
         m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::ComposeEscape);
         m.update(Action::PaletteTasks);
         assert_eq!(titles(&m), ["docs", "Workspace 2"]);
         m.update(Action::PaletteChoose { index: Some(1) });
-        assert_eq!((m.space(), m.tabs[m.active].id, m.spaces().len()), (&WORKSPACE, 1, 2));
+        assert_eq!((m.space(), m.spaces().len()), (&WORKSPACE, 2));
     }
 
     #[test]
@@ -19862,13 +20479,10 @@ mod tests {
         term(&mut m);
         let (a, b) = (add_task(&mut m, "a", State::Running), add_task(&mut m, "b", State::Running));
         m.update(Action::SpaceOpen { space: task_space(a) });
-        m.update(Action::NewTab);
         m.update(Action::SpaceOpen { space: task_space(b) });
         m.update(Action::SpaceSelect { index: 1 });
-        // Within its space, its right neighbour takes its place, else the left one.
-        m.update(Action::CloseTab { index: None });
-        assert_eq!((m.tab_task(), tab_titles(&m)), (Some(a), vec!["Tab 1", "a", "b"]));
-        // The last tab of a space: the space goes, its right neighbour on the row is selected.
+        assert_eq!(m.tab_task(), Some(a));
+        // A space's one tab: the space goes, its right neighbour on the row is selected.
         m.update(Action::CloseTab { index: None });
         assert_eq!((m.tab_task(), m.spaces().len(), m.tasks.get(a).is_some()), (Some(b), 3, true));
         // The row's last space: its left one. The last workspace's last tab: Home, which keeps
@@ -19898,20 +20512,21 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
         assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc")));
-        let effects = m.update(Action::ComposeEnter);
+        let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
         let app = (WORKSPACE, false, vec![0]);
         assert_eq!(row(&m), [app, (task_space(1), false, vec![1])]);
-        // The workspace's tab is as it was.
+        // The workspace's tab is as it was: the task's panes are its own space's.
         m.update(Action::SpaceSelect { index: 0 });
-        assert_eq!((pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone()), before);
+        assert_eq!((pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes[..2].to_vec()), before);
         // Filed for later: no space.
         m.update(Action::OpenCompose { text: "later".into() });
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!((m.tab_task(), m.spaces().len()), (None, 3));
         // Started from a task's space: in it, in front; no space is made.
         m.update(Action::SpaceSelect { index: 1 });
+        m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "third".into() });
         assert!(m.compose_binds());
         m.update(Action::ComposeEnter);
@@ -19927,15 +20542,17 @@ mod tests {
         m.update(Action::NewTab);
         term(&mut m);
         let book = Owner::Workbook { id: 1 };
-        let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
-        assert_eq!(row(&m), [(book.clone(), false, vec![0, 1])]);
+        let before = (m.tabs[m.active].id, m.panes.clone());
+        assert_eq!(row(&m), [(book.clone(), false, vec![0])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
         assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
-        // The workspace is the task's space: where it was on the row, with all its tabs. It is
+        // The workspace is the task's space: where it was on the row, with its tab. It is
         // still listed, bound to the task, and its row opens the task's space.
-        assert_eq!(row(&m), [(task_space(1), false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone()), before);
+        assert_eq!(row(&m), [(task_space(1), false, vec![0])]);
+        assert_eq!((m.tabs[m.active].id, m.panes[..2].to_vec()), before);
+        // Its conversation in front of the pane on show.
+        assert_eq!(pane_tabs(&m)[0], (1, vec![3, 1, 2]));
         let listed =
             |m: &Model| m.workbook_rows().iter().map(|row| (row.name.clone(), row.task, row.open)).collect::<Vec<_>>();
         assert_eq!(listed(&m), [("Workspace 2".to_string(), Some(1), true)]);
@@ -19946,8 +20563,8 @@ mod tests {
         // workspace goes to the task's space: it has no other.
         m.update(Action::SpaceOpen { space: Owner::Home });
         term(&mut m);
-        m.update(Action::TabPlace { tab: Some(3), at: TabAt::End(book.clone()) });
-        assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (3, false));
+        m.update(Action::TabPlace { tab: Some(m.tabs[m.active].id), at: TabAt::End(book.clone()) });
+        assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (1, false));
         // A task started from it is in it too, in front: no space is made. It goes again.
         m.update(Action::OpenCompose { text: "another".into() });
         assert!(m.compose_binds());
@@ -19960,25 +20577,17 @@ mod tests {
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         m.update(Action::RowDismiss { id: 1 });
         assert_eq!(m.spaces()[1].of, book);
-        assert_eq!((m.space_tabs(&book).len(), listed(&m)[0].1, m.panes.len()), (3, None, 3));
+        let terminals = m.panes.iter().filter(|pane| pane.kind == Kind::Terminal).count();
+        assert_eq!((m.space_tabs(&book).len(), listed(&m)[0].1, terminals), (1, None, 3));
         // The dismissal taken back: bound again, in place.
         m.update(Action::TaskUndo);
         assert_eq!(
             (&m.spaces()[1].of, m.space_tabs(&task_space(1)).len(), listed(&m)[0].1),
-            (&task_space(1), 3, Some(1))
+            (&task_space(1), 1, Some(1))
         );
     }
 
-    /// A model with a kept workspace of two tabs and a task `first >app` started in it.
-    /// The tasks on the drawer's rail, in order.
-    fn rail_tasks(m: &Model) -> Vec<TaskId> {
-        let task = |item| match item {
-            rail::RailItem::Task { id } => Some(id),
-            rail::RailItem::Transcript => None,
-        };
-        m.rail().into_iter().filter_map(task).collect()
-    }
-
+    /// A model with a kept workspace, a pane of two tabs, and a task `first >app` started in it.
     fn workspace_of_one_task() -> Model {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
@@ -20034,6 +20643,7 @@ mod tests {
             by: None,
         });
         m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::ComposeEscape);
         let of = task_space(1);
         assert_eq!((m.space(), m.workbooks.bound_to(1)), (&of, None));
         join(&mut m, "second");
@@ -20050,13 +20660,16 @@ mod tests {
     #[test]
     fn a_task_started_in_a_workspace_that_has_tasks_joins_it_in_front_and_shares_its_folder() {
         let mut m = workspace_of_one_task();
-        let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m));
+        let before = (m.tabs[m.active].id, m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
         let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
-        // No space is made, no pane moves; the new one is in front, in the first one's folder.
-        assert_eq!((pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m)), before);
+        // No space is made, no pane moves; the new one is in front, in the first one's folder, its
+        // conversation (5) in front of the first one's (3).
+        assert_eq!((m.tabs[m.active].id, m.panes[..4].to_vec(), row(&m)), before);
+        assert_eq!(pane_tabs(&m), [(1, vec![5, 4, 1, 2, 3]), (0, vec![])]);
+        assert_eq!(m.pane(5).map(|pane| &pane.kind), Some(&Kind::Conversation { subject: Subject::Task(2) }));
         let cwd = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { task: Subject::Task(2), cwd, .. } => cwd.clone(),
             _ => None,
@@ -20066,10 +20679,7 @@ mod tests {
             (Some("/code/app"), Some("/code/app"))
         );
         let of = task_space(1);
-        assert_eq!(
-            (m.members(&of), m.front(&of), m.tab_task(), rail_tasks(&m)),
-            (vec![1, 2], Some(2), Some(2), vec![1, 2])
-        );
+        assert_eq!((m.members(&of), m.front(&of), m.tab_task()), (vec![1, 2], Some(2), Some(2)));
         assert_eq!(m.talk.as_ref().map(|talk| (&talk.task, talk.open)), Some((&Subject::Task(2), true)));
         assert_eq!((m.task_space(2), m.space_title(&of)), (of.clone(), "Workspace 2".to_string()));
         // Its own `>repo` wins.
@@ -20085,8 +20695,6 @@ mod tests {
             (m.members(&of), m.front(&of), m.task_space(4), m.task_space(5)),
             (vec![1, 2, 3], Some(3), task_space(4), task_space(5))
         );
-        // A workspace of one task: the rail still shows it.
-        assert_eq!(rail_tasks(&workspace_of_one_task()), [1]);
     }
 
     /// git's answer to the user's + opens the checkout's workspace, as a click on its row would;
@@ -20157,19 +20765,26 @@ mod tests {
             |m: &mut Model, id| m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
         let state = |id, state| Action::TaskSetState { id, state }.sent_by(Origin::Socket);
         let of = task_space(1);
-        let tabs = pane_tabs(&m);
+        // Each tab's panes, whichever conversation is in front.
+        let kept = |m: &Model| {
+            let sorted = |(tab, mut ids): (u32, Vec<PaneId>)| {
+                ids.sort();
+                (tab, ids)
+            };
+            pane_tabs(m).into_iter().map(sorted).collect::<Vec<_>>()
+        };
+        let tabs = kept(&m);
         // Its badges on the top row: the most urgent first.
         m.update(state(1, State::NeedsYou));
         m.update(state(2, State::Running));
         assert_eq!((m.space_tasks(&of), m.front(&of)), (vec![1, 2, 3], Some(3)));
         // An agent's report of done takes no conversation from under the user; the user's own
-        // done gives way to the most urgent one that is not. Done, it leaves the rail.
+        // done gives way to the most urgent one that is not.
         m.update(state(3, State::Done));
-        assert_eq!((m.front(&of), rail_tasks(&m)), (Some(3), vec![1, 2, 3]));
+        assert_eq!(m.front(&of), Some(3));
         m.update(Action::TalkFront { task: 2 });
-        assert_eq!(rail_tasks(&m), [1, 2]);
         m.update(Action::TaskSetState { id: 2, state: State::Done });
-        assert_eq!((m.front(&of), rail_tasks(&m)), (Some(1), vec![1]));
+        assert_eq!(m.front(&of), Some(1));
         m.update(state(2, State::Running));
         // The front one dismissed, by anyone: the most urgent remaining.
         m.update(Action::TalkFront { task: 2 });
@@ -20187,8 +20802,8 @@ mod tests {
         exited(&mut m, 1);
         m.update(Action::RowDismiss { id: 1 });
         let heir = task_space(3);
-        assert_eq!(row(&m), [(heir.clone(), false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.members(&heir), m.workbooks.bound_to(3)), (tabs.clone(), vec![3], Some(1)));
+        assert_eq!(row(&m), [(heir.clone(), false, vec![0])]);
+        assert_eq!((kept(&m), m.members(&heir), m.workbooks.bound_to(3)), (tabs.clone(), vec![3], Some(1)));
         // Taken back: in it again, as one of its tasks.
         m.update(Action::TaskUndo);
         assert_eq!((m.members(&heir), m.task_space(1), m.front(&heir)), (vec![3, 1], heir.clone(), Some(3)));
@@ -20197,8 +20812,8 @@ mod tests {
         m.update(Action::RowDismiss { id: 1 });
         m.update(Action::RowDismiss { id: 3 });
         let book = Owner::Workbook { id: 1 };
-        assert_eq!(row(&m), [(book, false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.workbooks.list[0].task), (tabs, None));
+        assert_eq!(row(&m), [(book, false, vec![0])]);
+        assert_eq!((kept(&m), m.workbooks.list[0].task), (tabs, None));
     }
 
     /// With #178: ↵ while the dropdown shows rows takes a row. It adds no task and joins nothing;
@@ -20259,13 +20874,8 @@ mod tests {
         let of = task_space(1);
         let states: Vec<State> = r.tasks.list.iter().map(|task| task.state).collect();
         assert_eq!(states, [State::NeedsYou; 3]);
-        assert_eq!(
-            (r.space(), r.members(&of), r.front(&of), rail_tasks(&r)),
-            (&of, vec![1, 2, 3], Some(2), vec![1, 2, 3])
-        );
+        assert_eq!((r.space(), r.members(&of), r.front(&of)), (&of, vec![1, 2, 3], Some(2)));
         assert_eq!(r.workbooks.bound_to(1), Some(1));
-        // The restore's drawer waits behind the rail: the user opens it.
-        r.update(Action::TalkToggle);
         // The front one's ↵ goes on with its session; so does each other's, once in front.
         for (id, session) in [(2, HELD), (3, BUSY), (1, IDLE)] {
             r.update(Action::TalkFront { task: id });
@@ -20355,7 +20965,8 @@ mod tests {
     fn the_users_tab_click_puts_the_new_task_aside() {
         let mut m = Model::default();
         term(&mut m);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "half".into() });
         assert_eq!(m.compose_host(), Some(Host::Drawer));
         m.update(Action::SelectTab { index: 0 }.sent_by(Origin::Socket));
@@ -20368,6 +20979,8 @@ mod tests {
         let a = add_task(&mut m, "a", State::Captured);
         m.update(Action::CloseCompose);
         m.update(Action::SpaceOpen { space: task_space(a) });
+        // A pane in it: the box over it, not at an empty place's foot.
+        term(&mut m);
         m.update(Action::OpenCompose { text: "more".into() });
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!((m.space(), m.compose_line().map(String::as_str)), (&Owner::Home, Some("more")));
@@ -20472,7 +21085,10 @@ mod tests {
             let mut m = boxed();
             assert_eq!(m.waits_for(&action, Origin::User), None, "{action:?}");
             m.update(action.clone());
-            assert_eq!((line(&m), m.mode()), ("<closed>", Mode::Normal), "{action:?}");
+            // A new, empty workspace's arrival opens the box at its foot, the line back in it.
+            let to_empty = matches!(action, Action::RepoClick { .. });
+            let left = if to_empty { ("mine", Mode::Compose) } else { ("<closed>", Mode::Normal) };
+            assert_eq!((line(&m), m.mode()), left, "{action:?}");
             m.update(Action::OpenCompose { text: String::new() });
             assert_eq!((line(&m), cursor(&m)), ("mine", Some(3)), "{action:?}");
         }
@@ -20517,13 +21133,13 @@ mod tests {
         assert_eq!((m.notice_hidden.len(), line(&m), cursor(&m), m.mode()), (1, "mine", Some(3), Mode::Compose));
         assert_eq!(m.waits_for(&Action::EditSettings, Origin::User), None);
         m.update(Action::EditSettings);
-        assert_eq!((m.tabs.len(), m.settings_pane.is_some(), line(&m), m.mode()), (3, true, "<closed>", Mode::Normal));
+        assert_eq!((m.tabs.len(), m.settings_pane.is_some(), line(&m), m.mode()), (2, true, "<closed>", Mode::Normal));
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((line(&m), cursor(&m)), ("mine", Some(3)));
-        // The top row's + makes a workspace: the line is put aside.
+        // The top row's + makes a workspace: the line is put aside, and back in the box its empty place opens.
         let mut m = boxed();
         m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
-        assert_eq!((line(&m), m.tabs.len()), ("<closed>", 3));
+        assert_eq!((line(&m), m.tabs.len(), m.compose_placed()), ("mine", 3, true));
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(line(&m), "mine");
         // A click on the selected space, its conversation closed under the box: the line is put
@@ -20681,6 +21297,8 @@ mod tests {
         m.update(Action::SpaceHide { index: None });
         m.update(click("/code/app"));
         assert_eq!(m.space(), &Owner::Workbook { id: 2 });
+        // The box its arrival opened put aside: a client's click waits behind it.
+        m.update(Action::ComposeEscape);
         // A client's click on a checkout of no workspace makes none and sets no default.
         let theirs = m.update(click("/code/zed").sent_by(Origin::Socket));
         assert!(theirs.iter().any(|e| matches!(e, Effect::Opened(_))), "{theirs:?}");
@@ -20769,6 +21387,7 @@ mod tests {
         term(&mut m);
         assert_eq!(cwd(&m).as_deref(), Some("/code/app-2"));
         m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         assert_eq!(cwd(&m).as_deref(), Some("/code/app-2"));
         // A client's split there too: it is the workspace's terminal.
@@ -20782,6 +21401,7 @@ mod tests {
         // An empty pane filled later: the default as listed then, not when the pane was made.
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::NewEmptyTab);
+        m.update(Action::ComposeEscape);
         let empty = m.focused.unwrap_or_default();
         assert_eq!(m.pane(empty).and_then(|p| p.cwd.clone()), None);
         m.update(Action::SetRepos { repos: Vec::new() });
@@ -20789,6 +21409,7 @@ mod tests {
         assert_eq!(m.pane(empty).and_then(|p| p.cwd.clone()), None);
         m.update(Action::SetRepos { repos: branched() });
         m.update(Action::NewEmptyTab);
+        m.update(Action::ComposeEscape);
         let empty = m.focused.unwrap_or_default();
         m.update(Action::Fill { pane: empty, kind: Kind::Terminal }.sent_by(Origin::System));
         assert_eq!(m.pane(empty).and_then(|p| p.cwd.as_deref()), Some("/code/app-2"));
@@ -20937,6 +21558,8 @@ mod tests {
         let b = m.space().clone();
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         let a = m.space().clone();
+        // The box its arrival opened put aside: ⌘N's is the test's.
+        m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "Fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         m.update(Action::SpaceOpen { space: b.clone() }.sent_by(Origin::Socket));
@@ -20953,6 +21576,8 @@ mod tests {
         assert_eq!((m.task_space(1), m.space()), (task_space(1), &task_space(1)));
         assert!(matches!(m.workbooks.space_of(&b), Owner::Workbook { .. }), "B is not bound");
         assert_eq!(m.workbooks.space_of(&a), task_space(1), "A joined");
+        // A pane in task 1's: its box is ⌘N's over it, not one at an empty place's foot.
+        term(&mut m);
         // Pinned to task 1's, the view moved to B: the user's Switch brings it to B, which has no
         // repository, so no new worktree. The user's this-checkout choice stays.
         m.update(Action::OpenCompose { text: "Second".into() });
@@ -21005,9 +21630,14 @@ mod tests {
         let id = m.tasks.list[first].id;
         let of = task_space(id);
         assert_eq!((m.space(), m.front(&of)), (&of, Some(id)));
-        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs.clone(), panes.clone()));
+        // Its tabs kept, each pane in it (its conversation joins them).
+        let kept = |m: &Model| {
+            let now = m.tab_panes();
+            panes.iter().zip(&now).all(|(was, now)| was.iter().all(|pane| now.contains(pane)))
+        };
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), kept(&m)), (tabs.clone(), true));
         m.update(Action::TaskDone { id });
-        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs, panes));
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), kept(&m)), (tabs, true));
         assert_eq!(m.space_worktree(&of), Some("/code/app"), "its checkout, not the worktree Done removes");
     }
 
@@ -21040,6 +21670,7 @@ mod tests {
         let dirs = repos::RepoDirs { worktrees: Some(root.into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "Fix the zoom!".into() });
         let choice =
             |new, branch: &str| Some(worktrees::WorktreeChoice { new, repo: "app".into(), branch: branch.into() });
@@ -21091,7 +21722,9 @@ mod tests {
         let effects = m.update(made(&path, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 1), Some(Some(path.clone())));
         assert_eq!((m.task_worktree(1), m.space_worktree(&of), m.space()), (Some(&*path), Some("/code/app"), &of));
-        // A second, the same words, a box opened later: its own pair, joining this workspace.
+        // A second, the same words, a box opened later: its own pair, joining this workspace. The
+        // box its empty space opened put aside first.
+        m.update(Action::ComposeEscape);
         m.update(Action::Tick { now: 1 });
         m.update(Action::OpenCompose { text: "fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -21445,7 +22078,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_conversation_is_a_pane_and_closing_it_collapses_it() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         term(&mut m);
         let a = add_task(&mut m, "a", State::Captured);
         let talks = |m: &Model| -> Vec<PaneId> {
@@ -21478,10 +22111,6 @@ mod tests {
         // Collapsed (its ↦): the pane closes, the terminal back.
         m.update(Action::TalkToggle);
         assert_eq!((talks(&m), open(&m), m.focused), (vec![], Some(false), shell));
-        m.update(Action::TalkToggle);
-        // The flag off: it leaves its pane, open, for the drawer.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
     }
 
     /// Task 183: ⌘W on a pending task's conversation, its workspace's only pane, keeps the
@@ -21489,36 +22118,32 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_closing_a_pending_tasks_only_conversation_keeps_its_workspace_to_reopen_it() {
         use crate::empty::Surface;
-        // The box at an empty place's foot (`place_box`, on by default) or not.
-        for place_box in [false, true] {
-            let mut m = Model::default();
-            m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, place_box) });
-            term(&mut m);
-            let a = add_task(&mut m, "a", State::Running);
-            m.update(Action::TaskTalk { id: a });
-            assert!(!m.reopens_conversation(Surface::Tab), "open: nothing to reopen");
-            // The box its arrival opened (`place_box`) put away first: ⌘W is the conversation's.
-            m.update(Action::CloseCompose);
-            m.update(Action::Close { pane: None });
-            assert_eq!((m.space(), m.layout.is_none()), (&task_space(a), true));
-            assert!(m.reopens_conversation(Surface::Tab), "place_box {place_box}");
-            assert!(!m.reopens_conversation(Surface::Pane));
-            m.update(Action::TalkToggle);
-            let conv = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
-            assert_eq!(
-                conv.iter().map(|id| m.pane(*id).map(|p| &p.kind)).collect::<Vec<_>>(),
-                [Some(&Kind::Conversation { subject: Subject::Task(a) })],
-                "place_box {place_box}"
-            );
-            assert!(!m.reopens_conversation(Surface::Tab));
-            assert_eq!((m.compose.is_none(), m.focused), (true, conv.first().copied()), "place_box {place_box}");
-        }
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let a = add_task(&mut m, "a", State::Running);
+        m.update(Action::TaskTalk { id: a });
+        assert!(!m.reopens_conversation(Surface::Tab), "open: nothing to reopen");
+        // The box its arrival opened put away first: ⌘W is the conversation's.
+        m.update(Action::CloseCompose);
+        m.update(Action::Close { pane: None });
+        assert_eq!((m.space(), m.layout.is_none()), (&task_space(a), true));
+        assert!(m.reopens_conversation(Surface::Tab));
+        assert!(!m.reopens_conversation(Surface::Pane));
+        m.update(Action::TalkToggle);
+        let conv = m.layout.as_ref().map(Node::leaves).unwrap_or_default();
+        assert_eq!(
+            conv.iter().map(|id| m.pane(*id).map(|p| &p.kind)).collect::<Vec<_>>(),
+            [Some(&Kind::Conversation { subject: Subject::Task(a) })]
+        );
+        assert!(!m.reopens_conversation(Surface::Tab));
+        assert_eq!((m.compose.is_none(), m.focused), (true, conv.first().copied()));
     }
 
     #[test]
     fn with_tabs_in_panes_a_conversations_pane_on_show_is_open_its_keys_focus_it_a_gone_tasks_empties() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         term(&mut m);
         let a = add_task(&mut m, "a", State::Captured);
         m.update(Action::TaskTalk { id: a });
@@ -21549,7 +22174,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_new_task_grows_into_its_conversations_pane_and_only_a_new_one() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::SetRepos { repos: listed() });
         term(&mut m);
         let fills = |effects: &[Effect]| -> Vec<PaneId> {
@@ -21567,16 +22192,12 @@ mod tests {
         // A captured task's row: it opens, nothing starts, nothing grows.
         let a = add_task(&mut m, "a", State::Captured);
         assert!(fills(&m.update(Action::TaskTalk { id: a })).is_empty());
-        // The flag off: the drawer, none.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::OpenCompose { text: "another".into() });
-        assert!(fills(&m.update(Action::ComposeEnter)).is_empty());
         // In a new worktree, its agent started once it is made: it grows at the box's ↵.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         m.update(Action::SetRepos { repos: branched() });
         let dirs = repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "in a worktree".into() });
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
@@ -21594,8 +22215,9 @@ mod tests {
         assert!(!m.update(Action::TaskTalk { id: a }).iter().any(|e| matches!(e, Effect::StartAgent { .. })));
         let shown = |m: &Model| m.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
         assert_eq!((shown(&m), m.tab_task()), (Some(a), Some(a)));
-        // Another space, the drawer open: it shows that one's, starting nothing.
-        assert_eq!(m.update(Action::SpaceSelect { index: 1 }), []);
+        // Another space, the conversation open: it shows that one's in a pane, starting nothing.
+        let effects = m.update(Action::SpaceSelect { index: 1 });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!((shown(&m), m.agent_runs(&Subject::Task(b))), (Some(b), false));
         // A workspace of no task, and Home: no chat. Back: the drawer opens as it was.
         m.update(Action::SpaceSelect { index: 0 });
@@ -21604,10 +22226,6 @@ mod tests {
         assert!(m.talk.is_none());
         m.update(Action::SpaceSelect { index: 2 });
         assert_eq!(shown(&m), Some(a));
-        // Closed: it stays closed.
-        m.update(Action::TalkToggle);
-        m.update(Action::SpaceSelect { index: 1 });
-        assert_eq!((shown(&m), m.talk.as_ref().map(|t| t.task.clone())), (None, Some(Subject::Task(b))));
         // The keyboard in the drawer: a client's change of space waits; a tab change in the space does not.
         started(&mut m, Action::TaskTalk { id: a }); // starts it: the keyboard goes in
         assert_eq!(m.mode(), Mode::Talk);
@@ -21617,7 +22235,7 @@ mod tests {
         assert_eq!(m.refusal(&Action::SelectTab { index: m.active }, Origin::Socket), None);
         m.update(theirs.clone().sent_by(Origin::Socket));
         assert_eq!((shown(&m), m.mode()), (Some(a), Mode::Talk));
-        // The user's: the keyboard goes where the user went.
+        // The user's: the keyboard leaves the chat, the user gone to b's space.
         m.update(theirs);
         assert_eq!((shown(&m), m.mode()), (Some(b), Mode::Normal));
     }
@@ -21681,9 +22299,9 @@ mod tests {
         let panes = m.panes.clone();
         // Hidden: off the row, its right neighbour selected; its tabs, panes and agent stay.
         assert_eq!(m.update(Action::SpaceHide { index: None }), []);
-        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 2, 5));
+        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 2, 4));
         assert_eq!((m.panes.clone(), m.agent_runs(&Subject::Task(a))), (panes, true));
-        assert_eq!(row(&m)[1], (task_space(a), true, vec![1, 2]));
+        assert_eq!(row(&m)[1], (task_space(a), true, vec![1]));
         // Selecting counts the row's spaces alone; cycling skips the hidden one.
         m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::SpaceCycle { delta: 1 });
@@ -21692,9 +22310,9 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceHide { index: None });
         assert!(!m.spaces()[0].hidden);
-        // Its row opens it again where it was, on the tab it showed last; its chat is there.
+        // Its row opens it again where it was, on its one tab; its chat is there.
         m.update(Action::TaskTalk { id: a });
-        assert_eq!((m.space(), row(&m)[1].1, m.active, m.tabs.len()), (&task_space(a), false, 2, 5));
+        assert_eq!((m.space(), row(&m)[1].1, m.active, m.tabs.len()), (&task_space(a), false, 1, 4));
         assert_eq!(m.talk.as_ref().map(|t| (&t.task, t.open)), Some((&Subject::Task(a), true)));
         // A tab of a hidden space selected by its place shows it again too.
         m.update(Action::SpaceHide { index: None });
@@ -21713,14 +22331,16 @@ mod tests {
         started(&mut m, Action::TaskTalk { id: a });
         m.update(Action::AgentExited { task: Subject::Task(a) }.sent_by(Origin::System));
         // Dismissed: off the row and out of the drawer. Its tab, still on show, is the
-        // workspace selected last's: b's, whose conversation the drawer is on.
+        // workspace selected last's: b's, whose conversation is shown; its panes kept, in one layout.
         m.update(Action::RowDismiss { id: a });
         let talks = m.talk.as_ref().map(|talk| talk.task.clone());
         assert_eq!((talks, m.space(), m.spaces().len()), (Some(Subject::Task(b)), &task_space(b), 2));
-        assert_eq!((m.space_tabs(&Owner::Home).len(), m.panes.len(), m.focused), (1, 1, Some(1)));
-        // Taken back: its tab is its space's again.
+        assert_eq!((m.space_tabs(&Owner::Home).len(), m.space_tabs(&task_space(b)).len()), (1, 1));
+        assert!(m.talk_pane(&Subject::Task(b)).is_some() && m.with_stacked(m.leaves_of(m.active)).contains(&1));
+        // Taken back: its tab is its space's again, on show, its panes with it.
         m.update(Action::TaskUndo);
-        assert_eq!((m.tab_task(), m.spaces().len()), (Some(a), 3));
+        assert_eq!((m.tab_task(), m.space()), (Some(a), &task_space(a)));
+        assert!(m.with_stacked(m.leaves_of(m.active)).contains(&1));
     }
 
     /// Review: a dismissed task's tab in a workspace made for it, that workspace closed, then the
@@ -21853,6 +22473,8 @@ mod tests {
                 assign: Assign::default(),
             });
         }
+        // The box the first task's empty tab opened put aside: the list takes the keys.
+        m.update(Action::ComposeEscape);
         m.update(Action::ToggleSection { section: Section::Tasks });
         let (heading, task) = (ListRow::Heading, ListRow::Task);
         // The headings are rows too; the selection starts on the first task. "a" has a tab, and
@@ -21877,9 +22499,10 @@ mod tests {
         assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until()), Some(9));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until())), Some((State::Parked, None)));
-        // ↵ on a task shows its space and its chat, starting nothing.
+        // ↵ on a task shows its space and its chat, in its pane, starting nothing.
         m.update(Action::ListMove { delta: -2 });
-        assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
+        assert_eq!(m.update(Action::ListChoose { axis: Right }), [Effect::Opened(1)]);
+        assert!(m.talk_pane(&Subject::Task(1)) == Some(1));
         let shown = (m.tab_task(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task()));
         assert_eq!(shown, (Some(1), Mode::Normal, Some(1)));
     }
@@ -21929,8 +22552,8 @@ mod tests {
     fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
-        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Changes), vec![]));
+        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Machines, with no rows
+        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Machines), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.
@@ -22518,7 +23141,7 @@ mod tests {
         // Two tabs of one title; a terminal in a repository running vim; an app pane.
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         m.update(Action::Open { kind: app(7), axis: Right, beside: None });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         m.tabs[1].title = m.tabs[0].title.clone();
         m.update(Action::SelectTab { index: 0 });
         let info =
@@ -22731,7 +23354,9 @@ mod tests {
         assert_eq!((m.compose_refs.len(), m.tasks.list[2].refs.len()), (0, 0));
         // A name that ends as a clause does reads as itself first, then without the dot.
         m.tabs[0].title = "notes v1.".into();
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        // The line put aside, back in the new tab's box: closed, its names hold nothing.
+        m.update(Action::CloseCompose);
         m.tabs[1].title = "plan".into();
         let draft = m.draft(r"see ^notes\ v1. and ^plan. now");
         assert_eq!((draft.refs, draft.title.as_str()), (vec!["notes v1.".to_string(), "plan".into()], "see and now"));
@@ -22855,8 +23480,8 @@ mod tests {
             Some(("claude".into(), true, None))
         );
         m.update(Action::SetAgents {
-            claude: Vec::new(),
-            codex: Vec::new(),
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
             default: Some("ana".into()),
             shows: View::Native,
         });
@@ -22979,7 +23604,7 @@ mod tests {
         // ↵ with no list open does what the pickers say.
         let plan = m.compose_plan().expect("open");
         assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
-        let effects = m.update(Action::ComposeEnter);
+        let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         // The task filed is the pickers' too.
         let task = m.tasks.list.last().expect("filed");
@@ -23132,7 +23757,12 @@ mod tests {
         // A saved agent as the default: ↵ starts nothing, and the box says so.
         m.update(Action::ComposePick { mark: '@', name: None });
         let saved = Some("ana".into());
-        m.update(Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: saved, shows: View::Native });
+        m.update(Action::SetAgents {
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
+            default: saved,
+            shows: View::Native,
+        });
         assert_eq!(m.compose_status().as_deref(), Some("↵ file; nothing starts · Esc"));
         // Closed, the sheet is gone with it.
         m.update(Action::CloseCompose);
@@ -23353,7 +23983,7 @@ mod tests {
         let (needs, later) = (m.card(1, now).unwrap(), m.card(4, now).unwrap());
         assert_eq!((needs.workspace.as_str(), needs.filed.as_deref()), ("1 tab · 0 panes", Some("3h")));
         assert_eq!((later.tags.as_slice(), later.priority), (&["#canvas".to_string(), ">app-2".into()][..], 1));
-        assert_eq!(later.workspace, "2 tabs · 0 panes");
+        assert_eq!(later.workspace, "1 tab · 1 pane");
         // List mode walks the headings and rows in the order drawn.
         m.update(Action::ToggleSection { section: Section::Tasks });
         let (heading, task) = (ListRow::Heading, ListRow::Task);
@@ -23839,22 +24469,6 @@ mod tests {
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
 
-    /// A session's space: no task, so nothing in front; ⌘⌥] / ⌘⌥[ still reach the transcript.
-    #[test]
-    fn in_a_sessions_space_the_rail_keys_start_from_the_top_or_the_foot() {
-        use crate::model::rail::RailItem;
-        let mut m = conversations();
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        m.update(Action::ListenFixture.sent_by(Origin::System));
-        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
-        assert_eq!((m.rail(), m.rail_selected(), m.drawer_collapsed()), (vec![RailItem::Transcript], None, false));
-        m.update(Action::TalkCycle { delta: 1 });
-        assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
-        m.show_listen(false);
-        m.update(Action::TalkCycle { delta: -1 });
-        assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
-    }
-
     /// A session another terminal holds is watched, read-only: what it did, no card, no turn;
     /// once idle it may be taken over, by the user's click.
     #[test]
@@ -23973,23 +24587,26 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_session_goes_on_with_it_in_the_drawer_where_it_started() {
+    fn opening_a_session_goes_on_with_it_in_its_pane_where_it_started() {
         let mut m = conversations();
-        let open = |m: &mut Model, runner: &str, id: &str| {
-            started(m, Action::SessionOpen { runner: runner.into(), id: id.into() })
+        // The agents it starts: its conversation's pane opening is none.
+        let open = |m: &mut Model, runner: &str, id: &str| -> Vec<Effect> {
+            let effects = started(m, Action::SessionOpen { runner: runner.into(), id: id.into() });
+            effects.into_iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect()
         };
         let idle = of_session("claude", IDLE);
         // Gone on with in the folder it started in, below the repository: `claude --resume`
-        // finds a session by its directory. No task, no pane, no tab: looked at in place.
+        // finds a session by its directory. No task; from Home, a space of its own, its
+        // conversation the one pane.
         assert_eq!(open(&mut m, "claude", IDLE), [resumed(idle.clone(), "claude", IDLE, "/code/app/crates/core")]);
-        assert_eq!((m.tasks.list.len(), m.panes.len(), m.tabs.len(), m.mode()), (0, 0, 1, Mode::Talk));
+        assert_eq!((m.tasks.list.len(), m.panes.len(), m.mode()), (0, 1, Mode::Talk));
+        assert_eq!((m.space(), m.talk_pane(&idle)), (&Owner::of(&idle), Some(1)));
         assert_eq!(m.talk, Some(Talk { task: idle.clone(), open: true, keys: true }));
         // Once: a second open, before the shell says it started and after, starts nothing.
         assert_eq!(open(&mut m, "claude", IDLE), []);
         m.update(Action::AgentStarted { task: idle.clone(), session: None, at: 1 }.sent_by(Origin::System));
         assert_eq!((open(&mut m, "claude", IDLE), m.agents.clone()), (vec![], vec![idle.clone()]));
-        // Over the space on show; it is at work only while its file says so.
-        assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&idle));
+        // It is at work only while its file says so.
         assert!(!m.talk_working(&idle));
         // Stop ends it; a click goes on with it again.
         assert_eq!(m.update(Action::TaskStop { id: idle.clone() }), [Effect::StopAgent { task: idle.clone() }]);
@@ -24190,6 +24807,10 @@ mod tests {
             past: Vec::new(),
         };
         let ask = |past: bool| Effect::ReadSession { runner: "claude".into(), id: HELD.into(), past };
+        // The agents started: opening a conversation's pane is no start.
+        let starts = |effects: Vec<Effect>| -> Vec<Effect> {
+            effects.into_iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect()
+        };
         // A task adopted from it, at work there: nothing to take over, until the stray is known.
         let adopted = || {
             let mut m = conversations();
@@ -24203,7 +24824,7 @@ mod tests {
         let mut m = adopted();
         let task = Subject::Task(1);
         assert_eq!(m.tasks.get(1).map(|t| t.state), Some(State::Running));
-        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert_eq!(starts(started(&mut m, Action::TaskTalk { id: 1 })), []);
         assert!(!m.take_over_ready(&task) && m.stray(&task).is_none());
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert!(m.take_over_ready(&task) && m.stray(&task).is_some());
@@ -24222,7 +24843,7 @@ mod tests {
         // A session no task has: gone on with as itself.
         let mut m = conversations();
         let held = of_session("claude", HELD);
-        assert_eq!(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() }), []);
+        assert_eq!(starts(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() })), []);
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
         assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
@@ -24301,9 +24922,16 @@ mod tests {
         let read = |m: &mut Model, text: serde_json::Value| {
             m.update(Action::SettingsRead { text: text.to_string(), written: false }.sent_by(Origin::System));
         };
-        let command = |effects: Vec<Effect>| match &effects[..] {
-            [Effect::StartAgent { command, .. }] => command.clone(),
-            _ => panic!("{effects:?}"),
+        // Its one start, beside its conversation's pane opening.
+        let command = |effects: Vec<Effect>| {
+            let mut starts = effects.iter().filter_map(|effect| match effect {
+                Effect::StartAgent { command, .. } => Some(command.clone()),
+                _ => None,
+            });
+            match (starts.next(), starts.next()) {
+                (Some(command), None) => command,
+                _ => panic!("{effects:?}"),
+            }
         };
         let line = |line: &str| Action::TaskFromLine {
             line: line.into(),
@@ -24365,18 +24993,24 @@ mod tests {
             (m.agents.clone(), m.talk.clone()),
             (vec![Subject::Task(1)], Some(Talk { task: Subject::Task(1), open: true, keys: true }))
         );
-        // The session's space is the task's now: its one empty tab, no shell.
-        assert_eq!((m.panes.len(), m.tabs.len(), m.tab_task()), (0, 2, Some(1)), "no shell tab");
+        // The session's space is the task's now: its one pane the conversation, no shell.
+        assert_eq!((m.panes.len(), m.tabs.len(), m.tab_task()), (1, 2, Some(1)), "no shell tab");
+        assert_eq!(m.talk_pane(&Subject::Task(1)).map(|id| m.panes.iter().any(|p| p.id == id)), Some(true));
         // Not open: the task's conversation, gone on with where the session started.
         m.update(Action::SetSessions {
             found: vec![Found { repo: "/code/app".into(), ..session("claude", HELD, "/code/app/web", false, 2_000) }],
             day: 0,
         });
-        assert_eq!(adopt(&mut m, "claude", HELD), [resumed(Subject::Task(2), "claude", HELD, "/code/app/web")]);
+        // Its one start, its conversation's pane opening beside it.
+        let starts: Vec<Effect> = adopt(&mut m, "claude", HELD)
+            .into_iter()
+            .filter(|effect| matches!(effect, Effect::StartAgent { .. }))
+            .collect();
+        assert_eq!(starts, [resumed(Subject::Task(2), "claude", HELD, "/code/app/web")]);
         assert_eq!(m.tasks.get(2).and_then(|task| task.repo.as_deref()), Some("/code/app"));
         // At work elsewhere: the task, its conversation with the note, no second program.
         let mut m = conversations();
-        assert_eq!(adopt(&mut m, "codex", BUSY), []);
+        assert!(adopt(&mut m, "codex", BUSY).iter().all(|effect| !matches!(effect, Effect::StartAgent { .. })));
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&Subject::Task(1)));
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
@@ -24386,7 +25020,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_second_conversation_on_show_is_kept_until_focused() {
         let mut m = conversations();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
@@ -24405,8 +25039,6 @@ mod tests {
         m.update(Action::Focus { pane: b });
         m.update(Action::PaneTabNew);
         assert_eq!(m.talks_kept(), [(a, idle)]);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        assert_eq!(m.talks_kept(), []);
     }
 
     /// Tabs in panes: a kept conversation in Terminal view is read from its session's file, to show
@@ -24415,8 +25047,8 @@ mod tests {
     fn with_tabs_in_panes_a_kept_terminal_conversation_is_read_from_its_file() {
         use crate::transcript::{Event, Text};
         let mut m = conversations();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Terminal });
         let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
@@ -24470,7 +25102,7 @@ mod tests {
         assert!(m.kept_transcript(&astray).is_some());
         assert_eq!(faces(&m, &astray), None, "never another's");
         // Native: its own transcript, none read from its file.
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Native });
         assert_eq!(m.talks_kept_read(), []);
     }
 
@@ -24479,7 +25111,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_adopting_a_session_keeps_its_conversation_pane() {
         let mut m = conversations();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let idle = of_session("claude", IDLE);
         // Looked at from a workspace: its pane there.
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
@@ -25164,7 +25796,7 @@ mod tests {
     fn with_tabs_in_panes_a_session_opened_at_home_gets_a_space_of_its_own() {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
         m.update(Action::SpaceOpen { space: Owner::Home });
@@ -25174,7 +25806,7 @@ mod tests {
         assert!(m.talk_pane(&shown).is_some(), "its conversation a pane");
         // A hidden one, its agent still in a city: no list has it, its space is made all the same.
         let mut m = cards_model(now);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let held = Found { held: true, active: true, ..session("claude", "h", "/code/app", false, now) };
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
         m.update(Action::SessionHide { runner: "claude".into(), id: "h".into() });
@@ -25586,6 +26218,8 @@ mod tests {
         m.update(Action::SessionAdopt { runner: "claude".into(), id: "a".into() });
         assert_eq!(agents(&m), (2, 0, 0), "two tasks run");
         // None left: the click does nothing.
+        // The box the task's empty tab opened put aside first: the click would put it aside.
+        m.update(Action::ComposeEscape);
         let before = format!("{m:?}");
         m.update(Action::TerminalAgentGo);
         assert_eq!(format!("{m:?}"), before);
@@ -25639,12 +26273,12 @@ mod tests {
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(click(&mut m, "there"), []);
         assert_eq!((m.list, m.mode(), m.focused), (Some(2), Mode::List, Some(2)), "after the heading and the first");
-        // Choosing it: its conversation in the drawer, no pane, no task. A client's opens nothing.
+        // Choosing it: its conversation in a pane, no task. A client's opens nothing.
         m.update(Action::ListChoose { axis: Right }.sent_by(Origin::Socket));
         assert_eq!((m.list, m.panes.len(), m.talk.is_none()), (Some(2), 2, true), "a client's opens nothing");
         m.update(Action::ListChoose { axis: Right });
         let there = Subject::Session { runner: "claude".into(), id: "there".into() };
-        assert_eq!((m.list, m.panes.len(), m.tasks.list.len()), (None, 2, 0));
+        assert_eq!((m.list, m.panes.len(), m.tasks.list.len()), (None, 3, 0));
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&there));
         // Looked at in place: no space of its own.
         assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&there));
@@ -25682,8 +26316,9 @@ mod tests {
         m.update(Action::SetSessions { found: found(), day: 0 });
         m.update(Action::SessionHide { runner: "codex".into(), id: "hidden".into() });
         m.update(Action::SessionAdopt { runner: "codex".into(), id: "adopted".into() });
-        // The workspace's: first after Home.
+        // The workspace's: first after Home. Its terminal shown, not the session's conversation over it.
         m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::Focus { pane: 2 });
         let panes = |m: &Model| m.sessions_bar().rows.iter().map(|row| (row.id.clone(), row.pane)).collect::<Vec<_>>();
         assert_eq!(panes(&m), [("here".to_string(), Some(2)), ("past".to_string(), None)], "an idle one is in no pane");
         // The picker, the new-task box, the key reference and visual mode keep the focus where it
@@ -26036,8 +26671,8 @@ mod tests {
         system(&mut m, Action::AgentExited { task: Subject::Task(3) });
         // The settings name the default agent.
         let codex = Action::SetAgents {
-            claude: Vec::new(),
-            codex: Vec::new(),
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
             default: Some("codex".into()),
             shows: View::Native,
         };
@@ -26171,7 +26806,7 @@ mod tests {
         // Adopted from a session at work in the user's own terminal: no second program on it.
         let link = sessions::Link { runner: "claude".into(), id: UUID.into(), state: Some(State::Running) };
         m.tasks.link(1, link);
-        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert_eq!(without_panes(started(&mut m, Action::TaskTalk { id: 1 })), []);
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
         // Ours: started, then gone. Its session never written: the next click starts a new one.
         m.tasks.unlink(1);
@@ -26195,6 +26830,8 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         started(&mut m, Action::TaskTalk { id: 1 });
+        // A pane in the task's space: ⌘N's box over it, not the one at an empty place's foot.
+        term(&mut m);
         m.update(Action::OpenCompose { text: "other".into() });
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
@@ -26214,7 +26851,8 @@ mod tests {
         assert_eq!((m.update(Action::ComposeEnter), line(&m), m.tasks.list.len()), (vec![], "fix #canvas ", 4));
         // Nothing to take: the task is added and its agent started, with the keyboard.
         let effects = m.update(Action::ComposeEnter);
-        assert!(matches!(effects[..], [Effect::StartAgent { task: Subject::Task(5), .. }]), "{effects:?}");
+        let starts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect();
+        assert!(matches!(starts[..], [Effect::StartAgent { task: Subject::Task(5), .. }]), "{effects:?}");
         assert_eq!(
             (m.tasks.list.len(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task())),
             (5, Mode::Talk, Some(5))
@@ -26331,8 +26969,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        // Its agent, in the drawer, with the keyboard, in its repository. Its space opens, one
-        // empty tab; nothing the user had changes.
+        // Its agent, in its conversation's pane, with the keyboard, in its repository. Its space
+        // opens, the conversation filling it; nothing the user had changes.
         let launch = agents::Launch {
             runner: RunnerId::Claude,
             model: None,
@@ -26351,9 +26989,14 @@ mod tests {
             brief: None,
             command: None,
         };
-        assert_eq!(m.update(Action::ComposeSubmit { open: true }), [agent]);
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(effects.first(), Some(&agent));
+        assert!(effects.contains(&Effect::TaskFill(1)), "{effects:?}");
         assert_eq!((m.compose.as_ref().map(Field::text), m.tab_task(), m.mode()), (None, Some(1), Mode::Talk));
-        assert_eq!((m.tabs.len(), m.layout.is_none(), m.tabs[0].layout.is_none()), (2, true, true));
+        let conversation = m.talk_pane(&Subject::Task(1));
+        assert!(conversation.is_some_and(|id| m.shown_panes().contains(&id)), "{:?}", m.layout);
+        assert_eq!((m.tabs.len(), m.tabs[0].layout.is_none()), (2, true));
+        let panes = m.panes.len();
         // No title: nothing is filed, nothing opens, the box stays.
         m.update(Action::OpenCompose { text: "p1".into() });
         assert_eq!(m.update(Action::ComposeSubmit { open: true }), []);
@@ -26368,7 +27011,7 @@ mod tests {
             by: None,
         };
         assert_eq!(m.update(theirs.sent_by(Origin::Socket)), []);
-        assert_eq!((m.tab_task(), m.tasks.list.len(), m.panes.len(), m.tabs.len()), (Some(1), 2, 0, 2));
+        assert_eq!((m.tab_task(), m.tasks.list.len(), m.panes.len(), m.tabs.len()), (Some(1), 2, panes, 2));
     }
 
     #[test]
@@ -27096,7 +27739,7 @@ mod tests {
         assert_eq!((m.space_title(m.space()), m.active, m.tabs.len()), ("app 2".to_string(), 1, 5));
         // A client's is the workspace selected last's: it makes none while there is one.
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right }.sent_by(Origin::Socket));
-        assert_eq!((m.space_title(m.space()), m.active, m.workbooks.list.len()), ("app 2".to_string(), 2, 3));
+        assert_eq!((m.space_title(m.space()), m.active, m.workbooks.list.len()), ("app 2".to_string(), 1, 3));
     }
 
     #[test]
@@ -27116,63 +27759,41 @@ mod tests {
     }
 
     #[test]
-    fn each_tab_keeps_its_own_panes_and_focus() {
-        let mut m = Model::default();
-        assert_eq!((m.tabs.len(), m.active), (1, 0));
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::Focus { pane: 1 });
-        m.update(Action::NewTab);
-        assert_eq!((m.active, m.layout.is_none(), m.focused), (1, true, None));
-        term(&mut m);
-        assert_eq!(m.layout.as_ref().unwrap().leaves(), [3]);
-        m.update(Action::SelectTab { index: 0 });
-        assert_eq!((m.layout.as_ref().unwrap().leaves(), m.focused), (vec![1, 2], Some(1)));
-        m.update(Action::CycleTab { delta: -1 });
-        assert_eq!((m.active, m.focused), (1, Some(3)));
-        assert_eq!(ids(&m), [1, 2, 3]);
-    }
-
-    #[test]
-    fn switching_tabs_parks_the_live_app() {
+    fn a_new_tab_over_the_live_app_parks_it() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
-        assert_eq!(m.update(Action::NewTab), [Effect::Parked(1)]);
-        assert_eq!(m.mode(), Mode::Normal);
+        // A tab in its pane: the app behind it is parked.
+        assert_eq!(m.update(Action::NewTab), [Effect::Parked(1), Effect::Opened(2)]);
+        // Its empty place offers the new-task box.
+        assert_eq!(m.mode(), Mode::Compose);
     }
 
     #[test]
     fn closing_a_tab_closes_its_panes_and_the_last_one_shows_home() {
         let mut m = Model::default();
         term(&mut m);
-        m.update(Action::NewTab);
         term(&mut m);
-        term(&mut m);
-        // Close the background tab: the active tab is untouched.
-        let effects = m.update(Action::CloseTab { index: Some(0) });
-        assert_eq!(effects, [Effect::Closed(Pane { id: 1, kind: Kind::Terminal, cwd: None, fit: None, owned: false })]);
-        assert_eq!((m.tabs.len(), m.active, m.focused), (2, 0, Some(3)));
-        // Close the last tab: its panes go, and Home is on show.
-        assert_eq!(m.update(Action::CloseTab { index: None }).len(), 2);
+        // A pane's tab kept behind goes with the rest.
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.update(Action::CloseTab { index: None }).len(), 3);
         assert_eq!((m.tabs.len(), m.panes.len(), m.layout.is_none()), (1, 0, true));
         assert_eq!((m.tabs[0].id, m.space()), (HOME_TAB, &Owner::Home));
     }
 
     #[test]
-    fn closing_a_pane_moves_focus_within_its_tab() {
+    fn closing_a_pane_moves_focus_within_its_tabs() {
         let mut m = Model::default();
         term(&mut m);
         term(&mut m);
-        m.update(Action::NewTab);
-        term(&mut m);
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::Close { pane: Some(2) });
-        assert_eq!(m.focused, Some(1)); // not pane 3, which is in the other tab
-        // A pane closed in a background tab leaves that tab's tree.
+        m.update(Action::PaneTabNew);
         m.update(Action::Close { pane: Some(3) });
-        m.update(Action::SelectTab { index: 1 });
-        assert_eq!((m.layout.is_none(), m.focused), (true, None));
+        assert_eq!(m.focused, Some(2)); // its pane's tab, not pane 1 beside it
+        // A tab kept behind, closed, leaves its pane's tabs; the one shown stays.
+        m.update(Action::PaneTabNew);
+        m.update(Action::Close { pane: Some(2) });
+        let shown = (m.layout.as_ref().map(Node::leaves), m.focused, m.stacks.is_empty());
+        assert_eq!(shown, (Some(vec![1, 4]), Some(4), true));
     }
 
     #[test]
@@ -27192,7 +27813,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_users_pointer_drags_a_divider_in_any_tab() {
+    fn only_the_users_pointer_drags_a_divider_in_any_workspace() {
         let mut m = Model::default();
         term(&mut m);
         term(&mut m);
@@ -27215,12 +27836,12 @@ mod tests {
         // An evened split is not as the drag left it: the hold is over.
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
         assert_eq!(shares(&m), [(1, 50.0), (2, 50.0)]);
-        // A background tab's divider moves too.
+        // A background workspace's divider moves too.
         m.update(Action::DividerHold { pane: 1, axis: Right });
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
-        m.update(Action::NewTab);
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.4 });
-        m.update(Action::SelectTab { index: 0 });
+        m.update(Action::SpaceOpen { space: WORKSPACE });
         assert_eq!(shares(&m), [(1, 40.0), (2, 60.0)]);
     }
 
@@ -27292,7 +27913,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::MovePane { pane: Some(1), tab: 1 },
         ];
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         m.update(Action::SelectTab { index: 0 });
         m.update(Action::Focus { pane: 2 });
         for action in moves {
@@ -27350,7 +27971,7 @@ mod tests {
     }
 
     #[test]
-    fn fit_reaches_a_pane_in_a_background_tab_and_the_shell_reports_only_a_new_measure() {
+    fn fit_reaches_a_pane_in_a_background_space_and_the_shell_reports_only_a_new_measure() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Open { kind: app(2), axis: Right, beside: None });
@@ -27361,13 +27982,12 @@ mod tests {
         assert!(!m.wants_changed(2, measure.0, measure.1, measure.2));
         assert!(m.wants_changed(2, measure.0, measure.1, [494., 766.]), "it fits now: the hint must go");
         assert!(!m.wants_changed(9, measure.0, measure.1, measure.2), "no such pane");
-        // Another tab comes forward; the pane is fitted where it is, and its tab stays behind.
-        m.update(Action::NewTab);
-        assert_eq!(m.active, 1);
+        // Home comes forward; the pane is fitted where it is, and its workspace stays behind.
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(m.fit_refusal(Some(2)), None);
         m.update(Action::Fit { pane: Some(2) });
-        assert_eq!(m.active, 1);
-        m.update(Action::SelectTab { index: 0 });
+        assert_eq!(m.space(), &Owner::Home);
+        m.update(Action::SpaceOpen { space: WORKSPACE });
         assert_eq!(shares(&m), [(1, 38.0), (2, 62.0)]);
     }
 
@@ -27391,7 +28011,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         term(&mut m);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         m.update(Action::SelectTab { index: 0 });
         m.update(Action::Enter { pane: 1 });
@@ -27412,7 +28032,7 @@ mod tests {
         assert_eq!((m.layout.is_none(), m.focused), (true, None));
         // A pane that arrives beside a live app takes focus, so the app gives the keyboard back.
         m.update(Action::SelectTab { index: 1 });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         m.update(Action::Enter { pane: 1 });
         assert_eq!(m.update(Action::MovePane { pane: Some(4), tab: 1 }), [Effect::Parked(1)]);
@@ -27469,85 +28089,32 @@ mod tests {
         // A terminal beside it (⌘D would fill it: it is alone).
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: Some(2) });
-        m.update(Action::NewTab);
         term(&mut m);
         // An edge of the empty pane 1: 3 lands beside it. It is not put into it, as `Open` would.
         m.update(Action::DropPane { source: 3, target: 1, zone: Zone::Bottom });
-        assert_eq!(m.tab_panes(), [vec![1, 3, 2], vec![], vec![]]);
+        assert_eq!(m.tab_panes(), [vec![1, 3, 2], vec![]]);
         assert_eq!((m.pane(1).map(|p| &p.kind), m.focused), (Some(&Kind::Empty), Some(3)));
-        // The centre: the empty pane trades places like any other, and can be the one dragged.
+        // The centre: a pane joins the empty pane's tabs like any other's, shown in its place; the
+        // empty one is kept behind it, still empty.
         m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Center });
-        m.update(Action::DropPane { source: 1, target: 3, zone: Zone::Left });
-        assert_eq!((m.tab_panes()[0].clone(), m.focused), (vec![2, 1, 3], Some(1)));
+        assert_eq!((m.layout.as_ref().map(Node::leaves), m.focused), (Some(vec![2, 3]), Some(2)));
+        assert_eq!((m.stacked_behind(1), m.pane(1).map(|p| &p.kind)), (true, Some(&Kind::Empty)));
         assert_eq!(ids(&m), [1, 2, 3]);
     }
 
     #[test]
-    fn a_drop_leaves_an_empty_tab_and_a_tab_it_empties_is_empty_and_none_is_home() {
+    fn a_pane_dropped_on_the_centre_joins_its_tabs_and_a_live_app_stays_live() {
         let mut m = Model::default();
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::NewTab);
-        // The tab on show has no panes. A drop between panes of the other tab (the socket can
-        // name them) brings that tab forward.
-        assert!(m.layout.is_none() && m.home(&[]).is_none());
-        m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Top });
-        assert_eq!((m.active, m.focused, m.layout.is_some()), (0, Some(2), true));
-        // The only pane of a tab dropped in another tab: the view follows the pane, and the tab
-        // it left is empty when it is shown again: the workspace's, not Home.
-        m.update(Action::SelectTab { index: 1 });
-        term(&mut m);
-        m.update(Action::DropPane { source: 3, target: 1, zone: Zone::Right });
-        assert_eq!((m.tab_panes(), m.active), (vec![vec![2, 1, 3], vec![], vec![]], 0));
-        assert!(m.layout.is_some());
-        m.update(Action::SelectTab { index: 1 });
-        assert!(m.layout.is_none() && m.home(&[]).is_none() && m.space() == &WORKSPACE);
-        // A pane moved to Home's own tab (the socket can name its place) is not Home's: a tab
-        // of the workspace selected last.
-        m.update(Action::MovePane { pane: Some(3), tab: 2 });
-        assert_eq!((m.tab_panes(), m.active), (vec![vec![2, 1], vec![], vec![3], vec![]], 2));
-        assert_eq!((m.space(), m.space_tabs(&Owner::Home)), (&WORKSPACE, vec![3]));
-    }
-
-    #[test]
-    fn a_pane_dropped_on_the_centre_swaps_and_a_live_app_stays_live() {
-        let mut m = Model::default();
-        // Without pane tabs: a drop on the centre swaps.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         term(&mut m);
         m.update(Action::Enter { pane: 1 });
-        // The dragged pane is live: it stays so, and the shell re-places its window.
+        // The dragged pane is live: it stays so, shown in 2's place, and the shell re-places its window.
         assert_eq!(m.update(Action::DropPane { source: 1, target: 2, zone: Zone::Center }), []);
-        assert_eq!(m.layout.as_ref().unwrap().leaves(), [2, 1]);
+        assert_eq!(m.layout.as_ref().unwrap().leaves(), [1]);
         assert_eq!((m.focused, m.live), (Some(1), Some(1)));
         // Another pane dropped beside it takes focus, so the app gives the keyboard back.
         assert_eq!(m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Bottom }), [Effect::Parked(1)]);
         assert_eq!((m.focused, m.live), (Some(2), None));
-    }
-
-    #[test]
-    fn a_drop_reaches_across_tabs_and_brings_the_panes_tab_forward() {
-        let mut m = Model::default();
-        // Without pane tabs: a drop on the centre swaps.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::NewTab);
-        term(&mut m);
-        // 1, focused in the background tab, swaps with 3 of the tab on show: 1 comes to this
-        // tab, and the other tab focuses 3.
-        m.update(Action::Focus { pane: 1 });
-        m.update(Action::SelectTab { index: 1 });
-        m.update(Action::DropPane { source: 1, target: 3, zone: Zone::Center });
-        assert_eq!(m.tab_panes(), [vec![3, 2], vec![1], vec![]]);
-        assert_eq!((m.active, m.focused), (1, Some(1)));
-        m.update(Action::SelectTab { index: 0 });
-        assert_eq!(m.focused, Some(3));
-        // 1 lands beside 2 in the tab on show; the tab it left is empty and stays.
-        m.update(Action::DropPane { source: 1, target: 2, zone: Zone::Left });
-        assert_eq!(m.tab_panes(), [vec![3, 1, 2], vec![], vec![]]);
-        assert_eq!((m.active, m.focused, m.tabs.len()), (0, Some(1), 3));
     }
 
     #[test]
@@ -27564,11 +28131,10 @@ mod tests {
         let task = m.tasks.list[0].id;
         m.update(Action::SpaceOpen { space: Owner::Task { id: task } });
         term(&mut m);
-        m.update(Action::NewTab);
         term(&mut m);
         // Place 0 on the bar is the workspace's first tab: it comes first on the row.
         m.update(Action::MovePane { pane: None, tab: 0 });
-        assert_eq!(m.tab_panes(), [vec![1, 3], vec![2], vec![], vec![]]);
+        assert_eq!(m.tab_panes(), [vec![1, 3], vec![2], vec![]]);
         assert_eq!((m.active, m.tab_task()), (0, None));
     }
 
@@ -27576,7 +28142,7 @@ mod tests {
     fn adopt_joins_the_tab_of_its_sibling() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         // DevTools appears for the app in the background tab.
         m.update(Action::Adopt { kind: app(9), beside: Some(1), seen: None });
@@ -27594,21 +28160,25 @@ mod tests {
         m.update(Action::ClosePicker);
         assert_eq!(m.tabs.len(), 2);
         m.update(Action::OpenPicker { axis: Right, new_tab: true, items: vec![PickItem::Terminal] });
+        // A tab of the focused pane.
         assert_eq!(m.update(Action::PickerChoose { index: None }), [Effect::Opened(2)]);
-        assert_eq!((m.tabs.len(), m.active, m.layout.as_ref().unwrap().leaves()), (3, 1, vec![2]));
+        assert_eq!((m.tabs.len(), m.layout.as_ref().unwrap().leaves()), (2, vec![2]));
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
     }
 
     #[test]
-    fn entering_a_background_app_pane_shows_its_tab() {
+    fn entering_an_app_pane_kept_behind_shows_its_tab() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        m.update(Action::NewTab);
-        term(&mut m);
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.layout.as_ref().map(Node::leaves), Some(vec![2]));
         assert_eq!(m.update(Action::Enter { pane: 1 }), [Effect::Live(1)]);
-        assert_eq!((m.active, m.focused, m.live), (0, Some(1), Some(1)));
-        assert_eq!(m.tab_panes(), [vec![1], vec![2], vec![]]);
-        // Active tab or background tab: each pane names its own tab.
-        assert_eq!((m.tab_of(1), m.tab_of(2), m.tab_of(9)), (Some(m.tabs[0].id), Some(m.tabs[1].id), None));
+        assert_eq!((m.focused, m.live, m.layout.as_ref().map(Node::leaves)), (Some(1), Some(1), Some(vec![1])));
+        // Shown or kept behind: each pane names its tab.
+        assert_eq!(
+            (m.tab_of(1), m.tab_of(2), m.tab_of(9)),
+            (Some(m.tabs[m.active].id), Some(m.tabs[m.active].id), None)
+        );
     }
 
     #[test]
@@ -27652,6 +28222,7 @@ mod tests {
         });
         let id = m.tasks.list[0].id;
         m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
             (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
         let keys = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.keys);
@@ -27947,10 +28518,11 @@ mod tests {
         assert_eq!(m.focus_terminal(false), None, "another app is in front");
         m.update(Action::Focus { pane: 1 });
         assert_eq!(m.focus_terminal(true), Some(1));
-        // Another tab: none of this one's terminals.
+        // Another tab in its pane: no terminal on show there.
         m.update(Action::NewEmptyTab);
+        m.update(Action::ComposeEscape);
         assert_eq!(m.focus_terminal(true), None);
-        m.update(Action::SelectTab { index: 0 });
+        m.update(Action::PaneTabStep { delta: -1 });
         assert_eq!(m.focus_terminal(true), Some(1));
         // The key reference over the panes takes the keyboard.
         m.update(Action::ToggleKeys);
@@ -28131,6 +28703,24 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
+                    Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
+                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::USERS_ALONE)
+                    }
+                    Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::MachinesPair
+                    | Action::MachinesPairConfirm
+                    | Action::MachinesPairCancel
+                    | Action::MachineOpen { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::PAIRS_ALONE)
+                    }
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                        Some(crate::workers::LINKS_ALONE)
+                    }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -28195,14 +28785,21 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskBarAnswer { .. }
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -28220,6 +28817,7 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }
@@ -28269,8 +28867,23 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
+                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(viewer::SHELLS_ALONE)
+                    }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::Close { pane }
+                        if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
+                    {
+                        Some(editing::CLOSES_ALONE)
+                    }
+                    Action::CloseTab { index } if origin == Origin::Socket && m.tab_unsaved(*index).is_some() => {
+                        Some(editing::CLOSES_ALONE)
                     }
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
@@ -28374,6 +28987,9 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
+                        pane_record::refusal(action, origin)
+                    }
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }

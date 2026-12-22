@@ -744,7 +744,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
     assert_eq!(otto.call(json!({"cmd": "leave"}))["mode"], "normal");
     parked("the window to park after leaving");
     no_clicks("after leaving");
-    assert_eq!(drag_pane(1, 2, 0.5, 0.5)["state"]["layout"], split("right", 2, 1));
+    assert_eq!(drag_pane(1, 2, 0.9, 0.5)["state"]["layout"], split("right", 2, 1));
     parked("the window to park after the swap");
 
     // Another app's window over ottospace: the canary's second, which is no pane.
@@ -778,8 +778,8 @@ fn a_hosted_pane_is_dragged_by_its_header() {
         // A release not taken would make the drag rightly go on: a finger cannot do that.
         released(to[0], to[1]);
         // A press on ottospace brings its window forward, and the pointer is its own until the
-        // release: the pane is dropped where the other window was (the centre of 1: a swap), and
-        // that window gets nothing.
+        // release: the pane is dropped where the other window was (the centre of 1: it joins 1's
+        // tabs, shown), and that window gets nothing.
         let held = || {
             let s = state();
             let held = json!({
@@ -789,7 +789,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
             format!("{held}; {}; canary windows {}", in_front(), canary.call(json!({"cmd": "state"}))["windows"])
         };
         let dropped =
-            wait_or("the drop", held, || Some(state()).filter(|s| s["state"]["layout"] == split("right", 1, 2)));
+            wait_or("the drop", held, || Some(state()).filter(|s| s["state"]["layout"] == json!({"leaf": 2})));
         assert_eq!((dropped["drag"].clone(), dropped["state"]["focused"].clone()), (Value::Null, json!(2)));
         assert_eq!(canary_window(1)["clicks"], json!([]), "the release did not reach the other window");
     } else {
@@ -1138,11 +1138,11 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
     }
     wait("its hint", &|| hinted().then_some(cut));
     let inner = ratio(&["split", "b", "split", "ratio"]);
-    otto.call(json!({"cmd": "new_tab"}));
-    assert_eq!(state()["state"]["active"], 1);
+    // Its workspace in the background: Home on show.
+    assert!(otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}))["home"].is_object());
     otto.call(json!({"cmd": "fit", "pane": 3}));
-    assert_eq!(state()["state"]["active"], 1, "its tab stays in the background");
-    otto.call(json!({"cmd": "select_tab", "index": 0}));
+    assert!(state()["home"].is_object(), "its workspace stays in the background");
+    otto.call(json!({"cmd": "select_space", "index": 0}));
     assert!(ratio(&["split", "b", "split", "ratio"]).as_f64() < inner.as_f64(), "the split moved: was {inner}");
     wait("pane 3 to have its window's width again", &|| pane(3).filter(|b| close(b[2], min_width)));
 }
@@ -1350,8 +1350,11 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     assert_eq!(state()["state"]["back_to"], 1);
 
     // The window takes a title the rules say to leave alone: it is not captured again. (Back to
-    // the pane's space: the workspace made for the app.)
-    key("cmd-ctrl-1");
+    // the app's pane, a tab behind the task's conversation, the box put aside.)
+    if state()["mode"] == "compose" {
+        key("escape");
+    }
+    otto.call(json!({"cmd": "focus", "pane": 1}));
     canary.call(json!({"cmd": "retitle", "index": 0, "title": "Private notes"}));
     let refused = wait_for("the capture to be refused", || {
         let mut stream = UnixStream::connect(&otto.socket).ok()?;
@@ -1502,7 +1505,7 @@ fn the_inspector_reads_a_hosted_canary_window_and_counts_its_roles() {
     let roles: Vec<&str> = counts["roles"].as_array().unwrap().iter().filter_map(|r| r[0].as_str()).collect();
     assert!(roles.contains(&"AXWindow") && roles.contains(&"AXButton"), "{roles:?}");
     // `ax_tree` is as it was: what the inspector reads more of is not in its reply.
-    let tree = otto.call(json!({"cmd": "ax_tree"})).to_string();
+    let tree = otto.call(json!({"cmd": "ax_tree", "pane": 1})).to_string();
     assert!(!tree.contains("\"focused\"") && !tree.contains("\"settable\"") && !tree.contains("\"identifier\""));
     // It goes with its pane.
     assert!(otto.call(json!({"cmd": "close"}))["inspector"].is_null());
@@ -2096,14 +2099,10 @@ fn a_notice_moves_no_hosted_window_and_floats_over_a_live_one() {
     // A workspace closed, then back in the app: its Undo floats too, and the user's click on it
     // takes the workspace back.
     assert_eq!(otto.call(json!({"cmd": "leave"}))["mode"], "normal");
-    let sneak = otto.call(json!({"cmd": "sneak"}));
-    otto.call(json!({"cmd": "key", "keys": "escape"}));
-    let targets = sneak["sneak"]["targets"].as_array().cloned().unwrap_or_default();
-    let plus = targets.iter().find(|t| t["source"]["id"] == "top:new_workspace").expect("the top row's +");
-    let (px, py) = (plus["frame"]["x"].as_f64().unwrap() + 4., plus["frame"]["y"].as_f64().unwrap() + 4.);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "x": px, "y": py, "as": "user"}));
-    }
+    // A new workspace by the user's ⌘T at Home, its box put aside.
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     // The spaces on the top row: a closed one is off it while its Undo stands.
     let spaces =
         |s: &Value| s["spaces"].as_array().map(|all| all.iter().filter(|space| space["hidden"] != true).count());
@@ -2781,6 +2780,10 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     // A point of a labelled control (`fx`, `fy` of its frame), from one pass of sneak mode.
     let control = |id: &str, fx: f64, fy: f64| -> [f64; 2] {
+        // A client's sneak is refused over an empty place's box: the user's Esc puts it aside.
+        if state()["compose_placed"] == true {
+            user_key("escape");
+        }
         let reply = otto.call(json!({"cmd": "sneak"}));
         otto.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().cloned().unwrap_or_default();
@@ -2856,7 +2859,12 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     assert_eq!(mode, 0o600, "{look}");
     assert!(std::fs::read(&png).expect("the picture").starts_with(b"\x89PNG"));
 
-    // The user's Off (⌘⌃V, ↵ on Off): the next read refused, the pictures gone.
+    // The user's Off (⌘⌃V, ↵ on Off) on the app's pane (the task's conversation had the keys):
+    // the next read refused, the pictures gone.
+    if state()["state"]["talk"]["keys"] == true {
+        user_key("cmd-l");
+    }
+    otto.call(json!({"cmd": "focus", "pane": pane}));
     user_key("cmd-ctrl-v");
     user_key("enter");
     assert_eq!(state()["state"]["agent_mode"]["panes"][&id]["level"], "off");
@@ -3300,4 +3308,39 @@ fn a_killed_ottospace_has_its_guardian_turn_off_the_accessibility_mode_it_turned
     assert_eq!(manual()["offs"], 1);
     wait_for("the record to be cleared", || (record() == "[]").then_some(()));
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Desktop tools: an agent's `window_place` moves a real canary window (in no pane) to a rect of
+/// its display's `visible` area, clamped to it, and `layout_undo` puts it back where it was.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn an_agent_places_a_real_window_and_undo_puts_it_back() {
+    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-place", "CANARY_SOCKET", &[]);
+    // Each canary window's frame, as Accessibility has it.
+    let frames = || -> Vec<[f64; 4]> {
+        let windows = canary.call(json!({"cmd": "state"}))["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().filter_map(|w| rect(&w["frame"])).collect()
+    };
+    wait_for("the canary window", || frames().first().copied());
+    // A second one: whichever is in front, the other is one the user is not in.
+    canary.call(json!({"cmd": "open_window"}));
+    wait_for("two canary windows", || (frames().len() == 2).then_some(()));
+    let otto = otto_for(&canary, "otto-place", &[("OTTOSPACE_FEATURES", "desktop_tools")]);
+    let listed = wait_for("the canary's windows listed", || {
+        let windows = otto.call(json!({"cmd": "windows"}))["windows"].as_array().cloned().unwrap_or_default();
+        windows.into_iter().filter(|w| w["front"] == json!(false)).last().filter(|w| w["display"].is_u64())
+    });
+    let at = |v: &Value| [v["x"].as_f64(), v["y"].as_f64(), v["w"].as_f64(), v["h"].as_f64()].map(Option::unwrap);
+    let was = at(&listed["frame"]);
+    let displays = otto.call(json!({"cmd": "displays"}));
+    let visible = at(&displays["displays"][listed["display"].as_u64().unwrap() as usize]["visible"]);
+    let has = |want: [f64; 4]| frames().iter().any(|f| (0..4).all(|i| close(f[i], want[i])));
+    // Too tall: as tall as the area, at its top.
+    let placed = otto.call(json!({"cmd": "window_place", "window": listed["id"], "rect": [40, 30, 520, 99999]}));
+    let to = [visible[0] + 40.0, visible[1], 520.0, visible[3]];
+    assert_eq!(at(&placed["moves"][0]["frame"]), to, "{placed}");
+    wait_or("the canary window moved", || format!("{:?}", frames()), || has(to).then_some(()));
+    let undone = otto.call(json!({"cmd": "layout_undo"}));
+    assert_eq!(at(&undone["moves"][0]["frame"]), was, "{undone}");
+    wait_or("the canary window back", || format!("{:?}", frames()), || has(was).then_some(()));
 }

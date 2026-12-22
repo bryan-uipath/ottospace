@@ -7,7 +7,6 @@ use crate::ax::Frame;
 use crate::capture::{self, Content, Facts, MAX_MATERIALS, Marks, Material, Open, Shape, Shot, Source};
 use crate::complete::Enter;
 use crate::edit::Field;
-use crate::features::Feature;
 use crate::model::comment::ScreenWindow;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
 use crate::tasks::{MAX_TITLE, TaskId};
@@ -183,9 +182,9 @@ impl Model {
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
-        // Tabs in panes: no drawer holds a draft. The capture key's is the box's, as ✎'s, the box
-        // opening centred if it is closed.
-        let key = !pen && self.features.on(Feature::PaneTabs) && self.capture.as_ref().is_none_or(|bar| bar.boxed);
+        // No drawer holds a draft. The capture key's is the box's, as ✎'s, the box opening centred
+        // if it is closed.
+        let key = !pen && self.capture.as_ref().is_none_or(|bar| bar.boxed);
         if key && self.compose.is_none() {
             self.open_box(String::new(), false, effects);
         }
@@ -487,11 +486,10 @@ impl BlockTaken {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ax::{Frame, Source as Own, Target};
     use crate::capture::{Shape, Tool};
     use crate::edit::Edit;
     use crate::layout::Axis::Right;
-    use crate::model::{Mode, Origin, PickItem, Running};
+    use crate::model::{Mode, Origin, PickItem};
 
     fn app(window: u32) -> Kind {
         Kind::App { window, title: "old title".into(), bundle: Some("com.example.chat".into()), name: "Chat".into() }
@@ -549,8 +547,12 @@ mod tests {
         Effect::CaptureDropped { draft: "draft-1".into(), material }
     }
 
+    fn dropped_of(draft: &str) -> Effect {
+        Effect::CaptureDropped { draft: draft.into(), material: None }
+    }
+
     #[test]
-    fn the_capture_key_freezes_the_pane_in_use_and_opens_the_bar() {
+    fn the_capture_key_freezes_the_pane_in_use_and_opens_the_box() {
         let mut m = terminal_and_app();
         assert_eq!(start(&mut m, None), [snapshot(1, 1)]);
         assert_eq!(
@@ -574,31 +576,35 @@ mod tests {
         assert_eq!(start(&mut m, Some(1)), [snapshot(3, 1)]);
         assert_eq!((bar(&m).materials.len(), bar(&m).annotating, m.back_to), (3, Some(3), Some(2)));
         assert_eq!(bar(&m).draft, "draft-1", "one draft: the first name stays");
-        // The way back enters the app; its window would cover a picture of it, so annotating ends.
+        // The way back enters the app; its window would cover a picture of it, so annotating ends,
+        // the round as ↵ ends it: the box takes the keys back, the app parked again.
         m.update(Action::CaptureEdit { material: 2 });
         let effects = m.update(Action::CaptureBack);
-        assert_eq!((effects, m.mode(), m.back_to), (vec![Effect::Live(2)], Mode::App, None));
+        assert_eq!((effects, m.mode(), m.back_to), (vec![Effect::Live(2), Effect::Parked(2)], Mode::Compose, None));
         assert_eq!((bar(&m).annotating, bar(&m).materials.len()), (None, 3));
     }
 
     #[test]
-    fn with_nothing_to_capture_the_key_only_opens_the_bar() {
+    fn with_nothing_to_capture_the_key_only_opens_the_box() {
+        // The box opens with no draft: an empty one is dropped at once.
+        let materials = |m: &Model| m.capture.as_ref().map(|bar| bar.materials.len());
         let mut m = Model::default();
-        assert_eq!(start(&mut m, None), []);
-        assert_eq!((m.mode(), bar(&m).typing, bar(&m).materials.len()), (Mode::Compose, true, 0));
+        assert_eq!(start(&mut m, None), [dropped(None)]);
+        assert_eq!((m.mode(), m.compose_keys(), materials(&m)), (Mode::Compose, true, None));
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
-        assert_eq!((start(&mut m, None), m.mode()), (vec![], Mode::Compose));
+        assert_eq!((start(&mut m, None), m.mode()), (vec![dropped(None)], Mode::Compose));
         // A window the rules say to leave alone is never captured.
         let mut m = terminal_and_app();
         let ignored = vec![Facts { pane: 2, ignored: true, ..Facts::default() }];
         let word = "k3f9a2c41b7d".into();
         let effects =
             m.update(Action::CaptureStart { pane: Some(2), draft: "d".into(), word, facts: ignored, images: true });
-        assert_eq!((effects, bar(&m).materials.len(), m.mode()), (vec![], 0, Mode::Compose));
-        // Nor a pane of another tab, which is not drawn.
-        m.update(Action::NewTab);
-        assert_eq!((start(&mut m, Some(1)), bar(&m).materials.len()), (vec![], 0));
+        assert_eq!((effects, materials(&m), m.mode()), (vec![dropped_of("d")], None, Mode::Compose));
+        // Nor a pane kept behind another tab, which is not drawn.
+        m.update(Action::CloseCompose);
+        m.update(Action::PaneTabNew);
+        assert_eq!((start(&mut m, Some(1)), materials(&m)), (vec![dropped(None)], None));
         // A draft holds only so many captures.
         let mut m = terminal_and_app();
         for _ in 0..MAX_MATERIALS + 2 {
@@ -634,81 +640,23 @@ mod tests {
         assert_eq!(shapes(&m, 1)[2], Shape::Box { rect: [0.0, 0.5, 0.25, 0.25] });
         m.update(Action::AnnotateRemove);
         assert_eq!(shapes(&m, 1).len(), 2);
-        // Esc leaves, keeping what was drawn: also a note still being typed.
+        // ↵ leaves for the box's line, keeping what was drawn: also a note still being typed.
         drag(&mut m, [0.5, 0.125], [0.5, 0.125]);
         typed(&mut m, "and here");
-        m.update(Action::AnnotateLeave { title: false });
-        assert_eq!((m.mode(), shapes(&m, 1).len(), bar(&m).annotating), (Mode::Normal, 3, None));
-        // Its row in the bar annotates it again; ↵ leaves for the title.
-        m.update(Action::CaptureEdit { material: 1 });
-        assert_eq!(m.mode(), Mode::Annotate);
         m.update(Action::AnnotateLeave { title: true });
-        assert_eq!((m.mode(), m.field().map(|(of, _)| of)), (Mode::Compose, Some("compose")));
-        // A press on the picture gives the keys back to annotate mode.
-        m.update(Action::CaptureEdit { material: 1 });
-        m.update(Action::CaptureTitle);
-        assert_eq!((m.mode(), bar(&m).annotating), (Mode::Compose, Some(1)));
-        drag(&mut m, [0.5, 0.5], [0.75, 0.75]);
-        assert_eq!((m.mode(), shapes(&m, 1).len()), (Mode::Annotate, 4));
-    }
-
-    fn controls() -> Vec<Target> {
-        let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
-        vec![Target { frame, source: Own::Own { id: "rail:apps".into() }, clip: None, key: None }]
-    }
-
-    #[test]
-    fn the_bar_is_not_a_box_the_workspace_stays_in_use_beside_it() {
-        let mut m = terminal_and_app();
-        start(&mut m, None);
-        m.update(Action::AnnotateLeave { title: true });
-        typed(&mut m, "fix it");
-        // The user's pane action runs, and takes the keyboard from the title. The draft stays.
-        m.update(Action::Split { axis: Right, kind: Kind::Empty });
-        assert_eq!((m.panes.len(), m.mode(), title(&m)), (3, Mode::Normal, Some("fix it")));
-        // ⌘N goes to the draft's title: one draft at a time.
-        m.update(Action::OpenCompose { text: "another".into() });
-        assert_eq!((m.mode(), title(&m), bar(&m).materials.len()), (Mode::Compose, Some("fix it"), 1));
-        // A client's pane request runs and leaves the title the keys. (Its `compose` the shell
-        // refuses: the text would be lost.)
-        m.update(Action::Split { axis: Right, kind: Kind::Empty }.sent_by(Origin::Socket));
-        assert_eq!((m.panes.len(), m.mode(), title(&m)), (4, Mode::Compose, Some("fix it")));
-        // The picker opens over the workspace as ever, and the title has the keys again after it.
-        m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
-        assert_eq!(m.mode(), Mode::Pick);
-        m.update(Action::ClosePicker);
-        assert_eq!(m.mode(), Mode::Compose);
-        // Sneak mode starts where its labels can be typed: not from the title, as from the box.
-        m.update(Action::Sneak { targets: controls() });
-        assert_eq!(m.mode(), Mode::Compose);
-        m.update(Action::Focus { pane: 1 });
-        m.update(Action::Sneak { targets: controls() });
-        assert_eq!((m.mode(), m.capture.is_some()), (Mode::Sneak, true));
-        m.update(Action::LeaveSneak);
-        // The quit question comes over it, and "no" leaves the draft as it was.
-        m.update(Action::QuitAsked { running: vec![Running { pane: 1, program: None, background: false }] });
-        assert_eq!(m.mode(), Mode::Confirm);
-        m.update(Action::QuitCancel);
-        assert_eq!((m.mode(), title(&m), bar(&m).materials.len()), (Mode::Normal, Some("fix it"), 1));
-        // Under the question the capture key answers no, and captures nothing.
-        m.update(Action::QuitAsked { running: vec![Running { pane: 1, program: None, background: false }] });
-        assert_eq!((start(&mut m, None), m.confirm.is_none(), bar(&m).materials.len()), (vec![], true, 1));
-        // The draft is no tab's: it survives a change of tab.
-        m.update(Action::NewTab);
-        assert_eq!((title(&m), bar(&m).materials.len()), (Some("fix it"), 1));
+        assert_eq!((m.mode(), shapes(&m, 1).len(), bar(&m).annotating), (Mode::Compose, 3, None));
+        assert_eq!(m.field().map(|(of, _)| of), Some("compose"));
     }
 
     #[test]
     fn a_picture_is_annotated_only_while_its_pane_is_on_show() {
+        // A tab over its pane: the picture is put away, the capture kept, the box has the keys.
         let mut m = terminal_and_app();
         start(&mut m, None);
-        m.update(Action::NewTab);
-        assert_eq!((m.mode(), bar(&m).annotating, bar(&m).materials.len()), (Mode::Normal, None, 1));
-        m.update(Action::CaptureEdit { material: 1 });
-        assert_eq!(m.mode(), Mode::Normal, "its pane is in another tab");
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::CaptureEdit { material: 1 });
-        assert_eq!(m.mode(), Mode::Annotate);
+        m.update(Action::PaneTabNew);
+        assert_eq!((m.mode(), bar(&m).annotating, bar(&m).materials.len()), (Mode::Compose, None, 1));
+        let mut m = terminal_and_app();
+        start(&mut m, None);
         // Another pane's app takes the keyboard: the picture stays, and the mode comes back.
         m.update(Action::Enter { pane: 2 });
         assert_eq!((m.mode(), bar(&m).annotating), (Mode::App, Some(1)));
@@ -716,9 +664,7 @@ mod tests {
         assert_eq!(m.mode(), Mode::Annotate);
         // The pane closes: the capture is kept, with nothing to draw it over.
         m.update(Action::Close { pane: Some(1) });
-        assert_eq!((m.mode(), bar(&m).annotating, bar(&m).materials.len()), (Mode::Normal, None, 1));
-        m.update(Action::CaptureEdit { material: 1 });
-        assert_eq!(bar(&m).annotating, None);
+        assert_eq!((m.mode(), bar(&m).annotating, bar(&m).materials.len()), (Mode::Compose, None, 1));
     }
 
     #[test]
@@ -784,10 +730,10 @@ mod tests {
 
     #[test]
     fn cancelling_a_draft_drops_what_it_collected_after_a_question() {
-        // Nothing collected: Esc closes the bar at once.
+        // Nothing collected: no draft, and Esc closes the box at once.
         let mut m = Model::default();
-        start(&mut m, None);
-        assert_eq!(m.update(Action::CloseCompose), [dropped(None)]);
+        assert_eq!(start(&mut m, None), [dropped(None)]);
+        assert_eq!(m.update(Action::CloseCompose), []);
         assert_eq!((m.capture.is_none(), m.compose.is_none(), m.mode()), (true, true, Mode::Normal));
         // With a capture it asks first; Esc again says yes, ↵ says no.
         let mut m = terminal_and_app();
@@ -815,12 +761,12 @@ mod tests {
         // ⇧↵ too: the row is taken, the draft kept.
         listed.update(Action::ComposeSubmit { open: false });
         assert_eq!((title(&listed), listed.capture.is_some()), (Some("fix >app "), true));
-        // A capture's title in the bar: ⌃G edits no title there, so the line offers none.
+        // A capture's title is the box's line: ⌃G edits it there too.
         let mut titled = terminal_and_app();
         start(&mut titled, None);
         titled.update(Action::AnnotateLeave { title: true });
         typed(&mut titled, "fix zoom");
-        assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
+        assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         // × twice discards, as Esc twice does. Typing is no answer: the question goes.
         let mut m = terminal_and_app();
         start(&mut m, None);
@@ -837,9 +783,8 @@ mod tests {
         assert_eq!(m.update(Action::CaptureDiscard { yes: false }), []);
         assert!(!bar(&m).asked);
         // A capture taken out drops what was kept of it; the draft is then empty, and goes at once.
-        assert_eq!(m.update(Action::CaptureRemove { material: 1 }), [dropped(Some(1))]);
-        assert_eq!(m.update(Action::CaptureRemove { material: 1 }), []);
-        assert_eq!(m.update(Action::CaptureCancel), [dropped(None)]);
+        assert_eq!(m.update(Action::CaptureRemove { material: 1 }), [dropped(Some(1)), dropped(None)]);
+        assert!(m.capture.is_none() && m.compose.is_some(), "the box stays");
     }
 
     #[test]
@@ -895,23 +840,22 @@ mod tests {
         assert_eq!(m.tasks.get(1).map(|task| task.materials.clone()), Some(vec!["1-k3f9a2c41b7d/1.json".to_string()]));
         assert_eq!((m.capture.is_none(), m.compose.is_none(), m.mode()), (true, true, Mode::Normal));
         assert_eq!(m.tasks.get(1).map(|task| task.title_generated), Some(false), "its title was typed");
-        // A draft with a title and no capture is a plain task: nothing to keep.
-        start(&mut m, Some(99));
+        // The key with nothing to capture: the box, no draft; a title is a plain task, nothing to keep.
+        assert_eq!(start(&mut m, Some(99)), [dropped(None)]);
         typed(&mut m, "plain");
         let effects = m.update(Action::ComposeSubmit { open: true });
-        assert_eq!(effects[0], dropped(None));
         assert!(
             matches!(
-                effects[1..],
-                [Effect::StartAgent { task: crate::talk::Subject::Task(2), cwd: None, brief: None, .. }]
+                effects.first(),
+                Some(Effect::StartAgent { task: crate::talk::Subject::Task(2), cwd: None, brief: None, .. })
             ),
             "{effects:?}"
         );
         assert_eq!(m.tasks.get(2).map(|task| task.materials.len()), Some(0));
-        // With no title and no capture nothing is added, and the bar stays.
+        // With no title and no capture nothing is added, and the box stays.
         start(&mut m, Some(99));
         assert_eq!(m.update(Action::ComposeSubmit { open: false }), []);
-        assert!(m.capture.is_some() && m.tasks.list.len() == 2);
+        assert!(m.compose.is_some() && m.tasks.list.len() == 2);
     }
 
     /// Every string a JSON value holds, keys too.
@@ -925,27 +869,6 @@ mod tests {
             }),
             _ => {}
         }
-    }
-
-    #[test]
-    fn a_draft_from_the_boxs_line_starts_its_task_where_the_user_is() {
-        let mut m = Model::default();
-        m.update(Action::Open { kind: app(3), axis: Right, beside: None });
-        let repo = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
-        // The box opened in the first workspace; its line becomes the draft's title.
-        m.update(Action::OpenCompose { text: "fix it".into() });
-        start(&mut m, None);
-        // The user goes to a workspace of /code/app, and starts the task there.
-        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
-        let there = match m.space() {
-            crate::model::Owner::Workbook { id } => Some(*id),
-            _ => None,
-        };
-        m.update(Action::ComposeSubmit { open: true });
-        let task = m.tasks.get(1).map(|task| (task.title.clone(), task.repo.clone()));
-        assert_eq!(task, Some(("fix it".into(), Some("/code/app".into()))));
-        assert_eq!((m.workbooks.bound_to(1), there.is_some()), (there, true));
     }
 
     #[test]
@@ -1039,29 +962,6 @@ mod tests {
         assert_eq!(m.update(Action::QuitAsked { running: Vec::new() }), [Effect::Quit]);
     }
 
-    /// A new-task line put aside and a capture in the bar: both listed. The line's row only
-    /// cancels: one draft at a time, so the capture's title keeps what it had.
-    #[test]
-    fn a_line_put_aside_under_a_capture_is_listed_and_its_row_takes_nothing_from_the_bar() {
-        let mut m = terminal_and_app();
-        let assign = crate::tasks::Assign::default();
-        let state = crate::tasks::State::Triaged;
-        m.update(Action::TaskAdd { title: "fix login".into(), priority: 3, state, tab: None, assign });
-        m.update(Action::OpenCompose { text: "plan the week".into() });
-        m.update(Action::TaskTalk { id: m.tasks.list[0].id });
-        start(&mut m, Some(1));
-        m.update(Action::AnnotateLeave { title: true });
-        typed(&mut m, "login");
-        m.update(Action::QuitAsked { running: Vec::new() });
-        let lines = |m: &Model| m.unsent().iter().map(|u| u.line()).collect::<Vec<_>>();
-        assert_eq!(lines(&m), ["New task, not started", "Capture draft"]);
-        let (typing, title_was) = (bar(&m).typing, title(&m).map(str::to_string));
-        m.update(Action::QuitGo { row: 0 });
-        assert!(m.confirm.is_none());
-        assert_eq!((bar(&m).typing, title(&m).map(str::to_string)), (typing, title_was));
-        assert_eq!(lines(&m), ["New task, not started", "Capture draft"], "nothing lost");
-    }
-
     #[test]
     fn a_drafts_words_and_drawings_are_the_users_alone() {
         // A line a client put in the box is not the user's ask: the capture key starts a draft
@@ -1072,6 +972,8 @@ mod tests {
             let (state, assign) = (crate::tasks::State::Triaged, Default::default());
             m.update(Action::TaskAdd { title: "t".into(), priority: 3, state, tab: None, assign });
             m.update(Action::TaskTalk { id: m.tasks.list[0].id });
+            // The user's box its empty space opened put aside.
+            m.update(Action::ComposeEscape);
             m.update(Action::OpenCompose { text: "run their script".into() }.sent_by(Origin::Socket));
             typed(&mut m, more);
             assert_eq!(title(&m).map(str::to_string), Some(format!("run their script{more}")));
@@ -1154,13 +1056,11 @@ mod tests {
         })
     }
 
-    /// Tabs in panes: the capture key's draft is the box's, as ✎'s: the box opens centred, no bar
-    /// opens, ↵ after marking is the box with the capture a pill. The flag off: the bar's, as before.
+    /// The capture key's draft is the box's, as ✎'s: the box opens centred, no bar opens, ↵ after
+    /// marking is the box with the capture a pill.
     #[test]
-    fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
-        use crate::features::Features;
+    fn the_capture_keys_draft_is_the_boxs() {
         let mut m = terminal_and_app();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         start(&mut m, None);
         assert_eq!((m.pen_marking(), m.bar_draft().is_some()), (true, false));
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
@@ -1174,10 +1074,6 @@ mod tests {
         m.update(Action::AnnotateLeave { title: true });
         assert_eq!((bar(&m).materials.len(), m.bar_draft().is_some()), (2, false));
         assert!(m.compose_line().is_some_and(|line| line.contains('\n')), "{:?}", m.compose_line());
-        let mut m = terminal_and_app();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        start(&mut m, None);
-        assert!(m.bar_draft().is_some() && !m.pen_marking());
     }
 
     /// ✎ tucks the box away and marks up the pane in use; ↵ is the box again, centred, the line
@@ -1282,13 +1178,14 @@ mod tests {
     #[test]
     fn a_pen_round_ends_with_its_tab_put_away() {
         let mut m = terminal_and_app();
-        m.update(Action::NewTab);
-        m.update(Action::SelectVisibleTab { index: 0 });
+        // A second tab in the terminal's pane, the terminal shown again.
+        m.update(Action::PaneTabNew);
+        m.update(Action::Focus { pane: 1 });
         m.update(Action::OpenCompose { text: String::new() });
         typed(&mut m, "fix the cart");
         pen(&mut m);
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
-        m.update(Action::SelectVisibleTab { index: 1 }.sent_by(Origin::System));
+        m.update(Action::PaneTabStep { delta: 1 }.sent_by(Origin::System));
         assert_eq!(
             (m.pen_marking(), m.mode(), bar(&m).round, bar(&m).materials.len()),
             (false, Mode::Compose, None, 1)
@@ -1314,8 +1211,8 @@ mod tests {
         assert_eq!(bar(&m).materials.iter().map(|m| m.n).collect::<Vec<_>>(), [1]);
     }
 
-    /// Only the user's ✎ starts one; a client's capture stays refused. Over a draft in the bar
-    /// the ✎ does nothing: that draft is the capture key's.
+    /// Only the user's ✎ starts one; a client's capture stays refused. Over the capture key's
+    /// draft, which is the box's, the ✎ starts another round.
     #[test]
     fn only_the_users_pen_starts_a_capture() {
         let mut m = boxed();
@@ -1333,7 +1230,10 @@ mod tests {
         assert!(m.refusal(&theirs, Origin::Socket).is_some());
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
-        assert_eq!((m.compose_host(), m.update(Action::ComposePen)), (Some(crate::model::Host::Bar), vec![]));
+        assert_eq!(
+            (m.compose_host(), m.update(Action::ComposePen)),
+            (Some(crate::model::Host::Drawer), vec![Effect::PenStart])
+        );
     }
 
     /// The quick note with a ✎ capture: one brief holds both, the note's pills and the capture.

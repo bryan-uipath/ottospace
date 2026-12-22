@@ -50,7 +50,7 @@
 {"cmd":"repo_add","path":"/Users/me/code/app"}
 {"cmd":"task_add","title":"Fix the zoom flicker","priority":1,"state":"needs_you","tab":2,"agent":"codex","paths":["/src/export"],"skills":["code-review"]}
 {"cmd":"pane_focus","panes":[1,2]}
-{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}
+{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true,"proof":[3,1]}
 {"cmd":"task_set_state","id":1,"state":"running"}
 {"cmd":"task_snooze","id":1,"seconds":3600}
 {"cmd":"task_snooze","id":1}
@@ -63,6 +63,7 @@
 {"cmd":"task_new","line":"fix the retry #api","body":"It retries at once on 429."}
 {"cmd":"task_handoff","summary":"Tests pass","open":["docs"],"verify":["cargo test"],"files":["src/a.rs"]}
 {"cmd":"handoff","id":1}
+{"cmd":"session_search","query":"login token","limit":5}
 {"cmd":"task_evidence","id":1,"path":"/w/app/target/after.png","kind":"screenshot","summary":"after: no flicker","subject":"chart","role":"after"}
 {"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n  retry();\n}","subject":"429"}
 {"cmd":"task_evidence","id":1}
@@ -78,6 +79,8 @@
 {"cmd":"task_open","id":1}
 {"cmd":"capture","pane":1,"history":true}
 {"cmd":"pane_snapshot","pane":1}
+{"cmd":"pane_record_start","pane":1,"max_s":30}
+{"cmd":"pane_record_stop","pane":1}
 {"cmd":"wait","pane":1,"pattern":"^done$","timeout_ms":1000}
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}
@@ -96,6 +99,13 @@
 {"cmd":"app_read","pane":1,"query":"properties"}
 {"cmd":"app_read","pane":1,"root":12,"depth":3}
 {"cmd":"app_look","pane":1}
+{"cmd":"windows"}
+{"cmd":"displays"}
+{"cmd":"window_place","window":41,"region":"left"}
+{"cmd":"window_place","window":41,"display":1,"rect":[0,0,1200,800]}
+{"cmd":"window_tile","windows":[41,42]}
+{"cmd":"layout_undo"}
+{"cmd":"app_open","app":"Notes","region":"right"}
 {"cmd":"app_press","pane":1,"ref":3}
 {"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}
 {"cmd":"web_click","pane":1,"ref":12}
@@ -105,7 +115,9 @@
 {"cmd":"web_go","pane":1,"url":"https://example.com/"}
 {"cmd":"web_open","url":"http://localhost:5174/","profile":"work"}
 {"cmd":"web_console","pane":1}
+{"cmd":"web_network","pane":1,"pattern":"/api/","limit":20}
 {"cmd":"web_wait","pane":1,"query":"Saved","gone":true,"timeout_ms":5000}
+{"cmd":"web_wait","pane":1,"quiet":true,"quiet_ms":800,"requests":"/api/"}
 {"cmd":"ax_overlay","refresh":true}
 {"cmd":"sneak"}
 {"cmd":"sneak_app_tree","window":{"x":0,"y":0,"w":400,"h":300},"crop":28,"content":{"x":60,"y":40,"w":400,"h":272},"tree":{"role":"AXWindow","children":[{"role":"AXButton","actions":["AXPress"],"frame":{"x":10,"y":40,"w":60,"h":24}}]}}
@@ -118,6 +130,7 @@
 {"cmd":"record_stop"}
 {"cmd":"listen_end","why":"app_quit"}
 {"cmd":"app_fixture","name":"Mail","user":true}
+{"cmd":"desktop_fixture","windows":[{"id":7,"pid":70,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":0,"w":600,"h":400},"title":"Made-up","front":false}]}
 {"cmd":"ax_mode_fixture","pane":1,"already":false,"filled":true}
 {"cmd":"window_fixture","pane":2,"size":[900,700],"title":"Meeting"}
 {"cmd":"window_fixture_close","window":800001}

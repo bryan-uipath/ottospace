@@ -4668,6 +4668,7 @@ dependencies = [
  "objc2-core-graphics",
  "ottospace-agents",
  "ottospace-core",
+ "ottospace-link",
  "ottospace-mac",
  "ottospace-remote",
  "ottospace-routines",
@@ -4680,6 +4681,7 @@ dependencies = [
  "rusqlite",
  "rustybuzz 0.20.1",
  "screencapturekit 12.0.2",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4707,6 +4709,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tungstenite",
+ "unicode-width",
  "url",
  "wgpu",
  "whisper-rs",
@@ -4720,6 +4723,7 @@ dependencies = [
  "ottospace-core",
  "ottospace-sessions",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4782,6 +4786,42 @@ name = "ottospace-sessions"
 version = "0.1.0"
 dependencies = [
  "ottospace-core",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ottospace-worker"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.0",
+ "libc",
+ "ottospace-agents",
+ "ottospace-core",
+ "ottospace-link",
+ "ottospace-worker-core",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ottospace-worker-core"
+version = "0.1.0"
+dependencies = [
+ "ottospace-core",
+ "ottospace-link",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ottospace-worker-window"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "ottospace-worker-core",
  "serde_json",
 ]
 

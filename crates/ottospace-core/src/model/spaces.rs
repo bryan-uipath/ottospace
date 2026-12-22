@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
-use crate::features::Feature;
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
@@ -73,7 +72,7 @@ pub struct Space {
     #[serde(skip)]
     pub(crate) placed: bool,
     /// Made for a task (from Home, a session's, the user's ↵, a new worktree), never by a bind:
-    /// it closes with its last pane (`pane_tabs`).
+    /// it closes with its last pane.
     #[serde(skip)]
     pub(crate) from_task: bool,
 }
@@ -199,10 +198,9 @@ impl Model {
         self.spaces.iter().filter(|space| space.of != Owner::Home).map(row).collect()
     }
 
-    /// Tabs in panes: before the user's step, the spaces made for a task that hold a pane, each
-    /// with its panes.
+    /// Before the user's step, the spaces made for a task that hold a pane, each with its panes.
     pub(crate) fn task_spaces_held(&self, origin: Origin) -> Vec<(Owner, Vec<PaneId>)> {
-        if origin != Origin::User || !self.features.on(Feature::PaneTabs) {
+        if origin != Origin::User {
             return Vec::new();
         }
         let panes = self.tab_panes();
@@ -398,7 +396,7 @@ impl Model {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
                 let name = book.and_then(|book| self.workbooks.get(book)).map(|book| book.name.clone());
-                let named = self.features.on(crate::features::Feature::TaskNames);
+                let named = self.briefing.names;
                 let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.shown_name(named).to_string());
                 name.or(title).unwrap_or_else(|| NO_TASK.into())
             }
@@ -660,6 +658,7 @@ impl Model {
             .flatten()
             .collect();
         running.retain(|r| panes.contains(&r.pane));
+        running.extend(self.unsaved_rows(&panes));
         if running.is_empty() {
             return self.hide_space(place, effects);
         }
@@ -921,8 +920,8 @@ impl Model {
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
         let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
-        // Tabs in panes: Decisions opens on its card alone; a card's conversation open beside it stays (the next card's).
-        let open = match self.features.on(Feature::PaneTabs) && *self.space() == Owner::Decisions {
+        // Decisions opens on its card alone; a card's conversation open beside it stays (the next card's).
+        let open = match *self.space() == Owner::Decisions {
             true => !self.talk_panes_of(self.active).is_empty(),
             false => open,
         };

@@ -1,15 +1,13 @@
-//! Tabs in panes (`pane_tabs`): the accessibility inspector is a pane beside the one it reads,
+//! The accessibility inspector is a pane beside the one it reads,
 //! not the drawer's (`docs/ai/pane-tabs.md`, stage 7b').
 
 use super::{Axis, Effect, Kind, Model, PaneId};
-use crate::features::Feature;
 
 impl Model {
     /// After every step: while the inspector is open, one pane shows it, beside its pane; closed,
-    /// none does. Closing that pane closes the inspector (`close_pane`). The flag off: none.
+    /// none does. Closing that pane closes the inspector (`close_pane`).
     pub(crate) fn settle_inspector_pane(&mut self, effects: &mut Vec<Effect>) {
-        let on = self.features.on(Feature::PaneTabs);
-        let of = self.inspector.as_ref().map(|inspector| inspector.pane).filter(|_| on);
+        let of = self.inspector.as_ref().map(|inspector| inspector.pane);
         let shown: Vec<(PaneId, PaneId)> = self
             .panes
             .iter()
@@ -18,8 +16,8 @@ impl Model {
                 _ => None,
             })
             .collect();
-        // Another pane's inspector, or none open: its pane goes. The inspector stays (moved, or
-        // the flag off: the drawer's again); only the user's close of its pane closes it.
+        // Another pane's inspector, or none open: its pane goes. The inspector stays (moved); only
+        // the user's close of its pane closes it.
         let kept = self.inspector.take();
         for (id, _) in shown.iter().filter(|(_, at)| Some(*at) != of) {
             self.close_pane(*id, effects);
@@ -40,7 +38,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::layout::Dir;
     use crate::marks::MarkOf;
     use crate::model::{Action, Axis, Kind, Model, PaneId};
@@ -59,7 +57,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspector_is_a_pane_beside_its_own_and_closing_it_closes_it() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let app = Kind::App { window: 7, title: "t".into(), bundle: None, name: "Chat".into() };
         m.update(Action::Open { kind: app, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
@@ -76,12 +74,6 @@ mod tests {
         m.update(open.clone());
         m.update(Action::InspectorClose);
         assert!(inspectors(&m).is_empty());
-        // The flag off: no pane; the drawer shows it, as before.
-        m.update(open);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::InspectorMove { delta: 1 });
-        assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Inspector { .. })));
-        assert!(m.inspector.is_some(), "the flag off moves it to the drawer, open");
     }
 
     /// Its pane follows the inspector (moved, never closed by it), takes no keys from a live app,
@@ -89,7 +81,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspector_pane_follows_its_inspector_and_the_keys() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let app = |window| Kind::App { window, title: "t".into(), bundle: None, name: "Chat".into() };
         m.update(Action::Open { kind: app(7), axis: Axis::Right, beside: None });
         let a = m.focused.unwrap_or_default();
@@ -121,19 +113,16 @@ mod tests {
         assert_eq!(inspectors(&m).len(), 1);
     }
 
-    /// The flag turned on with the inspector's pane in a background workspace: none made yet, so
-    /// filtering it takes no keys from the workspace on show (xreview).
+    /// The inspector's pane kept behind a tab of its own: filtering it takes no keys from the
+    /// pane on show (xreview, seed 124).
     #[test]
     fn with_tabs_in_panes_an_inspector_with_no_pane_on_show_takes_no_keys() {
         let mut m = Model::default();
-        let on = Features::all().with(Feature::PlaceBox, false);
-        m.update(Action::SetFeatures { features: on.with(Feature::PaneTabs, false) });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
         m.update(Action::InspectorOpen { pane, app: "Chat".into() });
-        m.update(Action::NewTab);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
-        m.update(Action::SetFeatures { features: on });
+        m.update(Action::PaneTabNew);
+        assert!(inspectors(&m).is_empty(), "kept behind");
         m.update(Action::InspectorFilter { on: true });
         assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
     }
@@ -142,7 +131,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspectors_pane_is_not_marked() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
         m.update(Action::InspectorOpen { pane, app: "Chat".into() });
@@ -153,21 +142,17 @@ mod tests {
         assert!(m.marks.list.is_empty());
     }
 
-    /// Tabs in panes turned on with the inspector and a conversation open in a workspace: the
-    /// inspector's new pane is focused, then the conversation's stacks over it (seed 124). The
+    /// A conversation opened with the inspector's pane focused stacks over it (seed 124). The
     /// inspector stays open, its rows give the keys back.
     #[test]
     fn with_tabs_in_panes_a_conversation_over_the_inspectors_pane_takes_its_keys() {
         let mut m = Model::default();
-        let on = Features::all().with(Feature::PlaceBox, false);
-        m.update(Action::SetFeatures { features: on.with(Feature::PaneTabs, false) });
         let assign = crate::tasks::Assign::default();
         m.update(Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign });
-        m.update(Action::TaskTalk { id: 1 });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let terminal = m.focused.unwrap_or_default();
         m.update(Action::InspectorOpen { pane: terminal, app: "Chat".into() });
-        m.update(Action::SetFeatures { features: on });
+        m.update(Action::TaskTalk { id: 1 });
         assert!(m.talk_pane(&Subject::Task(1)).is_some_and(|id| m.focused == Some(id)));
         assert!(m.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { of } if of == terminal)));
         assert!(inspectors(&m).is_empty(), "its pane is on show");

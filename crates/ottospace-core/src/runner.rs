@@ -72,6 +72,49 @@ pub struct RunnerSpec {
     pub instructions: Instructions,
     /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
     pub skills: &'static [crate::skills::Group],
+    /// How its structured mode starts on the caller's settings alone: none of the folder's or the
+    /// user's allow rules, MCP servers, hooks, skills or commands, every tool asked. A remote
+    /// worker runs only a runner that has it (plan §5). `None`: not known, so not run there.
+    pub confined: Option<Confined>,
+}
+
+/// `RunnerSpec::confined`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Confined {
+    pub args: &'static [&'static str],
+    /// The environment variable naming its config folder: set to one the caller owns, so the
+    /// user's (their settings, plugins, skills, login) is not read. Logged in there on its own.
+    pub config_env: &'static str,
+    /// Where the user's own sign-in is kept, so a worker runs it signed in as the user while its
+    /// config folder stays the worker's.
+    pub sign_in: SignIn,
+    /// The flag that names the only built-in tools it has (`--tools Read,Edit`): any other (a
+    /// sub-agent, a scheduler, one added by a later version) is not there to ask about.
+    pub tools_flag: &'static str,
+    /// Its tools by what the caller checks them as: files (by their paths), questions to the
+    /// user, the network, the shell.
+    pub files: &'static [&'static str],
+    pub asks: &'static [&'static str],
+    pub web: &'static [&'static str],
+    pub shell: &'static [&'static str],
+}
+
+/// A runner's stored sign-in. A worker copies its access token alone into `file` in a config
+/// folder of its own, which the CLI reads itself (no variable a tool's process would inherit):
+/// never the refresh token (a copy that refreshed would sign the user out) nor the store's other
+/// entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    /// macOS: the Keychain item (generic password, the user's login name as its account).
+    pub keychain_service: &'static str,
+    /// Elsewhere: this file in its config folder (`config_env`, else `~/<config_dir>`); and, on
+    /// every OS, the one a worker's config folder is given.
+    pub file: &'static str,
+    pub config_dir: &'static str,
+    /// The store's JSON: `{<key>: {"accessToken": "...", "expiresAt": <ms>}}`.
+    pub key: &'static str,
+    /// Variables that carry a sign-in: removed from what a worker runs, so none reaches a tool.
+    pub env: &'static [&'static str],
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -282,6 +325,50 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     instructions: Instructions::SystemPrompt { flag: "--append-system-prompt" },
     // `.claude/skills` and its plugins' skills; not `.agents/skills`.
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
+    // `claude --help` (2.1.353): `--setting-sources` (empty: no user, project or local settings,
+    // so no allow rules, hooks or enabled plugins of theirs), `--strict-mcp-config` with no
+    // `--mcp-config` (no servers), `--settings` the caller's own (hooks off),
+    // `--disable-slash-commands` ("all skills and commands"). Probed 2026-12-18 with a folder
+    // holding all of those and an agent: its `init` listed none, and no hook ran.
+    confined: Some(Confined {
+        args: &[
+            "--setting-sources",
+            "",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--settings",
+            // `ask` on Bash: `default` mode otherwise runs a command it judges read-only unasked,
+            // past the worker's shell decision and path checks; on the web tools: a fetch of a
+            // host it preapproves (documentation sites) likewise, past the main's network approval.
+            r#"{"disableAllHooks":true,"permissions":{"ask":["Bash","WebFetch","WebSearch"]}}"#,
+            "--disable-slash-commands",
+        ],
+        config_env: "CLAUDE_CONFIG_DIR",
+        // Probed 2026-12-19 (2.1.353, macOS): the Keychain item `Claude Code-credentials`, account
+        // the login name, holds `claudeAiOauth` (and MCP servers' tokens); a config folder holding
+        // only `.credentials.json` with `claudeAiOauth.accessToken`: `auth status` says `loggedIn`,
+        // writes no Keychain item. Not probed on Windows.
+        sign_in: SignIn {
+            keychain_service: "Claude Code-credentials",
+            file: ".credentials.json",
+            config_dir: ".claude",
+            key: "claudeAiOauth",
+            env: &[
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+            ],
+        },
+        // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
+        // then lists those alone.
+        tools_flag: "--tools",
+        files: &["Read", "Write", "Edit", "NotebookEdit"],
+        asks: &["AskUserQuestion"],
+        web: &["WebFetch", "WebSearch"],
+        shell: &["Bash"],
+    }),
 };
 
 const CODEX: RunnerSpec = RunnerSpec {
@@ -352,11 +439,32 @@ const CODEX: RunnerSpec = RunnerSpec {
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.
     skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
+    // Not known: its approval policy and a trusted project's config are not shown to be pinned by
+    // `app-server`'s flags (its config folder would be `CODEX_HOME`).
+    confined: None,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Confined: no settings file of the folder's or user's, no MCP servers, every tool asked.
+    #[test]
+    fn a_confined_claude_loads_no_settings_servers_or_hooks() {
+        let confined = RunnerId::Claude.spec().confined.unwrap();
+        let flags = confined.args;
+        assert_eq!(confined.config_env, "CLAUDE_CONFIG_DIR");
+        assert!(flags.contains(&"--disable-slash-commands"));
+        let after = |f: &str| flags.iter().position(|x| *x == f).map(|i| flags[i + 1]);
+        assert_eq!(after("--setting-sources"), Some(""));
+        assert_eq!(after("--permission-mode"), Some("default"));
+        assert!(flags.contains(&"--strict-mcp-config") && !flags.contains(&"--mcp-config"));
+        let settings: serde_json::Value = serde_json::from_str(after("--settings").unwrap()).unwrap();
+        assert_eq!(settings["disableAllHooks"], true);
+        let asked = serde_json::json!(["Bash", "WebFetch", "WebSearch"]);
+        assert_eq!(settings["permissions"]["ask"], asked, "no command or fetch unasked");
+        assert_eq!(RunnerId::Codex.spec().confined, None, "not known: refused on a worker");
+    }
 
     #[test]
     fn a_process_is_a_runners_by_its_programs_name() {

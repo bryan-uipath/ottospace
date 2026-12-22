@@ -571,8 +571,8 @@ impl Model {
         self.push_tab_of(Owner::Decisions);
         let pane = self.add(Kind::Decision, None, Axis::Right);
         effects.push(Effect::Opened(pane));
-        // Tabs in panes: the card alone; ⌘L splits its conversation beside it (`settle_talk_pane`).
-        if let Some(talk) = self.talk.as_mut().filter(|_| self.features.on(crate::features::Feature::PaneTabs)) {
+        // The card alone; ⌘L splits its conversation beside it (`settle_talk_pane`).
+        if let Some(talk) = self.talk.as_mut() {
             (talk.open, talk.keys) = (false, false);
         }
         let tab = self.tabs[self.active].id;
@@ -955,9 +955,8 @@ mod tests {
         assert!(on_show(&m) && m.focused == Some(run.pane));
         assert_eq!((run.task, run.at, run.of), (Some(b), 1, 2));
         assert_eq!(m.tabs[m.active].title, "Decisions · 1 of 2");
-        // The drawer and the right rail are on the card's task.
-        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(b)));
-        assert_eq!(m.rail().first(), Some(&crate::model::rail::RailItem::Task { id: b }));
+        // The card alone: its task's conversation is no pane until ⌘L splits it beside the card.
+        assert!(m.talk_pane(&Subject::Task(b)).is_none() && m.shown_panes() == [run.pane]);
         // A number picks and sends nothing, pressed twice too; ↵ sends the pick and the agent resumes.
         let key = m.decision_key("2", Mods::default(), 0);
         assert_eq!(key, Key::Act(Action::DecisionsAsk { task: b, ticket: 1, act: Act::Number { n: 2 } }));
@@ -1100,9 +1099,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_cards_conversation_splits_beside_the_card() {
         let (mut m, ..) = two();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
-        });
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
         let talks = |m: &Model| m.talk_panes_of(m.active);
         let subject = |m: &Model, id: PaneId| match m.pane(id).map(|p| &p.kind) {
             Some(Kind::Conversation { subject }) => Some(subject.clone()),
@@ -1139,9 +1136,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_deleted_cards_conversation_is_the_next_cards() {
         let (mut m, ..) = two();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
-        });
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
         m.update(Action::DecisionsOpen);
         m.update(Action::TalkKeys { on: true });
         let (first, _) = m.decision_card().unwrap_or_default();

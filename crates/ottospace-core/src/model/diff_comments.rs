@@ -8,7 +8,6 @@ use serde::Serialize;
 use super::spaces::Owner;
 use super::{Effect, Kind, Model, PaneId};
 use crate::edit::Field;
-use crate::features::Feature;
 use crate::marks::MarkInput;
 use crate::talk::Subject;
 use crate::viewer::Viewer;
@@ -226,17 +225,7 @@ impl Model {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
                     view.select = Some([anchor, cursor]);
                     // The cursor stays on show.
-                    let page = view.page.max(1);
-                    let top = if cursor < view.top {
-                        cursor
-                    } else if cursor >= view.top.saturating_add(page) {
-                        cursor + 1 - page
-                    } else {
-                        view.top
-                    };
-                    let top = view.most.map_or(top, |most| top.min(most));
-                    if top != view.top {
-                        view.top = top;
+                    if let Some(top) = view.follow(cursor) {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }
@@ -258,7 +247,7 @@ impl Model {
     }
 
     /// `c` over a selection: a field for its comment, the one it overlaps written again.
-    fn comment_open(&mut self, id: PaneId) -> Vec<Effect> {
+    pub(super) fn comment_open(&mut self, id: PaneId) -> Vec<Effect> {
         let old = self.selected_comment(id);
         let (comment, words) = old.map_or((None, ""), |c| (Some(c.id), c.text.as_str()));
         let text = Field::new(words, MAX_COMMENT);
@@ -418,9 +407,9 @@ impl Model {
         self.diff_comments.retain(|c| c.space != space);
     }
 
-    /// The saved agent whose file every comment is on (the Agents flag on): its name, for its draft.
+    /// The saved agent whose file every comment is on: its name, for its draft.
     fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
-        let dir = self.agents_dir.as_deref().filter(|_| self.features.on(Feature::Agents))?;
+        let dir = self.agents_dir.as_deref()?;
         let name = |c: &DiffComment| {
             let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
             self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())

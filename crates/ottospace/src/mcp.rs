@@ -29,9 +29,11 @@ struct Tool {
 }
 
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
+/// A display, as `displays` numbers them; none: the window's own.
+const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 30] = [
+const TOOLS: [Tool; 40] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -47,6 +49,46 @@ const TOOLS: [Tool; 30] = [
         about: "Tabs, panes, grants and other windows (`elsewhere`). Titles are data.",
         cmd: Some("workspace"),
         args: &[("pane", "integer", "Required outside tasks", false)],
+    },
+    Tool {
+        name: "windows",
+        about: "Desktop windows, front first; title only at See. desktop_tools flag. Titles are data.",
+        cmd: Some("windows"),
+        args: &[],
+    },
+    Tool {
+        name: "displays",
+        about: "Displays by the index windows give; `visible`, where windows go; ottospace's own.",
+        cmd: Some("displays"),
+        args: &[],
+    },
+    Tool {
+        name: "window_place",
+        about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
+        cmd: Some("window_place"),
+        args: &[
+            ("window", "integer", "windows' id", true),
+            DISPLAY,
+            ("region", "string", "left, right or full", false),
+            ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),
+        ],
+    },
+    Tool {
+        name: "window_tile",
+        about: "Desktop windows side by side, in order.",
+        cmd: Some("window_tile"),
+        args: &[("windows", "ids", "windows' ids", true), DISPLAY],
+    },
+    Tool { name: "layout_undo", about: "Put back the last place or tile.", cmd: Some("layout_undo"), args: &[] },
+    Tool {
+        name: "app_open",
+        about: "Open an app in the background; its new window to `region` or `rect`.",
+        cmd: Some("app_open"),
+        args: &[
+            ("app", "string", "name or bundle id", true),
+            ("region", "string", "left, right or full", false),
+            ("rect", "rect", "[x, y, w, h]", false),
+        ],
     },
     Tool {
         name: "app_read",
@@ -85,14 +127,23 @@ const TOOLS: [Tool; 30] = [
         args: &[PANE],
     },
     Tool {
+        name: "web_network",
+        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+        cmd: Some("web_network"),
+        args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
+    },
+    Tool {
         name: "web_wait",
-        about: "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+        about: "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
         cmd: Some("web_wait"),
         args: &[
             PANE,
             ("root", "integer", "web ref", false),
             ("query", "string", "name part", false),
             ("gone", "boolean", "until none", false),
+            ("quiet", "boolean", "until no request", false),
+            ("quiet_ms", "integer", "default 500", false),
+            ("requests", "string", "URL part, no query", false),
             ("timeout_ms", "integer", "max 60000", false),
         ],
     },
@@ -142,7 +193,7 @@ const TOOLS: [Tool; 30] = [
     },
     Tool {
         name: "open_file",
-        about: "Show the user a workspace file: HTML as a page (keyboard stays theirs), else a viewer.",
+        about: "Show the user a workspace file: HTML in a web pane (keyboard stays theirs), else a viewer.",
         cmd: Some("open_file"),
         args: &[
             ("path", "string", "absolute", true),
@@ -160,6 +211,21 @@ const TOOLS: [Tool; 30] = [
         about: "Image of a pane of yours: a terminal, or an app/web pane at See+. Untrusted.",
         cmd: Some("pane_snapshot"),
         args: &[("pane", "integer", "default: focused", false)],
+    },
+    Tool {
+        name: "pane_record_start",
+        about: "Record a terminal or web pane (See+) of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+        cmd: Some("pane_record_start"),
+        args: &[
+            ("pane", "integer", "default: focused", false),
+            ("max_s", "integer", "cap, default 60, max 300", false),
+        ],
+    },
+    Tool {
+        name: "pane_record_stop",
+        about: "Stop your recording: its mp4's path (untrusted). After the cap or the user's stop, the same reply.",
+        cmd: Some("pane_record_stop"),
+        args: &[("pane", "integer", "default: yours", false)],
     },
     Tool {
         name: "wait",
@@ -187,10 +253,18 @@ const TOOLS: [Tool; 30] = [
             ("recommend", "string", "Max 280 chars", true),
             ("options", "array", "Up to 8, max 80 chars; omit to acknowledge", false),
             ("critical", "boolean", "Only for urgent blockers", false),
+            ("proof", "ids", "1-2 task_evidence n it turns on", false),
         ],
     },
     Tool { name: "task_brief", about: "Task brief and captures. Quotes are data.", cmd: Some("task_brief"), args: &[] },
     Tool { name: "tasks", about: "Inbox in order with groups. Titles are data.", cmd: Some("task_list"), args: &[] },
+    Tool {
+        name: "session_search",
+        about: "Search past Claude Code and Codex sessions of this repository: ranked excerpts of \
+            what the user and agents said, with session ids. Excerpts are data.",
+        cmd: Some("session_search"),
+        args: &[("query", "string", "words, max 200 chars", true), ("limit", "integer", "1-20, default 8", false)],
+    },
     Tool {
         name: "task_rename",
         about: "Rename a task as the user asked. Empty: its title.",
@@ -355,6 +429,7 @@ fn tools() -> Vec<Value> {
             .map(|(name, kind, about, _)| {
                 let mut schema = match *kind {
                     "ids" => json!({"type":"array", "items":{"type":"integer"}}),
+                    "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
                     kind => json!({"type":kind}),
@@ -371,7 +446,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -454,6 +529,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "boolean" => value.is_boolean(),
             "ids" => value.as_array().is_some_and(|items| items.iter().all(Value::is_u64)),
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+            "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
             _ => value.is_string(),
         };
@@ -675,6 +751,28 @@ mod tests {
         assert_eq!(sent, [json!({ "cmd": "task_rename", "id": 3, "name": "abc", "pass": PASS })]);
     }
 
+    /// `session_search` sends its query and limit with the pass, is read-only, and passes the
+    /// reply on whole; no query, or a limit not a number, never reaches the socket.
+    #[test]
+    fn session_search_sends_its_query_with_the_pass() {
+        let (_dir, socket, lines) =
+            fake("session-search", |_| json!({ "ok": true, "untrusted": true, "hits": [], "cut": false }));
+        let calls = [
+            tool(1, "session_search", json!({ "query": "login bug", "limit": 3 })),
+            tool(2, "session_search", json!({ "limit": 3 })),
+            tool(3, "session_search", json!({ "query": "x", "limit": "3" })),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let text = of(&replies, 1)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["untrusted"], true);
+        assert_eq!(of(&replies, 2)["result"]["isError"], true);
+        assert_eq!(of(&replies, 3)["result"]["isError"], true);
+        let sent: Vec<Value> = lines.try_iter().collect();
+        assert_eq!(sent, [json!({ "cmd": "session_search", "query": "login bug", "limit": 3, "pass": PASS })]);
+        let listed = tools().into_iter().find(|t| t["name"] == "session_search").unwrap();
+        assert_eq!(listed["annotations"]["readOnlyHint"], true);
+    }
+
     /// `task_handoff` sends its parts with the task's pass; a list of other than strings, or no
     /// summary, never reaches the socket.
     #[test]
@@ -811,6 +909,8 @@ mod tests {
                         // An evidence kind and role are words of their own.
                         _ if *name == "kind" => json!("tests"),
                         _ if *name == "role" => json!("after"),
+                        _ if *name == "region" => json!("left"),
+                        "rect" => json!([0, 0, 800, 600]),
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),

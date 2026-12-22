@@ -1,8 +1,8 @@
 # Pane tabs and task panes (proposed)
 
 The hierarchy goes from **space → tabs → panes** (`spaces.md`) to **space → panes → tabs**, and a
-task's conversation moves from the drawer into a pane. Behind a flag, `pane_tabs`, until every
-stage is in.
+task's conversation moves from the drawer into a pane. Behind a flag, `pane_tabs`, until 7d2
+retired it.
 
 Replaces, once built: `spaces.md` ("The model", "Several tasks in one workspace" (`Space::front`),
 "The drawer's rail", "Collapse", "Kept between runs"); `task-conversation.md` ("Three zones": the
@@ -208,8 +208,8 @@ never an origin of its own.
      marks stand for the kept tab. Kept: the tab on show, else the workspace's last that holds
      panes. ⌘T, New Tab or a client's `new_tab` in a workspace makes a tab in the focused pane
      (`pane_tab_new`); at Home it starts a workspace, as before. Reopening a workspace that is
-     open builds none of its tabs. The core's unit tests run with `pane_tabs` off (as
-     `place_box`): its tests turn it on.
+     open builds none of its tabs. The core's unit tests run with `pane_tabs` off: its
+     tests turn it on.
    The whole:
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
@@ -257,7 +257,7 @@ never an origin of its own.
      `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
      rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
    - 7c, as built: the flag a preview, on by default (`features.pane_tabs: false` turns it off).
-     With `place_box`, the other preview, a task's space is an empty place only until its
+     With the box at an empty place's foot, a task's space is an empty place only until its
      conversation's pane fills it: the box opened there is put aside (`settle_place_box`).
    - 7d: the old top-row tabs and the drawer deleted, in three:
      - 7d1, as built: nothing the drawer still showed under the flag needs it. A session opened at
@@ -265,5 +265,8 @@ never an origin of its own.
        Decisions opens on its card alone; ⌘L splits the card's conversation beside it, which
        Decisions' end closes (the talk going on in its workspace). Every box is centred: a client's,
        ⌃G's editor in its frame; the fresh start opens no drawer.
-     - 7d2: the flag retired, its off branches deleted, the e2e tests on top-row tabs or the drawer moved.
+     - 7d2, as built: the flag retired (`RETIRED`), its off branches deleted, the e2e tests on top-row
+       tabs or the drawer moved onto pane tabs and conversation panes. The core's unit tests run with
+       it. The space keys (⌘⌃1–9, ⌘⌃] / ⌘⌃[) and the top row's + are gone; ⌘⌥] / ⌘⌥[ (the drawer's
+       rail, empty now) wait for 7d3.
      - 7d3: the drawer's and the top row's tabs' code, state fields, SDK and guide deleted.

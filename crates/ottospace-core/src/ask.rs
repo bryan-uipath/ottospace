@@ -52,6 +52,8 @@ pub struct Choice {
 pub struct TaskQuestion {
     pub question: Question,
     pub(crate) panes: Vec<crate::PaneId>,
+    /// The task's pieces of evidence the choice turns on, drawn on its card (`Model::proof_question`).
+    pub(crate) proof: Vec<u32>,
 }
 
 /// A task's MCP question uses the same card as a runner's question. No choices means acknowledgement.
@@ -85,6 +87,7 @@ pub fn task_question(
     let prefix = if critical { "Critical · " } else { "" };
     Ok(TaskQuestion {
         panes: vec![],
+        proof: vec![],
         question: Question {
             header: Text::new("Task decision"),
             question: Text::new(&format!("{prefix}{question} — {why} · Recommendation: {recommend}")),
@@ -146,6 +149,8 @@ impl fmt::Debug for Chosen {
 pub struct Form {
     /// Only a picker built by ottospace can move focus. Runner text never names a target.
     pub(crate) panes: Vec<crate::PaneId>,
+    /// A task decision's pieces of evidence, drawn above its options.
+    pub(crate) proof: Vec<u32>,
     pub questions: Vec<Question>,
     /// (tab, row). A tab is a question, its last row, `options.len()`, "Other…"; with several
     /// questions the tab `questions.len()` is Review, a row per question.
@@ -169,7 +174,7 @@ impl Form {
         }
         let picked = questions.iter().map(|q| vec![false; q.options.len() + 1]).collect();
         let other = questions.iter().map(|_| Field::new("", MAX_OTHER)).collect();
-        let mut form = Self { panes: Vec::new(), questions, cursor: (0, 0), picked, other };
+        let mut form = Self { panes: Vec::new(), proof: Vec::new(), questions, cursor: (0, 0), picked, other };
         form.show(0);
         Some(form)
     }

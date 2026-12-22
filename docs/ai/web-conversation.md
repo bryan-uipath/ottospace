@@ -234,7 +234,7 @@ a paint renders at once, so a dead link would otherwise pass for drawing.
 
 ### Beyond the drawer: a page per conversation pane
 
-The drawer is expected to go (conversations in panes, `pane_tabs`). What is the page's own is
+The drawer is expected to go (conversations in panes, `pane-tabs.md`). What is the page's own is
 already per page: `web::Frame` (its size, scale, `laid`, `seq`, the begin-frame `train`, `waiting`,
 `moving`) and the page's script, which knows only the conversation pushed to it. What is the
 drawer's is a handful of singletons, each becoming keyed by the page's host (the drawer, or a
@@ -253,11 +253,12 @@ conversation pane's id):
 As built (first slice): `CHAT` is a map by `web::ChatHost`: `Talk` (the shown conversation's page,
 in the drawer or its pane, kept warm) and `Pane(id)` for each other conversation pane on show
 (`Model::talks_kept`), opened at first show and closed when its pane shows it no more. `paced` walks
-them all. `drawer.kept` holds each kept page's `Sent`. A kept page draws its transcript and header,
-no composer, and hears only what changes how it reads (groups, rows, links, pictures, its rects and
+them all. `drawer.kept` holds each kept page's `Sent`. A kept page draws its transcript, header and
+composer (its draft unkeyed, no Start, mic or model menu: task 495), and hears only what changes how it reads (groups, rows, links, pictures, its rects and
 paints). A press focuses its pane, so it becomes the shown conversation: `chat_kept_sync` swaps the
 two pages and their `Sent`s, so each page stays with its conversation, already drawn, and the press
-lands on the same page. No warm spare yet: a kept page's first open shows the pane's ground until it
+lands on the same page. Its click is heard after the swap (`chat_page_heard` runs
+`chat_talk_follows` first), so a first click on Allow, Send now or Done acts at once. No warm spare yet: a kept page's first open shows the pane's ground until it
 paints. State: `drawer.kept_pages`, each with its `pane`.
 
 A kept conversation in Terminal view (#846; Codex's always) gets a page too: its transcript read

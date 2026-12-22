@@ -1,7 +1,7 @@
 //! The Changes section in the model: which checkout it is of, its rows in order,
 //! and a row opened. Pure parts in `crate::changes`.
 
-use super::{Action, Effect, Model, PaneId};
+use super::{Action, Effect, Kind, Model, PaneId};
 use crate::changes::{Area, Changes, Chip, Choice, Local, Locals, MAX_LOCAL, Picked, Row, StateRow};
 use crate::explorer::{listable, natural};
 use crate::review::{Base, Listing, Status};
@@ -341,8 +341,9 @@ impl Model {
                     tab: false,
                 };
                 self.act(open, effects);
-                // The viewer it shows in takes the keyboard, as a diff's does.
-                if let Some(id) = anchor.and_then(|anchor| self.reusable(anchor)) {
+                // The viewer it shows in takes the keyboard, as a diff's does; also one that filled an empty pane.
+                let filled = || self.panes.iter().rev().find(|pane| pane.kind == Kind::File { path: full.clone() });
+                if let Some(id) = anchor.and_then(|anchor| self.reusable(anchor)).or_else(|| filled().map(|p| p.id)) {
                     self.focus(id, effects);
                 }
             }
@@ -494,6 +495,22 @@ mod tests {
         assert_eq!(m.panes.len(), panes + 1, "one viewer, reused");
         let read: Vec<bool> = m.changes_rows().iter().map(|r| r.read).collect();
         assert_eq!(read, [true, true, true, true, false]);
+    }
+
+    /// An untracked file that fills an empty pane takes the keyboard, from the drawer too.
+    #[test]
+    fn an_untracked_file_in_an_empty_pane_takes_the_keyboard() {
+        let mut m = opened();
+        let anchor = m.focused.unwrap_or_default();
+        if let Some(pane) = m.panes.iter_mut().find(|pane| pane.id == anchor) {
+            pane.kind = Kind::Empty;
+        }
+        let task = crate::talk::Subject::Task(1);
+        (m.talk, m.agents) = (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+        m.changes_open(2, &mut Vec::new());
+        let notes = Kind::File { path: format!("{ROOT}/notes.md") };
+        assert_eq!(m.pane(anchor).map(|p| p.kind.clone()), Some(notes));
+        assert_eq!((m.focused, m.talk.as_ref().map(|t| t.keys)), (Some(anchor), Some(false)));
     }
 
     /// A local row gone takes its tick (a new change to it is unread) and asks the branch again:

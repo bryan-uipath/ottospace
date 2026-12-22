@@ -1,6 +1,5 @@
 # Decisions with tabs in panes (7d1): two made-up tasks whose agents each wait on a question.
 # ⌘J opens the card alone; ⌘L splits the card's conversation beside it, no drawer.
-{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"Fix the login loop >app"}
 {"cmd":"task_new","line":"Pick the cache for search >app"}

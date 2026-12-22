@@ -1,20 +1,13 @@
-//! The new-task box at an empty place's foot (`place_box`): the user who arrives at an empty
+//! The new-task box at an empty place's foot: the user who arrives at an empty
 //! tab finds it open and typing; Esc puts its line aside and the place shows it blurred, a click
 //! or ⌘N away. What fills the place, or moves the view, puts it aside too.
 
 use super::{Action, Effect, Mode, Model, Origin, Owner};
-use crate::features::Feature;
 
 impl Model {
     /// The main window's tab, by id, while it is an empty place that keeps the box at its foot:
     /// no pane, or one empty pane alone (⌘T's). Not Home's screen, which has its own line, nor a
     /// first run's, whose box is the drawer's.
-    pub fn box_place(&self) -> Option<u32> {
-        self.features.on(Feature::PlaceBox).then(|| self.empty_place()).flatten()
-    }
-
-    /// `box_place`, flag or not: where the user's open box sits at the foot, clear of the
-    /// place's shortcuts (a Repos → into an empty workspace).
     pub fn empty_place(&self) -> Option<u32> {
         if self.welcome() {
             return None;
@@ -29,8 +22,7 @@ impl Model {
         };
         // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
         // undone Done's. Not an empty place, or the box would open over it.
-        let filling = self.features.on(Feature::PaneTabs)
-            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+        let filling = !matches!(self.space(), Owner::Home | Owner::Decisions)
             && self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
             && self.annotated().is_none();
         (empty && !filling).then_some(tab.id)
@@ -44,12 +36,6 @@ impl Model {
     /// The user's box is drawn at the foot of the empty place on show, not centred over the panes.
     /// Only the box opened for this place: one pinned to another (`compose_elsewhere`) stays centred.
     pub fn compose_placed(&self) -> bool {
-        self.compose_at_foot() && self.box_place().is_some()
-    }
-
-    /// Where the box is drawn alone: `compose_placed`, or with the flag off the same box at the
-    /// foot, clear of the place's shortcuts (a Repos → into an empty workspace).
-    pub fn compose_at_foot(&self) -> bool {
         // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
         let own = self.compose_centred && !self.edits_compose();
         let here = || self.empty_place();
@@ -70,12 +56,12 @@ impl Model {
     /// there before. Once per arrival: after Esc it stays blurred until the user asks. True: it
     /// opened the box. `opened`: this step's earlier call did.
     pub(super) fn settle_place_box(&mut self, origin: Origin, opened: bool, effects: &mut Vec<Effect>) -> bool {
-        let here = self.box_place();
+        let here = self.empty_place();
         if here == self.place_seen {
             return false;
         }
         let left = std::mem::replace(&mut self.place_seen, here);
-        // The place filled in the step that opened its box (a conversation's pane, `pane_tabs`): the
+        // The place filled in the step that opened its box (a conversation's pane): the
         // box is put aside. Not one the user has typed in since, nor one moved away from (pinned).
         let on_show = self.tabs.get(self.active).map(|tab| tab.id);
         if opened && here.is_none() && on_show == left {
@@ -107,10 +93,9 @@ mod tests {
     /// A workspace with one terminal, on show.
     fn workspace() -> Model {
         let mut m = Model::default();
-        // Top-row tabs: with tabs in panes a new tab is one in a pane.
-        m.update(Action::SetFeatures { features: Features::all().with(crate::features::Feature::PaneTabs, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        assert!(m.box_place().is_none() && m.compose.is_none());
+        assert!(m.empty_place().is_none() && m.compose.is_none());
         m
     }
 
@@ -129,7 +114,7 @@ mod tests {
         m.update(Action::NewEmptyTab);
         typed(&mut m, "half a thought");
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::Socket));
-        assert!(m.box_place().is_none(), "filled");
+        assert!(m.empty_place().is_none(), "filled");
         assert_eq!(line(&m).as_deref(), Some("half a thought"));
         assert!(m.compose.is_some());
     }
@@ -150,7 +135,7 @@ mod tests {
     fn an_empty_tab_opens_the_box_at_its_foot() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab);
-        assert!(m.box_place().is_some());
+        assert!(m.empty_place().is_some());
         assert_eq!((m.compose_placed(), m.mode()), (true, Mode::Compose));
     }
 
@@ -173,10 +158,10 @@ mod tests {
     #[test]
     fn a_split_fills_the_place_past_the_box() {
         let mut m = workspace();
-        m.update(Action::NewEmptyTab);
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         typed(&mut m, "half");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        assert_eq!((m.compose.is_none(), m.box_place(), m.mode()), (true, None, Mode::Normal));
+        assert_eq!((m.compose.is_none(), m.empty_place(), m.mode()), (true, None, Mode::Normal));
         m.update(Action::Close { pane: None });
         assert_eq!((m.compose_placed(), line(&m)), (true, Some("half".into())));
     }
@@ -190,7 +175,7 @@ mod tests {
             typed(&mut m, "half");
             m.update(Action::WebNew { axis });
             assert_eq!(
-                (m.compose.is_none(), m.box_place(), m.field().map(|(of, _)| of)),
+                (m.compose.is_none(), m.empty_place(), m.field().map(|(of, _)| of)),
                 (true, None, Some("address"))
             );
             assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text().to_string()), Some("half".into()));
@@ -202,31 +187,22 @@ mod tests {
     fn only_the_users_arrival_opens_it() {
         let mut m = workspace();
         m.update(Action::NewEmptyTab.sent_by(Origin::Socket));
-        assert!(m.box_place().is_some() && m.compose.is_none());
+        assert!(m.empty_place().is_some() && m.compose.is_none());
     }
 
-    /// The flag off: an empty tab opens nothing; ⌘N's box is not the place's, yet is drawn at its
-    /// foot, clear of its shortcuts. Over a pane it is centred.
+    /// Over a pane ⌘N's box is centred, not at a foot.
     #[test]
-    fn the_flag_off_draws_the_box_at_an_empty_places_foot() {
+    fn a_box_over_a_pane_is_centred() {
         let mut m = workspace();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
-        m.update(Action::NewEmptyTab);
-        assert!(m.compose.is_none());
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((m.compose_centred(), m.compose_placed(), m.compose_at_foot()), (true, false, true));
-        m.update(Action::ComposeEscape);
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!((m.compose_centred(), m.compose_at_foot()), (true, false));
+        assert_eq!((m.compose_centred(), m.compose_placed()), (true, false));
     }
 
-    /// The flag off: a Repos → into its new, empty workspace draws the box at the foot, under the
-    /// place's shortcuts (not on a first run, whose box is the drawer's).
+    /// A Repos → into its new, empty workspace draws the box at the foot, under the place's
+    /// shortcuts (not on a first run, whose box is the drawer's).
     #[test]
     fn a_repos_arrow_draws_its_box_at_the_empty_workspaces_foot() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
         let repos =
             vec![crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] }];
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
@@ -238,7 +214,7 @@ mod tests {
             by: None,
         });
         m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Axis::Right });
-        assert_eq!((m.panes.len(), m.compose_placed(), m.compose_at_foot()), (0, false, true));
+        assert_eq!((m.panes.len(), m.compose_placed()), (0, true));
     }
 
     /// A box pinned to another tab (`compose_elsewhere`), over an empty one, stays centred.
@@ -269,7 +245,7 @@ mod tests {
     #[test]
     fn a_pane_tab_over_a_conversation_opens_the_box() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, true) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::OpenCompose { text: "one".into() });
         m.update(Action::ComposeSubmit { open: true });

@@ -23,6 +23,8 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
+  const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote");
+  const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
@@ -31,6 +33,8 @@
   let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
   let footSerial = 0;
+  // A kept conversation pane's page (`patch.kept`), not the shown one's.
+  let keptPage = false;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
   // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
@@ -304,6 +308,177 @@
     return el("div");
   }
 
+  // ---- A dispatcher's ask (`dispatched`, `note`): first in the scroll, or one line under it ----
+
+  const TRUST = { look: "Look", arrange: "Arrange", send: "Send", held: "Held" };
+  // The ask whose outcome was last drawn, by id: its seal plays once, as it lands.
+  const sealed = new Set();
+  const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
+  function dispatchLine(d, l) {
+    const r = el("div", "call answer" + (l.state === "gone" ? " gone" : ""));
+    r.appendChild(el("span", "dm " + ({ held: "hold", ok: "ok" }[l.state] || "gone"), "⠿"));
+    r.appendChild(icon(l.icon, "ic"));
+    const desc = el("div", "desc");
+    desc.appendChild(el("span", "words", l.words));
+    const code = el("code");
+    if (l.trust) code.appendChild(el("span", "c8-v trust " + l.trust, TRUST[l.trust]));
+    code.appendChild(document.createTextNode(l.code));
+    desc.appendChild(code);
+    if (l.state === "held" && d.held != null) desc.appendChild(el("div", "c8-req", d.held));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur"));
+    return r;
+  }
+  function dispatchEl(d) {
+    const held = d.held != null;
+    const box = el("div", "brief pre" + (d.open ? " open" : ""));
+    const r = el("div", "brief-row" + (held ? " still" : ""));
+    if (!held) dispatchCtl(r, d.id, "fold");
+    r.appendChild(el("span", "led " + (held ? "warn" : d.state === "done" ? "" : "idle")));
+    r.appendChild(el("span", "lbl", "Dispatcher"));
+    const txt = el("span", "txt");
+    if (d.open) { txt.appendChild(el("b", null, d.status)); if (d.time) txt.appendChild(el("i", null, " · " + d.time)); }
+    else { txt.appendChild(el("b", null, d.fold[0])); txt.appendChild(el("i", null, (d.fold[1] ? " · " + d.fold[1] : "") + " · ")); txt.appendChild(document.createTextNode(d.fold[2])); }
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", held ? "" : d.open ? "▾" : "▸"));
+    box.appendChild(r);
+    if (!d.open) return box;
+    const lines = el("div", "c8-says slip-lines");
+    const field = (k, v) => { lines.appendChild(el("span", "k", k)); lines.appendChild(v); };
+    field("Heard", el("span", "v heard", d.heard));
+    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(d, l)); return v; };
+    if (d.here) field("Done here", group([d.here]));
+    if (d.looks.length) field("Looked up", group(d.looks));
+    if (d.wills.length) field("Will do", group(d.wills));
+    if (d.outcome != null) {
+      const v = el("span", "v");
+      const no = d.state !== "done";
+      // The one reward: on an outcome that did something, the first time it is drawn.
+      const fresh = !no && !sealed.has(d.id) && !reduced();
+      sealed.add(d.id);
+      v.appendChild(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"));
+      v.appendChild(document.createTextNode(d.outcome));
+      field("Outcome", v);
+    } else if (held) sealed.delete(d.id);
+    box.appendChild(lines);
+    if (held) {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(dispatchCtl(el("button", "c8-btn prim", "Send"), d.id, "send"));
+      acts.appendChild(dispatchCtl(el("button", "c8-btn deny", "Drop"), d.id, "drop"));
+      acts.appendChild(el("span", "hint", "the dispatcher's words: nothing is sent until you do"));
+      box.appendChild(acts);
+    }
+    return box;
+  }
+  function drawPre(p) {
+    preBox.textContent = "";
+    noteBox.textContent = "";
+    if (p && p.dispatched) preBox.appendChild(dispatchEl(p.dispatched));
+    if (p && p.note) {
+      const n = el("div", "rule said");
+      const s = el("span");
+      s.appendChild(el("b", null, "↳ "));
+      s.appendChild(document.createTextNode(p.note.text));
+      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, p.note.undo.toLowerCase())); }
+      n.appendChild(s);
+      noteBox.appendChild(n);
+    }
+  }
+  for (const box of [preBox, noteBox]) box.addEventListener("mousedown", e => {
+    const t = e.button === 0 && e.target.closest("[data-dispatch]");
+    if (!t) return;
+    e.preventDefault();
+    post({ t: "dispatch", id: +t.dataset.dask, do: t.dataset.dispatch });
+  });
+
+  // ---- Ask's card (`ask`, `Model::ask_slip`): the slip alone, its lines the preamble's ----
+
+  // Its box (`ask-slip`, the panel's size), each line drawn, and its controls, for the app and tests.
+  const slipPart = (e, name) => ctl(e, name ? "ask-slip:" + name : "ask-slip");
+  const slipCtl = (e, s, act) => { e.dataset.slip = act; e.dataset.sask = s.id; return slipPart(e, act); };
+  function slipMeter(a) {
+    const m = el("span", "lvl");
+    for (let i = 0; i < 5; i++) { const b = el("i", i < a.meter ? "on" : null); b.style.height = 4 + 2 * i + "px"; m.appendChild(b); }
+    return m;
+  }
+  function drawSlip(a) {
+    slipBox.textContent = "";
+    const s = a && a.slip;
+    if (!s) return;
+    const close = () => slipCtl(el("span", "ib", "×"), s, "close");
+    // Waiting for the dispatcher: one line, out of the way.
+    if (s.step === "asking") {
+      const pill = slipPart(el("div", "slip-pill wait"));
+      const row = el("div", "collapsed");
+      row.appendChild(el("span", "dmark", "↳"));
+      row.appendChild(el("span", "line shimmer", s.line));
+      if (s.time) row.appendChild(el("kbd", null, s.time));
+      row.appendChild(el("span", "text", "“" + s.heard + "”"));
+      row.appendChild(close());
+      pill.appendChild(row);
+      slipBox.appendChild(pill);
+      return;
+    }
+    const held = s.held != null, listening = s.step === "listening";
+    const card = slipPart(el("div", "c8-card slip" + (held ? " wait" : "")));
+    const head = el("div", "c8-head");
+    head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
+    head.appendChild(el("span", "c8-what", "Dispatcher"));
+    head.appendChild(el("span", "c8-tool", a.loading ? s.status + " · loading " + a.loading : s.status));
+    const more = el("span", "c8-more");
+    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
+    else if (s.time) more.appendChild(document.createTextNode(s.time));
+    more.appendChild(close());
+    head.appendChild(more);
+    card.appendChild(head);
+    const lines = el("div", "c8-says slip-lines");
+    const field = (k, v, name) => { lines.appendChild(el("span", "k", k)); lines.appendChild(slipPart(v, name)); };
+    if (s.heard || s.guess || listening) {
+      const v = el("span", "v heard", s.heard);
+      if (s.guess) v.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
+      field("Heard", v, "heard");
+    }
+    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(s, l)); return v; };
+    if (s.here) field("Done here", group([s.here]), "here");
+    if (s.wills.length) field("Will do", group(s.wills), "will");
+    if (held) slipPart(lines.querySelector(".c8-req") || el("i"), "held");
+    if (s.outcome != null) {
+      const v = el("span", "v");
+      // The one reward: an outcome that did something, the first time it is drawn. Not done: ×; a
+      // filing on its way or an answer: none.
+      const no = s.step === "failed";
+      if (no || s.step === "done") {
+        const fresh = !no && !sealed.has("a" + s.id) && !reduced();
+        if (!no) sealed.add("a" + s.id);
+        v.appendChild(slipPart(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"), "seal"));
+      }
+      v.appendChild(el("span", "said", s.outcome));
+      field("Outcome", v, "outcome");
+    }
+    if (lines.children.length) card.appendChild(lines);
+    // Its newest words in view while it listens (the line scrolls past its cap).
+    const heard = listening && lines.querySelector(".heard");
+    if (held) {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(slipCtl(el("button", "c8-btn prim", "Send"), s, "send"));
+      acts.appendChild(slipCtl(el("button", "c8-btn deny", "Drop"), s, "drop"));
+      acts.appendChild(el("span", "hint", a.keys || "the dispatcher's words: nothing is sent until you do"));
+      card.appendChild(acts);
+    } else if (a.keys) {
+      const f = el("div", "c8-foot");
+      f.appendChild(el("span", "hint", a.keys));
+      card.appendChild(f);
+    }
+    slipBox.appendChild(card);
+    if (heard) heard.scrollTop = heard.scrollHeight;
+  }
+  slipBox.addEventListener("mousedown", e => {
+    const t = e.button === 0 && e.target.closest("[data-slip]");
+    if (!t) return;
+    e.preventDefault();
+    post({ t: "slip", id: +t.dataset.sask, do: t.dataset.slip });
+  });
+
   // ---- Cards (mockup §8) ----
 
   // The request as lines: a command after a glowing `$`, any other field after its dim name.
@@ -429,6 +604,8 @@
     const q = el("div", "c8-q", a.title);
     q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
     d.appendChild(q);
+    // A task decision's proof, above its options.
+    if (a.proof) { const p = shelf(a.proof, true); p.classList.add("c8-proof"); d.appendChild(p); }
     const opts = el("div", "c8-opts");
     a.rows.forEach((r, n) => {
       const id = "talk:chat-ask:" + a.tab + ":" + n;
@@ -591,12 +768,16 @@
 
   // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
   // went stale. A click opens a piece beside, as the native drawer's.
-  function shelf(s) {
+  // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
+  function shelf(s, card) {
     const w = el("div", "shelf");
     const tiles = el("div", "tiles");
+    let gone = false;
     const face = (n, cap, glyph, cls) => {
-      const f = ctl(el("span", "face"), "talk:proof:" + n);
-      f.dataset.brief = "proof"; f.dataset.n = n;
+      const f = ctl(el("span", "face" + (gone ? " gone" : "")), (card ? "talk:card-proof:" : "talk:proof:") + n);
+      if (card) { if (!gone) f.dataset.cardProof = n; }
+      else { f.dataset.brief = "proof"; f.dataset.n = n; }
+      if (gone && !glyph) glyph = "▣";
       if (glyph) f.appendChild(el("span", "glyph" + (cls ? " " + cls : ""), glyph));
       else if (proofThumbs.has(s.task + ":" + n)) { const i = el("img"); i.src = proofThumbs.get(s.task + ":" + n); i.alt = ""; f.appendChild(i); }
       else f.appendChild(el("span", "glyph", "▣"));
@@ -604,6 +785,7 @@
       return f;
     };
     s.tiles.forEach(t => {
+      gone = !!t.gone;
       const tile = el("div", "tile" + (t.failing ? " failing" : ""));
       const faces = el("div", "faces");
       // A video has no picture here: its glyph, a pair's too.
@@ -612,9 +794,11 @@
       else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || t.glyph, !t.verdict ? null : t.failing ? "fail" : "pass"));
       else if (t.kind === "demo") faces.appendChild(face(t.n, "demo", "▶"));
       else if (t.kind === "html") faces.appendChild(face(t.n, "page", "▤"));
+      else if (t.kind === "snippet") faces.appendChild(face(t.n, "snippet", "❝"));
       else faces.appendChild(face(t.n, "screenshot"));
       tile.appendChild(faces);
       tile.appendChild(el("div", "label", t.label));
+      if (t.said) tile.appendChild(el("div", "age", t.said));
       tiles.appendChild(tile);
     });
     w.appendChild(tiles);
@@ -1270,6 +1454,11 @@
   headBox.addEventListener("mousedown", e => {
     const b = e.target.closest("[data-head]");
     pressed = b && !b.classList.contains("off") ? { id: b.dataset.head, of: key } : null;
+    // A kept pane's Done: the press focuses it and redraws its header (Stop comes), so it acts now.
+    if (pressed && keptPage && pressed.id === "talk-done") {
+      post({ t: "head", id: pressed.id });
+      pressed = null;
+    }
   });
   headBox.addEventListener("mouseup", e => {
     const b = e.target.closest("[data-head]"), was = pressed;
@@ -1405,13 +1594,17 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
+    keptPage = !!patch.kept;
     // The new-task box's page: its composer alone (`boxEl`).
     document.documentElement.classList.toggle("box", key === "box");
     document.body.classList.toggle("box", key === "box");
+    // Ask's card (`drawSlip`): the slip alone.
+    document.documentElement.classList.toggle("ask", key === "ask");
+    document.body.classList.toggle("ask", key === "ask");
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
@@ -1487,6 +1680,8 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
+    if ("pre" in patch) drawPre(patch.pre);
+    if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -1497,7 +1692,7 @@
     latest();
     report();
     const serial = patch.serial;
-    if (patch.foot !== undefined) footSerial = serial;
+    if (patch.foot !== undefined || patch.slip !== undefined) footSerial = serial;
     const dom = T();
     // One `drew` a frame, the newest push's: a hidden page's pushes wait for its next frame.
     const first = !drew;
@@ -1543,7 +1738,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -1552,12 +1747,12 @@
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
         const list = e.closest(".fswitch .rows, .c8-menu");
-        const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
+        const by = scroll.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
+      post({ t: "controls", rects: out, seen: key === "box" || key === "ask" ? footSerial : undefined });
       caret();
     });
   }
@@ -1616,11 +1811,11 @@
   foot.addEventListener("mousedown", e => {
     if (e.button !== 0) return;
     const t = e.target;
-    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
+    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
+    if (act || q || b || cp || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
@@ -1634,6 +1829,7 @@
     }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
+    if (cp) return post({ t: "card_proof", n: +cp.dataset.cardProof });
     if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n, cmd: e.metaKey }); }
     if (o) return post({ t: "offer", do: o.dataset.offer });
     if (img) return post({ t: "image_remove", image: img.dataset.image });

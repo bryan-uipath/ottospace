@@ -1,4 +1,4 @@
-# History (`history` flag): a listed repository's past sessions, three Claude Code and one Codex,
+# History: a listed repository's past sessions, three Claude Code and one Codex,
 # their files aged by a terminal's touch (then closed), newest first. Then a row's hover card, and the
 # newest opened read-only; then one that ended mid-call.
 {"cmd": "split"}

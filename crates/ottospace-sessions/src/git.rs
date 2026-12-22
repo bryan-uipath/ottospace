@@ -36,7 +36,7 @@ pub fn checkouts(dir: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// The repository's shared `.git` directory, from a main checkout or a linked worktree.
-fn common_dir(root: &Path) -> Option<PathBuf> {
+pub(crate) fn common_dir(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.is_dir() {
         return dot_git.canonicalize().ok();

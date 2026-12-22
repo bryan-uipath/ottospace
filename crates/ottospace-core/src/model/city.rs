@@ -1145,8 +1145,20 @@ mod tests {
     use crate::transcript::{Event, Outcome, Text};
 
     /// A task started in the listed checkout `/code/app`, its workspace on show.
+    /// A task started in `/code/app`: its conversation's pane, its checkout's city beside it.
     fn task_in_app() -> Model {
         crate::city_replay::Replay::new("/code/app", Features::all()).into_model()
+    }
+
+    /// `task_in_app` with its space's tab empty, the tab the city: the city's pane closed, the
+    /// conversation collapsed by the user (its task pending, the space stays).
+    fn emptied() -> Model {
+        let mut m = task_in_app();
+        let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+        m.update(Action::Close { pane: city });
+        m.update(Action::TalkToggle);
+        assert_eq!((m.space(), m.layout.as_ref()), (&Owner::Task { id: 1 }, None));
+        m
     }
 
     fn events(m: &mut Model, events: Vec<Event>) {
@@ -1267,7 +1279,7 @@ mod tests {
 
     #[test]
     fn a_tasks_empty_tab_is_the_city_of_its_checkout() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         let colour = m.tasks.get(1).and_then(|task| task.colour);
         assert_eq!(dir(&m), Some("/code/app"));
         // A pane in the tab: the tab is no longer the floor.
@@ -1347,9 +1359,9 @@ mod tests {
         assert_eq!(dir(&m), Some("/code/app"));
     }
 
-    /// A new tab the user opens (⌘T) from a tab that keeps a checkout (`open_repo` made it, from
-    /// any origin) carries that checkout: its city, and ⌘D there opens a terminal in it. A
-    /// client's new tab carries none. A workspace's default is still the user's alone to set.
+    /// A new tab (⌘T) in a workspace whose tab keeps a checkout (`open_repo` made it, from any
+    /// origin) is a pane tab of that tab, the user's or a client's: it carries the checkout, its
+    /// city, and ⌘D there opens a terminal in it. A workspace's default is still the user's alone to set.
     #[test]
     fn a_new_tab_carries_its_tabs_checkout() {
         for by in [Origin::User, Origin::Socket] {
@@ -1359,24 +1371,11 @@ mod tests {
             m.update(Action::Close { pane: None });
             assert_eq!(dir(&m), Some("/code/web"), "{by:?}: the tab keeps it");
             m.update(Action::NewTab.sent_by(by));
-            let carried = (by == Origin::User).then_some("/code/web");
-            assert_eq!(dir(&m), carried, "{by:?}: the new tab");
-            if by == Origin::User {
-                m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-                let pane = m.focus_terminal(true).and_then(|id| m.pane(id)).and_then(|p| p.cwd.clone());
-                assert_eq!(pane.as_deref(), Some("/code/web"), "⌘D opens in it");
-            }
+            assert_eq!(dir(&m), Some("/code/web"), "{by:?}: the new tab");
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+            let pane = m.focus_terminal(true).and_then(|id| m.pane(id)).and_then(|p| p.cwd.clone());
+            assert_eq!(pane.as_deref(), Some("/code/web"), "{by:?}: ⌘D opens in it");
         }
-        // Moved to another space, a tab is that space's: its checkout goes with the move.
-        let mut m = listed();
-        m.update(Action::OpenRepo { path: "/code/web".into(), axis: Axis::Right }.sent_by(Origin::Socket));
-        m.update(Action::Close { pane: None });
-        let tab = m.tabs[m.active].id;
-        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
-        let other = m.tabs[m.active].space.clone();
-        assert_ne!(Some(&other), m.tabs.iter().find(|t| t.id == tab).map(|t| &t.space));
-        m.update(Action::TabPlace { tab: Some(tab), at: crate::model::TabAt::End(other) });
-        assert_eq!(m.tabs.iter().find(|t| t.id == tab).and_then(|t| t.folder.clone()), None);
     }
 
     /// A workspace's empty place lights every task that works in its folder (as the Repos
@@ -2170,12 +2169,12 @@ src/main.rs:9:loop
         };
         let file = |path: &str| Some((Kind::File { path: path.into() }, None));
         for (id, folder) in [("src/a.rs", false), ("src", true), ("../etc/x", false), ("", true), ("/etc", false)] {
-            let mut m = task_in_app();
+            let mut m = emptied();
             let at = m.empty_places()[0];
             assert_eq!(open(&mut m, at, id, folder, Origin::Socket), None, "{id}: a client's");
             assert_eq!(open(&mut m, at, id, folder, Origin::System), None, "{id}: the system's");
         }
-        let mut m = task_in_app();
+        let mut m = emptied();
         let at = m.empty_places()[0];
         for bad in ["../etc/passwd", "src/../../x", "./a", "a//b", "", "/etc/x"] {
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
@@ -2185,16 +2184,16 @@ src/main.rs:9:loop
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
-        let mut m = task_in_app();
+        let mut m = emptied();
         let at = m.empty_places()[0];
         assert_eq!(
             open(&mut m, at, "src/ui", true, Origin::User),
             Some((Kind::Terminal, Some("/code/app/src/ui".into())))
         );
-        let mut m = task_in_app();
+        let mut m = emptied();
         assert_eq!(open(&mut m, at, "a/", false, Origin::User), file("/code/app/a"));
         // An empty pane's city: it fills that pane, beside a terminal.
-        let mut m = task_in_app();
+        let mut m = emptied();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let empty = m.empty_places();
@@ -2203,10 +2202,10 @@ src/main.rs:9:loop
         assert_eq!(open(&mut m, empty[0], "src/a.rs", false, Origin::User), None, "fills the pane: none new");
         assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(Kind::File { path: "/code/app/src/a.rs".into() }));
         // A folder's id has no `/` at its end.
-        let mut m = task_in_app();
+        let mut m = emptied();
         assert_eq!(open(&mut m, at, "src/", true, Origin::User), None);
         // A city not on show (its tab behind another): nothing opens, and the tab stays behind.
-        let mut m = task_in_app();
+        let mut m = emptied();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let [hidden] = m.empty_places()[..] else { panic!() };
@@ -2217,8 +2216,11 @@ src/main.rs:9:loop
         let At::Pane(pane) = hidden else { panic!() };
         assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(Kind::Empty));
         // While the key reference has the keyboard, it waits, as any pane action.
-        let mut m = task_in_app();
+        let mut m = emptied();
+        // The empty place's box put aside first (`place_box`): it has the keyboard.
+        m.update(Action::ComposeEscape);
         m.update(Action::ToggleKeys);
+        assert!(m.keys);
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), None);
         assert!(m.empty_places().contains(&at));
     }
@@ -2251,7 +2253,7 @@ src/main.rs:9:loop
     /// the checkout's last camera used, and that is what is kept for it (`layout.json`).
     #[test]
     fn each_place_has_its_own_camera_and_a_new_one_starts_from_the_last_used() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         // Two empty panes of the checkout, beside a terminal, both at the fitted view.
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
@@ -2312,7 +2314,7 @@ src/main.rs:9:loop
     /// none behind, opaque.
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         let tab = m.tabs[m.active].id;
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
@@ -2370,7 +2372,7 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_none());
     }
 
-    /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
+    /// A conversation pane lets its tab's city show as a terminal does: at the
     /// opacity set, and alone it is enough for a city behind.
     #[test]
     fn a_conversation_pane_lets_its_tabs_city_show() {
@@ -2450,7 +2452,7 @@ src/main.rs:9:loop
 
     #[test]
     fn a_city_pane_draws_its_checkouts_city_and_none_behind() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
         m.update(Action::SettingsRead { text: r#"{"opacity": 0.8}"#.into(), written: true }.sent_by(Origin::System));
@@ -2485,7 +2487,7 @@ src/main.rs:9:loop
         let mut home = Model::default();
         open(&mut home);
         assert_eq!(home.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
-        let mut m = task_in_app();
+        let mut m = emptied();
         open(&mut m);
         assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(items()));
         // A client's choice opens none: a city is the user's to open.
@@ -2638,7 +2640,7 @@ src/main.rs:9:loop
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
     #[test]
     fn a_report_pane_lets_its_tabs_city_show() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         let page = Kind::Page { page: crate::model::web::Page::Report { task: 1 } };
         let report = m.open(page, Axis::Right, None, &mut Vec::new());
         m.update(Action::SettingsRead { text: r#"{"opacity": 0.7}"#.into(), written: true }.sent_by(Origin::System));
@@ -2672,7 +2674,7 @@ src/main.rs:9:loop
 
     #[test]
     fn a_cancelled_drag_puts_the_camera_back() {
-        let mut m = task_in_app();
+        let mut m = emptied();
         let at = m.empty_places()[0];
         let go = |m: &mut Model, step| drop(m.update(Action::CityCamera { at, step }));
         go(&mut m, CameraStep::Grab);

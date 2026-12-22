@@ -1,6 +1,6 @@
 # Tabs in panes: ⌘W on a pending task's conversation, its workspace's only pane (task 183). Before:
 # the workspace closed with it. After: it stays, empty, offering "Reopen conversation" over the
-# new-task box (`place_box`, on by default) at its foot; no agent chip beside the header.
+# new-task box at its foot; no agent chip beside the header.
 {"cmd":"task_new","line":"fix the login loop"}
 {"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}

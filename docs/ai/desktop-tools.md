@@ -1,6 +1,8 @@
 # Desktop tools: agents reach windows without hosting them
 
-A design. 2026-12-14. Nothing here is built.
+A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
+`window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
+`layout_undo` and `app_open` (2026-12-21). Not yet: the grants' UI, `displays`' free regions.
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -102,7 +104,7 @@ watchdog).
 | Tool | Does | Needs |
 |---|---|---|
 | `windows` | each window: id, app, display, frame; title at See | none |
-| `displays` | each display, its frame and free regions | none |
+| `displays` | each display: its frame, visible area (below the menu bar, beside the Dock) and free regions; ottospace's own window | none |
 | `app_open {name, region?}` | opens an app where it opens itself, not to the front unless asked this turn; placed only with `region` | Arrange |
 | `window_place {window, display, region}` | `left`, `right`, `full` or a rect | Arrange |
 | `window_tile {windows, display}` | tiles them | Arrange |
@@ -203,15 +205,88 @@ come first.
    ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
-   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
-   never takes the keyboard; Esc and ↵ reach it only while it has something to answer, and only in
-   ottospace's window (`Model::ask_keys`, `Action::AskBarKey`). From another app no plain key is
-   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
+   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. Esc
+   and ↵ reach it only while it has something to answer (`Model::ask_keys`, `Action::AskBarKey`):
+   in ottospace's window; from another app only while it listens, when the panel takes the
+   keyboard (`AskKeys::hold`): a non-activating panel made key, as Spotlight's, ottospace's window
+   left where it is (`ottospace_mac::window::take_keys`). ↵ asks, Esc cancels. The moment it stops
+   listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
+   keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
+   Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
+   may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
    always listens at once, in place of what the card shows (a proposal dropped, a notice saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
    one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
    dictation or its command card has them. A line alone takes no key and closes by itself
    (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
    card instead: no panel opens on the user's screen.
+
+   **Steps, and a warm router.** The card shows one step at a time (`Model::ask_step`): listening;
+   asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
+   Motion, and its seconds, the core due each whole second), which takes no key and, in a test
+   run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
+   `Done here, no dispatcher`. An ask goes to say's kept router, one process
+   shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
+   words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
+   busy, or failed but for time, it goes to a router started for it; a device's say waits for an
+   ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
+   context; a turn from the other side starts it again, and a device's ends with its listener. The
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
+   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   login or provider set in the user's settings) is asked again under them, and routers start so
+   from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
+   message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
+   kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
+   whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
+   Each ask's time and router go to the event log (`ask_routed`), never its words.
+
+   **Dismissed, it goes on in a task.** Closing the card while it asks (Esc in ottospace, the
+   pill's ×, ⌘⌘ to say something else) never drops the ask: `Model::ask_bar_park` files a task of
+   the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
+   answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
+   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
+   the words, the dispatcher's step and time, its proposal or what it did, and the task it went on
+   in. A reply, a snooze or a message in the user's own words is carried out as on the card, a
+   notice says it, and the task is done under Dispatcher; a new task filed for it is named there
+   once filed (`Action::AskTaskFiled`). The router's own words stay a proposal: the task needs you
+   (⌘J, the status bar's `needs you`), and only the user's Send in its preamble carries it out,
+   checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on the ask goes over
+   to the task it messaged or filed. A failure makes it need you. Its answer can land only in its
+   own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
+   ask. Left Running with no ask (the app quit before the answer), the task is done at the next
+   tick.
+
+   **The dispatch slip in the task it went on in.** In the web build the conversation of the task a
+   moved ask messaged, filed, snoozed or proposes to shows the ask first in its scroll, the `.brief`
+   readout (`Model::dispatched`, `chat_page::Dispatched`): Heard, Done here (a local match done while
+   it waited), Looked up (reads with their answers: none yet, the dispatcher runs no tools), Will do
+   (what it did or holds), Outcome. Each line wears a trust tag the core sets from what it does,
+   never the model's say (`ask_bar::Trust`): `Look` a read, `Arrange` a move undoable (a snooze),
+   `Send` words to an agent or a task filed, `Held` any of them the dispatcher wrote until the user
+   sends it. A held proposal is always open with its exact words and Send and Drop (the same
+   `AskTaskAnswer` as the ask's own task); it never folds. Once ended and left (the drawer shows
+   another conversation, or closes), it folds to one row: what it did, how long, what it heard; its
+   click opens or folds it (`Action::AskPreFold`). A snooze leaves no preamble, one line under the
+   conversation (`Model::dispatch_note`). Undo is offered only where it is real: a snooze, woken
+   only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
+   Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
+   message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
+   why. A proposal whose own task was dismissed, or any with Ask off, shows none (its Send is gone).
+   Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
+   ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
+   The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
+   lite build draws neither slip nor line.
+
+   **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
+   conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
+   `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
+   (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
+   (seconds), held (Will do, the exact words, Send and Drop, the key hint), the outcome with its
+   seal (once, never under Reduce Motion). The page is kept warm while Ask is on; each time the card
+   opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
+   the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
+   (`AskBarKey`, #1250): the page never has them. Send, Drop and × are the user's clicks only,
+   checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
+   `AskBarClose`). The lite build, and a run with no browser, keep the native card.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
@@ -224,5 +299,3 @@ come first.
 ## Open questions for the owner
 
 - After stage 5, does a workspace still restore its windows' places, or only list them?
-- Ephemeral tasks' lines live under the dispatcher's row, in the Agents section (`agents` flag,
-  off by default): with it off, where?

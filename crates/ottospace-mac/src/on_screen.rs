@@ -60,8 +60,93 @@ pub fn windows() -> Vec<Listed> {
     windows
 }
 
+/// The desktop's windows for desktop tools, front to back: an app's own (layer 0), not this
+/// process's nor one in `skip` (ottospace's hosted ones). A title is read, from its app, only of
+/// an app `titled` names; the user is in the front app's first window.
+pub fn desktop(
+    skip: &[u32],
+    only: Option<i32>,
+    titled: impl Fn(&str) -> bool,
+) -> Vec<ottospace_core::model::desktop::Window> {
+    let me = std::process::id() as i32;
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
+    let mut apps: std::collections::HashMap<i32, (String, String)> = std::collections::HashMap::new();
+    let mut titles: std::collections::HashMap<i32, std::collections::HashMap<u32, String>> =
+        std::collections::HashMap::new();
+    let mut fronted = false;
+    let mut desktop = Vec::new();
+    for listed in windows() {
+        let tiny = listed.frame.w < 2. || listed.frame.h < 2.;
+        // `only`: no other process is asked anything (an app-window test run's canary).
+        let other = only.is_some_and(|pid| pid != listed.pid);
+        if listed.layer != 0 || listed.pid == me || skip.contains(&listed.id) || tiny || other {
+            continue;
+        }
+        // Its bundle id, else its name: `com.tinyspeck.slackmacgap`, `Slack`.
+        let (app, name) = (apps.entry(listed.pid))
+            .or_insert_with(|| {
+                let (bundle, name) = crate::ax::app_identity(listed.pid);
+                let name = name.unwrap_or_default();
+                (bundle.unwrap_or_else(|| name.clone()), name)
+            })
+            .clone();
+        if app.is_empty() {
+            continue;
+        }
+        let is_front = !fronted && front == Some(listed.pid);
+        fronted |= is_front;
+        // Each granted app's windows asked once, briefly: a hung app stalls no read.
+        let title = (titled(&app))
+            .then(|| titles.entry(listed.pid).or_insert_with(|| titles_of(listed.pid)).get(&listed.id).cloned())
+            .flatten()
+            .unwrap_or_default();
+        let (id, pid, frame) = (listed.id, listed.pid, listed.frame);
+        desktop.push(ottospace_core::model::desktop::Window { id, pid, app, name, frame, title, front: is_front });
+    }
+    desktop
+}
+
+/// The window the user is in now, as `desktop` marks `front`: the front app's frontmost window,
+/// none while ottospace is in front. No app is asked anything: the window server's list alone.
+pub fn front_window(skip: &[u32]) -> Option<u32> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
+    if front == std::process::id() as i32 {
+        return None;
+    }
+    let mine = |w: &&Listed| w.pid == front && w.layer == 0 && !skip.contains(&w.id) && w.frame.w >= 2. && w.frame.h >= 2.;
+    windows().iter().find(mine).map(|w| w.id)
+}
+
+/// Each window's title, by its id, as `pid` says, briefly.
+fn titles_of(pid: i32) -> std::collections::HashMap<u32, String> {
+    let titled = |w: crate::ax::Window| Some((w.id()?, w.title()?));
+    crate::ax::Window::all_quick(pid).into_iter().filter_map(titled).collect()
+}
+
+/// Moves and sizes window `id` of `pid` to `frame` (global points), never raising it; each call
+/// brief. A window gone, or an app that will not, says why.
+pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame) -> Result<(), String> {
+    use objc2_core_foundation::{CGPoint, CGSize};
+    let window = crate::ax::Window::all_quick(pid).into_iter().find(|w| w.id() == Some(id));
+    let window = window.ok_or("the window is gone")?;
+    let (at, size) = (CGPoint::new(frame.x, frame.y), CGSize::new(frame.w, frame.h));
+    // Sized, moved, sized again: a window too big for where it goes is cut to fit there.
+    let moved = window.set_size(size).and_then(|()| window.set_position(at)).and_then(|_| window.set_size(size));
+    moved.map_err(|err| format!("the app would not move it ({err:?})"))
+}
+
 #[cfg(test)]
 mod tests {
+    /// No title is read of an app not named, and ottospace's own windows are never listed.
+    #[test]
+    fn the_desktop_lists_no_title_unasked_and_none_of_ours() {
+        let me = std::process::id() as i32;
+        let desktop = super::desktop(&[], None, |_| false);
+        eprintln!("{} windows on the desktop", desktop.len());
+        assert!(desktop.iter().all(|w| w.title.is_empty() && w.pid != me && !w.app.is_empty()));
+        assert!(desktop.iter().filter(|w| w.front).count() <= 1);
+    }
+
     #[test]
     fn every_window_listed_has_an_id_and_a_process() {
         let windows = super::windows();

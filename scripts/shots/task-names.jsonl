@@ -1,4 +1,4 @@
-# Short task names (`task_names`, on in home/settings.json): long titles named by the summarizer's stand-in, short ones as typed.
+# Short task names (`summarize.task_names`, on by default): long titles named by the summarizer's stand-in, short ones as typed.
 {"env":{"OTTOSPACE_SUMMARIZE":"{ROOT}/summarize"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_add","title":"hi, can you help me investigate why the snooze button loses focus after a click","state":"needs_you"}

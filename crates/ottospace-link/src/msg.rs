@@ -9,11 +9,11 @@ use crate::Key;
 use crate::pairing::PinState;
 
 /// The main's id for a job: random, from the shell. The worker keys its journal by it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(pub String);
 
 /// The worker's number for one pending approval.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Ticket(pub u64);
 
 /// The worker, during pairing: what the main's screen shows beside the digits.
@@ -78,6 +78,9 @@ pub struct Hello {
     pub aliases: Vec<String>,
     pub apps: Vec<String>,
     pub policy_rev: u64,
+    /// The policy's offline limit (ms): a job runs this long with the main gone. 0: not said.
+    #[serde(default)]
+    pub offline_limit: u64,
 }
 
 /// A user's answer to a pending approval. Bound to the request: a stale one is refused.
@@ -244,6 +247,11 @@ pub enum ToMain {
         job: JobId,
         code: Option<i32>,
         signal: Option<i32>,
+    },
+    /// A stopped job's processes the worker found still alive: it never says such a job stopped.
+    Survivors {
+        job: JobId,
+        pids: Vec<u32>,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

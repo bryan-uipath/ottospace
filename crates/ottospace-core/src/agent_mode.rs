@@ -108,6 +108,8 @@ pub enum AppUse {
     Wait,
     /// Opened, by the task's agent (`web_open`, `web_devtools` flag).
     Open,
+    /// Its page's requests listed (`web_network`, `web_devtools` flag).
+    Network,
 }
 
 impl AppUse {
@@ -125,17 +127,19 @@ impl AppUse {
             AppUse::Console => "read the console of",
             AppUse::Wait => "waited on",
             AppUse::Open => "opened",
+            AppUse::Network => "listed the requests of",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait | AppUse::Network)
     }
 
-    /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
+    /// Whether it needs See and act, on a web pane: an act, the console (a page's log may carry a
+    /// token) or its requests (where it sends what).
     pub fn needs_act(self) -> bool {
-        self.acts() || self == AppUse::Console
+        self.acts() || matches!(self, AppUse::Console | AppUse::Network)
     }
 
     /// Whether it acts on an app's window, not a web page.
@@ -183,6 +187,18 @@ pub enum Devtools {
     On,
 }
 
+/// Where a task may send a web profile's pages (`web_go`, `web_open`): `public`, the internet;
+/// `local`, also this Mac (`localhost`, `127.x`, `::1`: a dev server); `network`, also the local
+/// network (`10.x`, `192.168.x`, a `.local` host: another machine, a VM). `ax_web::agent_address`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebReach {
+    Public,
+    #[default]
+    Local,
+    Network,
+}
+
 /// What the user lets agents do in one web profile (`web_profiles` in the settings): the most its
 /// panes are granted, its DevTools, and the user's words on its logins.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -192,6 +208,8 @@ pub struct ProfileRule {
     pub agents: Option<Level>,
     #[serde(default)]
     pub devtools: Option<Devtools>,
+    #[serde(default)]
+    pub reach: Option<WebReach>,
     #[serde(default)]
     pub about: Option<String>,
 }
@@ -215,6 +233,7 @@ pub struct ProfileView {
     pub name: String,
     pub agents: Level,
     pub devtools: Devtools,
+    pub reach: WebReach,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
 }
@@ -234,6 +253,8 @@ pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, 
         let kept = rules.entry(name).or_insert_with(|| rule.clone());
         kept.agents = least(kept.agents, rule.agents);
         kept.devtools = least(kept.devtools, rule.devtools);
+        // Unset is `local`: it never loses to a wider one.
+        kept.reach = Some(kept.reach.unwrap_or_default().min(rule.reach.unwrap_or_default()));
     }
     rules
 }
@@ -247,15 +268,16 @@ fn least<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
 }
 
 /// A profile's rule as it holds: unset, `default` is at `act`, `local`; another at `act`, `off`
-/// (agent mode's default level still decides where a pane starts). `unread`: the settings named
-/// rules none could be read of: every profile Off, until they are.
-pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, unread: bool, name: &str) -> (Level, Devtools) {
+/// (agent mode's default level still decides where a pane starts); every one's reach `local`.
+/// `unread`: the settings named rules none could be read of: every profile Off, until they are.
+pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, unread: bool, name: &str) -> (Level, Devtools, WebReach) {
     if unread {
-        return (Level::Off, Devtools::Off);
+        return (Level::Off, Devtools::Off, WebReach::Public);
     }
     let rule = rules.get(name);
     let devtools = if name == DEFAULT_PROFILE { Devtools::Local } else { Devtools::Off };
-    (rule.and_then(|r| r.agents).unwrap_or(Level::Act), rule.and_then(|r| r.devtools).unwrap_or(devtools))
+    let agents = rule.and_then(|r| r.agents).unwrap_or(Level::Act);
+    (agents, rule.and_then(|r| r.devtools).unwrap_or(devtools), rule.and_then(|r| r.reach).unwrap_or_default())
 }
 
 /// What a `workspace` request answers: the space a task works in (or a pane is in), its tabs and
@@ -327,6 +349,9 @@ pub struct AgentMode {
     /// The settings have `web_profiles` but it could not be read: every profile Off (fails closed).
     #[serde(skip)]
     pub profiles_unread: bool,
+    /// `web_go_loopback: false`, the older switch: every profile's reach `public`.
+    #[serde(skip)]
+    pub public_only: bool,
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
@@ -345,6 +370,7 @@ impl Default for AgentMode {
             restored,
             profiles: BTreeMap::new(),
             profiles_unread: false,
+            public_only: false,
             opened: BTreeMap::new(),
         }
     }

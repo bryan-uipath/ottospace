@@ -200,6 +200,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
         "host_failed" | "give_back_failed" => &["window"],
+        // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
+        "window_move_failed" => &["window", "why"],
+        "app_open_failed" => &["by"],
         // Remote devices' listener: how many addresses and the port; never an address or the token.
         "remote_listening" => &["addresses", "port", "control", "missing"],
         "remote_failed" => &["error"],
@@ -207,6 +210,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
+        // An ask's dispatcher: how long, which router, whether it answered; never the words.
+        "ask_routed" => &["ms", "router", "ok"],
         // The calendar's fetch: never its link, a title or curl's words.
         "calendar_fetch" => &["try"],
         "calendar_read" => &["bytes", "vevents", "held", "ms", "parse_ms"],
@@ -557,6 +562,8 @@ mod tests {
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
+            ("window_move_failed", json!({ "window": 77, "why": "the app would not move it" })),
+            ("app_open_failed", json!({ "by": "-a" })),
             ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false, "missing": 0 })),
             ("remote_failed", json!({ "error": "AddrInUse" })),
             ("quit", json!({ "hosted": 1 })),
@@ -565,6 +572,7 @@ mod tests {
                 "key",
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
+            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true })),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (

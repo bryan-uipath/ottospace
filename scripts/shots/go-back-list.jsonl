@@ -1,7 +1,13 @@
 # ‹'s list (a right click): the workspaces back, nearest first, each with its dot.
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"click":"top:back","button":"right"}
 {"settle":500}
 {"shot":"list"}

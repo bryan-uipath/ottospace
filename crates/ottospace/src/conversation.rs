@@ -24,7 +24,6 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
-use ottospace_core::features::Feature;
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
@@ -69,7 +68,9 @@ enum Part {
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
-    driver: Driver,
+    driver: Box<dyn Process>,
+    /// Its CLI's process id, read before the driver was boxed.
+    pid: i32,
     tickets: Vec<(u64, Ticket)>,
     // MCP answers return over the requesting socket, never the runner's permission channel.
     decision: Option<(u64, Sender<String>, std::os::unix::net::UnixStream)>,
@@ -658,15 +659,77 @@ impl Workspace {
         }
         let name = runner.name();
         let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
+        // Fits: `spawn` refused a unix pid past `i32`.
+        let pid = driver.pid() as i32;
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, decision: None, next: 0, since, model, session: given, cwd, pass };
+        let native = Native {
+            driver: Box::new(driver),
+            pid,
+            tickets,
+            decision: None,
+            next: 0,
+            since,
+            model,
+            session: given,
+            cwd,
+            pass,
+        };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
+    }
+
+    /// A task's agent on `worker` (plan §7): its `Start` queued for the worker's link, its
+    /// conversation drawn natively from what the worker sends. Only a new session: a worker's
+    /// session is never resumed here.
+    pub(crate) fn start_remote(
+        &mut self,
+        subject: &Subject,
+        worker: ottospace_core::workers::WorkerId,
+        start: &Start,
+    ) -> Result<Option<String>, String> {
+        let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
+        let task = subject.task().and_then(|id| self.model.tasks.get(id)).ok_or("a worker runs tasks only")?;
+        // The worker grants a folder by its repository's name: the alias its routing checked.
+        let alias = task.alias.clone().ok_or("a worker needs its repository")?;
+        let job = crate::talk::new_uuid().ok_or("no random bytes for a job id")?;
+        let job = ottospace_link::msg::JobId(job);
+        let msg = ottospace_link::msg::ToWorker::Start {
+            job: job.clone(),
+            runner: launch.runner.spec().terminal.program.into(),
+            model: launch.model.clone(),
+            alias,
+            mode: None,
+            prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
+            policy_rev: w.policy_rev,
+        };
+        let name = w.name.clone();
+        let remote = self.workers.jobs.start(worker, msg).ok_or("no job")?;
+        // What a worker's `Start` cannot carry is said, never dropped unseen.
+        if launch.instructions.is_some() || !launch.images.is_empty() {
+            let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
+            self.workers.jobs.note(&job, text);
+        }
+        let model = launch.model.clone().unwrap_or_else(|| format!("{} on {name}", launch.runner.name()));
+        let native = Native {
+            driver: Box::new(remote),
+            pid: 0,
+            tickets: Vec::new(),
+            decision: None,
+            next: 0,
+            since: Instant::now(),
+            model,
+            session: None,
+            cwd: None,
+            pass: None,
+        };
+        self.drawer.native.insert(subject.clone(), native);
+        Ok(None)
     }
 
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
@@ -2656,7 +2719,7 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
+        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
@@ -2857,18 +2920,22 @@ impl Workspace {
         )
     }
 
-    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; how many went stale. A click opens a piece beside.
-    fn proof_shelf(
+    /// Proof tiles, a pair's two pictures, a run's counts: the brief's shelf's, or a question
+    /// card's (`card`). A click opens a piece beside.
+    fn proof_tiles(
         &self,
         id: ottospace_core::tasks::TaskId,
-        shelf: ottospace_core::chat_page::BriefShelf,
+        tiles: &[ottospace_core::chat_page::ProofTile],
+        card: Option<&'static str>,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<Div> {
+        // A card's are its host's: the drawer's (`talk`) or Decisions' (`decision`).
+        let mark = card.map_or("talk:proof".to_string(), |host| format!("{host}:card-proof"));
+        let card = card.is_some();
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>| {
+        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>, gone: bool| {
             let picture = match glyph {
                 Some((glyph, color)) => div()
                     .h(px(56.))
@@ -2878,39 +2945,53 @@ impl Workspace {
                     .text_color(rgb(color))
                     .child(glyph)
                     .into_any_element(),
-                None => match copy(n) {
+                None => match copy(n).filter(|_| !gone) {
                     Some(path) => img(path).w(px(96.)).h(px(56.)).object_fit(ObjectFit::Contain).into_any_element(),
                     None => div().h(px(56.)).into_any_element(),
                 },
             };
-            div()
-                .id(("proof", n as usize))
+            let face = div()
+                .id(ElementId::Name(format!("{mark}:{n}").into()))
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_0p5()
-                .cursor_pointer()
-                .child(self.controls.mark(format!("talk:proof:{n}")))
+                .child(self.controls.mark(format!("{mark}:{n}")))
                 .child(picture)
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()))
-                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)))
+                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()));
+            if gone {
+                return face;
+            }
+            face.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| match card {
+                // The card's: any piece it names; the shelf's: one on it.
+                true => drop(this.dispatch(Action::EvidenceOpen { task: id, n }, this.input, window, cx)),
+                false => this.brief(id, summary::Act::Proof(n), window, cx),
+            }))
         };
-        let tiles = shelf.tiles.iter().map(|t| {
+        let tiles = tiles.iter().map(|t| {
             // A video has no picture here: its glyph, a pair's too.
             let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
+            // A card's tile says its age; a gone copy draws no picture and opens nothing.
+            let said = t.said.clone();
             let faces: Vec<_> = match (t.kind, t.before) {
-                (_, Some(before)) => vec![face(before, "before", play()), face(t.n, "after", play())],
+                (_, Some(before)) => vec![face(before, "before", play(), t.gone), face(t.n, "after", play(), t.gone)],
                 (Kind::Tests, _) => {
                     let color = match (&t.verdict, t.failing) {
                         (None, _) => theme::TEXT,
                         (_, true) => theme::ERROR,
                         _ => theme::PICK,
                     };
-                    vec![face(t.n, "tests", Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)))]
+                    vec![face(
+                        t.n,
+                        "tests",
+                        Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)),
+                        t.gone,
+                    )]
                 }
-                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)))],
-                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)))],
-                _ => vec![face(t.n, "screenshot", None)],
+                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)), t.gone)],
+                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)), t.gone)],
+                (Kind::Snippet, _) => vec![face(t.n, "snippet", Some(("❝".into(), theme::TEXT)), t.gone)],
+                _ => vec![face(t.n, "screenshot", t.gone.then(|| ("▣".to_string(), theme::MUTED)), t.gone)],
             };
             div()
                 .p_1p5()
@@ -2923,7 +3004,20 @@ impl Workspace {
                 .bg(rgb(theme::WELL))
                 .child(div().flex().gap_1p5().children(faces))
                 .child(crate::cut_text(t.label.clone()).max_w(px(200.)).text_xs())
+                .children(said.map(|said| div().text_xs().text_color(rgb(theme::MUTED)).child(said)))
         });
+        tiles.collect()
+    }
+
+    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
+    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    fn proof_shelf(
+        &self,
+        id: ottospace_core::tasks::TaskId,
+        shelf: ottospace_core::chat_page::BriefShelf,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tiles = self.proof_tiles(id, &shelf.tiles, None, cx);
         let snippet = shelf.snippet.map(|s| {
             div()
                 .p_1p5()
@@ -3237,6 +3331,12 @@ impl Workspace {
             .pb_1()
             .children(rows);
         let question = (!form.review()).then(|| self.ask_question(subject, form, tab, ticket, host, cx));
+        // A task decision's proof, above its options (`docs/ai/proof-shelf.md`).
+        let proof = subject.task().and_then(|id| {
+            let shelf = ottospace_core::chat_page::card_shelf(&self.model, id)?;
+            let tiles = self.proof_tiles(id, &shelf.tiles, Some(ask_controls(host)), cx);
+            Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
+        });
         let primary = |label: &'static str, tip: &'static str, act: Act| {
             self.button_of(ask_controls(host), "chat-ask-send", label, tip)
                 .bg(rgb(theme::PRIMARY))
@@ -3300,6 +3400,7 @@ impl Workspace {
             .children(tabs)
             .children(bar)
             .children(question.into_iter().flatten())
+            .children(proof)
             .child(rows)
             .child(foot)
     }
@@ -3621,7 +3722,7 @@ impl Workspace {
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // Sending resumes the session.
-            _ if !chat.transcript.live && self.model.shown_draft_chat().is_some() => ("Resume…", ""),
+            _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
@@ -3895,6 +3996,19 @@ impl Workspace {
                     }
                 }
             }
+            // A test run's: the first card's proof by number, its age, never its words.
+            if let Some(card) = transcript["cards"].get_mut(0)
+                && let Some(shelf) = subject
+                    .task()
+                    .filter(|_| test_run)
+                    .and_then(|task| ottospace_core::chat_page::card_shelf(&self.model, task))
+            {
+                let tiles = shelf
+                    .tiles
+                    .iter()
+                    .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "old": t.old, "gone": t.gone }));
+                card["proof"] = tiles.collect::<Vec<_>>().into();
+            }
             // And each group, whether it is open (`transcript::groups`, in the summary's order).
             let items: Vec<&Item> = chat.transcript.items().collect();
             let open = ottospace_core::transcript::groups(&items, |id| look.is_some_and(|look| look.opened(id)));
@@ -3962,9 +4076,9 @@ pub enum NativeInput {
 }
 
 impl Native {
-    /// Its CLI's process id.
-    pub(crate) fn pid(&self) -> i32 {
-        self.driver.pid()
+    /// Its CLI's process id: none for a worker's, whose CLI is not on this Mac.
+    pub(crate) fn pid(&self) -> Option<i32> {
+        (self.pid > 0).then_some(self.pid)
     }
 
     /// Its process has exited.

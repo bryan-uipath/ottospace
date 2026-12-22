@@ -5,6 +5,7 @@
 //! Another, only for a cursor that asks (`Cursor::with_edits`): an edit call's change, as the
 //! core's `diff::Diff` (untrusted text, never serialised), for the drawer's watch view. And for
 //! that view alone (`Cursor::with_words`): what the user and the model wrote (`What::Words`).
+//! `search` gives excerpts of those words, for a task's `session_search`: untrusted, never tool payloads.
 //! Design: `docs/ai/sessions.md`.
 
 mod cache;
@@ -13,6 +14,7 @@ pub mod codex;
 pub mod git;
 pub mod jsonl;
 pub mod report;
+pub mod search;
 pub mod snapshot;
 pub mod station;
 pub mod tally;
@@ -20,7 +22,6 @@ pub mod tally;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::activity::Station;
@@ -433,7 +434,7 @@ fn track(open: &mut BTreeSet<String>, id: String) -> bool {
 fn open(path: &Path, cursor: Cursor) -> io::Result<(File, Cursor, bool)> {
     let file = jsonl::open(path)?;
     let meta = file.metadata()?;
-    let id = (meta.dev(), meta.ino());
+    let id = identity(&file, &meta)?;
     let restarted = cursor.file.is_some_and(|seen| seen != id) || meta.len() < cursor.offset;
     let mut cursor =
         if restarted { Cursor { edits: cursor.edits, words: cursor.words, ..Cursor::default() } } else { cursor };
@@ -441,10 +442,56 @@ fn open(path: &Path, cursor: Cursor) -> io::Result<(File, Cursor, bool)> {
     Ok((file, cursor, restarted))
 }
 
+/// The file's identity: its device and inode.
+#[cfg(unix)]
+fn identity(_: &File, meta: &std::fs::Metadata) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Ok((meta.dev(), meta.ino()))
+}
+
+/// The file's identity: its volume's serial number and its file index (std's are unstable).
+#[cfg(windows)]
+fn identity(file: &File, _: &std::fs::Metadata) -> io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    // SAFETY: a zeroed plain struct the call writes into; the handle is the open file's.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), index))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// One file is one identity, opened twice; another file another: what `open`'s restart reads.
+    #[test]
+    fn a_files_identity_is_its_own() {
+        let (a, b) = (crate::jsonl::tests::temp("identity-a"), crate::jsonl::tests::temp("identity-b"));
+        std::fs::write(&*a, "{}\n").unwrap();
+        std::fs::write(&*b, "{}\n").unwrap();
+        let id = |path: &Path| {
+            let file = File::open(path).unwrap();
+            identity(&file, &file.metadata().unwrap()).unwrap()
+        };
+        let (first, again, other) = (id(&a), id(&a), id(&b));
+        assert_eq!(first, again);
+        assert_ne!(first, other);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_recorded_cwd_on_windows_has_its_drive() {
+        assert_eq!(recorded_cwd(r"C:\work\app"), Some(PathBuf::from(r"C:\work\app")));
+        for bad in ["/work/app", r"C:work", r"C:\work\..\etc", "C:\\a\npp"] {
+            assert_eq!(recorded_cwd(bad), None, "{bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_recorded_cwd_must_be_a_plain_absolute_path() {
         assert_eq!(recorded_cwd("/work/app"), Some(PathBuf::from("/work/app")));

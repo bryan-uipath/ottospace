@@ -23,6 +23,7 @@ use std::sync::mpsc::Receiver;
 use ottospace_core::activity::Station;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
+use ottospace_core::workers::WorkerId;
 use serde_json::Value;
 
 /// Text a model, a tool or the CLI wrote: a reply, a command line, a path, stderr. Shown to the
@@ -50,6 +51,11 @@ impl Untrusted {
 
     pub fn text(&self) -> &str {
         &self.0
+    }
+
+    /// A worker's text as its link carried it (`ottospace-link`), at most `max` bytes.
+    pub fn carried(text: &str, max: usize) -> Self {
+        Self::new(text, max)
     }
 }
 
@@ -89,6 +95,16 @@ impl Ticket {
     pub fn full(&self) -> &Untrusted {
         &self.full
     }
+
+    /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.
+    pub fn relayed(id: u64) -> Self {
+        Self::new(Value::from(id), TicketKind::Relayed)
+    }
+
+    /// A relayed request's number.
+    pub fn relayed_id(&self) -> Option<u64> {
+        matches!(self.kind, TicketKind::Relayed).then(|| self.id.as_u64()).flatten()
+    }
 }
 
 #[derive(Clone)]
@@ -102,6 +118,8 @@ enum TicketKind {
     CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
+    /// A worker's request (remote workers): its answer goes back over the link.
+    Relayed,
 }
 
 impl PartialEq for Ticket {
@@ -474,7 +492,9 @@ pub trait Wire: Send + 'static {
     fn awaits_answer(&self, head: &str) -> bool;
 }
 
-/// A running agent CLI: what the shell talks to. `driver::Driver` is the one implementation.
+/// A running agent CLI: what the shell talks to. `driver::Driver` runs one here; a worker's job
+/// will be another (`docs/ai/remote-workers/plan.md` §1). Dropped, it ends its CLI: the shell's
+/// quit relies on that. A worker's asks it to stop if the link is up, else its lease ends it.
 pub trait Process {
     fn send(&self, input: Input) -> io::Result<()>;
     /// Events, in order, ending with `Exited`.
@@ -482,6 +502,11 @@ pub trait Process {
     /// Closes stdin: the CLI ends its session and exits.
     fn stop(&mut self);
     fn kill(&mut self) -> io::Result<()>;
+    /// True once the CLI has exited: maybe before `Exited`, which waits for the end of its output.
+    /// True ends its pass, so it must become true once the CLI is gone or out of reach.
+    fn reaped(&self) -> bool;
+    /// Where it runs, as `Task::machine` says it: `None`, this machine; else a paired worker.
+    fn machine(&self) -> Option<WorkerId>;
 }
 
 /// How a session starts.
@@ -521,6 +546,22 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
+pub struct ModelsAsk {
+    pub argv: Argv,
+    pub lines: Vec<String>,
+    pub read: fn(&str) -> Option<Vec<String>>,
+}
+
+/// `ModelsAsk` for `runner`.
+pub fn models_ask(runner: RunnerId) -> ModelsAsk {
+    match runner {
+        RunnerId::Claude => claude::models_ask(),
+        RunnerId::Codex => codex::models_ask(),
+    }
+}
+
 /// A wire found by `structured` is driven as any other.
 impl<W: Wire + ?Sized> Wire for Box<W> {
     fn opening(&mut self) -> Vec<String> {
@@ -549,6 +590,49 @@ fn excerpt(full: &str) -> (Untrusted, bool) {
     }
 }
 
+/// A worker's request as a card (`Ticket::relayed`): `full`, all it asks, shown in part as a
+/// local request is. Longer than `MAX_APPROVABLE`, or not drawn as it came (an escape, a hidden
+/// mark: the worker escapes what it sends): `AutoDenied`, the caller then denies it.
+pub fn relayed(
+    id: u64,
+    tool: String,
+    label: String,
+    full: &str,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let reason = match full {
+        _ if full.len() > MAX_APPROVABLE => TOO_LONG,
+        _ if ottospace_core::transcript::clean(full) != full => UNDRAWN,
+        _ => {
+            return permission(
+                Ticket::relayed(id),
+                (tool, Station::Other, label),
+                full,
+                Untrusted::default(),
+                questions,
+            );
+        }
+    };
+    let (detail, _) = excerpt(Untrusted::new(full, MAX_APPROVABLE).text());
+    Event::AutoDenied { tool, label, reason, detail }
+}
+
+/// Why a relayed request is denied when its card would not show it as it came.
+const UNDRAWN: &str = "not shown as it came";
+
+/// `Permission` for `full`, all it asks: its excerpt shown, the whole of it on the ticket.
+fn permission(
+    mut ticket: Ticket,
+    (tool, station, label): (String, Station, String),
+    full: &str,
+    claim: Untrusted,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    let (detail, cut) = excerpt(full);
+    ticket.full = Untrusted(full.to_string());
+    Event::Permission { ticket, tool, station, label, detail, len: full.len(), cut, claim, questions }
+}
+
 /// A permission request, from the payload it asks to approve (built only by `Payload::field`,
 /// so every value is escaped) and the model's claim about it.
 struct Ask<'a> {
@@ -562,17 +646,12 @@ struct Ask<'a> {
 impl Ask<'_> {
     /// `Permission`, or `AutoDenied` when the payload is longer than `MAX_APPROVABLE`: the
     /// caller then denies it.
-    fn event(self, mut ticket: Ticket) -> Event {
+    fn event(self, ticket: Ticket) -> Event {
         if self.payload.len() > MAX_APPROVABLE {
             return self.denied(TOO_LONG);
         }
-        let full = self.payload.text();
-        let (detail, cut) = excerpt(full);
-        let len = full.len();
-        ticket.full = Untrusted(full.to_string());
         let claim = Untrusted::new(&ottospace_core::escape::escaped(self.claim), MAX_DETAIL);
-        let (tool, label, station) = (self.tool, self.label, self.station);
-        Event::Permission { ticket, tool, station, label, detail, len, cut, claim, questions: Vec::new() }
+        permission(ticket, (self.tool, self.station, self.label), self.payload.text(), claim, Vec::new())
     }
 
     /// The request, denied without asking for `reason`; what it asked is still shown.
@@ -595,7 +674,11 @@ fn kind_of(text: Option<&str>) -> String {
 
 /// A model id as a label: a name in the core's sense (no option-like or credential-like text).
 fn model_of(value: &Value) -> Option<String> {
-    let id = value.as_str()?;
+    model_name(value.as_str()?)
+}
+
+/// `model_of` for a model id as text: a worker's, as its link carried it.
+pub fn model_name(id: &str) -> Option<String> {
     // `[1m]` marks a 1M-token window, as in `ottospace-sessions`: `claude-opus-5-5[1m]`.
     let bare = id.strip_suffix("[1m]").unwrap_or(id);
     // Not credential-shaped (`ghs_…`): a name goes to the state.
@@ -634,7 +717,8 @@ mod tests {
     fn every_runner_with_a_structured_mode_has_a_wire_and_its_program() {
         let start = Start::New { id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into() };
         for id in RunnerId::ALL {
-            let found = structured(id, Path::new("/code/app"), Some("m-1"), &start, Vec::new());
+            let cwd = Path::new(if cfg!(windows) { r"C:\code\app" } else { "/code/app" });
+            let found = structured(id, cwd, Some("m-1"), &start, Vec::new());
             assert_eq!(found.is_some(), id.spec().structured.status != Status::None, "{id:?}");
             let program = found.map(|(argv, _)| argv.program);
             assert!(program.is_none_or(|program| program == id.spec().terminal.program), "{id:?}");
@@ -665,6 +749,34 @@ mod tests {
         assert_eq!(Media::sniff(b"RIFF1234WEBPVP8"), Some(Media::Webp));
         assert_eq!(Media::sniff(b"<svg"), None);
         assert_eq!(Media::sniff(b""), None);
+    }
+
+    /// A process that is not a `Driver`, as a worker's job will be.
+    struct Remote(Receiver<Event>);
+
+    impl Process for Remote {
+        fn send(&self, _: Input) -> io::Result<()> {
+            Ok(())
+        }
+        fn events(&self) -> &Receiver<Event> {
+            &self.0
+        }
+        fn stop(&mut self) {}
+        fn kill(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reaped(&self) -> bool {
+            false
+        }
+        fn machine(&self) -> Option<WorkerId> {
+            Some(WorkerId(7))
+        }
+    }
+
+    #[test]
+    fn a_boxed_process_says_where_it_runs() {
+        let process: Box<dyn Process> = Box::new(Remote(std::sync::mpsc::channel().1));
+        assert_eq!((process.machine(), process.reaped()), (Some(WorkerId(7)), false));
     }
 
     #[test]

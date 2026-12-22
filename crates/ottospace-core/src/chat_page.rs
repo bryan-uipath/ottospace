@@ -36,6 +36,150 @@ pub struct View {
     pub card: Option<CardView>,
     /// The model chip's menu while open (mockup §8.4), over the transcript.
     pub menu: Option<MenuView>,
+    /// A dispatcher's ask that went on in this task, first in the scroll (`Model::dispatched`).
+    pub dispatched: Option<Dispatched>,
+    /// One that only arranged it, a line under the conversation (`Model::dispatch_note`).
+    pub dispatch_note: Option<DispatchNote>,
+    /// Ask's card, the page's whole view in its slip mode (`Model::ask_slip`).
+    pub slip: Option<AskSlip>,
+}
+
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
+/// while it waits.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskSlip {
+    /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
+    pub id: u64,
+    /// `listening`, `asking` (the pill), `held`, `done`, `failed`.
+    pub step: &'static str,
+    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    pub status: String,
+    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    pub time: String,
+    /// The words heard; while it listens, the settled ones, then its guess (`guess`).
+    pub heard: String,
+    pub guess: String,
+    /// A local match done, no dispatcher.
+    pub here: Option<DispatchLine>,
+    pub wills: Vec<DispatchLine>,
+    /// The exact words it holds for Send.
+    pub held: Option<String>,
+    pub outcome: Option<String>,
+    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    pub line: Option<String>,
+}
+
+/// What a click on Ask's slip does: Send or Drop its held words; × puts it away (`AskBarClose`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlipAct {
+    Send,
+    Drop,
+    Close,
+}
+
+/// What control `act` of the slip does while drawn; none: it is not. `ask`: a click's id, which
+/// must be the one drawn (none: a rect's).
+fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
+    let slip = view.slip.as_ref().filter(|slip| ask.is_none_or(|ask| slip.id == ask))?;
+    match act {
+        "send" if slip.held.is_some() => Some(SlipAct::Send),
+        "drop" if slip.held.is_some() => Some(SlipAct::Drop),
+        "close" => Some(SlipAct::Close),
+        _ => None,
+    }
+}
+
+/// The slip's parts it reports, never controls: its card (`ask-slip`, the panel's height), and each
+/// line drawn (`ask-slip:heard`, `here`, `will`, `held`, `outcome`, `seal`).
+fn slip_part(slip: &AskSlip, part: &str) -> bool {
+    match part {
+        // Listening, its line is drawn before a word comes.
+        "heard" => !slip.heard.is_empty() || !slip.guess.is_empty() || slip.step == "listening",
+        "here" => slip.here.is_some(),
+        "will" => !slip.wills.is_empty(),
+        "held" => slip.held.is_some(),
+        "outcome" | "seal" => slip.outcome.is_some(),
+        _ => false,
+    }
+}
+
+/// A dispatcher's ask, first in the conversation of the task it went on in: what it heard, did
+/// and holds, each line tagged by the core's rule (`ask_bar::Trust`), then its outcome.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Dispatched {
+    /// The ask's id: a click names it.
+    pub id: u64,
+    /// The task the ask moved into: Send and Drop are its (`AskTaskAnswer`).
+    pub task: crate::tasks::TaskId,
+    /// Its lines on show; else one row (`fold`).
+    pub open: bool,
+    /// `held` (its words wait for Send), `done`, `dropped`, `failed`.
+    pub state: &'static str,
+    /// The open row's words: `Holding its words for you`, `Done`.
+    pub status: String,
+    /// How long the dispatcher took: `1.8 s`.
+    pub time: String,
+    /// The folded row: what it did, how long, what it heard.
+    pub fold: [String; 3],
+    pub heard: String,
+    /// A local match done while it waited.
+    pub here: Option<DispatchLine>,
+    /// Its reads, each with its answer; none until the dispatcher runs tools.
+    pub looks: Vec<DispatchLine>,
+    pub wills: Vec<DispatchLine>,
+    /// The exact words it holds for Send.
+    pub held: Option<String>,
+    pub outcome: Option<String>,
+}
+
+/// What a click on a dispatcher's ask does: its row folds or opens; Send or Drop its held words;
+/// Undo or Redo what it arranged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchAct {
+    Fold,
+    Send,
+    Drop,
+    Undo,
+    Redo,
+}
+
+/// One line of a dispatcher's ask.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DispatchLine {
+    /// The page's icon: `you`, `agent`, `clock`, `editor`.
+    pub icon: &'static str,
+    pub words: String,
+    pub code: String,
+    pub trust: Option<crate::model::ask_bar::Trust>,
+    /// `ok`, `held`, `gone` (dropped).
+    pub state: &'static str,
+}
+
+/// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DispatchNote {
+    pub id: u64,
+    pub text: String,
+    /// `Undo` or `Redo` while it may act.
+    pub undo: Option<&'static str>,
+}
+
+/// What control `act` of a dispatcher's ask does while drawn; none: it is not. `ask`: a click's
+/// id, which must be the one drawn (none: a rect's). Undo and Redo apart: a second click meant for
+/// Undo never redoes.
+fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct> {
+    let pre = view.dispatched.as_ref().filter(|pre| ask.is_none_or(|ask| pre.id == ask));
+    let note = view.dispatch_note.as_ref().filter(|note| ask.is_none_or(|ask| note.id == ask));
+    let held = pre.is_some_and(|pre| pre.held.is_some());
+    let undo = note.and_then(|note| note.undo);
+    match act {
+        "fold" if pre.is_some() && !held => Some(DispatchAct::Fold),
+        "send" if held => Some(DispatchAct::Send),
+        "drop" if held => Some(DispatchAct::Drop),
+        "undo" if undo == Some("Undo") => Some(DispatchAct::Undo),
+        "redo" if undo == Some("Redo") => Some(DispatchAct::Redo),
+        _ => None,
+    }
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -337,7 +481,22 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
     // A watched session has no turn: a call running says it is busy.
     let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
     let said = t.said.filter(|_| idle);
-    View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
+    View {
+        revision,
+        dropped,
+        rows,
+        working,
+        said,
+        still,
+        foot: None,
+        head: None,
+        card: None,
+        ask: None,
+        menu: None,
+        dispatched: None,
+        dispatch_note: None,
+        slip: None,
+    }
 }
 
 /// A streaming reply's text less a table row still being written: each half-typed cell
@@ -554,6 +713,8 @@ pub struct AskView {
     /// Questions answered.
     pub answers: usize,
     pub more: usize,
+    /// A task decision's proof, drawn above its options (`card_shelf`; the shell adds it).
+    pub proof: Option<BriefShelf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -709,7 +870,13 @@ pub fn ask_view(
         hint,
         answers: form.answers(),
         more: t.cards.len() - 1,
+        proof: None,
     })
+}
+
+/// The question card on show draws piece `n`, its copy there.
+fn card_opens(view: &View, n: u32) -> bool {
+    view.ask.as_ref().and_then(|ask| ask.proof.as_ref()).is_some_and(|shelf| shelf.opens(n))
 }
 
 /// A request's tool input (its `input:` line, as the runner wrote it escaped), parsed.
@@ -1118,8 +1285,7 @@ pub struct Brief {
 impl Brief {
     /// Piece `n` is drawn on the open brief's shelf: a tile, or a pair's before.
     pub fn opens(&self, n: u32) -> bool {
-        let tiles = self.shelf.as_ref().map(|s| &s.tiles[..]).unwrap_or_default();
-        self.open && tiles.iter().any(|t| t.n == n || t.before == Some(n))
+        self.open && self.shelf.as_ref().is_some_and(|shelf| shelf.opens(n))
     }
 }
 
@@ -1135,6 +1301,13 @@ pub struct BriefShelf {
     pub glyphs: String,
 }
 
+impl BriefShelf {
+    /// A tile draws piece `n`, its copy there.
+    pub fn opens(&self, n: u32) -> bool {
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+    }
+}
+
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProofTile {
@@ -1147,6 +1320,11 @@ pub struct ProofTile {
     pub verdict: Option<String>,
     pub failing: bool,
     pub glyph: String,
+    /// On a question card: verified on older code, or its copy gone (it opens nothing), and
+    /// the words for it. The brief's shelf shows none.
+    pub old: bool,
+    pub gone: bool,
+    pub said: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1155,29 +1333,74 @@ pub struct ProofSnippet {
     pub text: String,
 }
 
+/// Piece `p`'s tile, `before` its pair's.
+fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
+    use crate::evidence::Kind;
+    let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
+    let failing = p.verdict.is_some_and(|v| v.failed > 0);
+    let glyph = match (p.kind, p.verdict) {
+        (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
+        (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
+        // No counts read: no tick, never a pass it cannot show.
+        (Kind::Tests, None) => "≡".into(),
+        _ if before.is_some() => "◧".into(),
+        (Kind::Demo, _) => "▶".into(),
+        (Kind::Html, _) => "▤".into(),
+        _ => "▣".into(),
+    };
+    ProofTile {
+        n: p.n,
+        before,
+        kind: p.kind,
+        label,
+        verdict: verdict(p),
+        failing,
+        glyph,
+        old: false,
+        gone: false,
+        said: None,
+    }
+}
+
+/// Task `id`'s question card's proof (`task_decision`'s `proof`), drawn as the brief's shelf is:
+/// a tile each, a pair one. None for a card that names none.
+pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
+    use crate::evidence::Status;
+    let chat = m.chat(&crate::talk::Subject::Task(id))?;
+    let form = chat.transcript.cards.front()?.ask.as_ref().filter(|form| !form.proof.is_empty())?;
+    let pieces: Vec<_> = m.evidence.of(id).collect();
+    let statuses = m.evidence.statuses(id).unwrap_or_default();
+    let status = |n: u32| statuses.iter().find(|(p, _)| p.n == n).map(|(_, s)| *s);
+    let gone: Vec<u32> = statuses.iter().filter(|(_, s)| *s == Status::Missing).map(|(p, _)| p.n).collect();
+    let tiles: Vec<ProofTile> = crate::evidence::named(&pieces, &form.proof, &gone)
+        .into_iter()
+        .filter_map(|(n, before)| {
+            let mut tile = proof_tile(pieces.iter().find(|p| p.n == n)?, before);
+            tile.old = status(n) == Some(Status::Stale);
+            tile.gone = [Some(n), before].into_iter().flatten().any(|n| gone.contains(&n));
+            // Said as a proof row says it.
+            let place = match () {
+                _ if tile.gone => Some(crate::evidence::Place::Missing),
+                _ if tile.old => Some(crate::evidence::Place::Stale),
+                _ => None,
+            };
+            tile.said = place.map(|place| place_words(place).to_string());
+            Some(tile)
+        })
+        .collect();
+    if tiles.is_empty() {
+        return None;
+    }
+    let glyphs = tiles.iter().map(|t| t.glyph.as_str()).collect::<Vec<_>>().join(" ");
+    Some(BriefShelf { task: id, tiles, snippet: None, stale: 0, glyphs })
+}
+
 /// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
 pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
-    use crate::evidence::Kind;
     let pieces = m.evidence.statuses(id)?;
     let shelf = crate::evidence::shelf(&pieces);
     let of = |n: u32| pieces.iter().map(|(p, _)| *p).find(|p| p.n == n);
-    let tile = |n: u32, before: Option<u32>| {
-        let p = of(n)?;
-        let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
-        let verdict = verdict(p);
-        let failing = p.verdict.is_some_and(|v| v.failed > 0);
-        let glyph = match (p.kind, p.verdict) {
-            (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
-            (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
-            // No counts read: no tick, never a pass it cannot show.
-            (Kind::Tests, None) => "≡".into(),
-            _ if before.is_some() => "◧".into(),
-            (Kind::Demo, _) => "▶".into(),
-            (Kind::Html, _) => "▤".into(),
-            _ => "▣".into(),
-        };
-        Some(ProofTile { n, before, kind: p.kind, label, verdict, failing, glyph })
-    };
+    let tile = |n: u32, before: Option<u32>| Some(proof_tile(of(n)?, before));
     let see = match shelf.see[..] {
         [before, after] => tile(after, Some(before)),
         [one] => tile(one, None),
@@ -1614,6 +1837,8 @@ pub enum Ask {
     Group(u64),
     /// Open or close call row `id`, as its click.
     Row(u64),
+    /// Piece `n` on the question card, opened beside (`card_shelf`).
+    Proof(u32),
     /// Link `n` of reply `id` as drawn at revision `rev`, in the order its markdown listed them
     /// then (`⌘`: as the native ⌘-click). A reply that grows keeps its links: the shell reads
     /// them from that revision's push.
@@ -1678,6 +1903,16 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
+    Dispatch {
+        ask: u64,
+        act: DispatchAct,
+    },
+    /// A control of Ask's slip of ask `ask`, as drawn (`View::slip`).
+    Slip {
+        ask: u64,
+        act: SlipAct,
+    },
     /// The header's pull request clicked: a web pane on it, with `browser` (⌘) the browser.
     Pr {
         browser: bool,
@@ -1810,6 +2045,7 @@ impl Ask {
             | Ask::Frames { .. } => Reach::Told,
             Ask::Group(_)
             | Ask::Row(_)
+            | Ask::Proof(_)
             | Ask::Link { .. }
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
@@ -1830,6 +2066,8 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Dispatch { .. }
+            | Ask::Slip { .. }
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
@@ -1942,6 +2180,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let offered = foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some());
             offered.then_some(Ask::HandoffContinue).ok_or_else(|| "no Continue".into())
+        }
+        // A piece on the question card: opened beside, as a proof row's.
+        Some("card_proof") => {
+            let n = value["n"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("no piece")?;
+            card_opens(view, n).then_some(Ask::Proof(n)).ok_or_else(|| "not on the card".into())
         }
         Some("brief") => {
             use crate::summary::Act;
@@ -2064,6 +2307,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     _ => Ask::Head(name.to_string()),
                 })
                 .ok_or_else(|| "not a header control on show".into())
+        }
+        Some("dispatch") => {
+            let ask = id()?;
+            let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
+            act.map(|act| Ask::Dispatch { ask, act }).ok_or_else(|| "not a dispatcher control on show".into())
+        }
+        Some("slip") => {
+            let ask = id()?;
+            let act = value["do"].as_str().and_then(|act| slip_act(view, Some(ask), act));
+            act.map(|act| Ask::Slip { ask, act }).ok_or_else(|| "not a slip control on show".into())
         }
         Some("image_remove") => {
             let name = value["image"].as_str().ok_or("no image")?;
@@ -2188,6 +2441,19 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-code-copy:") {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
+                }
+                // Ask's slip: its card, its lines, its controls (`ask-slip:send|drop|close`).
+                if name == "ask-slip" {
+                    return view.slip.as_ref().map(|_| ());
+                }
+                if let Some(rest) = name.strip_prefix("ask-slip:") {
+                    let slip = view.slip.as_ref()?;
+                    return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
+                }
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
+                if let Some(rest) = name.strip_prefix("chat-dispatch:") {
+                    let act = rest.strip_prefix(key)?.strip_prefix(':')?;
+                    return dispatch_act(view, None, act).map(|_| ());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -2568,6 +2834,105 @@ mod tests {
     }
 
     #[test]
+    fn the_page_asks_of_a_dispatchers_ask_only_what_it_shows() {
+        let line =
+            DispatchLine { icon: "agent", words: "Message it".into(), code: String::new(), trust: None, state: "ok" };
+        let pre = |held: Option<&str>| Dispatched {
+            id: 7,
+            task: 2,
+            open: true,
+            state: "done",
+            status: String::new(),
+            time: String::new(),
+            fold: Default::default(),
+            heard: String::new(),
+            here: None,
+            looks: Vec::new(),
+            wills: vec![line.clone()],
+            held: held.map(str::to_string),
+            outcome: None,
+        };
+        let asked = |view: &View, id: u64, act: &str| {
+            ask(&json!({"t": "dispatch", "key": "1", "id": id, "do": act}).to_string(), view, "1")
+        };
+        let view = View { dispatched: Some(pre(None)), ..View::default() };
+        assert_eq!(asked(&view, 7, "fold"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Fold }));
+        // Another ask's, no Send without held words, no Undo without one drawn.
+        for (id, act) in [(8, "fold"), (7, "send"), (7, "drop"), (7, "undo"), (7, "redo"), (7, "x")] {
+            assert!(asked(&view, id, act).is_err(), "{id} {act}");
+        }
+        let view = View { dispatched: Some(pre(Some("hurry up"))), ..View::default() };
+        assert_eq!(asked(&view, 7, "send"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Send }));
+        assert_eq!(asked(&view, 7, "drop"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Drop }));
+        assert!(asked(&view, 7, "fold").is_err(), "held words stay open");
+        let note = |undo| DispatchNote { id: 9, text: String::new(), undo: Some(undo) };
+        let view = View { dispatch_note: Some(note("Undo")), ..View::default() };
+        assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
+        let view = View { dispatch_note: Some(note("Redo")), ..View::default() };
+        assert_eq!(asked(&view, 9, "redo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Redo }));
+        // A second click meant for Undo, sent before the page drew Redo, does nothing.
+        assert!(asked(&view, 9, "undo").is_err() && asked(&view, 9, "fold").is_err());
+        // Its controls' rects: only those it draws.
+        let rects = |view: &View, id: &str| {
+            let m = json!({"t": "controls", "key": "1", "rects": [[id, 0, 0, 10, 10]]});
+            ask(&m.to_string(), view, "1").is_ok()
+        };
+        assert!(rects(&view, "chat-dispatch:1:redo") && !rects(&view, "chat-dispatch:1:undo"));
+        assert!(!rects(&view, "chat-dispatch:1:fold") && !rects(&view, "chat-dispatch:2:redo"));
+        let view = View { dispatched: Some(pre(Some("hurry up"))), ..View::default() };
+        assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-dispatch:1:fold"));
+    }
+
+    #[test]
+    fn the_slip_asks_only_what_it_shows() {
+        let slip = |held: Option<&str>| AskSlip {
+            id: 4,
+            step: if held.is_some() { "held" } else { "done" },
+            status: String::new(),
+            time: String::new(),
+            heard: "hurry".into(),
+            guess: String::new(),
+            here: None,
+            wills: Vec::new(),
+            held: held.map(str::to_string),
+            outcome: held.is_none().then(|| "Sent".into()),
+            line: None,
+        };
+        let asked = |view: &View, id: u64, act: &str| {
+            ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
+        };
+        let view = View { slip: Some(slip(Some("hurry up"))), ..View::default() };
+        assert_eq!(asked(&view, 4, "send"), Ok(Ask::Slip { ask: 4, act: SlipAct::Send }));
+        assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
+        assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        // Another ask's, an unknown act, or Send with no words held: refused.
+        assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
+        let done = View { slip: Some(slip(None)), ..View::default() };
+        assert!(asked(&done, 4, "send").is_err() && asked(&done, 4, "drop").is_err());
+        assert!(asked(&View::default(), 4, "close").is_err(), "no slip, nothing to close");
+        let rects = |view: &View, id: &str| {
+            let m = json!({"t": "controls", "key": "ask", "rects": [[id, 0, 0, 10, 10]]});
+            ask(&m.to_string(), view, "ask").is_ok()
+        };
+        for id in ["ask-slip", "ask-slip:send", "ask-slip:heard", "ask-slip:will", "ask-slip:held"] {
+            assert_eq!(rects(&view, id), id != "ask-slip:will", "{id}");
+        }
+        assert!(
+            rects(&done, "ask-slip:seal") && !rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip")
+        );
+        // Listening before a word: its Heard line is drawn, empty.
+        let quiet = AskSlip { step: "listening", heard: String::new(), outcome: None, ..slip(None) };
+        let quiet = View { slip: Some(quiet), ..View::default() };
+        assert!(
+            rects(&quiet, "ask-slip:heard")
+                && !rects(
+                    &View { slip: Some(AskSlip { heard: String::new(), ..slip(None) }), ..View::default() },
+                    "ask-slip:heard"
+                )
+        );
+    }
+
+    #[test]
     fn the_page_asks_only_the_closed_set_about_rows_on_show() {
         let t = transcript();
         let view = view(&t, &look(&|_| false, &|_| false));
@@ -2682,6 +3047,9 @@ mod tests {
                         verdict: None,
                         failing: false,
                         glyph: "▣".into(),
+                        old: false,
+                        gone: false,
+                        said: None,
                     }],
                     snippet: None,
                     stale: 0,

@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Effect, Model, Origin};
+use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
 use crate::agent_mode::Level;
 use crate::ax::Frame;
+use crate::features::Feature;
+use crate::tasks::Caller;
 
 /// Why a client may not say what the desktop's windows are.
 pub const SHELLS_ALONE: &str = "only ottospace reads the desktop's windows";
@@ -24,6 +26,14 @@ pub const NO_WINDOW: &str = "no such window";
 pub const NO_DISPLAY: &str = "no such display";
 /// Why an agent may not undo the user's own arrangement.
 pub const USERS_UNDO: &str = "the last arrangement was the user's: only the user undoes it";
+/// Why a rect is refused: it needs a size.
+pub const BAD_RECT: &str = "a rect needs a width and height of 1 or more";
+/// Why an agent's undo does nothing: none to undo, or the user moved those windows since.
+pub const NOTHING_TO_UNDO: &str = "nothing to undo: no arrangement, or the user has moved those windows since";
+/// Why a tile names no window.
+pub const NO_WINDOWS: &str = "name one window or more";
+/// Why `app_open` is refused: an app's name or bundle id is no path or flag.
+pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
 
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
@@ -46,13 +56,15 @@ pub struct Window {
     pub front: bool,
 }
 
-/// Where on a display a window goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Where on a display's usable area (`Display::usable`) a window goes: a half, all of it, or a
+/// rect from its top left, clamped to it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Region {
     Left,
     Right,
     Full,
+    Rect(Frame),
 }
 
 /// A window to `frame`.
@@ -61,6 +73,33 @@ pub struct Move {
     pub window: u32,
     pub pid: i32,
     pub frame: Frame,
+}
+
+/// A window as an agent's `windows` gives it: its title only while its app grants See or more.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct WindowView {
+    pub id: u32,
+    pub app: String,
+    pub name: String,
+    /// The display under its middle, as `displays` numbers them.
+    pub display: Option<usize>,
+    pub frame: Frame,
+    /// The window the user is in: only the user moves it.
+    pub front: bool,
+    /// What its app grants agents.
+    pub level: Level,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// A display as `displays` gives it: windows are placed by its index.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct DisplayView {
+    pub index: usize,
+    pub frame: Frame,
+    /// Where windows go: below the menu bar, beside the Dock.
+    pub visible: Frame,
+    pub main: bool,
 }
 
 /// The desktop as the core knows it.
@@ -82,6 +121,8 @@ pub struct Desktop {
 struct Undone {
     by_user: bool,
     moves: Vec<Move>,
+    /// Where each went: a window the user moved since is not an agent's to put back.
+    placed: Vec<Move>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +142,18 @@ impl Default for Desktop {
     }
 }
 
+impl Desktop {
+    /// The windows as last read.
+    pub fn windows(&self) -> &[Window] {
+        &self.windows
+    }
+
+    /// Whether an opened app's placement waits on the next reads.
+    pub fn waits(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
 /// Whether `app` names `window`'s app: its bundle id or its name, in any case.
 pub(super) fn names(window: &Window, app: &str) -> bool {
     window.app.eq_ignore_ascii_case(app) || window.name.eq_ignore_ascii_case(app)
@@ -113,6 +166,19 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
         Region::Left => Frame::new(display.x, display.y, half, display.h),
         Region::Right => Frame::new(display.x + half, display.y, display.w - half, display.h),
         Region::Full => display,
+        // Clamped: 3000 wide on a 1600 area is 1600 wide at its left; x 1500 of 800 wide, x 800.
+        Region::Rect(r) => {
+            let (w, h) = (r.w.min(display.w), r.h.min(display.h));
+            Frame::new(display.x + r.x.clamp(0., display.w - w), display.y + r.y.clamp(0., display.h - h), w, h)
+        }
+    }
+}
+
+/// Whether `region` is one a window can go to: a rect needs a size.
+fn sized(region: Region) -> bool {
+    match region {
+        Region::Rect(r) => [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 1. && r.h >= 1.,
+        _ => true,
     }
 }
 
@@ -139,6 +205,66 @@ impl Model {
         self.desktop.grants.get(app).copied().unwrap_or(Level::Off)
     }
 
+    /// The desktop's windows for `caller`, front to back: a title only to a task's agent, of an
+    /// app at See or more; a dead pass nothing.
+    pub fn windows_view(&self, caller: Caller) -> Result<Vec<WindowView>, &'static str> {
+        if !self.features.on(Feature::DesktopTools) {
+            return Err(Feature::DesktopTools.off());
+        }
+        if caller == Caller::Unknown {
+            return Err(STALE_PASS);
+        }
+        let task = matches!(caller, Caller::Task(_));
+        let view = |w: &Window| {
+            let level = self.desktop_level(&w.app);
+            WindowView {
+                id: w.id,
+                app: w.app.clone(),
+                name: w.name.clone(),
+                display: self.display_under(w.frame),
+                frame: w.frame,
+                front: w.front,
+                level,
+                title: (task && level >= Level::See).then(|| w.title.clone()),
+            }
+        };
+        Ok(self.desktop.windows.iter().filter(|w| !self.holds(w.id)).map(view).collect())
+    }
+
+    /// The displays, numbered as `window_place` takes them.
+    pub fn displays_view(&self) -> Result<Vec<DisplayView>, &'static str> {
+        if !self.features.on(Feature::DesktopTools) {
+            return Err(Feature::DesktopTools.off());
+        }
+        let main = self.main_display();
+        let view = |(index, d): (usize, &crate::model::displays::Display)| DisplayView {
+            index,
+            frame: d.frame,
+            visible: d.usable(),
+            main: main == Some(index),
+        };
+        Ok(self.displays.iter().enumerate().map(view).collect())
+    }
+
+    /// Whether an app pane holds window `id`: a pane's, not the desktop's.
+    fn holds(&self, id: u32) -> bool {
+        self.panes.iter().any(|pane| matches!(pane.kind, Kind::App { window, .. } if window == id))
+    }
+
+    /// The apps granted See or more: only their windows' titles are read.
+    pub fn titled_apps(&self) -> Vec<String> {
+        (self.desktop.grants.iter()).filter(|(_, level)| **level >= Level::See).map(|(app, _)| app.clone()).collect()
+    }
+
+    /// The display under `frame`'s middle.
+    pub fn display_under(&self, frame: Frame) -> Option<usize> {
+        let (x, y) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
+        self.displays.iter().position(|d| {
+            let f = d.frame;
+            (f.x..f.x + f.w).contains(&x) && (f.y..f.y + f.h).contains(&y)
+        })
+    }
+
     /// Why `origin` may not send `action`, a desktop one. The user's own may always.
     pub(super) fn desktop_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         let moved: Vec<u32> = match action {
@@ -146,11 +272,21 @@ impl Model {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
+            Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
+                return Some(BAD_RECT);
+            }
+            Action::AppOpen { region: Some(region), .. } if !sized(*region) => return Some(BAD_RECT),
             Action::WindowPlace { window, .. } => vec![*window],
+            Action::WindowTile { windows, .. } if windows.is_empty() && origin != Origin::User => {
+                return Some(NO_WINDOWS);
+            }
             Action::WindowTile { windows, .. } => windows.clone(),
             // What an undo would move back.
-            Action::LayoutUndo => {
-                self.desktop.undo.last().map(|u| u.moves.iter().map(|m| m.window).collect()).unwrap_or_default()
+            Action::LayoutUndo => self.undoable(origin).iter().map(|m| m.window).collect(),
+            Action::AppOpen { app, .. }
+                if origin != Origin::User && (app.trim().is_empty() || app.contains('/') || app.starts_with('-')) =>
+            {
+                return Some(BAD_APP);
             }
             Action::AppOpen { .. } => Vec::new(),
             _ => return None,
@@ -165,7 +301,8 @@ impl Model {
             return Some(NO_DISPLAY);
         }
         let undo = matches!(action, Action::LayoutUndo);
-        let window = |id: &u32| self.desktop.windows.iter().find(|w| w.id == *id);
+        // A window a pane took since the last read is the pane's.
+        let window = |id: &u32| self.desktop.windows.iter().find(|w| w.id == *id && !self.holds(w.id));
         if !undo && moved.iter().any(|id| window(id).is_none()) {
             return Some(NO_WINDOW);
         }
@@ -175,6 +312,9 @@ impl Model {
         if undo && self.desktop.undo.last().is_some_and(|u| u.by_user) {
             return Some(USERS_UNDO);
         }
+        if undo && moved.is_empty() {
+            return Some(NOTHING_TO_UNDO);
+        }
         moved.iter().filter_map(window).any(|w| w.front).then_some(FRONTMOST)
     }
 
@@ -182,7 +322,9 @@ impl Model {
     pub(super) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
         let by_user = origin == Origin::User;
         match action {
-            Action::DesktopWindows { windows } => {
+            Action::DesktopWindows { mut windows } => {
+                // A window a pane took meanwhile is the pane's.
+                windows.retain(|w| !self.holds(w.id));
                 self.desktop.windows = windows;
                 self.place_pending(effects);
             }
@@ -193,7 +335,8 @@ impl Model {
                     self.desktop.grants.insert(app, level);
                 }
             }
-            Action::WindowPlace { window, display, region } => {
+            // The user's unsized rect is a step that does nothing (`desktop_refusal`).
+            Action::WindowPlace { window, display, region } if sized(region) => {
                 if let Some(at) = self.display_of(window, display) {
                     self.arrange(vec![(window, region_frame(at, region))], by_user, effects);
                 }
@@ -222,10 +365,8 @@ impl Model {
                 effects.push(Effect::OpenApp { app });
             }
             Action::LayoutUndo => {
-                let Some(back) = self.desktop.undo.pop() else { return };
-                // Only a window still there, of the same process: an id may be another's by now.
-                let there = |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid);
-                let back: Vec<Move> = back.moves.into_iter().filter(there).collect();
+                let back = self.undoable(origin);
+                self.desktop.undo.pop();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
                     effects.push(Effect::MoveWindows { moves: back });
@@ -235,19 +376,37 @@ impl Model {
         }
     }
 
-    /// The frame of the display a window goes to: `display`, else the one under the window's
-    /// middle, else the main window's, else the first.
+    /// The usable area of the display a window goes to: `display`, else the one under the
+    /// window's middle, else the main window's, else the first.
     fn display_of(&self, window: u32, display: Option<usize>) -> Option<Frame> {
         if let Some(at) = display {
-            return self.displays.get(at).map(|d| d.frame);
+            return self.displays.get(at).map(|d| d.usable());
         }
         let frame = self.desktop.windows.iter().find(|w| w.id == window)?.frame;
-        let (x, y) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
-        let under = self.displays.iter().find(|d| {
-            let f = d.frame;
-            (f.x..f.x + f.w).contains(&x) && (f.y..f.y + f.h).contains(&y)
-        });
-        under.or_else(|| self.main_display().map(|at| &self.displays[at])).or(self.displays.first()).map(|d| d.frame)
+        let at = self.display_under(frame).or_else(|| self.main_display());
+        at.and_then(|at| self.displays.get(at)).or(self.displays.first()).map(|d| d.usable())
+    }
+
+    /// What the last arrangement's undo moves back: each window still there, of the same process
+    /// (an id may be another's by now), in no pane; for an agent, only where it was put: a window
+    /// the user moved since is theirs.
+    fn undoable(&self, origin: Origin) -> Vec<Move> {
+        let Some(last) = self.desktop.undo.last() else { return Vec::new() };
+        let near = |a: Frame, b: Frame| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.);
+        let unmoved = |m: &Move| {
+            origin == Origin::User
+                || last
+                    .placed
+                    .iter()
+                    .any(|p| p.window == m.window && self.frame_of(m.window).is_some_and(|f| near(f, p.frame)))
+        };
+        let there =
+            |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid) && !self.holds(m.window);
+        last.moves.iter().filter(|m| there(m) && unmoved(m)).cloned().collect()
+    }
+
+    fn frame_of(&self, id: u32) -> Option<Frame> {
+        self.desktop.windows.iter().find(|w| w.id == id).map(|w| w.frame)
     }
 
     /// Moves each window to its frame, keeping where they were for Undo.
@@ -264,7 +423,7 @@ impl Model {
         if moves.is_empty() {
             return;
         }
-        self.desktop.undo.push(Undone { by_user, moves: before });
+        self.desktop.undo.push(Undone { by_user, moves: before, placed: moves.clone() });
         if self.desktop.undo.len() > UNDO_DEPTH {
             self.desktop.undo.remove(0);
         }
@@ -310,7 +469,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::model::displays::Display;
 
     fn window(id: u32, name: &str, x: f64, front: bool) -> Window {
@@ -322,7 +481,12 @@ mod tests {
     /// Two displays side by side, and a Slack and a Zoom window on the first; Zoom in front.
     fn model() -> Model {
         let mut m = Model::default();
-        let display = |uid: &str, x| Display { uid: uid.into(), frame: Frame::new(x, 0., 1600., 1000.), scale: 2. };
+        let display = |uid: &str, x| Display {
+            uid: uid.into(),
+            frame: Frame::new(x, 0., 1600., 1000.),
+            scale: 2.,
+            visible: None,
+        };
         let displays = vec![display("a", 0.), display("b", 1600.)];
         m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
         let windows = vec![window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
@@ -332,6 +496,39 @@ mod tests {
 
     fn frame(m: &Model, id: u32) -> Frame {
         m.desktop().windows.iter().find(|w| w.id == id).map(|w| w.frame).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_agent_sees_every_window_and_a_title_only_of_an_app_at_see() {
+        let mut m = model();
+        let grant = Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See };
+        m.update(grant.sent_by(Origin::User));
+        let task = 1;
+        let view = m.windows_view(Caller::Task(task)).unwrap_or_default();
+        let seen: Vec<_> = view.iter().map(|w| (w.id, w.display, w.front, w.title.as_deref())).collect();
+        assert_eq!(seen, [(1, Some(0), false, Some("Slack window")), (2, Some(0), true, None)]);
+        let text = serde_json::to_string(&view).unwrap_or_default();
+        assert!(!text.contains("Zoom window"), "{text}");
+        // No task's pass: no title at all; a dead one: nothing.
+        let anyone = m.windows_view(Caller::Anyone).unwrap_or_default();
+        assert!(anyone.iter().all(|w| w.title.is_none()) && anyone.len() == 2);
+        assert_eq!(m.windows_view(Caller::Unknown), Err(STALE_PASS));
+        // A window a pane took is the pane's: not listed, nor kept from the next read.
+        let kind = Kind::App { window: 2, title: String::new(), bundle: None, name: "Zoom".into() };
+        m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
+        let ids: Vec<u32> = m.windows_view(Caller::Anyone).unwrap_or_default().iter().map(|w| w.id).collect();
+        assert_eq!(ids, [1]);
+        let windows = vec![window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.desktop().windows().len(), 1);
+        let displays = m.displays_view().unwrap_or_default();
+        assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::DesktopTools, false) }
+                .sent_by(Origin::System),
+        );
+        assert_eq!(m.windows_view(Caller::Anyone), Err(Feature::DesktopTools.off()));
+        assert_eq!(m.displays_view(), Err(Feature::DesktopTools.off()));
     }
 
     #[test]
@@ -357,6 +554,56 @@ mod tests {
         let effects = m.update(Action::LayoutUndo.sent_by(Origin::Socket));
         assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }] }]);
         assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::Socket)), []);
+    }
+
+    #[test]
+    fn a_rect_is_clamped_to_the_area_below_the_menu_bar() {
+        let mut m = model();
+        // The first display's menu bar, 25 high, and its Dock, 75.
+        let mut displays = m.displays().to_vec();
+        displays[0].visible = Some(Frame::new(0., 25., 1600., 900.));
+        m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
+        assert_eq!(m.displays_view().unwrap_or_default()[0].visible, Frame::new(0., 25., 1600., 900.));
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Left }.sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(0., 25., 800., 900.));
+        // From the area's top left; too wide or too far: inside it.
+        let rect = |x, y, w, h| Action::WindowPlace {
+            window: 1,
+            display: Some(0),
+            region: Region::Rect(Frame::new(x, y, w, h)),
+        };
+        m.update(rect(100., 50., 640., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(100., 75., 640., 480.));
+        m.update(rect(1500., -40., 3000., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(0., 25., 1600., 480.));
+        m.update(rect(1500., 800., 640., 480.).sent_by(Origin::Socket));
+        assert_eq!(frame(&m, 1), Frame::new(960., 445., 640., 480.));
+        for bad in [rect(0., 0., 0., 480.), rect(f64::NAN, 0., 640., 480.)] {
+            assert_eq!(m.refusal(&bad, Origin::Socket), Some(BAD_RECT));
+        }
+    }
+
+    #[test]
+    fn an_agent_never_undoes_what_the_user_moved_since_nor_moves_a_panes_window() {
+        let mut m = model();
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
+        // The user drags it away; the next read sees it there.
+        let mut windows = m.desktop().windows.clone();
+        windows[0].frame = Frame::new(300., 300., 500., 300.);
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(NOTHING_TO_UNDO));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::User), None);
+        // A pane takes window 1 before the next read: an agent's place of it finds none.
+        let kind = Kind::App { window: 1, title: String::new(), bundle: None, name: "Slack".into() };
+        m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
+        let place = Action::WindowPlace { window: 1, display: None, region: Region::Left };
+        assert_eq!(m.refusal(&place, Origin::Socket), Some(NO_WINDOW));
+        let empty = Action::WindowTile { windows: vec![], display: None };
+        assert_eq!(m.refusal(&empty, Origin::Socket), Some(NO_WINDOWS));
+        for app in ["", "/Applications/X.app", "-n"] {
+            let open = Action::AppOpen { app: app.into(), region: None };
+            assert_eq!(m.refusal(&open, Origin::Socket), Some(BAD_APP), "{app}");
+        }
     }
 
     #[test]
@@ -457,7 +704,8 @@ mod tests {
         assert!(matches!(&m.update(Action::LayoutUndo.sent_by(Origin::User))[..], [Effect::MoveWindows { .. }]));
         // An agent's place of a window the user then went to: its undo would move it.
         m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
-        let windows = vec![window(1, "Slack", 800., true), window(2, "Zoom", 700., false)];
+        let mut windows = vec![window(1, "Slack", 800., true), window(2, "Zoom", 700., false)];
+        windows[0].frame = Frame::new(800., 0., 800., 1000.);
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
         assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(FRONTMOST));
     }

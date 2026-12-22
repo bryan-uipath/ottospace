@@ -4,11 +4,13 @@
 
 import type {
   CurtainFace,
+  ActRect,
   ChatPage,
   PageStopped,
   ChatPageFoot,
   ChatPageAsk,
   ChatPageCard,
+  ChatPageDispatched,
   ChatPageHead,
   CopyAsk,
   ExplorerShape,
@@ -70,6 +72,8 @@ import type {
   Handoff,
   HandoffReply,
   HandoffSeen,
+  SessionHit,
+  SessionSearchReply,
   TaskHandoffReply,
   Filed,
   FiledRow,
@@ -90,10 +94,20 @@ import type {
   AxModeApp,
   Comment,
   AppLookReply,
+  PaneRecordStartReply,
+  PaneRecordStopReply,
+  Recording,
   WebActReply,
   AppActReply,
+  DesktopWindow,
+  WindowsReply,
+  DisplaysReply,
+  MovesReply,
   WebConsoleReply,
+  WebNetworkReply,
+  NetRequest,
   WebWaitReply,
+  WebWaitQuietReply,
   WebOpenReply,
   WebProfile,
   ConsoleLine,
@@ -152,6 +166,7 @@ import type {
   CityKinds,
   CityChanges,
   ChangeCounts,
+  ChangeDot,
   ChangeSpot,
   ChangeStatus,
   CityName,
@@ -204,6 +219,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  Machines,
+  MachineRow,
   HistoryBar,
   HistoryUsage,
   HistoryRow,
@@ -252,6 +269,7 @@ import type {
   TasksBar,
   Terminal,
   StyledSpan,
+  ViewerSpan,
   Truncated,
   WaitReply,
   InputMethodReply,
@@ -331,6 +349,18 @@ function rect(value: unknown, at: string): Rect {
   return [num(value[0], at), num(value[1], at), num(value[2], at), num(value[3], at)];
 }
 
+const ACT_MARKS = ["ring", "caret", "sweep", "key_cap", "address", "words", "cross"] as const;
+
+function actRect(value: unknown, at: string): ActRect {
+  const o = fields(value, at);
+  return {
+    cursor: pair(o.cursor, `${at}.cursor`),
+    target: orNull(rect)(o.target, `${at}.target`),
+    to: oneOf(["robot", "target", "header"] as const, "robot, target or header")(o.to, `${at}.to`),
+    mark: orNull(oneOf(ACT_MARKS, "a ghost cursor's mark"))(o.mark, `${at}.mark`),
+  };
+}
+
 function display(value: unknown, at: string): Display {
   const o = fields(value, at);
   return {
@@ -364,6 +394,7 @@ function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   if (value === "skills" || value === "changes" || value === "agents" || value === "history") return value;
+  if (value === "machines") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -421,7 +452,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -667,6 +698,10 @@ function viewer(value: unknown, at: string): Viewer {
     view.marked = { first: num(marked.first, `${at}.marked.first`), last: num(marked.last, `${at}.marked.last`) };
   }
   if (o.select !== undefined) view.select = pair(o.select, `${at}.select`);
+  if (o.cursor !== undefined) view.cursor = num(o.cursor, `${at}.cursor`);
+  if (o.selection !== undefined) view.selection = pair(o.selection, `${at}.selection`);
+  if (o.dirty !== undefined) view.dirty = bool(o.dirty, `${at}.dirty`);
+  if (o.conflict !== undefined) view.conflict = oneOf(["changed", "displaced"] as const, "a conflict")(o.conflict, `${at}.conflict`);
   if (o.routine !== undefined) {
     const r = fields(o.routine, `${at}.routine`);
     view.routine = { name: str(r.name, `${at}.routine.name`), file: str(r.file, `${at}.routine.file`), notes: str(r.notes, `${at}.routine.notes`), memory: bool(r.memory, `${at}.routine.memory`) };
@@ -759,6 +794,16 @@ function viewerDrawn(value: unknown, at: string): ViewerDrawn {
     drawn.syntax = orNull(oneOf(langs, "a grammar"))(o.syntax, `${at}.syntax`);
   }
   if (o.marked_rect !== undefined) drawn.marked_rect = orNull(rect)(o.marked_rect, `${at}.marked_rect`);
+  if (o.styled !== undefined) drawn.styled = orNull(list(viewerSpan))(o.styled, `${at}.styled`);
+  if (o.caret_rect !== undefined) drawn.caret_rect = orNull(rect)(o.caret_rect, `${at}.caret_rect`);
+  if (o.lines_rect !== undefined) drawn.lines_rect = rect(o.lines_rect, `${at}.lines_rect`);
+  if (o.plus_rect !== undefined) drawn.plus_rect = orNull(rect)(o.plus_rect, `${at}.plus_rect`);
+  if (o.conflict_rects !== undefined) {
+    drawn.conflict_rects = orNull((value: unknown, where: string) => {
+      const c = fields(value, where);
+      return { mine: orNull(rect)(c.mine, `${where}.mine`), theirs: orNull(rect)(c.theirs, `${where}.theirs`), diff: orNull(rect)(c.diff, `${where}.diff`) };
+    })(o.conflict_rects, `${at}.conflict_rects`);
+  }
   if (o.tray !== undefined) {
     drawn.tray = orNull((value: unknown, where: string) => {
       const t = fields(value, where);
@@ -880,6 +925,8 @@ function task(value: unknown, at: string): Task {
     ...(o.made === undefined ? {} : { made: made(o.made, `${at}.made`) }),
     agent: orNull(str)(o.agent, `${at}.agent`),
     ...(o.persona === undefined ? {} : { persona: str(o.persona, `${at}.persona`) }),
+    ...(o.machine === undefined ? {} : { machine: num(o.machine, `${at}.machine`) }),
+    ...(o.alias === undefined ? {} : { alias: str(o.alias, `${at}.alias`) }),
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),
@@ -1143,6 +1190,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
       name: str(p.name, `${at}.name`),
       agents: agentLevel(p.agents, `${at}.agents`),
       devtools: oneOf(["off", "local", "on"] as const, "a profile's devtools")(p.devtools, `${at}.devtools`),
+      reach: oneOf(["public", "local", "network"] as const, "a profile's reach")(p.reach, `${at}.reach`),
       ...(p.about === undefined ? {} : { about: str(p.about, `${at}.about`) }),
     };
   };
@@ -1249,6 +1297,35 @@ function handoffSeen(value: unknown, at: string): HandoffSeen {
 
 export function taskHandoffReply(value: unknown): TaskHandoffReply {
   return { ok: true, handoff: handoffSeen(fields(value, "reply").handoff, "handoff") };
+}
+
+function sessionHit(value: unknown, at: string): SessionHit {
+  const o = fields(value, at);
+  const from = str(o.from, `${at}.from`);
+  if (from !== "user" && from !== "agent") throw wrong(`${at}.from`, "user or agent", from);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    session: str(o.session, `${at}.session`),
+    cwd: str(o.cwd, `${at}.cwd`),
+    title: orNull(str)(o.title, `${at}.title`),
+    started: orNull(num)(o.started, `${at}.started`),
+    at: num(o.at, `${at}.at`),
+    from,
+    excerpt: str(o.excerpt, `${at}.excerpt`),
+    score: num(o.score, `${at}.score`),
+  };
+}
+
+export function sessionSearchReply(value: unknown): SessionSearchReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    ...labelled(o, "reply"),
+    hits: list(sessionHit)(o.hits, "hits"),
+    sessions: num(o.sessions, "sessions"),
+    searched: num(o.searched, "searched"),
+    cut: bool(o.cut, "cut"),
+  };
 }
 
 export function handoffReply(value: unknown): HandoffReply {
@@ -1920,6 +1997,7 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     kept_pages: list((value: unknown, at: string) => ({
       ...chatPage(value, at),
       pane: num(fields(value, at).pane, `${at}.pane`),
+      shown: bool(fields(value, at).shown, `${at}.shown`),
     }))(o.kept_pages, `${at}.kept_pages`),
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),
@@ -1987,6 +2065,7 @@ function chatPage(value: unknown, at: string): ChatPage {
       more: num(c.more, `${at}.more`),
       note: orNull(note)(c.note, `${at}.note`),
       rect: orNull(rect)(c.rect, `${at}.rect`),
+      allow: orNull(rect)(c.allow, `${at}.allow`),
     };
   };
   const menu = (value: unknown, at: string) => {
@@ -2036,7 +2115,29 @@ function chatPage(value: unknown, at: string): ChatPage {
     card: orNull(card)(o.card, `${at}.card`),
     ask: orNull(ask)(o.ask, `${at}.ask`),
     menu: orNull(menu)(o.menu, `${at}.menu`),
+    dispatched: orNull(dispatched)(o.dispatched, `${at}.dispatched`),
+    dispatch_note: orNull(dispatchNote)(o.dispatch_note, `${at}.dispatch_note`),
   };
+}
+
+function dispatched(value: unknown, at: string): ChatPageDispatched {
+  const d = fields(value, at);
+  const line = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { trust: orNull(str)(l.trust, `${at}.trust`), state: str(l.state, `${at}.state`) };
+  };
+  return {
+    state: str(d.state, `${at}.state`),
+    open: bool(d.open, `${at}.open`),
+    held: bool(d.held, `${at}.held`),
+    outcome: bool(d.outcome, `${at}.outcome`),
+    lines: list(line)(d.lines, `${at}.lines`),
+  };
+}
+
+function dispatchNote(value: unknown, at: string): { undo: string | null } {
+  const n = fields(value, at);
+  return { undo: orNull(str)(n.undo, `${at}.undo`) };
 }
 
 function chatPageHead(value: unknown, at: string): ChatPageHead {
@@ -2052,6 +2153,7 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
       matrix: orNull(rect)(r.matrix, `${at}.matrix`),
       spent: orNull(rect)(r.spent, `${at}.spent`),
       strip: orNull(rect)(r.strip, `${at}.strip`),
+      done: orNull(rect)(r.done, `${at}.done`),
     };
   };
   return {
@@ -2229,6 +2331,32 @@ function routineRow(value: unknown, at: string): RoutineRow {
   };
 }
 
+const PAIRING_STEPS = ["code", "mistyped", "waiting", "compare", "allowed", "confirmed", "failed"] as const;
+const MACHINE_STATES = ["online", "busy", "reconnecting", "offline"] as const;
+
+function machines(value: unknown, at: string): Machines {
+  const o = fields(value, at);
+  return {
+    listening: bool(o.listening, `${at}.listening`),
+    pairing: orNull(oneOf(PAIRING_STEPS, "a pairing step"))(o.pairing, `${at}.pairing`),
+    typed: num(o.typed, `${at}.typed`),
+    workers: list(machineRow)(o.workers, `${at}.workers`),
+  };
+}
+
+function machineRow(value: unknown, at: string): MachineRow {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    state: oneOf(MACHINE_STATES, "a worker's state")(o.state, `${at}.state`),
+    cpu: orNull(num)(o.cpu, `${at}.cpu`),
+    memory: orNull(num)(o.memory, `${at}.memory`),
+    lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
+    open: bool(o.open, `${at}.open`),
+    tasks: num(o.tasks, `${at}.tasks`),
+  };
+}
+
 function skillsBar(value: unknown, at: string): SkillsBar {
   const o = fields(value, at);
   return {
@@ -2273,7 +2401,7 @@ function historyRow(value: unknown, at: string): HistoryRow {
 
 function agentsBar(value: unknown, at: string): AgentsBar {
   const o = fields(value, at);
-  return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
+  return { rows: list(agentRow)(o.rows, `${at}.rows`) };
 }
 
 function agentRow(value: unknown, at: string): AgentRow {
@@ -2479,8 +2607,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2790,10 +2917,10 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
+      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history", "changes", "machines",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
       "task", "back", "agent_colour", "agent",
@@ -2810,7 +2937,6 @@ function rowMenu(value: unknown, at: string): RowMenu {
   return {
     workbook: orNull(num)(o.workbook, `${at}.workbook`),
     space: bool(o.space, `${at}.space`),
-    transcript: bool(o.transcript, `${at}.transcript`),
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
@@ -2911,6 +3037,8 @@ function model(value: unknown, at: string): Model {
     focus_edit: o.focus_edit === undefined ? null : orNull(focusEdit)(o.focus_edit, `${at}.focus_edit`),
     // Absent from an older build's reply: not zoomed out.
     zoom: o.zoom === undefined ? null : orNull(zoom)(o.zoom, `${at}.zoom`),
+    // Absent from an older build's reply: none.
+    recordings: o.recordings === undefined ? {} : map(recording)(o.recordings, `${at}.recordings`),
   };
 }
 
@@ -3137,6 +3265,12 @@ function terminal(value: unknown, at: string): Terminal {
     visual_cursor: orNull(pair)(o.visual_cursor, `${at}.visual_cursor`),
     styled: orNull(list(styledSpan))(o.styled, `${at}.styled`),
   };
+}
+
+function viewerSpan(value: unknown, at: string): ViewerSpan {
+  const o = fields(value, at);
+  const tokens = ["keyword", "type", "string", "number", "comment", "key", "function", "punctuation", "added", "removed", "hunk"] as const;
+  return { row: num(o.row, `${at}.row`), from: num(o.from, `${at}.from`), to: num(o.to, `${at}.to`), token: oneOf(tokens, "a token")(o.token, `${at}.token`) };
 }
 
 function styledSpan(value: unknown, at: string): StyledSpan {
@@ -3494,10 +3628,16 @@ function cityChanges(value: unknown, at: string): CityChanges {
     const s = fields(value, at);
     return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
   };
+  const dot = (value: unknown, at: string): ChangeDot => {
+    const d = fields(value, at);
+    return { ...spot(value, at), files: num(d.files, `${at}.files`) };
+  };
   return {
     listed: changeCounts(o.listed, `${at}.listed`),
     lit: changeCounts(o.lit, `${at}.lit`),
     glows: num(o.glows, `${at}.glows`),
+    dots: list(dot)(o.dots, `${at}.dots`),
+    pins: num(o.pins, `${at}.pins`),
     spots: list(spot)(o.spots, `${at}.spots`),
     cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };
@@ -3657,6 +3797,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    machines: machines(o.machines, "machines"),
     history_bar: historyBar(o.history_bar, "history_bar"),
     history_usage: orNull(historyUsage)(o.history_usage, "history_usage"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
@@ -3681,6 +3822,7 @@ export function snapshot(value: unknown): Snapshot {
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
     dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
+    act_rects: orNull(map(actRect))(o.act_rects, "act_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     curtain_covers: orNull(
@@ -3720,13 +3862,35 @@ export function snapshot(value: unknown): Snapshot {
           escape: bool(keys.escape, `${at}.keys.escape`),
           enter: bool(keys.enter, `${at}.keys.enter`),
           send: bool(keys.send, `${at}.keys.send`),
+          // Absent from an older build's reply: false.
+          hold: bool(keys.hold ?? false, `${at}.keys.hold`),
         }))(fields(bar.keys, `${at}.keys`)),
+        // Absent from an older build's reply: none.
+        step: orNull((value, at) => {
+          const step = fields(value, at);
+          const steps = ["listening", "asking", "proposal", "outcome"] as const;
+          const name = oneOf(steps, "an Ask step")(step.name, `${at}.name`);
+          return {
+            name,
+            ...(step.secs === undefined ? {} : { secs: num(step.secs, `${at}.secs`) }),
+            ...(step.here === undefined ? {} : { here: bool(step.here, `${at}.here`) }),
+          };
+        })(bar.step ?? null, `${at}.step`),
       };
     })(o.ask_bar, "ask_bar"),
-    ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(
-      o.ask_rects,
-      "ask_rects",
-    ),
+    ask_rects: orNull((value, at) => {
+      const rects = fields(value, at);
+      const slip = fields(rects.slip, `${at}.slip`);
+      const parts = ["box", "heard", "here", "will", "held", "outcome", "seal", "send", "drop", "close"] as const;
+      const drawn = Object.fromEntries(
+        parts.filter((part) => slip[part] !== undefined).map((part) => [part, rect(slip[part], `${at}.slip.${part}`)]),
+      );
+      return {
+        panel: orNull(rect)(rects.panel, `${at}.panel`),
+        close: orNull(rect)(rects.close, `${at}.close`),
+        slip: { shown: bool(slip.shown, `${at}.slip.shown`), step: orNull(str)(slip.step, `${at}.slip.step`), ...drawn },
+      };
+    })(o.ask_rects, "ask_rects"),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
     unfilled: list((value, at) => {
@@ -4011,6 +4175,7 @@ export function evidenceAttachReply(value: unknown): EvidenceAttachReply {
       ...evidenceRow(o, "evidence"),
       shelf: oneOf(["shown", "held", "hidden", "stale", "missing"] as const, "a place")(o.shelf, "evidence.shelf"),
       replaced: list(num)(o.replaced, "evidence.replaced"),
+      same: o.same === true,
     },
   };
 }
@@ -4103,8 +4268,56 @@ export function appReadReply(value: unknown): AppReadReply {
       truncated: truncated(captured.truncated, "captured.truncated"),
       tree: axNode(captured.tree, "captured.tree"),
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
+      ...(captured.stopped !== undefined ? { stopped: str(captured.stopped, "captured.stopped") } : {}),
     },
   };
+}
+
+function desktopWindow(value: unknown, at: string): DesktopWindow {
+  const o = fields(value, at);
+  return {
+    id: num(o.id, `${at}.id`),
+    app: str(o.app, `${at}.app`),
+    name: str(o.name, `${at}.name`),
+    display: orNull(num)(o.display, `${at}.display`),
+    frame: frame(o.frame, `${at}.frame`),
+    front: bool(o.front, `${at}.front`),
+    level: agentLevel(o.level, `${at}.level`),
+    ...(o.title === undefined ? {} : { title: str(o.title, `${at}.title`) }),
+  };
+}
+
+export function windowsReply(value: unknown): WindowsReply {
+  const o = fields(value, "reply");
+  return { ok: true, windows: list(desktopWindow)(o.windows, "windows") };
+}
+
+export function displaysReply(value: unknown): DisplaysReply {
+  const o = fields(value, "reply");
+  const display = (value: unknown, at: string) => {
+    const d = fields(value, at);
+    return {
+      index: num(d.index, `${at}.index`),
+      frame: frame(d.frame, `${at}.frame`),
+      visible: frame(d.visible, `${at}.visible`),
+      main: bool(d.main, `${at}.main`),
+    };
+  };
+  const own = o.ottospace === null ? null : fields(o.ottospace, "ottospace");
+  const ottospace = own && {
+    display: own.display === null ? null : num(own.display, "ottospace.display"),
+    frame: frame(own.frame, "ottospace.frame"),
+  };
+  return { ok: true, displays: list(display)(o.displays, "displays"), ottospace };
+}
+
+export function movesReply(value: unknown): MovesReply {
+  const o = fields(value, "reply");
+  const move = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return { window: num(m.window, `${at}.window`), frame: frame(m.frame, `${at}.frame`) };
+  };
+  return { ok: true, moves: list(move)(o.moves, "moves") };
 }
 
 export function webOpenReply(value: unknown): WebOpenReply {
@@ -4163,10 +4376,78 @@ export function webConsoleReply(value: unknown): WebConsoleReply {
   };
 }
 
+function netRequest(value: unknown, at: string): NetRequest {
+  const o = fields(value, at);
+  return {
+    url: str(o.url, `${at}.url`),
+    method: str(o.method, `${at}.method`),
+    type: str(o.type, `${at}.type`),
+    status: orNull(num)(o.status, `${at}.status`),
+    ...(o.failed !== undefined ? { failed: str(o.failed, `${at}.failed`) } : {}),
+    bytes: orNull(num)(o.bytes, `${at}.bytes`),
+    ms: orNull(num)(o.ms, `${at}.ms`),
+  };
+}
+
+export function webNetworkReply(value: unknown): WebNetworkReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const requests: unknown = captured.requests;
+  if (!Array.isArray(requests)) throw wrong("captured.requests", "an array", requests);
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      total: num(captured.total, "captured.total"),
+      requests: requests.map((request, i) => netRequest(request, `captured.requests[${i}]`)),
+    },
+  };
+}
+
 export function webWaitReply(value: unknown): WebWaitReply {
   const o = fields(value, "reply");
   if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
   return appReadReply(value);
+}
+
+export function webWaitQuietReply(value: unknown): WebWaitQuietReply {
+  const o = fields(value, "reply");
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), quiet: true, waited_ms: num(o.waited_ms, "waited_ms") };
+}
+
+function recording(value: unknown, at: string): Recording {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), until: num(o.until, `${at}.until`) };
+}
+
+export function paneRecordStartReply(value: unknown): PaneRecordStartReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    until: num(o.until, "until"),
+    path: str(o.path, "path"),
+  };
+}
+
+export function paneRecordStopReply(value: unknown): PaneRecordStopReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    why: oneOf(["agent", "user", "cap", "gone"] as const, "why a recording ended")(o.why, "why"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      path: str(captured.path, "captured.path"),
+      ms: num(captured.ms, "captured.ms"),
+      frames: num(captured.frames, "captured.frames"),
+    },
+  };
 }
 
 export function appLookReply(value: unknown): AppLookReply {

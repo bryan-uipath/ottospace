@@ -1,6 +1,5 @@
-# The model menu (`agents` flag): the agents first, then the models. Bob picked waits for the next message; that
+# The model menu: the agents first, then the models. Bob picked waits for the next message; that
 # message is held while the agent is asked for a handoff.
-{"env":{"OTTOSPACE_FEATURES":"agents"}}
 {"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n","first":true}
 {"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n","first":true}
 {"write":"repos/app/README.md","text":"# app\n"}

@@ -78,7 +78,7 @@ test("split and close", async () => {
   });
 });
 
-test("resize, equalize, swap and move_pane", async () => {
+test("resize, equalize and swap", async () => {
   await withOttospace(async (client) => {
     await client.split({ kind: "empty" });
     await client.split({ axis: "right", kind: "empty" }); // 1 | 2, focus on 2
@@ -88,11 +88,6 @@ test("resize, equalize, swap and move_pane", async () => {
 
     const swapped = await client.swap({ dir: "left" });
     assert.deepEqual(swapped.state.layout, { split: { axis: "right", ratio: 0.5, a: { leaf: 2 }, b: { leaf: 1 } } });
-
-    await client.newTab();
-    await client.selectTab({ index: 0 });
-    const moved = await client.movePane({ pane: 2, tab: 1 });
-    assert.deepEqual(moved.tab_panes.map((panes) => panes.toSorted()), [[1], [2]]);
     await exactState(client);
   });
 });
@@ -287,7 +282,7 @@ test("marks: add, list, go, rename, remove", async () => {
 test("a request of a feature that is off rejects with why", async () => {
   await withOttospace(async (client) => {
     assert.deepEqual((await client.state()).state.features, []);
-    await assert.rejects(client.section({ section: "agents" }), { message: "feature off: agents" });
+    await assert.rejects(client.windows(), { message: "feature off: desktop_tools" });
   });
 });
 

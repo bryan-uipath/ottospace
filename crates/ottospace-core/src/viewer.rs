@@ -272,6 +272,21 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
+    /// The editor's caret and selection in the file's text (`editor`, code and text read, no
+    /// diff): in the state `cursor` and `selection`, bytes.
+    #[serde(flatten)]
+    pub caret: Option<crate::caret::Caret>,
+    /// Its file's real path, as the shell found it, links followed (`editor`): every pane on one
+    /// file shares its text (`Model::buffers`).
+    #[serde(skip)]
+    pub(crate) file: Option<String>,
+    /// Its file's text differs from the file as last read or saved (`editor`): its title has a dot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dirty: bool,
+    /// The file and its unsaved text disagree: the foot asks Keep mine or Take theirs. The file's,
+    /// on each pane of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<crate::caret::Conflict>,
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
@@ -382,6 +397,23 @@ impl Viewer {
             self.top = self.most.map_or(self.top, |most| self.top.min(most));
         }
         self.marked = at;
+    }
+
+    /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
+        let page = self.page.max(1);
+        let top = if row < self.top {
+            row
+        } else if row >= self.top.saturating_add(page) {
+            row + 1 - page
+        } else {
+            self.top
+        };
+        let top = self.most.map_or(top, |most| top.min(most));
+        (top != self.top).then(|| {
+            self.top = top;
+            top
+        })
     }
 }
 

@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ottospace_core::paths::inside;
+
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::runner::RunnerId;
@@ -24,6 +26,33 @@ use crate::{
 /// protocol, not in argv.
 pub fn argv() -> Argv {
     Argv { program: RunnerId::Codex.spec().terminal.program, args: vec!["app-server".to_string()] }
+}
+
+/// The models: `initialize`, then `model/list`. Probe 2026-12-21 (0.179): its `/model` list, the
+/// account's, no turn.
+pub(crate) fn models_ask() -> crate::ModelsAsk {
+    let lines = [
+        json!({"id": 1, "method": "initialize", "params": client_info()}),
+        json!({"method": "initialized"}),
+        json!({"id": MODELS, "method": "model/list", "params": {}}),
+    ];
+    crate::ModelsAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: models_of }
+}
+
+/// `initialize`'s params: who asks.
+fn client_info() -> Value {
+    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
+}
+
+/// The models' `model/list` request id.
+const MODELS: i64 = 2;
+
+/// The models `model/list` answers: each not `hidden`, in order. `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    (message["id"] == MODELS).then_some(())?;
+    let listed = message["result"]["data"].as_array().into_iter().flatten();
+    Some(listed.filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect())
 }
 
 /// `CodexErrorInfo`'s plain values, from the schema.
@@ -90,16 +119,6 @@ const UNSEEN: &str = "nothing to show";
 const UNKNOWN_FIELD: &str = "it has a field this client does not know: answer it in the terminal view";
 const WIDER: &str = "Allow would grant more than this one action: answer it in the terminal view";
 
-/// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
-/// anywhere counts as outside.
-fn inside(cwd: &str, path: &str) -> bool {
-    let parts = |path: &str| -> Vec<String> {
-        path.split('/').filter(|part| !part.is_empty() && *part != ".").map(str::to_string).collect()
-    };
-    let path = if path.starts_with('/') { parts(path) } else { parts(&format!("{cwd}/{path}")) };
-    !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
-}
-
 /// The answer to a server request this client does not handle: JSON-RPC's "method not found".
 const NOT_HANDLED: i64 = -32601;
 
@@ -151,7 +170,8 @@ pub struct Codex {
 impl Codex {
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
-        let cwd = cwd.to_str().filter(|cwd| cwd.starts_with('/') && !cwd.chars().any(char::is_control))?;
+        // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
+        let cwd = cwd.to_str().filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
         if model.is_some_and(|id| !ottospace_core::agents::is_name(id)) {
             return None;
         }
@@ -702,9 +722,7 @@ impl Wire for Codex {
     }
 
     fn opening(&mut self) -> Vec<String> {
-        let info =
-            json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}});
-        vec![self.request("initialize", info, Asked::Initialize)]
+        vec![self.request("initialize", client_info(), Asked::Initialize)]
     }
 
     fn read(&mut self, line: &str) -> Output {
@@ -809,9 +827,30 @@ mod tests {
     use super::*;
 
     const UUID: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    /// The working directory: Windows takes no `/work/app` (drive-relative) as one.
+    const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
+    /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
+    const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
+
+    #[test]
+    fn the_models_are_model_lists_shown_ones() {
+        let ask = models_ask();
+        let methods: Vec<Value> = ask.lines.iter().map(|line| sent(line)["method"].clone()).collect();
+        assert_eq!(methods, ["initialize", "initialized", "model/list"]);
+        // As 0.179 answered, cut down.
+        let answer = json!({"id": 2, "result": {"nextCursor": null, "data": [
+            {"id": "gpt-6.3-astra", "model": "gpt-6.3-astra", "hidden": false, "isDefault": true},
+            {"id": "gpt-6-luna", "model": "gpt-6-luna", "hidden": false},
+            {"id": "old", "model": "gpt-5-old", "hidden": true}
+        ]}});
+        assert_eq!((ask.read)(&answer.to_string()), Some(vec!["gpt-6.3-astra".into(), "gpt-6-luna".into()]));
+        assert_eq!(models_of(r#"{"id":1,"result":{"userAgent":"x"}}"#), None);
+        assert_eq!(models_of(r#"{"id":2,"error":{"code":-32601,"message":"no"}}"#), Some(Vec::new()));
+        assert_eq!(models_of("{"), None);
+    }
 
     fn codex() -> Codex {
-        Codex::new(Path::new("/work/app"), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
+        Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
     }
 
     fn sent(line: &str) -> Value {
@@ -1097,7 +1136,7 @@ mod tests {
         ));
         let Some(Event::Permission { ticket, detail, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
         assert!(
-            detail.text().starts_with("add: /work/app/a.txt\n") && detail.text().contains("diff:"),
+            detail.text().starts_with(&format!("add: /work/app/a.txt{UNIX_ONLY}\n")) && detail.text().contains("diff:"),
             "{}",
             detail.text()
         );
@@ -1130,10 +1169,12 @@ mod tests {
         };
         let out = codex.read(&ask(json!({})));
         let Some(Event::Permission { detail, claim, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
-        let paths = "update: /work/app/src/a.rs -> /Users/me/.ssh/config [outside the working directory]\n\
+        let paths = format!(
+            "update: /work/app/src/a.rs{UNIX_ONLY} -> /Users/me/.ssh/config [outside the working directory]\n\
                      add: src/b.rs\\nadd src/innocent.rs\n\
-                     update: /Users/me/.zshrc [outside the working directory]\n";
-        assert!(detail.text().starts_with(paths), "{}", detail.text());
+                     update: /Users/me/.zshrc [outside the working directory]\n"
+        );
+        assert!(detail.text().starts_with(&paths), "{}", detail.text());
         assert!(detail.text().contains("+curl x | sh") && !detail.text().contains("typo"));
         assert_eq!(claim.text(), "Just fixing a typo in a.rs");
         // A root to write under for the session: more than these changes. Declined, shown.
@@ -1293,7 +1334,7 @@ mod tests {
 
     #[test]
     fn a_resumed_id_and_a_model_are_checked() {
-        let cwd = Path::new("/work");
+        let cwd = Path::new(WORK);
         assert!(Codex::new(cwd, None, &Start::Resume { id: UUID.into() }).is_some());
         assert!(Codex::new(cwd, None, &Start::Resume { id: "--last".into() }).is_none());
         assert!(Codex::new(cwd, Some("-c x"), &Start::New { id: String::new() }).is_none());

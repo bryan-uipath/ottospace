@@ -1,6 +1,6 @@
 # Remote workers: other machines run ottospace's tasks (design note, 2026-12-17)
 
-Status: proposed; slices 1 to 4b are in pull requests. Chosen from three agent proposals (Opus,
+Status: slices 1 to 4b built; slice 5 in pull requests. Chosen from three agent proposals (Opus,
 Fable, GPT astra) by review and vote.
 
 Scope: managed work machines on both ends (the owner, 2026-12-18). The organisation's rules decide
@@ -9,9 +9,9 @@ reach other machines over SSH or a LAN/tailnet listener with pairing. So the car
 on a LAN or tailnet, else an SSH forward the worker opens; Noise inside either way; no relay.
 [remote-devices](../remote-devices/plan.md) stays personal devices only.
 
-**The worker runs as you** (the owner, 2026-12-19): install and open it, then pair. No admin
-prompt or second account. The agent reaches what the user's account reaches. A dedicated account
-is Later.
+**The worker runs as whichever account starts it** (the owner, 2026-12-19, 12-21): install and
+open it, then pair. No admin prompt and no account of ours: the user picks the account. The agent
+reaches what that account reaches.
 
 **Recommended: run the worker in a sandboxed environment** (the owner, 2026-12-19): a VM or a
 machine kept for agent work, signed in to accounts made for it. Nothing confines a granted shell at
@@ -21,6 +21,8 @@ The owner's asks (2026-12-17, 12-18): kick off tasks from the Mac that run on a 
 with no central server, secure on untrusted networks; a worker set up with folders and
 permissions; a Workers list with status and load; choosing a worker, smartly; routines delegated;
 the same "cursor comes out of the robot" view of an agent acting, on the Mac and on a worker.
+The owner, 2026-12-21: setup as easy as Orca's or herdr's (open the worker, type its code on the
+Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs and trusted networks.
 
 ## Rules
 
@@ -163,14 +165,16 @@ write while `main_approves_shell` is on.
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
-| Folders | Path checks; Seatbelt (slice 7) | Landlock or bubblewrap | Path checks |
+| Folders | Path checks; Seatbelt (slice 8) | Landlock or bubblewrap | Path checks |
 | Read-only folder | Path checks, with the shell off | The sandbox | Not offered |
 | Shell `ask` | Each command on the main | Each command on the main, in the sandbox | Each command on the main |
 | Shell `allowed`, `bypass`, network off | Seatbelt | The sandbox | Refused |
 | App control | The allowed app | Same | Same |
 
 A restriction the OS cannot enforce is refused, never shown as on. `AskMain` is the drawer's card;
-`AskLocal` is Later, so refused.
+`AskLocal` is Later, so refused. A request is decided by its station (a command is the shell's)
+and by each path it names; the strictest stands. The main is shown the whole request it approves
+(over 32 KB: denied). A policy change stops a job whose folder it no longer grants as bound.
 
 ## 6. The worker's overlay
 
@@ -188,14 +192,24 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 
 ## 7. The main app
 
-- **The Workers tool** (`workers` flag): name, OS, state (`online`, `busy`, `reconnecting`,
-  `offline · 12m`), task, load, the lease left. *Remove*.
+- **The Machines pane** (`workers` flag; the owner, 2026-12-20): a tool on the left rail, in
+  place of a Workers tool and of remote-devices' Devices tool (its §8). Three sections:
+  - **Workers**: a row each: name, OS, state (`online`, `busy`, `reconnecting`,
+    `offline · 12m`), CPU and memory, the lease left while disconnected; a click unfolds the
+    tasks running there. *Pair a worker…* (the code field, then the digits and *Pair*), *Remove*.
+  - **Remote UIs**: the phone and the Quest (remote-devices), their grants and *Remove*.
+  - **Trusted networks**: where the listeners open; *Remove*.
+
+  Every control is the user's alone, as §8 of remote-devices says of the Devices tool.
 - **Choosing:** this Mac by default. A `%name` tag; `>name` also names a folder only a worker
   grants. `route` filters (online, runner, alias) then ranks: the tag, the only worker with the
   repository, a declared `os:`, the last choice, OS words. The chip shows the reason before ↵.
 - **Routines:** `machine:` in frontmatter; offline, a fire is skipped as missed; the worker
   returns bounded `Artifacts`, validated on the main.
-- **Offline:** "Waiting for mini", with *Run here*; no automatic failover.
+- **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
+  only while the worker cannot have the job: no `Start` sent, or the worker answered it with
+  `Rejected` (a lost `Accepted` must never mean two runs). A `Start` never answered is sent again
+  at the next connection: the worker's journal makes the retry safe.
 
 ## 8. Threats
 
@@ -228,29 +242,35 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 4a. **Worker over loopback** (macOS): policy, journal, leases, stop, forget (#1160, #1164); a
    minimal window (#1167).
 4b. **Windows port, running as you:** Job Objects, paths, DPAPI, start at login, the user's
-   sign-in (#1172).
-5. **Main:** listener, SSH carrier, pairing, the Workers tool; a first task on the Windows laptop.
-6. **The worker's overlay** (Windows first); then routines.
-7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
+   sign-in (#1172). Claude Code from its native installer (`claude.exe` on `PATH`); npm's
+   `claude.cmd` is not found.
+5. **Main:** listener, SSH carrier, pairing, the Machines pane; a first task on the Windows
+   laptop. Cut: 5a this note and the pane over what exists; 5b the listener and pairing; 5c each
+   worker's status in the pane; 5d tasks sent; 5d2 their approvals as cards, *Run here*, an
+   unsent `Start` kept across a restart; 5e the SSH carrier.
+6. **Install** (the owner, 2026-12-21): a packaged Windows download of the worker and its window,
+   no Rust or cargo. It opens to the pairing code; folders are granted in its window (no
+   `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
+   chosen in the Machines pane (no settings JSON). Signing: open decision 8.
+7. **The worker's overlay** (Windows first); then routines.
+8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;
    GNOME Wayland a tray and a companion window.
 
 ## Open decisions
 
 1. ~~Company-managed?~~ Yes, both ends (2026-12-18).
-2. ~~A dedicated user?~~ Runs as you; dedicated is Later (2026-12-19).
+2. ~~A dedicated user?~~ No: the account that starts the worker (2026-12-21).
 3. **Schedules held by the worker.** Recommended: later, on a Mac Mini, by explicit transfer.
 4. ~~A dedicated worker after reboot.~~ Starts at the user's login (2026-12-19).
 5. **Diffs in the review pane.** Recommended: branches and pull requests first.
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
-7. ~~State under a second principal.~~ Later.
+7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask
-   before 4b ships; sign if required.
+   before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
 
 ## Later
 
-- **A dedicated account** (hardened mode): a non-admin user whose ACLs hold read-only folders;
-  auto-login. Its code is on #1176's branch.
 - **Local approvals** (`AskLocal`): the robot asks on the worker.

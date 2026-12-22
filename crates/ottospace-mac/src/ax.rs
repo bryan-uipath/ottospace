@@ -133,6 +133,22 @@ impl Window {
         all.iter().map(|element| Self { element, pid }).collect()
     }
 
+    /// As `all_of`, each call waiting at most a quarter of a second: an app that hangs costs a
+    /// blink, not 6 s a call. For reads off the main thread that may simply miss.
+    pub fn all_quick(pid: i32) -> Vec<Self> {
+        let app = unsafe { AXUIElement::new_application(pid) };
+        unsafe { app.set_messaging_timeout(QUICK) };
+        let Some(all) = copy_attr(&app, "AXWindows").and_then(|a| a.downcast::<CFArray>().ok()) else {
+            return Vec::new();
+        };
+        let all = unsafe { CFRetained::cast_unchecked::<CFArray<AXUIElement>>(all) };
+        let quick = |element: CFRetained<AXUIElement>| {
+            unsafe { element.set_messaging_timeout(QUICK) };
+            Self { element, pid }
+        };
+        all.iter().map(quick).collect()
+    }
+
     /// The app's main window if it's a standard window, else its first standard window.
     /// (Finder's main window is often the desktop, which isn't standard.)
     pub fn main_of(pid: i32) -> Option<Self> {

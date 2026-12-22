@@ -1,6 +1,5 @@
 # The model at the drawer's foot: a menu of Claude's models, the one it runs on checked; a pick
-# switches the running agent, and the foot says the new one. `agents` on: the worker is row 0.
-{"env":{"OTTOSPACE_FEATURES":"agents"}}
+# switches the running agent, and the foot says the new one. The worker is row 0.
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"add a cache >app"}
 {"cmd":"section","section":"tasks"}
