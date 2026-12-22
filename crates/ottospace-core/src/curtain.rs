@@ -365,8 +365,12 @@ mod tests {
     #[test]
     fn a_window_over_each_display_follows_them_the_prompt_on_the_main_ones() {
         use crate::model::displays::Display;
-        let display =
-            |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
+        let display = |uid: &str, x: f64| Display {
+            uid: uid.into(),
+            frame: Frame::new(x, 0., 1728., 1117.),
+            scale: 2.,
+            visible: None,
+        };
         let set = |m: &mut Model, displays: Vec<Display>, main: &str| {
             m.update(Action::SetDisplays { displays, main: Some(main.into()) }.sent_by(Origin::System));
         };

@@ -1,0 +1,12 @@
+{"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
+# The models each CLI lists at start (its stand-in's: Opus 5.6 rolled out) in the drawer foot's
+# model menu (the agent picker: `models-cli-picker`). Before: the built-in lists.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.model","is":"claude-opus-5-6"}
+{"click":"talk:talk-model"}
+{"settle":300}
+{"shot":"menu"}

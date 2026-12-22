@@ -50,7 +50,8 @@ actions!(
         CalendarForward,
         CalendarToday,
         PauseRoutines,
-        DrawCurtain
+        DrawCurtain,
+        RecheckModels
     ]
 );
 
@@ -81,8 +82,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::NewTab => Box::new(NewTab),
         Command::MoveTabToTask => Box::new(MoveTabToTask),
         Command::NextTab => Box::new(NextTab),
-        Command::NextSpace => Box::new(NextSpace),
-        Command::PrevSpace => Box::new(PrevSpace),
         Command::NextChat => Box::new(NextChat),
         Command::PrevChat => Box::new(PrevChat),
         Command::HideSpace => Box::new(HideSpace),
@@ -117,6 +116,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::SidebarPin => Box::new(SidebarPin),
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
+        Command::RecheckModels => Box::new(RecheckModels),
         Command::AddToRepos => Box::new(AddToRepos),
         Command::DeleteDoneWorktrees => Box::new(DeleteDoneWorktrees),
         Command::StartFresh => Box::new(StartFresh),
@@ -234,6 +234,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
+            .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
+                this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CalendarBack, window, cx| this.calendar_step(DayStep::Back, window, cx)))
             .on_action(
                 cx.listener(|this, _: &CalendarForward, window, cx| this.calendar_step(DayStep::Forward, window, cx)),
@@ -673,10 +676,7 @@ mod tests {
 
     fn menu_items() -> Vec<(String, &'static str)> {
         let mut out = Vec::new();
-        // Tabs in panes off: the commands it retires are in the menus.
-        let features =
-            ottospace_core::features::Features::all().with(ottospace_core::features::Feature::PaneTabs, false);
-        for menu in menus::app_menus(&features) {
+        for menu in menus::app_menus() {
             walk(&menu.items, &mut out);
         }
         out
@@ -699,20 +699,6 @@ mod tests {
         }
         for command in &commands {
             assert!(items.contains(command), "command {command:?} is in no menu");
-        }
-    }
-
-    /// Tabs in panes on: a command it retires is in no menu, the others are.
-    #[test]
-    fn a_retired_command_is_in_no_menu() {
-        let feature = ottospace_core::features::Feature::PaneTabs;
-        let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
-            walk(&menu.items, &mut out);
-        }
-        for command in ALL.iter() {
-            let listed = out.contains(&(command.name().to_string(), action(*command).name()));
-            assert_eq!(listed, command.retired_by() != Some(feature), "{command:?}");
         }
     }
 

@@ -168,6 +168,28 @@ pub fn beside(dot: [f32; 2], size: [f32; 2], gap: f32, view: [f32; 2], avoid: &[
     sides.into_iter().find(|r| inside(*r, view) && avoid.iter().all(|a| !overlaps(*r, *a)))
 }
 
+/// Heights a pin's name may stand over its place, nearest first.
+const PIN_RISE: [f32; 4] = [26., 42., 58., 74.];
+
+/// Each pin's name (`anchors`: the point it rises from and its name's size), in that order:
+/// centred over it (inside the view across) at the first height clear of `avoid` and of the names before it, inside the
+/// view; none where no height is.
+pub fn pins(anchors: &[([f32; 2], [f32; 2])], view: [f32; 2], avoid: &[Rect]) -> Vec<Option<Rect>> {
+    let mut placed: Vec<Rect> = Vec::new();
+    (anchors.iter())
+        .map(|&([x, y], [w, h])| {
+            // Kept inside the view across: a pin at its edge names to one side.
+            let left = (x - w / 2.).clamp(0., (view[0] - w).max(0.));
+            let r = PIN_RISE.iter().map(|rise| [left, y - rise - h, w, h]).find(|r| {
+                let free = |other: &Rect| !overlaps(grown(*r, GAP), *other);
+                inside(*r, view) && avoid.iter().all(free) && placed.iter().all(free)
+            })?;
+            placed.push(r);
+            Some(r)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +336,16 @@ mod tests {
         // The freer side covered: the other.
         assert_eq!(beside([200., 100.], size, 6., VIEW, &[[220., 95., 10., 10.]]), Some([94., 91., 100., 18.]));
         assert_eq!(beside([50., 100.], size, 6., [120., 500.], &[]), None);
+    }
+
+    /// A pin's name stands over its place, higher when a nearer one is taken; none with no room.
+    #[test]
+    fn a_pin_rises_over_its_place_clear_of_the_others() {
+        let anchors = [([100., 200.], [40., 12.]), ([105., 200.], [40., 12.]), ([300., 5.], [40., 12.])];
+        let got = pins(&anchors, [400., 400.], &[]);
+        assert_eq!(got[0], Some([80., 162., 40., 12.]));
+        assert_eq!(got[1], Some([85., 146., 40., 12.]), "the next height up");
+        assert_eq!(got[2], None, "above the view");
+        assert_eq!(pins(&[([3., 200.], [40., 12.])], [400., 400.], &[])[0], Some([0., 162., 40., 12.]), "at the edge");
     }
 }

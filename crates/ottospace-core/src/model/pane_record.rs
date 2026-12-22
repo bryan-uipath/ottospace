@@ -1,5 +1,5 @@
-//! A task's agent's recording of a terminal of its own workspace (`pane_record_start`): one a
-//! task, at most `MOST_MS`, marked on the pane while it runs. The agent, the user (the mark's ■) or
+//! A task's agent's recording of a terminal of its own workspace, or of a web pane of it at See or
+//! more (`pane_record_start`): one a task, at most `MOST_MS`, marked on the pane while it runs. The agent, the user (the mark's ■) or
 //! its cap stops it; it stops by itself once the task can no longer reach the pane.
 
 use serde::{Deserialize, Serialize};
@@ -50,12 +50,10 @@ pub(super) fn refusal(action: &Action, origin: crate::Origin) -> Option<&'static
 }
 
 impl Model {
-    /// Whether `task` may start recording `pane`: a terminal of its own workspace, neither recording.
+    /// Whether `task` may start recording `pane`: a terminal of its own workspace, or a web pane of it
+    /// at See or more (`app_look`'s), neither recording.
     pub fn pane_record_check(&self, pane: PaneId, task: TaskId) -> Result<(), String> {
-        self.pane_access(pane, Caller::Task(task))?;
-        if !matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Terminal)) {
-            return Err(format!("pane {pane} is not a terminal: only a terminal is recorded for now"));
-        }
+        self.recordable(pane, task)?;
         if let Some((at, _)) = self.recordings.iter().find(|(_, r)| r.task == task) {
             return Err(format!("task {task} records pane {at} already: pane_record_stop it first"));
         }
@@ -63,6 +61,22 @@ impl Model {
             return Err(format!("pane {pane} is being recorded already"));
         }
         Ok(())
+    }
+
+    /// `task` may film `pane` now: its own workspace's terminal, or web page at See or more.
+    fn recordable(&self, pane: PaneId, task: TaskId) -> Result<(), String> {
+        self.pane_access(pane, Caller::Task(task))?;
+        match self.pane(pane).map(|p| &p.kind) {
+            Some(Kind::Terminal) => Ok(()),
+            Some(Kind::Web { .. }) => {
+                self.sees(pane)?;
+                if self.shows_no_web_page(pane) {
+                    return Err(format!("pane {pane} {}", super::web::FILES_USERS));
+                }
+                Ok(())
+            }
+            _ => Err(format!("pane {pane} is not a terminal or a web pane: only those are recorded for now")),
+        }
     }
 
     pub(super) fn pane_record_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -93,8 +107,7 @@ impl Model {
             .recordings
             .iter()
             .filter_map(|(pane, r)| {
-                let reaches = self.pane_access(*pane, Caller::Task(r.task)).is_ok()
-                    && matches!(self.pane(*pane).map(|p| &p.kind), Some(Kind::Terminal));
+                let reaches = self.recordable(*pane, r.task).is_ok();
                 match () {
                     _ if !reaches => Some((*pane, Stopped::Gone)),
                     _ if r.until <= now => Some((*pane, Stopped::Cap)),
@@ -192,6 +205,28 @@ mod tests {
     }
 
     /// Closing the pane stops its recording.
+    /// A web pane of its own workspace records at See or more; at Off it is refused, and lowered to
+    /// Off while it records, it stops.
+    #[test]
+    fn a_web_pane_records_at_see_and_stops_at_off() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "record the page".into() });
+        m.update(Action::ComposeEnter);
+        let task = m.tasks.list[0].id;
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let pane = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.pane_access(pane, Caller::Task(task)), Ok(()), "its own page");
+        m.update(Action::AgentLevel { pane: Some(pane), level: Level::Off });
+        assert!(m.pane_record_check(pane, task).unwrap_err().contains("agent mode is off"));
+        m.update(Action::AgentLevel { pane: Some(pane), level: Level::See });
+        assert_eq!(m.pane_record_check(pane, task), Ok(()));
+        m.update(Action::PaneRecordStart { pane, task, ms: None }.sent_by(Origin::Socket));
+        assert!(m.recordings.contains_key(&pane), "started");
+        let effects = m.update(Action::AgentLevel { pane: Some(pane), level: Level::Off });
+        assert_eq!(ended(&effects), [(pane, Stopped::Gone)]);
+    }
+
     #[test]
     fn a_closed_pane_stops_its_recording() {
         let (mut m, task, pane, _) = with_task_terminal();

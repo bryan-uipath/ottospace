@@ -152,7 +152,7 @@ impl Model {
             effects.push(Effect::Told { text: counts });
         }
         if written > 0 && self.web_profile_of(dialog.pane) == Some(dialog.profile) {
-            effects.push(Effect::WebGo { pane: dialog.pane, step: WebStep::Reload });
+            effects.push(Effect::WebGo { pane: dialog.pane, step: WebStep::Reload, user: true });
         }
     }
 
@@ -298,7 +298,7 @@ mod tests {
             [
                 Effect::CookieImportEnd,
                 Effect::Told { text: "Imported 1 cookie for 1 site; 1 skipped".into() },
-                Effect::WebGo { pane, step: WebStep::Reload },
+                Effect::WebGo { pane, step: WebStep::Reload, user: true },
             ]
         );
         assert!(m.cookie_import.is_none());
@@ -319,7 +319,11 @@ mod tests {
         let text = format!("{}: Imported 1 cookie for 1 site", Failure::ProfileGone.text());
         assert_eq!(
             m.update(Action::CookieImportWritten { id, written: 1, refused: 0, fatal: true }),
-            [Effect::CookieImportEnd, Effect::Failed { text }, Effect::WebGo { pane, step: WebStep::Reload }]
+            [
+                Effect::CookieImportEnd,
+                Effect::Failed { text },
+                Effect::WebGo { pane, step: WebStep::Reload, user: true }
+            ]
         );
     }
 

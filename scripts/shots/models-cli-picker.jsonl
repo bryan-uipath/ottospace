@@ -1,0 +1,11 @@
+{"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
+# The new-task box's agent picker with the models each CLI lists at start (its stand-in's: Opus
+# 5.6 rolled out). Before: the built-in lists.
+{"write":"models","text":"#!/bin/sh\n# Each CLI's answer of which models it offers (`models_read.rs`), as on 2026-12-21.\nif [ \"$1\" = app-server ]; then\n  echo '{\"id\":2,\"result\":{\"data\":[{\"model\":\"gpt-6.3-astra\"},{\"model\":\"gpt-6.2-astra\"},{\"model\":\"gpt-6.2-sol\"},{\"model\":\"gpt-6.1-terra\"},{\"model\":\"gpt-6.1-sol\"},{\"model\":\"gpt-6-astra\"},{\"model\":\"gpt-6-sol\"},{\"model\":\"gpt-6-luna\"},{\"model\":\"gpt-5.6-luna\"}]}}'\nelse\n  echo '{\"type\":\"control_response\",\"response\":{\"request_id\":\"ottospace-models\",\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-6\"},{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-6\"},{\"value\":\"fable\",\"resolvedModel\":\"claude-fable-5-2\"},{\"value\":\"sonnet\",\"resolvedModel\":\"claude-sonnet-5-6\"},{\"value\":\"haiku\",\"resolvedModel\":\"claude-haiku-5-5\"},{\"value\":\"claude-opus-5-5\",\"resolvedModel\":\"claude-opus-5-5\",\"overflow\":true}]}}}'\nfi\n","executable":true,"first":true}
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"add a cache"}
+{"until":"compose_rects","exists":true}
+{"click":{"rect":"compose_rects.picker:@"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":800}
+{"shot":"picker"}

@@ -93,7 +93,7 @@ read and posted, with back-and-forth navigation.
 | 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
 | 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
 | 5 | `feat(editor)`: glide, smooth scroll, sideways follow (flashes move to 7, with the operators that make them) | recording; `editor_frames` at rest and Reduce Motion |
-| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts | keys `as: user`; mode in state; shot |
+| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts; the caret's shape by mode (owner): Normal a block, Insert a bar, operator-pending an underline, the change of shape animated | keys `as: user`; mode in state; shot |
 | 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
 | 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |

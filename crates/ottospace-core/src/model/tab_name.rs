@@ -153,12 +153,12 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let id = m.tabs[m.active].id;
         m.tab_rename(id, "Build");
-        m.update(Action::NewTab);
+        m.update(Action::WorkbookNew { uid: "00000000000000b2".into() });
+        m.update(Action::ComposeEscape);
         assert_ne!(title(&m), "Tab 1");
         m.tab_rename(id, "");
-        let titles: Vec<&str> = m.tabs.iter().map(|tab| tab.title.as_str()).filter(|t| t.starts_with("Tab ")).collect();
-        assert_eq!(titles.len(), 2);
-        assert_ne!(titles[0], titles[1]);
+        let titles: std::collections::HashSet<&str> = m.tabs.iter().map(|tab| tab.title.as_str()).collect();
+        assert_eq!(titles.len(), m.tabs.len());
     }
 
     #[test]

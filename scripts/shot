@@ -33,6 +33,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"keys_typed":"{ROOT}/a b"} the user's key for each character (a path to type in a field)
   {"keep":"compose_worktree.branch","as":"BRANCH"}   that text of the state as `{BRANCH}` in later steps
   {"keep_file":"agent-record/pass","as":"PASS"}   a file of the instance's folder, once written, trimmed, as `{PASS}`
+  {"ask":{"cmd":"task_decision",...}}   a request whose reply waits for the user: sent, its reply not read
                               (a task agent's pass, the stand-in's `FAKE_SAY_PASS`: a request as that agent's)
   {"keep_reply":{"cmd":"app_read"},"at":"captured.tree.ref","as":"REF"}   that value of a request's reply (not the
                               state) as `{REF}` (a number: "ref":"{REF}" is one), the request sent each second until there
@@ -374,7 +375,7 @@ class Instance:
     def __init__(self, binary, scenario, env, flags=None):
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="ottospace-shot-"))
         self.socket = os.path.join(self.root, "s.sock")
-        self.proc, self.log = None, None
+        self.proc, self.log, self.held = None, None, []
         # The recording's folder while one runs, and the keys sent meanwhile: (ms, keys).
         self.recording, self.keys = None, []
         try:
@@ -490,6 +491,14 @@ class Instance:
                 data += chunk
         return json.loads(data)
 
+    def ask(self, request):
+        """Sends `request` and leaves its reply unread (one that waits for the user); its
+        connection stays open until the instance closes."""
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(self.socket)
+        s.sendall((json.dumps(request) + "\n").encode())
+        self.held.append(s)
+
     def ok(self, request):
         reply = self.call(request)
         if reply.get("ok") is not True:
@@ -575,6 +584,8 @@ class Instance:
         return stats
 
     def close(self):
+        for s in self.held:
+            s.close()
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGTERM)
             try:
@@ -887,6 +898,8 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
                 with open(os.path.join(inst.root, step["serve"]), "rb") as f:
                     servers.append(serve(f.read()))
                 kept[step["as"]] = f"http://127.0.0.1:{servers[-1].server_address[1]}/"
+            elif "ask" in step:
+                inst.ask(step["ask"])
             elif "cmd" in step:
                 inst.ok(step)
             elif "shot" in step:

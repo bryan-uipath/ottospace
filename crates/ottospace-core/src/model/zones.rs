@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 10] = [
+pub const SECTIONS: [Section; 11] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -22,6 +22,7 @@ pub const SECTIONS: [Section; 10] = [
     Section::Marks,
     Section::Changes,
     Section::History,
+    Section::Machines,
 ];
 
 /// The fewest cells the left rail's scrolling sections keep before its tools fold (`rail_folded`).
@@ -79,15 +80,14 @@ impl Model {
             Some(RailFocus::More) => Target::RailMore,
             Some(RailFocus::Right(item)) => Target::DrawerRail(item),
             None if self.list.is_some() => Target::List(self.list.unwrap_or_default()),
-            // The inspector in its pane (`pane_tabs`) is that pane's, as a conversation's below.
+            // The inspector in its pane is that pane's, as a conversation's below.
             None if self.inspector.as_ref().is_some_and(|inspector| inspector.filtering) => {
-                match self.panes.iter().find(|p| matches!(p.kind, Kind::Inspector { .. })).filter(|_| self.tools_left())
-                {
+                match self.panes.iter().find(|p| matches!(p.kind, Kind::Inspector { .. })) {
                     Some(pane) => Target::Pane(pane.id),
                     None => Target::Inspector,
                 }
             }
-            // A conversation in its pane (`pane_tabs`) is that pane's: its neighbours lie by the layout.
+            // A conversation in its pane is that pane's: its neighbours lie by the layout.
             None if let Some(id) =
                 self.talk.as_ref().filter(|talk| talk.keys).and_then(|talk| self.talk_pane(&talk.task)) =>
             {
@@ -147,9 +147,6 @@ impl Model {
                         Some(section) => self.open_section(section, effects),
                         None => self.rail_focus = Some(RailFocus::Left(self.sections()[0])),
                     }
-                } else if self.inspector.is_some() && !self.tools_left() {
-                    // The inspector has the drawer's place: its rows take the keys.
-                    self.act(Action::InspectorFilter { on: true }, effects);
                 } else if !self.listen.shown
                     && self.talk.as_ref().is_some_and(|talk| talk.open && self.agent_runs(&talk.task))
                 {
@@ -281,9 +278,9 @@ impl Model {
         foot > 1 && self.rail_room.is_some_and(|room| room < foot + TOP_CELLS)
     }
 
-    /// The transcript's cell is in the left rail's foot: with tabs in panes, while one can be had.
+    /// The transcript's cell is in the left rail's foot, while one can be had.
     pub fn rail_transcript(&self) -> bool {
-        self.tools_left() && self.listen_item()
+        self.listen_item()
     }
 
     /// The left rail's room in cells, as last laid out.
@@ -404,9 +401,11 @@ mod tests {
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::InspectorOpen { pane: 2, app: "Notes".into() });
-        assert_eq!((user(&mut m, Dir::Right), m.mode()), (Target::Inspector, Mode::Inspect));
+        m.update(Action::Focus { pane: 2 });
+        // Its pane (3), beside 2: its rows take the keys.
+        assert_eq!((user(&mut m, Dir::Right), m.mode()), (Target::Pane(3), Mode::Inspect));
         // Nothing lies beyond it.
-        assert_eq!(user(&mut m, Dir::Right), Target::Inspector);
+        assert_eq!(user(&mut m, Dir::Right), Target::Pane(3));
         assert_eq!(user(&mut m, Dir::Left), Target::Pane(2));
     }
 
@@ -415,6 +414,8 @@ mod tests {
         let mut m = Model::default();
         m.skills.on = true;
         m.calendar.on = true;
+        // Without Machines: four tools.
+        m.features = m.features.with(crate::features::Feature::Workers, false);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
@@ -428,9 +429,8 @@ mod tests {
         assert!(!Model::default().rail_folded());
         assert!(!rail_of(4 + TOP_CELLS).rail_folded());
         assert!(rail_of(4 + TOP_CELLS - 1).rail_folded());
-        // The transcript's cell (tabs in panes) asks one more.
+        // The transcript's cell asks one more.
         let mut m = rail_of(4 + TOP_CELLS);
-        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
         m.listen.available = true;
         assert!(m.rail_folded());
         // Marks and Changes alone are two: they fold together.
@@ -515,9 +515,8 @@ mod tests {
         // ← from its list: on the …, the section still open (the sidebar not pinned).
         assert_eq!((user(&mut m, Dir::Left), m.sidebar()), (Target::RailMore, Some(Section::Skills)));
         m.update(Action::LeaveList.sent_by(Origin::User));
-        // With tabs in panes the transcript folds too, last, as drawn; its pick does its cell's
-        // click: shown over the panes, again hidden.
-        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
+        // The transcript folds too, last, as drawn; its pick does its cell's click: shown over the
+        // panes, again hidden.
         m.listen.available = true;
         m.update(open.clone().sent_by(Origin::User));
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();

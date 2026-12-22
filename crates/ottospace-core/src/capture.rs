@@ -744,7 +744,7 @@ pub(crate) fn is_break(c: char) -> bool {
 }
 
 /// `text` on one line, of characters that show, at most `max` of them.
-pub(crate) fn plain(text: &str, max: usize) -> String {
+pub fn plain(text: &str, max: usize) -> String {
     let one: String = text.chars().map(|c| if is_break(c) { ' ' } else { c }).filter(|c| shows(*c)).collect();
     ax::truncate(one.trim(), max)
 }

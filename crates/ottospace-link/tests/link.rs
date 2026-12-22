@@ -293,6 +293,7 @@ fn worker_hello(pin: &Pin) -> Hello {
         aliases: vec!["code".into()],
         apps: vec![],
         policy_rev: 1,
+        offline_limit: 0,
     }
 }
 

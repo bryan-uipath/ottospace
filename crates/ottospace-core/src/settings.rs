@@ -129,8 +129,8 @@ pub struct Settings {
     /// wheel there does nothing.
     #[serde(default)]
     pub wheel_to_apps: Option<bool>,
-    /// A task's `web_go` may send its web pane to this Mac (`localhost`, `127.x`, `::1`), never
-    /// the local network (`ax_web::agent_address`). Default: true. False: the internet only.
+    /// The older switch for where a task's pages may go, now each profile's `reach`
+    /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
@@ -182,6 +182,10 @@ pub struct Settings {
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
     pub remote: Option<Remote>,
+    /// Remote workers' listener (`workers` flag): `{"port": 7879, "interfaces": ["en0"]}`. It
+    /// listens on loopback and those interfaces, only while a worker is paired or pairing.
+    #[serde(default)]
+    pub workers: Option<Workers>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
@@ -296,7 +300,7 @@ pub struct Settings {
     #[serde(default)]
     pub opacity: Option<f32>,
     /// A new task's conversation pane opens with its checkout's code city beside it, on the
-    /// right (`pane_tabs`). Default: true.
+    /// right. Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
     /// Feature flags by name, e.g. `{ "whisper": true }`: see `features`. One not named keeps its default.
@@ -924,6 +928,27 @@ impl Remote {
     }
 }
 
+/// Remote workers' listener (`workers` flag; `docs/ai/remote-workers/plan.md` §2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workers {
+    /// The port, on every address. Default: `DEFAULT_PORT`.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The network interfaces it listens on besides loopback, by name: `["en0"]` (Wi-Fi),
+    /// `["utun4"]` (a tailnet). None: loopback alone (the SSH carrier's).
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+}
+
+impl Workers {
+    pub const DEFAULT_PORT: u16 = 7879;
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(Self::DEFAULT_PORT)
+    }
+}
+
 /// What names tasks (`task_names`): a few words for a long title; and briefs them
 /// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -1037,6 +1062,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         dispatcher: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
+        // Read each time the workers' listener is looked at.
+        workers: _,
         agent_mode: _,
         // Told to the core again on each good read.
         web_profiles: _,
@@ -1180,6 +1207,17 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
         keys.insert("translate_tools".into(), true.into());
     }
     with_value(text, "dictation", &serde_json::Value::Object(keys))
+}
+
+/// `text` with `workers.interfaces` set to `interfaces`: its port, and every other key, as they were.
+pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<String, String> {
+    let mut keys = match object(text)?.remove("workers") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(keys)) => keys,
+        Some(_) => return Err("`workers` is not an object: { \"interfaces\": [\"en0\"] }".into()),
+    };
+    keys.insert("interfaces".into(), interfaces.into());
+    with_value(text, "workers", &serde_json::Value::Object(keys))
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
@@ -1849,7 +1887,7 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "pane_tabs": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "remote": "yes"}}"#);
         assert_eq!(
             settings.features(),
             crate::features::Features::default().with(crate::features::Feature::Whisper, true)
@@ -1860,15 +1898,15 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+                "features: \"remote\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
         assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"whisper": true, "pane_tabs": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"whisper": true, "remote": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
@@ -1883,6 +1921,10 @@ mod tests {
             "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
+        // Machines' networks write the interfaces alone: a port set by hand stays.
+        let set = with_workers_interfaces(r#"{"workers": {"port": 9000, "interfaces": []}}"#, &["en0".into()]).unwrap();
+        let workers = Settings::read(&set).0.workers.unwrap_or_default();
+        assert_eq!((workers.port, workers.interfaces), (Some(9000), vec!["en0".to_string()]));
         // A retired flag only warns: the rest of the file still applies.
         let text = r#"{"features": {"tabs": true, "whisper": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);

@@ -78,6 +78,9 @@ pub struct Hello {
     pub aliases: Vec<String>,
     pub apps: Vec<String>,
     pub policy_rev: u64,
+    /// The policy's offline limit (ms): a job runs this long with the main gone. 0: not said.
+    #[serde(default)]
+    pub offline_limit: u64,
 }
 
 /// A user's answer to a pending approval. Bound to the request: a stale one is refused.

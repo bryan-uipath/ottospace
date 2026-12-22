@@ -1,6 +1,12 @@
-# The top row's ‹ (go back): three workspaces made with +, the third on show; ‹ goes back to the second.
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
-{"click":"top:new_workspace"}
+# The top row's ‹ (go back): three workspaces made with ⌘T, the third on show; ‹ goes back to the second.
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"settle":500}
 {"shot":"row"}

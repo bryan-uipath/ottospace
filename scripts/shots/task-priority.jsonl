@@ -1,0 +1,13 @@
+# A task's priority set from its row's right click: P1 moves it to the top, `P1` before its title.
+# On a build without it the menu has Rename alone.
+{"cmd":"task_new","line":"Fix the made-up retry loop"}
+{"cmd":"task_new","line":"Look into the made-up asset bug"}
+{"cmd":"section","section":"tasks"}
+{"settle":300}
+{"shot":"list"}
+{"click":"task:2","at":[0.5,0.3],"button":"right"}
+{"settle":200}
+{"shot":"menu"}
+{"click":"row-menu:1"}
+{"settle":300}
+{"shot":"set"}

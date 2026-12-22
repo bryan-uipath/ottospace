@@ -1,8 +1,9 @@
-//! A task's agent's recording of a terminal of its own workspace (`pane_record_start`): the shell
-//! half. The core says when one runs (`Model::recordings`, `model/pane_record.rs`); here its frames
-//! are drawn from the terminal's rows (a live pass hidden, as `pane_snapshot`), at most `FPS` a
-//! second and only when its output moved (once a second regardless), and written into an mp4 on a
-//! thread of its own (`ottospace_mac::mp4`). Nothing on screen is captured. While it runs the pane's
+//! A task's agent's recording of a terminal or web pane of its own workspace (`pane_record_start`):
+//! the shell half. The core says when one runs (`Model::recordings`, `model/pane_record.rs`); here
+//! its frames are a terminal's rows as drawn (a live pass hidden, as `pane_snapshot`) or a page's own
+//! paint (`web::Pages::latest`), at most `FPS` a second and only when it changed (once a second
+//! regardless), written into an mp4 on a thread of its own (`ottospace_mac::mp4`). Nothing on screen
+//! is captured. While it runs the pane's
 //! header shows a red dot, the time and ■ (the user's stop).
 
 use std::collections::HashMap;
@@ -58,8 +59,15 @@ struct Recorder {
 
 enum Job {
     Frame(Screen, u64),
+    Page(PageFrame, u64),
     Finish(u64, Sender<Result<u64, String>>),
 }
+
+/// A page's paint handed to the writer: our copy (`web::Pages::latest` gives no other), written by
+/// no one once made.
+struct PageFrame(core_video::pixel_buffer::CVPixelBuffer);
+// SAFETY: a CoreVideo buffer is retained and released from any thread; nothing writes our copy after its paint.
+unsafe impl Send for PageFrame {}
 
 /// The frames' sizes: the grid's in points, a cell's, pixels a point, and the canvas in pixels.
 #[derive(Clone, Copy)]
@@ -87,6 +95,19 @@ impl Workspace {
         };
         if let Err(why) = self.model.pane_record_check(pane, task) {
             return control::error(&why);
+        }
+        // A page not on show paints nothing: its video would hold one frame.
+        if self.model.pane(pane).is_some_and(|p| matches!(p.kind, ottospace_core::Kind::Web { .. })) {
+            // On show by the model too: a tab switched in this batch is not yet hidden to Chromium.
+            let shown = self.model.shown_panes().contains(&pane);
+            match (shown && !self.web.hidden(pane), self.web.latest(pane)) {
+                (true, Some(_)) => {}
+                _ => {
+                    return control::error(
+                        "the page is not on show, or has painted nothing yet: no frames until it is",
+                    );
+                }
+            }
         }
         // Its last still being written: one at a time, so each stop hears its own.
         if self.recordings.ending.contains_key(&task) {
@@ -187,11 +208,21 @@ impl Workspace {
     }
 
     fn record_open(&mut self, pane: PaneId, task: TaskId, window: &Window) -> Result<Recorder, String> {
-        let terminal = self.terminals.get(&pane).ok_or("no terminal in that pane")?;
-        let (grid, cell, scale) = self.grid_sizes(terminal.grid_size(), VIDEO_MOST, window);
         // H.264 takes even sides.
-        let even = |v: f64| ((v * scale) as usize / 2 * 2).max(2);
-        let canvas = (even(grid[0]), even(grid[1]));
+        let even = |v: f64| (v as usize / 2 * 2).max(2);
+        // A terminal drawn at its grid's size; a page's paints fitted into its first's.
+        let (canvas, sizes) = match self.terminals.get(&pane) {
+            Some(terminal) => {
+                let (grid, cell, scale) = self.grid_sizes(terminal.grid_size(), VIDEO_MOST, window);
+                ((even(grid[0] * scale), even(grid[1] * scale)), Some(Sizes { grid, cell, scale }))
+            }
+            None => {
+                let (first, _) = self.web.latest(pane).ok_or("the page has painted nothing yet")?;
+                let (w, h) = (first.get_width() as f64, first.get_height() as f64);
+                let fit = (VIDEO_MOST / w.max(h).max(1.)).min(1.);
+                ((even(w * fit), even(h * fit)), None)
+            }
+        };
         let (dir, n) = self.record_dir(task).ok_or("no folder to keep the video in")?;
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("its folder: {e}"))?;
@@ -202,7 +233,6 @@ impl Workspace {
         }
         let mp4 = ottospace_mac::mp4::Mp4::create(&path, canvas)?;
         let (jobs, taken) = mpsc::sync_channel(QUEUED);
-        let sizes = Sizes { grid, cell, scale };
         std::thread::Builder::new()
             .name("pane-record".into())
             .spawn(move || write(mp4, taken, sizes))
@@ -243,15 +273,21 @@ impl Workspace {
     }
 
     fn record_frame(&mut self, pane: PaneId) {
-        let Some(terminal) = self.terminals.get(&pane) else { return };
         let Some(rec) = self.recordings.running.get_mut(&pane) else { return };
-        let seq = terminal.output_seq();
+        let terminal = self.terminals.get(&pane);
+        let page = if terminal.is_none() { self.web.latest(pane) } else { None };
+        let Some(seq) = terminal.map(|t| t.output_seq()).or(page.as_ref().map(|(_, seq)| *seq)) else { return };
         if rec.seq == Some(seq) && rec.sent.elapsed() < STILL {
             return;
         }
         let ms = rec.started.elapsed().as_millis() as u64;
+        let job = match (terminal, page) {
+            (Some(terminal), _) => Job::Frame(terminal.screen_hiding(), ms),
+            (None, Some((buffer, _))) => Job::Page(PageFrame(buffer), ms),
+            (None, None) => return,
+        };
         // The writer behind: this frame waits for the next tick, never the UI thread.
-        if let Err(TrySendError::Full(_)) = rec.jobs.try_send(Job::Frame(terminal.screen_hiding(), ms)) {
+        if let Err(TrySendError::Full(_)) = rec.jobs.try_send(job) {
             return;
         }
         (rec.seq, rec.sent) = (Some(seq), Instant::now());
@@ -306,7 +342,7 @@ impl Workspace {
     pub(crate) fn record_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rec = self.recordings.running.get(&pane)?;
         let secs = rec.started.elapsed().as_secs();
-        let tip = format!("Task {}'s agent is recording this terminal", rec.task);
+        let tip = format!("Task {}'s agent is recording this pane", rec.task);
         let stop = div()
             .id(("record-stop", pane as usize))
             .flex_none()
@@ -344,13 +380,23 @@ const NOT_AN_AGENT: &str = "recording is for a task's agent: its pass says whose
 
 /// The writer's thread: each frame drawn and written, until the finish (or the sender went: the
 /// file is finished at its last frame).
-fn write(mut mp4: ottospace_mac::mp4::Mp4, jobs: mpsc::Receiver<Job>, sizes: Sizes) {
+fn write(mut mp4: ottospace_mac::mp4::Mp4, jobs: mpsc::Receiver<Job>, sizes: Option<Sizes>) {
+    use core_foundation::base::TCFType;
     let mut frames = 0;
     for job in jobs {
         match job {
             Job::Frame(screen, ms) => {
-                let drawn = screen.frame(sizes.grid, sizes.cell, sizes.scale, mp4.size());
+                let drawn = sizes.and_then(|s| screen.frame(s.grid, s.cell, s.scale, mp4.size()));
                 if drawn.is_some_and(|rgba| mp4.frame(&rgba, ms).is_ok()) {
+                    frames += 1;
+                }
+            }
+            Job::Page(PageFrame(buffer), ms) => {
+                let Some(raw) = std::ptr::NonNull::new(buffer.as_concrete_TypeRef() as *mut std::ffi::c_void) else {
+                    continue;
+                };
+                // SAFETY: `buffer` holds it for the call.
+                if unsafe { mp4.buffer(raw, ms) }.is_ok() {
                     frames += 1;
                 }
             }

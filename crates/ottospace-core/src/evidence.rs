@@ -344,6 +344,38 @@ pub fn shelf(pieces: &[(&Proof, Status)]) -> Shelf {
     }
 }
 
+/// How many pieces a question may name (`task_decision`'s `proof`): its card stays one glance.
+pub const MAX_ON_CARD: usize = 2;
+
+/// The tiles of the pieces a question names, in order, every one drawn: an after with its before,
+/// `(after, Some(before))`, its partner the one named too, else the newest whose copy is not
+/// `gone` and that no other tile holds. A number not among `pieces` is left out.
+pub(crate) fn named(pieces: &[&Proof], names: &[u32], gone: &[u32]) -> Vec<(u32, Option<u32>)> {
+    let mut tiles: Vec<(u32, Option<u32>)> = Vec::new();
+    for &n in names {
+        let held = |tiles: &[(u32, Option<u32>)], n: u32| tiles.iter().any(|t| t.0 == n || t.1 == Some(n));
+        let Some(p) = pieces.iter().find(|p| p.n == n) else { continue };
+        if held(&tiles, n) {
+            continue;
+        }
+        let partner = |role: Role| {
+            let of =
+                |q: &&&Proof| q.role == Some(role) && q.kind == p.kind && key(q).1 == key(p).1 && !held(&tiles, q.n);
+            let named = pieces.iter().filter(of).find(|q| names.contains(&q.n));
+            let newest = || {
+                pieces.iter().filter(of).filter(|q| !names.contains(&q.n) && !gone.contains(&q.n)).max_by_key(|q| q.n)
+            };
+            named.or_else(newest).map(|q| q.n)
+        };
+        tiles.push(match p.role {
+            Some(Role::After) => (n, partner(Role::Before)),
+            Some(Role::Before) => partner(Role::After).map_or((n, None), |after| (after, Some(n))),
+            None => (n, None),
+        });
+    }
+    tiles
+}
+
 /// Where piece `n` of `pieces` is on `shelf`.
 pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> Place {
     let Some(&(piece, status)) = pieces.iter().find(|(p, _)| p.n == n) else { return Place::Missing };
@@ -655,5 +687,24 @@ pub(crate) mod tests {
         assert!(!ok(Kind::Screenshot, "a.png", Some(""), None));
         assert!(!ok(Kind::Screenshot, "a.png", Some("a\nb"), None));
         assert!(!ok(Kind::Screenshot, "a.png", Some(&"x".repeat(MAX_SUBJECT + 1)), None));
+    }
+
+    /// A question's pieces: each named one drawn, a before with its after; a partner not named is
+    /// the newest whose copy is there and that no other tile holds.
+    #[test]
+    fn named_pieces_each_drawn_a_pair_one_tile() {
+        let p = |n: u32, kind: Kind, role: Option<Role>| piece(n, kind, "chart", role);
+        let all = [
+            p(1, Kind::Screenshot, Some(Role::Before)),
+            p(2, Kind::Screenshot, Some(Role::Before)),
+            p(3, Kind::Screenshot, Some(Role::After)),
+            p(4, Kind::Html, None),
+        ];
+        let pieces: Vec<&Proof> = all.iter().collect();
+        assert_eq!(named(&pieces, &[3], &[]), [(3, Some(2))], "the newest before");
+        assert_eq!(named(&pieces, &[3], &[2]), [(3, Some(1))], "a gone one passed over");
+        assert_eq!(named(&pieces, &[1, 3], &[]), [(3, Some(1))], "the before named, one tile");
+        assert_eq!(named(&pieces, &[1, 2], &[]), [(3, Some(1)), (2, None)], "both befores drawn");
+        assert_eq!(named(&pieces, &[4, 9], &[]), [(4, None)], "a number not kept, left out");
     }
 }
