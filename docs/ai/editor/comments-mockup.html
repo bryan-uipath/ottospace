@@ -15,11 +15,13 @@
   .cols { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; align-items:start; }
   .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; }
   .bar { white-space:nowrap; height:32px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; }
+  .bar span { overflow:hidden; text-overflow:ellipsis; } .bar .sp { min-width:0; } .bar .mode { flex:none; }
   .bar b { color:var(--text); font-weight:500; } .bar .sp { flex:1; }
   .mode { background:var(--pink); color:#fff; border-radius:3px; padding:0 6px; font-size:11px; line-height:16px; font-weight:600; }
   .doc { height:640px; overflow:auto; position:relative; padding:6px 0 60px; }
 
-  .ln { height:var(--row); display:flex; font:12.5px/20px var(--mono); white-space:pre; position:relative; }
+  .doc { overflow-x:hidden; }
+  .ln { height:var(--row); display:flex; overflow:hidden; font:12.5px/20px var(--mono); white-space:pre; position:relative; }
   .ln .no { text-align:right; color:var(--dim); flex:none; }
   .ln.on::before { content:""; position:absolute; left:45px; top:0; bottom:0; width:8px; border-left:2px solid var(--c); }
   .ln.on.first::before { top:4px; border-top:2px solid var(--c); border-top-left-radius:4px; }
@@ -30,30 +32,35 @@
 
   /* The opening: the page parts, and the floor under it shows. Its lips are the page's edges, their
      shadows fall on the floor. Always a whole number of rows. */
-  .gap { height:0; overflow:hidden; position:relative; background:var(--floor); transition:height .22s cubic-bezier(.2,.9,.3,1); }
+  .gap { height:0; overflow:hidden; position:relative; background:var(--floor); }
   .gap::before, .gap::after { content:""; position:absolute; left:0; right:0; pointer-events:none; z-index:1; }
   .gap::before { top:0; height:10px; background:linear-gradient(#000c,#0005 35%,transparent); border-top:1px solid #000; }
   .gap::after { bottom:0; height:7px; background:linear-gradient(transparent,#0009); }
   .in { padding:10px 16px 10px 58px; position:relative; }
   .ln .no, .gut { border-right:1px solid #26262c; margin-right:12px; }
   .ln .no { width:46px; padding-right:8px; }
-  .gut { position:absolute; left:0; top:0; bottom:0; width:46px; margin:0; padding:10px 8px 0 0; text-align:right; font:11px/20px var(--mono); color:var(--c); }
-  .gap:not(.lens) .in::before { content:""; position:absolute; left:45px; top:0; height:21px; width:8px; border:solid var(--c); border-width:0 0 2px 2px; border-bottom-left-radius:4px; z-index:2; }
+  .gut { position:absolute; left:0; top:0; bottom:0; width:46px; margin:0; padding:calc(var(--top) + 1px) 8px 0 0; text-align:right; font:11px/20px var(--mono); color:var(--c); }
+  .gap:not(.lens) .in::before { content:""; position:absolute; left:45px; top:0; height:calc(var(--top) + 12px); width:8px; border:solid var(--c); border-width:0 0 2px 2px; border-bottom-left-radius:4px; z-index:2; }
   .gap.focus .in::after { content:""; position:absolute; left:45px; top:16px; bottom:10px; width:2px; background:var(--c); }
   .th { display:flex; gap:8px; align-items:center; font-size:11px; color:var(--muted); }
   .turn { color:var(--c); font-weight:600; } .th .sp { flex:1; }
-  .msg { display:grid; grid-template-columns:44px minmax(0,1fr); }
+  .msg { position:relative; padding:1px 0 1px 60px; min-height:22px; overflow-wrap:anywhere; }
+  .msg + .msg, .msg + .foot, .msg + textarea { margin-top:8px; }
+  .msg > span { position:relative; }
+  .msg > .who { position:absolute; left:0; width:52px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--text); }
+  .msg.them > .who { color:var(--c); }
+  .msg.them::before { content:""; position:absolute; inset:0 -8px 0 52px; border-radius:4px; background:color-mix(in srgb, var(--c) 9%, transparent); }
   .msg .th { float:right; height:20px; padding-left:16px; } .th { height:20px; white-space:nowrap; } .hint { overflow:hidden; text-overflow:ellipsis; } .msg .who { color:var(--muted); }
   .state.you { color:var(--text); font-weight:600; } .state.you::before { content:"● "; color:var(--c); }
-  .btn { cursor:pointer; margin-right:14px; } .btn b { color:var(--c); } .btn:hover { color:var(--text); }
+  .btn { cursor:pointer; margin-right:12px; } #foot { flex:0 1 auto; min-width:0; } .btn b { color:var(--c); } .btn:hover { color:var(--text); }
   .hint { font-size:11px; color:var(--muted); }
   .gap textarea { width:100%; max-width:760px; height:20px; display:block; resize:none; overflow:hidden; background:var(--bg); color:var(--text);
     border:0; box-shadow:0 0 0 1px var(--c); border-radius:3px; font:13px/20px var(--ui); padding:0 6px; outline:none; margin:0; }
-  .gap textarea, .gap textarea + .th { margin-left:44px; } .gap textarea { width:calc(100% - 44px); }
+  .gap textarea, .gap textarea + .th { margin-left:60px; } .gap textarea { width:calc(100% - 60px); }
   .act { font-size:11px; color:var(--muted); cursor:pointer; } .act:hover { color:var(--text); } .act kbd { font-size:10px; padding:0 4px; margin-left:3px; }
   .msg .th { position:relative; } .gap .quick { visibility:hidden; position:absolute; right:calc(100% - 12px); padding-left:8px; background:var(--floor); } .gap:hover .quick { visibility:visible; }
-  .foot { display:flex; gap:12px; margin-left:44px; white-space:nowrap; }
-  .box { flex:1; height:20px; padding:0 6px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); background:var(--bg); box-shadow:0 0 0 1px var(--border2); border-radius:3px; cursor:text; }
+  .foot { display:flex; gap:12px; min-width:0; margin-left:60px; white-space:nowrap; }
+  .box { flex:1; min-width:70px; height:20px; padding:0 6px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); background:var(--bg); box-shadow:0 0 0 1px var(--border2); border-radius:3px; cursor:text; }
   .box:hover { box-shadow:0 0 0 1px var(--c); }
   .to { color:var(--muted); margin-right:6px; cursor:pointer; } .to:hover { color:var(--text); }
   .to.sel { color:var(--c); font-weight:600; }
@@ -62,8 +69,9 @@
   .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
   .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
   .side h2 { font-size:12px; margin:0 0 4px; } .dot { display:inline-block; width:8px; height:8px; border-radius:4px; margin-right:6px; }
+  .win { container-type:inline-size; }
+  @container (max-width:460px) { .foot .act kbd, .th .hint, .bar #count, #foot .btn b { display:none; } #foot .btn { color:var(--c); } }
   @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
-  @media (prefers-reduced-motion: reduce) { .gap { transition:none; } }
 </style>
 </head>
 <body>
@@ -91,8 +99,8 @@
       <h2>On a thread</h2>
       <table>
         <tr><td><kbd>r</kbd></td><td>reply</td></tr>
-        <tr><td><kbd>x</kbd></td><td>close; a click on its chip reopens it</td></tr>
-        <tr><td><kbd>⇥</kbd></td><td>agent, only me, PR; fixed once shared</td></tr>
+        <tr><td><kbd>x</kbd></td><td>close; its chip reopens</td></tr>
+        <tr><td><kbd>⇥</kbd></td><td>who sees it, until shared</td></tr>
         <tr><td><kbd>esc</kbd></td><td>back to the text</td></tr>
       </table>
       <h2>Writing</h2>
@@ -135,6 +143,41 @@ impl Retry {
     pub fn forget(&mut self, key: &str) {
         self.seen.remove(key);
     }
+}
+
+/// What a call gave back.
+pub enum Reply {
+    Landed(String),
+    Busy { after: u64 },
+    Gone,
+}
+
+/// Sends until it lands, or the tries run out.
+pub fn send(url: &str, retry: &mut Retry) -> Reply {
+    let mut tries = 0;
+    while retry.again(url) {
+        match call(url) {
+            Reply::Busy { after } => sleep(after.max(retry.wait(tries))),
+            other => return other,
+        }
+        tries += 1;
+    }
+    Reply::Gone
+}
+
+fn call(url: &str) -> Reply {
+    match fetch(url) {
+        Ok(body) => Reply::Landed(body),
+        Err(429) => Reply::Busy { after: 1000 },
+        Err(_) => Reply::Gone,
+    }
+}
+
+#[test]
+fn a_limit_of_three_tries_three_times() {
+    let mut retry = Retry::new(3);
+    let tries = (0..9).filter(|_| retry.again("a")).count();
+    assert_eq!(tries, 3);
 }`.split('\n')
 // Who sees it: its colour, its name everywhere, and what the composer says. Fixed once shared.
 const FOR = {
@@ -161,11 +204,50 @@ const open = t => !t.closed && !t.folded || writing?.id === t.id
 
 function gap(key, row) {
   let g = gaps.get(key)
-  if (!g) { g = el('gap'); g.append(el('in')); gaps.set(key, g); let at = rows[row]; while (at.nextSibling?.classList.contains('gap')) at = at.nextSibling; at.after(g); g.offsetHeight }
+  if (!g) { g = el('gap'); g.append(el('in')); g.style.height = 0; gaps.set(key, g); let at = rows[row]; while (at.nextSibling?.classList.contains('gap')) at = at.nextSibling; at.after(g) }
   return g
 }
-const size = (g, shown) => g.style.height = shown ? Math.ceil(g.firstChild.offsetHeight / 20) * 20 + 'px' : '0'
-function drop(key) { const g = gaps.get(key); if (g) { gaps.delete(key); g.style.height = 0; setTimeout(() => g.remove(), 240) } }
+// The editor's damped spring, a new target changing only the target: the view's as the editor's;
+// an opening's softer, with no bounce, as all the lines under it ride on it.
+const VIEW = [50, .72], OPEN = [26, 1], calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+function spring(o, dt, [W, Z]) {
+  for (let n = 0; n < 4; n++) { const h = dt / 4; o.v += (W * W * (o.to - o.x) - 2 * Z * W * o.v) * h; o.x += o.v * h }
+  if (Math.abs(o.to - o.x) < .2 && Math.abs(o.v) < 4) { o.x = o.to; o.v = 0 }
+  return o.x !== o.to
+}
+const high = new Map(), eye = { x: 0, v: 0, to: 0, on: null }
+let last = 0, ticking = false, first = true
+function size(g, shown) {
+  const body = g.firstChild; body.style.paddingTop = body.style.paddingBottom = '0'
+  const need = body.offsetHeight
+  // Whole rows; what is left over goes half above and half below.
+  const to = shown ? Math.ceil((need + 18) / 20) * 20 : 0
+  body.style.paddingTop = body.style.paddingBottom = Math.max(9, (to - need) / 2) + 'px'
+  body.style.setProperty('--top', body.style.paddingTop)
+  const o = high.get(g) || { x: 0, v: 0 }; high.set(g, o); o.to = to
+  if (first || calm) { o.x = to; o.v = 0; g.style.height = to + 'px' }
+}
+function drop(key) { const g = gaps.get(key); if (g) { gaps.delete(key); const o = high.get(g); o.to = 0; o.gone = true; go() } }
+// The line in use holds still on screen while openings over it move; out of sight, it eases in.
+function look(at, tall) {
+  const y = at.offsetTop - doc.scrollTop
+  if (eye.on !== at) { eye.on = at; eye.x = y; eye.v = 0; eye.to = y }
+  eye.to = Math.max(Math.min(40, at.offsetTop), Math.min(eye.to, doc.clientHeight - tall - 60))
+  if (first || calm) { eye.x = eye.to; doc.scrollTop = at.offsetTop - eye.x }
+  go()
+}
+function go() { if (!ticking) { ticking = true; last = performance.now(); requestAnimationFrame(frame) } }
+function frame(now) {
+  const dt = Math.min(.032, Math.max(.001, (now - last) / 1000)); last = now
+  let moving = false
+  for (const [g, o] of high) {
+    if (spring(o, dt, OPEN)) moving = true
+    g.style.height = Math.max(0, o.x) + 'px'
+    if (o.gone && o.x <= .2) { high.delete(g); g.remove() }
+  }
+  if (eye.on) { if (spring(eye, dt, VIEW)) moving = true; doc.scrollTop = eye.on.offsetTop - eye.x }
+  ticking = moving; if (moving) requestAnimationFrame(frame)
+}
 function act(word, key, go) { const a = el('act', word, 'span'); a.append(el('', key, 'kbd')); a.onmousedown = e => { e.stopPropagation(); e.preventDefault(); $('win').focus({ preventScroll: true }); go() }; return a }
 function pickTo(to) {
   const bar = el('th')
@@ -199,7 +281,7 @@ function draw() {
     g.onmousedown = e => { if (e.target.tagName !== 'TEXTAREA' && !writing) { focus = t.id; cur = t.rows[1]; draw() } }
     const field = body.querySelector('textarea'); body.replaceChildren(el('gut', t.rows[0] === t.rows[1] ? t.rows[0] + 1 : `${t.rows[0] + 1}–${t.rows[1] + 1}`))
     t.msgs.forEach(([who, said], n) => {
-      const m = el('msg'); const words = el('', said, 'span'); m.append(el('who', who, 'span'), words); body.append(m)
+      const m = el('msg' + (who === 'You' ? '' : ' them')); const words = el('', said, 'span'); m.append(el('who', who, 'span'), words); body.append(m)
       if (n) return
       // Its state, and its keys while it has them, on the first line: no row of their own.
       const h = el('th', null, 'span')
@@ -209,20 +291,20 @@ function draw() {
     })
     if (focus === t.id && !writing) { const b = el('box', 'Reply'); b.append(el('', 'r', 'kbd')); b.onmousedown = e => { e.stopPropagation(); e.preventDefault(); write(t) }
       const f = el('foot'); f.append(b, act('Collapse', 'za', () => { t.folded = true; focus = null; draw() }), act(t.for === 'pr' ? 'Resolve' : 'Close', 'x', () => { t.closed = true; focus = null; draw() })); body.append(f) }
-    if (here) { const f = field || el('', null, 'textarea'); f.placeholder = t.msgs.length ? 'Reply' : 'Comment'; f.onkeydown = type; f.oninput = () => { f.style.height = '20px'; f.style.height = Math.round(f.scrollHeight / 20) * 20 + 'px'; size(g, true) }; body.append(f, pickTo(writing.to)); setTimeout(() => f.focus({ preventScroll: true })) }
+    if (here) { const f = field || el('', null, 'textarea'); f.placeholder = t.msgs.length ? 'Reply' : 'Comment'; f.onkeydown = type; f.oninput = () => { f.style.height = '20px'; f.style.height = Math.round(f.scrollHeight / 20) * 20 + 'px'; size(g, true); go() }; body.append(f, pickTo(writing.to)); setTimeout(() => f.focus({ preventScroll: true })) }
     size(g, open(t))
   }
   if (lens) { const g = gap('lens', 13); g.className = 'gap lens'; g.firstChild.innerHTML = '<span class="gut"></span><b>3 callers</b> · sync.rs:41 · fetch.rs:88 · tests/retry.rs:12'; size(g, true) } else drop('lens')
   const n = (who, state) => threads.filter(t => !t.closed && (!who || t.for === who) && (!state || t.state === state)).length
   $('count').textContent = `${n(null, 'you')} your turn · ${n('me')} only me`
   $('foot').replaceChildren(); const a1 = n('agent', 'draft'), p1 = n('pr', 'draft')
-  const btn = (k, text, go) => { const e = el('btn', null, 'span'), w = el('', FOR[k][1], 'b'); e.style.setProperty('--c', FOR[k][0]); e.append(w, text); e.onmousedown = ev => { ev.preventDefault(); $('win').focus({ preventScroll: true }); go() }; $('foot').append(e) }
-  if (asking) { btn('pr', `: post ${p1} comment${p1 > 1 ? 's' : ''} publicly?  ↵ posts`, submit); btn('pr', '  esc keeps them here', () => { asking = false; draw() }) }
-  else { if (a1) btn('agent', ` · ${a1} to send ⌘↵`, send); if (p1) btn('pr', ` · ${p1} to post · Submit review…`, () => { asking = true; draw() }) }
+  const btn = (k, text, go) => { const e = el('btn', null, 'span'), w = el('', FOR[k][1] + ' · ', 'b'); e.style.setProperty('--c', FOR[k][0]); e.append(w, text); e.onmousedown = ev => { ev.preventDefault(); $('win').focus({ preventScroll: true }); go() }; $('foot').append(e) }
+  if (asking) btn('pr', `post ${p1} publicly? ↵ yes · esc no`, submit)
+  else { if (a1) btn('agent', `${a1} · send ⌘↵`, send); if (p1) btn('pr', `${p1} · Submit review…`, () => { asking = true; draw() }) }
   $('whose').textContent = mine ? 'your changes ⇄' : 'reviewing maya’s PR #1391 ⇄'
   $('pend').textContent = keys; $('mode').textContent = writing ? 'INSERT' : focus ? 'THREAD' : anchor != null ? 'V-LINE' : 'NORMAL'
-  const at = focus && gaps.get(focus) || rows[cur], top = at.offsetTop
-  if (top < doc.scrollTop + 40) doc.scrollTop = top - 60; else if (top + 120 > doc.scrollTop + doc.clientHeight) doc.scrollTop = top - doc.clientHeight + 180
+  const inset = focus && gaps.get(focus)
+  look(rows[cur], inset ? high.get(inset).to + 20 : 20)
 }
 const turnOf = k => { const all = Object.keys(FOR); return all[(all.indexOf(k) + 1) % all.length] }
 const flip = () => { if (!threads.find(t => t.id === writing.id).shared) writing.to = turnOf(writing.to); draw() }
@@ -274,7 +356,10 @@ $('win').onkeydown = e => {
 for (const [c, word, why] of Object.values(FOR)) { const r = el('', null, 'tr'), a = el('', word, 'td'); a.style.color = c; r.append(a, el('', why, 'td')); $('legend').append(r) }
 // Whose change it is sets where a new comment goes: yours, the agent; another's PR, GitHub.
 $('whose').onmousedown = e => { e.preventDefault(); if (writing) return; mine = !mine; FOR.pr[1] = mine ? 'PR #1380' : 'PR #1391'; $('win').focus({ preventScroll: true }); draw() }
-draw(); $('win').focus({ preventScroll: true })
+// The wheel takes over: the line in use is wherever it was scrolled to.
+doc.onwheel = () => { eye.on = null }
+draw(); first = false; $('win').focus({ preventScroll: true })
+addEventListener('resize', () => { first = true; draw(); first = false })
 </script>
 </body>
 </html>
