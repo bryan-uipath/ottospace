@@ -217,7 +217,6 @@ export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "a
 export type Feature =
   | "side_questions"
   | "whisper"
-  | "cookie_import"
   | "editor"
   | "workers"
   | "change_dots"

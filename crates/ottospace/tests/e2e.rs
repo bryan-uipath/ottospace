@@ -17819,23 +17819,22 @@ fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)
 }
 
 /// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), the user's Import Sign-in
-/// from Chrome (the web pane's ⋯, `cookie_import`) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
+/// from Chrome (the web pane's ⋯) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
 /// the pane's site is ticked, a filter's Tick ticks and unticks the sites it shows, Import writes its live cookies into the pane's profile and skips the
 /// expired one, the pane's stale `sid` at another path goes, and the page reloads sending the
-/// imported ones alone. The session cookie outlives a restart. The toast says counts; the state
+/// imported ones alone. With `web_session_cookies`, the session cookie outlives a restart. The toast says counts; the state
 /// never a site.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_profile() {
     let Some(bin) = web_bin() else { return };
-    let home = user_folder("cookie-import", "{}");
+    let home = user_folder("cookie-import", r#"{"web_session_cookies": true}"#);
     let chrome = home.join("chrome");
     made_up_chrome(&chrome);
     let (port, seen) = cookie_server();
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("OTTOSPACE_E2E_WEB", "1"),
-        ("OTTOSPACE_FEATURES", "cookie_import"),
         ("OTTOSPACE_CHROME_HOME", chrome.to_str().unwrap()),
         ("OTTOSPACE_CHROME_KEY", "made-up-password"),
     ];
@@ -17913,7 +17912,6 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
     made_up_chrome(&chrome);
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "cookie_import"),
         ("OTTOSPACE_CHROME_HOME", chrome.to_str().unwrap()),
         ("OTTOSPACE_CHROME_KEY", "made-up-password"),
     ];
@@ -22317,6 +22315,62 @@ fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
         let rows = o.call(json!({"cmd": "state"}))["agents_bar"]["rows"].as_array()?.clone();
         rows.iter().any(|r| r["name"] == "bob" && r["tasks"].as_array().is_some_and(|t| t.len() == 1)).then_some(())
     });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `@` in the conversation's composer lists the model menu's agents; the user's ↵ takes Bob, and
+/// the message that tags him alone hands him the task, as the menu's pick: a handoff first, then
+/// Bob on Codex gets the message, its tag dropped.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_tagged_in_the_composer_takes_the_task_at_that_message() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up reply."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    let codex_turn = std::fs::read_to_string(tests.join("fixtures/codex/turn1.jsonl")).unwrap();
+    let turns =
+        [("turn1.jsonl", format!("{said}\n{done}\n{codex_turn}")), ("turn2.jsonl", format!("{said}\n{done}\n"))];
+    let (root, record, env) = native_setup("agent-tag", &turns, &[("FAKE_SAY_PASS", "1")]);
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    for file in ["thread.jsonl", "turn1-accepted.jsonl"] {
+        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/bob.md"), "---\nrunner: codex\n---\nMade-up Bob.\n").unwrap();
+    let otto = launch_env("agent-tag", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("the turn's end", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["live"] == true && chat["transcript"]["turn"].is_null()).then_some(())
+    });
+    // `@b`: the dropdown, Bob first; ↵ takes him.
+    otto.user_key("@ b");
+    otto.wait_for("the @ list", |o| o.control_opt("talk:mention:0"));
+    otto.user_key("enter");
+    otto.wait_for("the list gone", |o| o.control_opt("talk:mention:0").is_none().then_some(()));
+    assert!(!stdin().contains("task_handoff"), "↵ on the list sends nothing");
+    // The message: its agent is asked for a handoff, the message held.
+    otto.user_key("m a d e space u p enter");
+    otto.wait_for("the ask", |_| stdin().contains("task_handoff").then_some(()));
+    assert!(!stdin().contains("made up"), "held: {}", stdin());
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a"}));
+    let codex = |_: &Otto| std::fs::read_to_string(record.join("argv")).ok().filter(|a| a.starts_with("app-server"));
+    otto.wait_for("Bob's Codex to start", codex);
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.user_click(middle(otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"))));
+    let s = otto.wait_for("the held message", |_| Some(stdin()).filter(|s| s.contains("made up")));
+    assert!(!s.contains("@bob made up"), "its tag dropped: {s}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -32105,6 +32159,67 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The owner: routines map "to the 'worker' persona by default", one place to change. A routine
+/// that names no agent runs the worker at its `default_effort`; one with `agent:` and `effort:` its
+/// own.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routine_runs_the_worker_at_its_effort_unless_it_names_its_own() {
+    let root = support::temp(&format!("ottospace-e2e-routine-effort-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native",
+        "default_agent": "claude-opus-5-6", "default_effort": "high"});
+    let home = user_folder("routine-effort", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cron = "trigger:\n  cron: \"0 7 * * *\"\n";
+    std::fs::write(dir.join("a-worker.md"), format!("---\n{cron}---\n\nMade-up check.\n")).unwrap();
+    let own = format!("---\nagent: claude-opus-5-5\neffort: low\n{cron}---\n\nMade-up check.\n");
+    std::fs::write(dir.join("b-own.md"), own).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-effort", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    // Each run's model and effort, as its agent was started.
+    let started = |model: &'static str, effort: &'static str| {
+        let argv = record.join("argv");
+        move |_: &Otto| {
+            let argv = std::fs::read_to_string(&argv).ok()?;
+            let args: Vec<&str> = argv.lines().collect();
+            let has = |flag: &str, value: &str| args.windows(2).any(|w| w == [flag, value]);
+            (has("--model", model) && has("--effort", effort)).then_some(())
+        }
+    };
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    otto.wait_for("the worker at its effort", started("claude-opus-5-6", "high"));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    if otto.control_opt("routine-run:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    otto.user_click(at(steady("routine-run:1"), 0.5, 0.5));
+    otto.wait_for("its own agent and effort", started("claude-opus-5-5", "low"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

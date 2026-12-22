@@ -2869,6 +2869,15 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkDenyNote,
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
+    |g| {
+        use crate::model::mention::Mention;
+        let act = match g.index(3) {
+            0 => Mention::Move { delta: g.delta() },
+            1 => Mention::Take { index: g.index(10) },
+            _ => Mention::Close,
+        };
+        Action::TalkMention { act }
+    },
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkEffort { effort: g.effort() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
@@ -3105,6 +3114,7 @@ const MAKERS: &[Make] = &[
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
             agent: g.rng.coin().then(|| g.text()),
+            effort: g.effort(),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.
@@ -5363,13 +5373,11 @@ fn check(m: &Model) -> Result<(), String> {
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane or a slot, or a web pane with cookie import.
+            // A pane's ⋯: on show, an app pane, a slot or a web pane.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
-                let web = m.features.on(Feature::CookieImport);
                 match m.pane(*id).map(|pane| &pane.kind) {
-                    Some(Kind::App { .. } | Kind::Slot { .. }) => shown,
-                    Some(Kind::Web { .. }) => shown && web,
+                    Some(Kind::App { .. } | Kind::Slot { .. } | Kind::Web { .. }) => shown,
                     _ => false,
                 }
             }
@@ -15287,6 +15295,53 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
             by: Some(1),
         }
         .into(),
+    ])
+    .unwrap();
+}
+
+/// A client's close of one of two panes showing the conversation typed in left it collapsed, the
+/// keys gone with it: the other pane still holds it (seed 266, with the `@` dropdown's maker).
+#[test]
+fn closing_one_of_two_panes_of_the_chat_typed_in_keeps_its_keys() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Close { pane: Some(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The user's `AppOpen` with a rect of no size was refused before the user's move ended a mark's
+/// wait: the user's own is never refused, it opens the app placed nowhere.
+#[test]
+fn the_users_app_open_of_no_size_ends_a_marks_wait() {
+    replay(&[
+        Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }

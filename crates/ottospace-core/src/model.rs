@@ -2800,6 +2800,10 @@ pub enum Action {
     TalkModel {
         model: String,
     },
+    /// The user's act on the shown composer's `@` dropdown (`mention.rs`). Only the user's.
+    TalkMention {
+        act: mention::Mention,
+    },
     /// The shown task's agent at `effort` (none: its saved agent's, else the worker's), one its
     /// runner and model take (`talk_efforts`). Idle, its agent goes on with its session at it now;
     /// mid-turn, from its next start. Only the user's.
@@ -4383,6 +4387,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -4611,16 +4616,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::CookieImportOpen { .. }
-            | Action::CookieImportListed { .. }
-            | Action::CookieImportSource { .. }
-            | Action::CookieImportTick { .. }
-            | Action::CookieImportTickShown
-            | Action::CookieImportGo
-            | Action::CookieImportRows { .. }
-            | Action::CookieImportWritten { .. }
-            | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4703,7 +4698,17 @@ impl Action {
             | Action::Brief { .. }
             | Action::PaneTabNew
             | Action::PaneTabStep { .. }
-            | Action::PaneTabAt { .. } => None,
+            | Action::PaneTabAt { .. }
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -5078,6 +5083,7 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -6167,6 +6173,7 @@ pub mod finish;
 pub mod goto;
 mod later_start;
 mod memory;
+pub mod mention;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -6344,6 +6351,15 @@ pub struct Model {
     known_place: Option<String>,
     #[serde(skip)]
     menu: Menu,
+    /// The conversation composer's `@` dropdown, as `menu` is the new-task box's.
+    #[serde(skip)]
+    mention: Menu,
+    /// The conversation whose last message tagged several agents: its composer says so once.
+    #[serde(skip)]
+    several: Option<crate::talk::Subject>,
+    /// The conversation `mention` was done in.
+    #[serde(skip)]
+    mention_of: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -7014,6 +7030,9 @@ impl Default for Model {
             known_typing: None,
             known_place: None,
             menu: Menu::default(),
+            mention: Menu::default(),
+            several: None,
+            mention_of: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -8026,6 +8045,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
@@ -11062,8 +11082,6 @@ impl Model {
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
-            | Action::TalkSend
-            | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
             | Action::QueueSendAll
@@ -11074,6 +11092,7 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
@@ -11081,6 +11100,9 @@ impl Model {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+            action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
+            action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -11711,9 +11733,6 @@ impl Model {
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
-        }
-        if !self.features.on(Feature::CookieImport) {
-            self.cookie_import_off(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
@@ -13427,6 +13446,7 @@ impl Model {
             return self.talk_to(at_work, false, effects);
         }
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
+            self.routine_refile(id, &routine);
             return self.talk_to(Subject::Task(id), true, effects);
         }
         let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
@@ -13597,9 +13617,19 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, ..Assign::default() });
         self.routines.filed.push(id);
         id
+    }
+
+    /// An unstarted run started again: its agent and level as its routine says now (its file may
+    /// have changed since).
+    fn routine_refile(&mut self, id: TaskId, routine: &crate::routines::Routine) {
+        let Some(task) = self.tasks.get(id) else { return };
+        let (paths, resolved, skills) = (task.paths.clone(), task.resolved.clone(), task.skills.clone());
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, paths, resolved, skills });
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -13623,10 +13653,13 @@ impl Model {
                 continue;
             }
             // A run whose start failed is started again, never filed twice.
+            let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
             let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
-                Some(id) => id,
+                Some(id) => {
+                    self.routine_refile(id, &routine);
+                    id
+                }
                 None => {
-                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
                     let Some(dir) = self.routines.run_dir(&routine) else { continue };
                     self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
                 }
@@ -13652,7 +13685,7 @@ impl Model {
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
-            && task.agent == routine.agent()
+            && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -13689,6 +13722,30 @@ impl Model {
     /// Its row offers ■ then, ▶ otherwise.
     pub fn routine_stoppable(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| self.run_at_work(task.id))
+    }
+
+    /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
+    /// worker (claude-opus-5-6)`. None named: the worker as set now.
+    pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
+        let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
+        let name = tag.as_deref().unwrap_or(default);
+        let (models, saved, worker) = (&self.models, &self.saved_agents, self.default_effort.as_deref());
+        let effort = agents::effort(name, picked.as_deref(), default, worker, models, saved);
+        let agent = tag.unwrap_or_else(|| format!("the worker ({default})"));
+        effort.map_or_else(|| format!("agent {agent}"), |level| format!("agent {agent} · effort {level}"))
+    }
+
+    /// The agent tag and level `routine`'s run is filed with: a saved agent by its whole name
+    /// (`ana@high`), else its `agent:`'s or model's tag; the first of its levels (`efforts`) its
+    /// model takes. None: the worker, at its agent's own or `default_effort`.
+    fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
+        let whole = routine.agent.clone().filter(|name| self.is_saved(name));
+        let agent = whole.clone().or_else(|| routine.agent());
+        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
+        let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
+        let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
+        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
+        (agent, effort)
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -17163,6 +17220,7 @@ mod tests {
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
+        Action::TalkMention { .. },
         Action::TalkEffort { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
@@ -17841,6 +17899,7 @@ mod tests {
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
+            Action::TalkMention { act: mention::Mention::Close },
             Action::TalkEffort { effort: Some("high".into()) },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
@@ -17980,6 +18039,7 @@ mod tests {
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
+                | Action::TalkMention { .. }
                 | Action::TalkEffort { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart

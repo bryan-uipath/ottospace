@@ -393,7 +393,7 @@ impl Workspace {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, armed, paused, last, &home), runs)
+                    (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -697,9 +697,11 @@ fn arm_said(armed: Armed, paused: bool) -> &'static str {
     }
 }
 
-/// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
+/// A routine's hover: whether it fires by itself, its trigger, model, who runs it (`runs`),
+/// permission and file.
 fn tip(
     routine: &Routine,
+    runs: &str,
     armed: Armed,
     paused: bool,
     last: Option<&ottospace_core::tasks::Task>,
@@ -724,7 +726,7 @@ fn tip(
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
-    [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
+    [last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

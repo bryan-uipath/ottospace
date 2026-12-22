@@ -2633,7 +2633,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
+  if (value === "side_questions" || value === "whisper" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
   throw wrong(at, "a feature", value);
 }
 
