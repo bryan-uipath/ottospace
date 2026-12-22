@@ -2,7 +2,7 @@
 """Pictures of ottospace for a pull request: runs a scenario on a private test instance and
 takes its window, by window id only.
 
-  scripts/shot <scenario>... [--out DIR] [--bin PATH] [--record]
+  scripts/shot <scenario>... [--out DIR] [--bin PATH] [--record [--fps N] [--no-keys]]
   scripts/shot --compare <base-ref> <scenario>... [--bin-before PATH --bin-after PATH] [--out DIR]
   scripts/shot --list
 
@@ -40,7 +40,8 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"serve":"page.html","as":"URL"}   a file of the instance's folder on 127.0.0.1, for every path, as `{URL}`
                               (a page an agent acts on: never a local file), until the scenario ends
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
-                              "repeat":30000: its text that many times (a big file)
+                              "repeat":30000: its text that many times (a big file), `{N}` in it each time's number;
+                              "tail": text after them
                               "executable":true: its mode 755 (a change of mode alone)
                               "first":true: written before the app starts (what it reads only then: a kept task)
   {"remove":"repos/app/old.md"} a file in the instance's own folder removed (a rename: remove, write, commit)
@@ -60,6 +61,9 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
 The instance: OTTOSPACE_E2E, its home and socket in a fresh temp folder (removed at the end),
 the agents crate's stand-ins as `claude`/`codex`, no apps, no repositories, no user settings
 (only the names of the user's flags, above).
+
+--record burns each key sent while recording into the MP4 and GIF as a caption at the bottom
+(⇧⌘↓, ↓ ×3 for quick repeats), drawn by the encoder, never the app; --no-keys leaves them out.
 """
 
 import argparse
@@ -81,6 +85,9 @@ IMAGE_JS = os.path.join(SCENARIOS, "image.js")
 FAKES = os.path.join(REPO, "crates", "ottospace-agents", "tests", "fakes")
 TIMEOUT = 60
 FPS = 30
+# A key caption stays this long after its key, unless the next comes first; quick repeats within
+# REPEAT_MS are one caption, `↓ ×3`.
+CAPTION_MS, REPEAT_MS = 700, 400
 
 
 class Failed(Exception):
@@ -129,7 +136,9 @@ def write_step(at, step):
         raise Failed(f"write outside the instance: {step['write']}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".new", "w") as f:
-        f.write(step["text"] * step.get("repeat", 1))
+        # Each time its own: `{N}` is the time's number, from 1 (a long file's sections told apart).
+        f.write("".join(step["text"].replace("{N}", str(n + 1)) for n in range(step.get("repeat", 1))))
+        f.write(step.get("tail", ""))
     os.replace(path + ".new", path)
     if step.get("executable"):
         os.chmod(path, 0o755)
@@ -367,8 +376,8 @@ class Instance:
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="ottospace-shot-"))
         self.socket = os.path.join(self.root, "s.sock")
         self.proc, self.log, self.held = None, None, []
-        # The recording's folder while one runs.
-        self.recording = None
+        # The recording's folder while one runs, and the keys sent meanwhile: (ms, keys).
+        self.recording, self.keys = None, []
         try:
             self.start(binary, scenario, env, flags)
         except BaseException:
@@ -468,6 +477,8 @@ class Instance:
             return ""
 
     def call(self, request):
+        if self.recording and request.get("cmd") == "key":
+            self.keys.append((time.time() * 1000, request.get("keys", "")))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
             s.connect(self.socket)
@@ -671,8 +682,102 @@ def measure(frames_dir, rect, out_base):
             f"{where(jumps)}; {len(flashes)} flashes{where(flashes)}; {out_base}.frames.tsv")
 
 
-def encode(frames_dir, stop_ms, out_base):
-    """The recorded frames as a steady 30 fps MP4 and a small GIF. Returns a line about it."""
+MODIFIERS = {"ctrl": "⌃", "alt": "⌥", "shift": "⇧", "cmd": "⌘"}
+NAMED = {"up": "↑", "down": "↓", "left": "←", "right": "→", "pageup": "PgUp", "pagedown": "PgDn", "home": "Home",
+         "end": "End", "escape": "⎋", "enter": "↩", "backspace": "⌫", "delete": "⌦", "tab": "⇥", "space": "␣"}
+
+
+def key_glyph(key):
+    """One key as macOS writes it: `shift-cmd-down` is ⇧⌘↓, modifiers in ⌃⌥⇧⌘ order; a letter as typed."""
+    *mods, name = key.split("-") if len(key) > 1 else [key]
+    if name == "" and mods:
+        mods, name = mods[:-1], "-"
+    glyph = NAMED.get(name, name.upper() if mods and len(name) == 1 else name)
+    return "".join(MODIFIERS[m] for m in MODIFIERS if m in mods) + glyph
+
+
+def key_runs(keys):
+    """A `key` request's keys as runs [glyph, n]: plain text typed in one request (two characters or
+    more) one run of it, `go on` of `g o space o n`; other keys each a glyph, repeats counted."""
+    tokens, runs, text = keys.split(), [], []
+
+    def typed():
+        if len(text) > 1:
+            runs.append(["".join(text), 1])
+        else:
+            for t in text:
+                runs.append([key_glyph(t), 1])
+        text.clear()
+    for t in tokens:
+        if len(t) == 1 or t == "space":
+            text.append(" " if t == "space" else t)
+            continue
+        typed()
+        glyph = key_glyph(t)
+        if runs and runs[-1][0] == glyph:
+            runs[-1][1] += 1
+        else:
+            runs.append([glyph, 1])
+    typed()
+    return runs
+
+
+CAPTION_CHARS = 32
+
+
+def run_text(runs):
+    """`↓ ×3` from three, `↓ ↓` from two: a count once a key repeats more than twice. A long one
+    keeps its end, `…` before it, so it fits the video."""
+    text = "  ".join(" ".join([g] * n) if n < 3 else f"{g} ×{n}" for g, n in runs)
+    return text if len(text) <= CAPTION_CHARS else "…" + text[-(CAPTION_CHARS - 1):]
+
+
+def captions(presses, end_ms):
+    """Key presses (ms from the first frame, keys) as captions (start, stop, text, fades): each until
+    CAPTION_MS after its last key or the next caption, a repeat of one key within REPEAT_MS kept in it."""
+    shown = []  # [start, last, runs]
+    for at, keys in presses:
+        runs = key_runs(keys)
+        if not runs:
+            continue
+        last = shown[-1] if shown else None
+        if (last and at - last[1] <= REPEAT_MS and len(runs) == 1 and len(last[2]) == 1
+                and runs[0][0] == last[2][0][0]):
+            last[2][0][1] += runs[0][1]
+            last[1] = at
+        else:
+            shown.append([at, at, runs])
+    out = []
+    for i, (start, last, runs) in enumerate(shown):
+        stop = min(last + CAPTION_MS, end_ms)
+        cut = i + 1 < len(shown) and shown[i + 1][0] < stop
+        # A frame at least, however soon the next key comes.
+        out.append((start, max(shown[i + 1][0] if cut else stop, start + 1000 / FPS), run_text(runs), not cut))
+    return out
+
+
+def caption_graph(shown, w, h, first_input, folder):
+    """ffmpeg's inputs and filter that lay each caption's pill (inputs from `first_input`, drawn into
+    `folder`) at the bottom middle of a w×h video: whole from its key on, fading out unless the next
+    cut it."""
+    size = max(14, round(h / 34))
+    inputs, graph, last = [], [], "0:v"
+    for k, (start, stop, text, fades) in enumerate(shown):
+        png = os.path.join(folder, f"key-{k}.png")
+        image("pill", text, png, str(size))
+        a, b = start / 1000, stop / 1000
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{b - a:.3f}", "-i", png]
+        fade = f",fade=t=out:st={b - a - 0.18:.3f}:d=0.18:alpha=1" if fades and b - a > 0.36 else ""
+        graph.append(f"[{first_input + k}:v]format=rgba{fade},setpts=PTS-STARTPTS+{a:.3f}/TB[k{k}]")
+        graph.append(f"[{last}][k{k}]overlay=x=(W-w)/2:y=H-h-{size * 2}:eof_action=pass:"
+                     f"enable='between(t,{a:.3f},{b:.3f})'[v{k}]")
+        last = f"v{k}"
+    return inputs, ";".join(graph), last
+
+
+def encode(frames_dir, stop_ms, out_base, presses=()):
+    """The recorded frames as a steady MP4 (`FPS`, `--fps`) and a small 15 fps GIF, each key press
+    (`presses`: wall ms, keys) burned in as a caption. Returns a line about it."""
     rows = read_frames(frames_dir)
     if not rows:
         raise Failed("the recording has no frames (Screen Recording permission? a locked screen?)")
@@ -686,9 +791,12 @@ def encode(frames_dir, stop_ms, out_base):
     probe = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
     if " libx264 " not in probe:
         encoder = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-pix_fmt", "yuv420p"]
+    shown = captions([(at - start, keys) for at, keys in presses], end - start)
+    inputs, graph, last = caption_graph(shown, w, h, 1, frames_dir)
+    mapped = ["-filter_complex", graph, "-map", f"[{last}]"] if shown else []
     ff = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{w}x{h}", "-r", str(FPS),
-         "-i", "-", *encoder, mp4],
+         "-i", "-", *inputs, *mapped, *encoder, mp4],
         stdin=subprocess.PIPE,
     )
     # Each tick shows the last frame drawn by then: the timing is the app's own.
@@ -708,7 +816,8 @@ def encode(frames_dir, stop_ms, out_base):
              "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", mp4, "-vf", graph, gif], check=True)
     secs = (end - start) / 1000
-    return f"{len(rows)} frames over {secs:.1f} s, up to {peak} fps while it moves; {mp4}, {gif} ({os.path.getsize(gif) // 1024} KB)"
+    keyed = f", {len(shown)} key captions" if shown else ""
+    return f"{len(rows)} frames over {secs:.1f} s, up to {peak} fps while it moves{keyed}; {mp4}, {gif} ({os.path.getsize(gif) // 1024} KB)"
 
 
 def serve(body):
@@ -732,7 +841,7 @@ def serve(body):
     return server
 
 
-def run_scenario(binary, scenario, out, record=False, flags=()):
+def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=True):
     """Runs one scenario, `flags` on too; returns the pictures it took, in order."""
     inst = Instance(binary, scenario, {}, flags)
     say(f"  flags: {', '.join(inst.flags) or 'none'}")
@@ -894,7 +1003,8 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
             if recording is True:
                 recording = stop_recording()
             time.sleep(0.3)
-            say("  recording: " + encode(frames_dir, int(recording * 1000), os.path.join(out, scenario)))
+            say("  recording: " + encode(frames_dir, int(recording * 1000), os.path.join(out, scenario),
+                                         inst.keys if key_captions else ()))
             if measured:
                 say("  measured: " + measure(frames_dir, measured, os.path.join(out, scenario)))
     finally:
@@ -1006,11 +1116,14 @@ def compare(args, scratch):
 
 
 def main():
+    global FPS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenarios", nargs="*")
     parser.add_argument("--out", default=os.path.join(REPO, ".shots"))
     parser.add_argument("--bin", help="the ottospace binary (default: cargo build this tree)")
     parser.add_argument("--record", action="store_true", help="also a GIF and an MP4 of each scenario (ffmpeg)")
+    parser.add_argument("--fps", type=int, help=f"with --record: the MP4's frame rate (default {FPS}; 60 for motion)")
+    parser.add_argument("--no-keys", action="store_true", help="with --record: no key captions")
     parser.add_argument("--compare", metavar="BASE", help="before (BASE) and after (this tree), side by side")
     parser.add_argument("--bin-before")
     parser.add_argument("--bin-after")
@@ -1022,11 +1135,17 @@ def main():
         return 0
     if not args.scenarios:
         parser.error("name a scenario (--list lists them)")
+    if args.fps is not None and (not args.record or not 1 <= args.fps <= 120):
+        parser.error("--fps: with --record, 1 to 120")
+    if args.no_keys and not args.record:
+        parser.error("--no-keys: with --record")
     if args.record and not shutil.which("ffmpeg"):
         say("--record needs ffmpeg (brew install ffmpeg); pictures need nothing else")
         return 2
     if args.record and args.compare:
         parser.error("--record and --compare: one at a time")
+    if args.fps:
+        FPS = args.fps
     if screen_locked():
         say("the screen is locked: nothing draws. Unlock it and run again")
         return 3
@@ -1042,7 +1161,7 @@ def main():
         binary = args.bin or build(REPO, os.path.join(scratch, "ottospace"))
         for scenario in args.scenarios:
             say(scenario)
-            run_scenario(binary, scenario, args.out, args.record, flags)
+            run_scenario(binary, scenario, args.out, args.record, flags, not args.no_keys)
         say(f"wrote {args.out}")
         return 0
     except Failed as err:

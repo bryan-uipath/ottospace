@@ -15,7 +15,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{self as agents, Input, Process};
@@ -368,8 +368,13 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
             // Unreachable, or ended later: dialed again, as it was; refusals no longer in a row.
             Err(Failed::Other) => refusals.1 = 0,
         }
-        std::thread::sleep(Duration::from_millis(wait));
-        wait = (wait * 2).min(30_000);
+        // A new address (`carry`: another SSH forward) is dialed at once.
+        let until = Instant::now() + Duration::from_millis(wait);
+        let moved = || lock(shared).mains.get(&main).is_some_and(|m| m.addr != entry.addr);
+        while Instant::now() < until && !moved() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        wait = if moved() { 500 } else { (wait * 2).min(30_000) };
     }
 }
 
@@ -741,17 +746,10 @@ impl Worker<'_> {
     /// Runs an accepted job's CLI under its guard, then sends the prompt (not on a resume).
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
-        // The folder as granted, not something swapped in since (a link put in its place).
-        // Windows: `folder`, which reaches no share on the way (a junction to one put above it).
-        #[cfg(windows)]
-        let found = paths::folder(&j.path);
-        #[cfg(unix)]
-        let found = paths::real(Path::new(&j.path));
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
-        if found.as_deref() != Some(&j.path) || !self.home.may_grant(&j.path) {
+        if !still_granted(&j.path) || !self.home.may_grant(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
-            self.send(main, &ToMain::Accepted { job: job.clone() });
-            return self.exited(main, job, None, None);
+            return self.not_started(main, job, resume, "that folder was moved or deleted here");
         }
         let now = home::now();
         let start = if resume {
@@ -770,9 +768,12 @@ impl Worker<'_> {
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
-                // macOS: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
-                #[cfg(unix)]
+                // macOS, Linux: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
+                #[cfg(target_os = "macos")]
                 let mut command = Command::new(std::env::current_exe()?);
+                // This very binary, though an upgrade replaced its file (`current_exe` then names none).
+                #[cfg(target_os = "linux")]
+                let mut command = Command::new("/proc/self/exe");
                 #[cfg(unix)]
                 command.arg("guard").arg("--").arg(argv.program);
                 #[cfg(windows)]
@@ -811,10 +812,22 @@ impl Worker<'_> {
             }
             Err(e) => {
                 eprintln!("job {} failed to start: {e}", job.0);
-                self.send(main, &ToMain::Accepted { job: job.clone() });
-                self.exited(main, job, None, None);
+                self.not_started(main, job, resume, &e.to_string());
             }
         }
+    }
+
+    /// A job that ends before it began, and why in its conversation: signed out, say. Numbered above a
+    /// resumed job's old events.
+    fn not_started(&mut self, main: Key, job: JobId, resume: bool, why: &str) {
+        self.send(main, &ToMain::Accepted { job: job.clone() });
+        let now = home::now();
+        let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, now));
+        if resume && live.seq == 0 {
+            (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000));
+        }
+        self.emit(main, &job, msg::Event::Note { text: format!("Not started. The worker says: {why}") });
+        self.exited(main, job, None, None);
     }
 
     /// The job's process under its mark: every process it starts inherits it on fd 4 (`tree`). The
@@ -1181,7 +1194,7 @@ impl Worker<'_> {
         let v = msg::Vitals {
             cpu: cpu(),
             memory: memory(),
-            disk: disk(self.home),
+            disk: shared_disk(&self.policy),
             on_battery: false,
             locked: self.host.locked,
             jobs,
@@ -1464,8 +1477,23 @@ fn cpu() -> u8 {
     if got < 1 { 0 } else { (load[0] / cores * 100.0).clamp(0.0, 100.0) as u8 }
 }
 
+/// Percent used, from `/proc/meminfo`: what a new process could not have.
+#[cfg(target_os = "linux")]
+fn memory() -> u8 {
+    memory_of(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()).unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn memory_of(meminfo: &str) -> Option<u8> {
+    let kb = |name: &str| -> Option<u64> {
+        meminfo.lines().find_map(|l| l.strip_prefix(name)?.trim().strip_suffix(" kB")?.parse().ok())
+    };
+    let (total, free) = (kb("MemTotal:")?, kb("MemAvailable:")?);
+    ((total - free.min(total)) * 100).checked_div(total).map(|p| p as u8)
+}
+
 /// Percent used: `kern.memorystatus_level` is the share free.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn memory() -> u8 {
     let mut level: i32 = 0;
     let mut size = std::mem::size_of::<i32>();
@@ -1482,10 +1510,57 @@ fn memory() -> u8 {
     if got == 0 { (100 - level.clamp(0, 100)) as u8 } else { 0 }
 }
 
-/// Free and total bytes of the worker's own disk.
-#[cfg(unix)]
-fn disk(home: &Home) -> (u64, u64) {
-    let Ok(path) = std::ffi::CString::new(home.path("").as_os_str().as_encoded_bytes()) else { return (0, 0) };
+/// The folder as granted, not something swapped in since (a link put in its place). Windows:
+/// `folder`, which reaches no share on the way (a junction to one put above it).
+fn still_granted(path: &str) -> bool {
+    #[cfg(windows)]
+    let found = paths::folder(path);
+    #[cfg(unix)]
+    let found = paths::real(Path::new(path));
+    found.as_deref() == Some(path)
+}
+
+/// Free and total bytes where the shared folders are: the volume with the least free, as the
+/// one a job may fill first; `(0, 0)`: none shared or read. Read on a thread of its own, one at a
+/// time, so a hung network mount never holds this loop (Stop, leases): the last reading.
+fn shared_disk(policy: &Policy) -> (u64, u64) {
+    static LAST: Mutex<((u64, u64), bool)> = Mutex::new(((0, 0), false));
+    let mut last = lock(&LAST);
+    if !last.1 {
+        last.1 = true;
+        let paths: Vec<String> = policy.folders.iter().map(|f| f.path.clone()).collect();
+        std::thread::spawn(move || {
+            let read = paths.iter().filter(|p| still_granted(p)).map(|p| disk(Path::new(p)));
+            *lock(&LAST) = (tightest(read).unwrap_or((0, 0)), false);
+        });
+    }
+    last.0
+}
+
+/// The reading with the least free bytes; one not read (`(0, 0)`) is skipped.
+fn tightest(read: impl Iterator<Item = (u64, u64)>) -> Option<(u64, u64)> {
+    read.filter(|(_, total)| *total > 0).min_by_key(|(free, _)| *free)
+}
+
+/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
+#[cfg(target_os = "macos")]
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
+    // SAFETY: a zeroed struct `statfs` fills. Its counts are 64-bit; `statvfs`'s wrap at 16 TiB.
+    unsafe {
+        let mut s: libc::statfs = std::mem::zeroed();
+        if libc::statfs(path.as_ptr(), &mut s) != 0 {
+            return (0, 0);
+        }
+        let block = u64::from(s.f_bsize);
+        (s.f_bavail.saturating_mul(block), s.f_blocks.saturating_mul(block))
+    }
+}
+
+/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
     // SAFETY: a zeroed struct `statvfs` fills.
     unsafe {
         let mut s: libc::statvfs = std::mem::zeroed();
@@ -1533,11 +1608,11 @@ fn memory() -> u8 {
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { 0 } else { m.dwMemoryLoad.min(100) as u8 }
 }
 
-/// Free (to this user) and total bytes of the worker's own disk.
+/// Free (to this user) and total bytes of the volume `path` is on; `(0, 0)`: not read.
 #[cfg(windows)]
-fn disk(home: &Home) -> (u64, u64) {
+fn disk(path: &Path) -> (u64, u64) {
     let (mut free, mut total) = (0u64, 0u64);
-    let path = crate::win::wide(home.path(""));
+    let path = crate::win::wide(path);
     // SAFETY: a NUL-terminated path and two u64s it fills.
     let ok = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -1589,6 +1664,27 @@ mod tests {
 
     fn screen() -> bool {
         LOCKED.load(Ordering::SeqCst)
+    }
+
+    /// The shared folders' volume with the least free is the one said; one not read is skipped.
+    #[test]
+    fn the_disk_said_is_the_shared_volume_with_the_least_free() {
+        let read = [(500, 1_000), (0, 0), (20, 2_000), (900, 1_000)];
+        assert_eq!(tightest(read.into_iter()), Some((20, 2_000)));
+        assert_eq!(tightest([(0, 0)].into_iter()), None);
+        // A real folder reads its volume: something free, never more than its size.
+        let (free, total) = disk(&std::env::temp_dir());
+        assert!(total > 0 && free <= total, "{free} of {total}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn memory_is_the_share_not_available() {
+        let read = "MemTotal:        8000 kB\nMemFree:          100 kB\nMemAvailable:    6000 kB\n";
+        assert_eq!(memory_of(read), Some(25));
+        assert_eq!(memory_of("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), None);
+        assert_eq!(memory_of(""), None);
+        assert!(memory() > 0, "this machine's");
     }
 
     /// An app approval answered after the screen locked, before any poll saw it: refused, as the

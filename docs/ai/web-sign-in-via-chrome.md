@@ -89,9 +89,10 @@ sites, and only their values are decrypted.
      paths), and one of a landed cookie's name that a request would send with it (another domain
      spelling or path) is deleted, so a stale `sid` is not sent first.
    - The pane reloads after the writes. The store is flushed.
-   - Every profile's context, the global one too (`Settings`), sets `persist_session_cookies`, so
-     an imported session cookie outlives a quit. A side effect, accepted: any session login
-     outlives a quit, as in Chrome with "Continue where you left off".
+   - With the setting `web_session_cookies` on (default off), every profile's context, the global
+     one too (`Settings`), sets `persist_session_cookies`, so an imported session cookie outlives a
+     quit. A side effect: any session login outlives a quit, as in Chrome with "Continue where you
+     left off". Off, persistent cookies are kept and session ones end with a quit.
 6. The snapshot folder is deleted when the dialog closes, on success, failure or cancel. At start,
    ottospace deletes a leftover one.
 7. The profile keeps a record (`<home>/web/profile-<name>.imports.json`, the default's

@@ -133,6 +133,10 @@ pub struct Settings {
     /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
+    /// Every web profile keeps its session cookies over a quit (an imported sign-in's often are).
+    /// Kept under Chromium's fixed key, not the Keychain. Default: false. Read at start.
+    #[serde(default)]
+    pub web_session_cookies: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
     /// section. Default: true. False: no session file is ever read.
     #[serde(default)]
@@ -157,6 +161,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// The default agent's effort level (`low`, `medium`, `high`, `xhigh`, `max`): passed where its
+    /// runner and model take it. Default: none, the CLI's own.
+    #[serde(default)]
+    pub default_effort: Option<String>,
     /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
     /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
     #[serde(default)]
@@ -201,12 +209,16 @@ pub struct Settings {
     /// `false`, for every app. The user's own asks always may.
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
+    /// What each app grants agents on the desktop, by bundle id, else name:
+    /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
+    #[serde(default)]
+    pub desktop_grants: Option<std::collections::BTreeMap<String, crate::agent_mode::Level>>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
     pub capture_key: Option<String>,
-    /// ⌘ tapped twice, alone, does what the return key does, from any app (`double_cmd`).
-    /// Default: true. False: no ⌘⌘, return or say (`ask`); for a tool of your own that uses ⌘⌘.
+    /// ⌘ tapped twice, alone, opens Ask (say anything), from any app (`double_cmd`). Default: true.
+    /// False: no ⌘⌘; for a tool of your own that uses ⌘⌘.
     #[serde(default)]
     pub return_double_cmd: Option<bool>,
     /// Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping
@@ -314,7 +326,9 @@ pub struct Settings {
     /// remove it.
     #[serde(default)]
     pub paste_confirm: Option<serde::de::IgnoredAny>,
-    /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`.
+    /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`; the editor's
+    /// motion: `editor_spring` (50), `editor_trail_spring` (26), `editor_damping` (0.72),
+    /// `editor_trail_opacity` (0.38).
     #[serde(default)]
     pub developer: Developer,
 }
@@ -339,9 +353,30 @@ pub struct Developer {
     /// Sync the main window to display refresh. Disabling this can cause tearing.
     #[serde(default)]
     pub display_sync: Option<bool>,
+    /// The editor's motion (`editor`, `glide::Springs`): the caret's and view's stiffness, and the
+    /// trail's (radians a second, 5 to 200), their damping (0.3 to 1, 1 no bounce), the trail's
+    /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies from the next move.
+    #[serde(default)]
+    pub editor_spring: Option<f32>,
+    #[serde(default)]
+    pub editor_trail_spring: Option<f32>,
+    #[serde(default)]
+    pub editor_damping: Option<f32>,
+    #[serde(default)]
+    pub editor_trail_opacity: Option<f32>,
 }
 
 impl Developer {
+    /// The editor's springs as tuned here, each kept in its range.
+    pub fn springs(&self) -> crate::glide::Springs {
+        crate::glide::Springs::tuned([
+            self.editor_spring,
+            self.editor_trail_spring,
+            self.editor_damping,
+            self.editor_trail_opacity,
+        ])
+    }
+
     pub fn display_sync(&self) -> bool {
         self.display_sync.unwrap_or(true)
     }
@@ -515,6 +550,9 @@ impl Settings {
                     "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
                 ));
             }
+        }
+        if let Some(level) = settings.default_effort.as_deref().filter(|level| !crate::agents::is_effort(level)) {
+            return Err(format!("default_effort: {level:?} is not an effort level, e.g. `high`"));
         }
         // Only a runner whose tools can be turned off translates; its model, a name.
         if let Some(dictation) = &settings.dictation {
@@ -1022,6 +1060,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         repos_prs: _,
         wheel_to_apps: _,
         web_go_loopback: _,
+        web_session_cookies,
         sessions,
         session_dirs,
         // Told to the core again on each good read.
@@ -1031,6 +1070,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        default_effort: _,
         agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
@@ -1050,6 +1090,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         web_profiles: _,
         // Told to the core again on each good read.
         desktop_arrange: _,
+        // Told to the core again on each good read.
+        desktop_grants: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,
@@ -1096,6 +1138,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("terminal", *terminal != started.terminal),
         ("repos", *repos != started.repos),
         ("tasks", *tasks != started.tasks),
+        ("web_session_cookies", web_session_cookies.unwrap_or(false) != started.web_session_cookies.unwrap_or(false)),
         ("sessions", *sessions != started.sessions),
         ("session_dirs", *session_dirs != started.session_dirs),
         ("agent_models", *agent_models != started.agent_models),
@@ -1201,6 +1244,21 @@ pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<Stri
     };
     keys.insert("interfaces".into(), interfaces.into());
     with_value(text, "workers", &serde_json::Value::Object(keys))
+}
+
+/// `text` with `desktop_grants.<app>` set to `level`, Off removing it: the other apps, and every
+/// other key, as they are now. e.g. `{"desktop_grants": {"a": "see"}}` and `b` See → both.
+pub fn with_desktop_grant(text: &str, app: &str, level: crate::agent_mode::Level) -> Result<String, String> {
+    let mut grants = match object(text)?.remove("desktop_grants") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(grants)) => grants,
+        Some(_) => return Err("`desktop_grants` is not an object: { \"com.example.notes\": \"see\" }".into()),
+    };
+    match level {
+        crate::agent_mode::Level::Off => drop(grants.remove(app)),
+        level => drop(grants.insert(app.to_string(), serde_json::json!(level))),
+    }
+    with_value(text, "desktop_grants", &serde_json::Value::Object(grants))
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
@@ -1477,6 +1535,10 @@ mod tests {
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
         assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
         // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "high" }"#);
+        assert_eq!((settings.default_effort.as_deref(), wrong.len()), (Some("high"), 0));
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "--max" }"#);
+        assert_eq!((settings.default_effort, wrong.len()), (None, 1));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);
@@ -1866,6 +1928,8 @@ mod tests {
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
         assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
+        assert_eq!(Settings::default().web_session_cookies, None, "off unless named");
+        assert_eq!(Settings::parse(r#"{"web_session_cookies": true}"#).unwrap().web_session_cookies, Some(true));
     }
 
     #[test]
@@ -1882,7 +1946,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
@@ -1904,6 +1968,12 @@ mod tests {
             "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
+        // A grant writes its app alone, into the file as it is: one removed by hand stays removed.
+        let set = with_desktop_grant(r#"{"desktop_grants": {"a": "act"}}"#, "b", crate::agent_mode::Level::See);
+        assert_eq!(value_of(&set.unwrap(), "desktop_grants").as_deref(), Some(r#"{"a":"act","b":"see"}"#));
+        let off = with_desktop_grant(r#"{"desktop_grants": {"a": "see"}}"#, "a", crate::agent_mode::Level::Off);
+        assert_eq!(value_of(&off.unwrap(), "desktop_grants").as_deref(), Some("{}"));
+        assert!(with_desktop_grant(r#"{"desktop_grants": 1}"#, "a", crate::agent_mode::Level::See).is_err());
         // Machines' networks write the interfaces alone: a port set by hand stays.
         let set = with_workers_interfaces(r#"{"workers": {"port": 9000, "interfaces": []}}"#, &["en0".into()]).unwrap();
         let workers = Settings::read(&set).0.workers.unwrap_or_default();
@@ -1915,6 +1985,21 @@ mod tests {
         // A removed feature's flag too.
         let removed = r#"{"features": {"multi_monitor": true}}"#;
         assert!(Settings::parse(removed).is_ok() && retired_flags(removed, crate::features::RETIRED).len() == 1);
+    }
+
+    #[test]
+    fn the_editors_springs_are_read_and_kept_in_range() {
+        let (settings, wrong) = Settings::read(r#"{"developer":{}}"#);
+        assert_eq!((settings.developer.springs(), wrong.len()), (crate::glide::Springs::default(), 0));
+        let text = r#"{"developer":{"editor_spring":500,"editor_trail_spring":20,"editor_damping":0.9,
+            "editor_trail_opacity":0}}"#;
+        let (settings, wrong) = Settings::read(text);
+        let springs = settings.developer.springs();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!([springs.spring, springs.tail, springs.zeta, springs.trail], [200., 20., 0.9, 0.]);
+        // Not a number: said, and the default kept.
+        let (settings, wrong) = Settings::read(r#"{"developer":{"editor_spring":"fast"}}"#);
+        assert_eq!((settings.developer.springs().spring, wrong.len()), (crate::glide::SPRING, 1));
     }
 
     #[test]

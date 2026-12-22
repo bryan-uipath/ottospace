@@ -11,10 +11,13 @@ use crate::vim::Keys;
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// The longest path a viewer opens.
 pub const MAX_PATH: usize = 4096;
-/// The most bytes of a picture read: a photo is larger than any text the viewer reads.
-pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-/// The most pixels a picture decodes to, every frame of an animation together: 160 MB of colour.
+/// The most bytes of a picture read: whatever evidence takes, its viewer opens.
+pub const MAX_IMAGE_BYTES: u64 = crate::evidence::MAX_BYTES;
+/// The most pixels kept decoded of a picture, every frame of an animation together: 160 MB of
+/// colour. A longer animation is decoded as it plays.
 pub const MAX_PIXELS: u64 = 40_000_000;
+/// The most pixels in a frame of an animation decoded as it plays (a 4K one is 8.3 million).
+pub const MAX_FRAME_PIXELS: u64 = 10_000_000;
 /// How near or far a picture may be zoomed: a pixel at most this many points, at least this share.
 pub const MAX_ZOOM: f32 = 32.;
 pub const MIN_ZOOM: f32 = 0.05;
@@ -200,10 +203,11 @@ pub enum Read {
     Reading,
     /// Read and drawn: its lines.
     Shown { lines: u32 },
-    /// A picture decoded and drawn: its size in pixels, its frames (one unless it plays) and its
-    /// file's bytes.
+    /// A picture decoded and drawn: its size in pixels, its frames (one unless it plays; at
+    /// least this many of a long animation, decoded as it plays) and its file's bytes.
     Picture { width: u32, height: u32, frames: u32, bytes: u64 },
-    /// A picture whose pixels, every frame together, are past `MAX_PIXELS`: not decoded.
+    /// A picture past `MAX_PIXELS`, or a long animation whose frames are past
+    /// `MAX_FRAME_PIXELS`: not decoded.
     TooManyPixels { width: u32, height: u32, frames: u32 },
     /// A picture its decoder could not read: broken, or not what its name says.
     Broken,
@@ -397,6 +401,19 @@ impl Viewer {
             self.top = self.most.map_or(self.top, |most| self.top.min(most));
         }
         self.marked = at;
+    }
+
+    /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
+    /// last line rests clear of the bottom edge (`editor`).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32) -> Option<u32> {
+        let moved = self.follow(row);
+        match self.most {
+            Some(most) if row == last && most > self.top && most <= row => {
+                self.top = most;
+                Some(most)
+            }
+            _ => moved,
+        }
     }
 
     /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.

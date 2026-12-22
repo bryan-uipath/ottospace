@@ -9,6 +9,9 @@ use crate::noise::blake2s;
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SYMBOLS: usize = 20;
+/// Its length as typed (the check character too), and the groups it is shown in.
+pub const LEN: usize = SYMBOLS + 1;
+pub const GROUP: usize = 7;
 
 /// 100 bits: 13 bytes, the last one's low 4 bits zero.
 #[derive(Clone, PartialEq, Eq)]
@@ -93,7 +96,7 @@ impl fmt::Display for PairingCode {
         let mut all = self.symbols().to_vec();
         all.push(check_symbol(&all));
         let text: Vec<char> = all.iter().map(|s| char::from(ALPHABET[usize::from(*s)])).collect();
-        let groups: Vec<String> = text.chunks(7).map(|g| g.iter().collect()).collect();
+        let groups: Vec<String> = text.chunks(GROUP).map(|g| g.iter().collect()).collect();
         f.write_str(&groups.join("-"))
     }
 }

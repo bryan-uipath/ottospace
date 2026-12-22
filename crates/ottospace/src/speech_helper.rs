@@ -1,4 +1,5 @@
-//! Apple's recogniser in a child process (`ottospace speech-helper`), one per transcript start.
+//! Apple's recogniser in a child process (`ottospace speech-helper`), one per start of a transcript
+//! (one more for its mic) or a dictation.
 //! A process up for hours can read Apple's model as not installed while a new one reads it
 //! installed (seen after macOS re-targets its model catalog): a new child each start always
 //! reads it fresh, so no restart is needed. `status` and `install` answer once and exit; `listen`
@@ -138,8 +139,8 @@ pub(crate) struct Recogniser {
     samples: mpsc::SyncSender<Vec<u8>>,
 }
 
-/// About 4 s of 16 kHz buffers: past it the child is stuck, and samples are dropped.
-const QUEUED: usize = 64;
+/// Over 10 s of a 48 kHz mic's 1024-sample buffers: past it the child is stuck, and samples are dropped.
+const QUEUED: usize = 512;
 
 impl Recogniser {
     /// A child hearing `rate` Hz mono samples, or why not: `log` gets the code of a failed start

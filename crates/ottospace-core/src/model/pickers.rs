@@ -2,7 +2,8 @@
 //! agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
 //! row is the picker's choice (`Picked`), kept off the line, so the line is only what is asked (typed
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
-//! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone.
+//! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
+//! shows beside the agent's while its runner and model take effort levels: `@claude@high` in the line.
 
 use serde::Serialize;
 
@@ -24,6 +25,8 @@ pub struct Choices {
     pub place: Option<String>,
     pub agent: String,
     pub default: bool,
+    /// The effort's picker, while it shows: `high effort`, `effort` (the CLI's own).
+    pub effort: Option<String>,
     /// The clock's words: `now`, `at 22:00`. None: this instance keeps no `later.json` (another
     /// one read it).
     pub when: Option<String>,
@@ -38,10 +41,33 @@ impl Model {
         match (&self.compose, &self.quick) {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
-            // A time only where it can be kept: this instance holds later.json.
-            (Some(_), None) if self.later.read => &['#', '>', '@', '~'],
-            (Some(_), None) => &['#', '>', '@'],
+            // A time only where it can be kept: this instance holds later.json; an effort only
+            // where the agent takes one.
+            (Some(_), None) => match (self.later.read, !self.compose_efforts().is_empty()) {
+                (true, true) => &['#', '>', '@', '!', '~'],
+                (true, false) => &['#', '>', '@', '~'],
+                (false, true) => &['#', '>', '@', '!'],
+                (false, false) => &['#', '>', '@'],
+            },
         }
+    }
+
+    /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
+    pub(super) fn compose_efforts(&self) -> Vec<String> {
+        // A worker's task (`%atlas`): its `Start` carries no level.
+        if self.compose_draft().is_some_and(|draft| draft.machine.is_some()) {
+            return Vec::new();
+        }
+        let Some(plan) = self.compose_plan() else { return Vec::new() };
+        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
+        let launch = agents::launch(Some(&plan.agent), default, models, saved, String::new());
+        launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default()
+    }
+
+    /// The level the box's task would start at: the line's or picked, its saved agent's, the worker's.
+    fn compose_effort(&self, draft: &compose::Draft, agent: &str) -> Option<String> {
+        let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
+        agents::effort(agent, draft.effort.as_deref(), default, effort, &self.models, &self.saved_agents)
     }
 
     /// What the pickers show, while the box has them.
@@ -57,7 +83,11 @@ impl Model {
         });
         let default = plan.agent.eq_ignore_ascii_case(self.default_agent());
         let when = self.compose_pickers().contains(&'~').then(|| self.compose_picked.when.label(self.now, &self.zone));
-        Some(Choices { project: draft.project, place, agent: plan.agent, default, when })
+        let effort = self.compose_pickers().contains(&'!').then(|| match self.compose_effort(&draft, &plan.agent) {
+            Some(level) => format!("{level} effort"),
+            None => "effort".into(),
+        });
+        Some(Choices { project: draft.project, place, agent: plan.agent, default, effort, when })
     }
 
     /// The box offers a project dropdown once some task has a project (a typed new one alone is none).
@@ -73,6 +103,8 @@ impl Model {
             '#' if self.quick.is_some() => self.quick_project(),
             '#' => draft.and_then(|draft| draft.project.clone()),
             '>' => draft.and_then(|draft| draft.repo.clone()),
+            // None picked or typed is the none row.
+            '!' => draft.and_then(|draft| draft.effort.clone()),
             // Now is the none row.
             '~' => Some(self.compose_picked.when).filter(|when| *when != Clock::Now).map(|when| when.name().into()),
             _ => Some(draft.and_then(|draft| draft.agent.clone()).unwrap_or_else(|| self.default_agent().into())),
@@ -107,6 +139,15 @@ impl Model {
                     rows.push(row("repo", typed, "worktree".into()));
                 }
                 rows
+            }
+            // Its own first (the saved agent's or the worker's, or the CLI's), then each level.
+            '!' => {
+                let draft = self.compose_draft().unwrap_or_default();
+                let agent = self.compose_plan().map(|plan| plan.agent).unwrap_or_default();
+                let own = self.compose_effort(&compose::Draft { effort: None, ..draft }, &agent);
+                let own = own.map_or_else(|| "default effort".into(), |level| format!("default · {level}"));
+                let levels = self.compose_efforts().into_iter().map(|level| row("effort", level, String::new()));
+                std::iter::once(none(&own)).chain(levels).collect()
             }
             // Now, then each time still ahead with its local time.
             '~' => {

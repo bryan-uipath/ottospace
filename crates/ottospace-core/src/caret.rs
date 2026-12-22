@@ -117,12 +117,12 @@ pub enum By {
 }
 
 /// `key` as the shell names it (`alt-backspace`, `cmd-shift-z`): what it does in an editable
-/// viewer. macOS's keys: ⌥ a word, ⌘ the line.
+/// viewer. macOS's keys: ⌥ a word, ⌘ the line; ⌃W a word back.
 pub fn edit_key(key: &str) -> Option<EditKey> {
     let delete = |back, by| Some(EditKey::Delete { back, by });
     match key {
         "backspace" | "shift-backspace" => delete(true, By::Char),
-        "alt-backspace" => delete(true, By::Word),
+        "alt-backspace" | "ctrl-w" => delete(true, By::Word),
         "cmd-backspace" => delete(true, By::Line),
         "delete" => delete(false, By::Char),
         "alt-delete" => delete(false, By::Word),
@@ -247,12 +247,7 @@ impl Caret {
                 match to {
                     Move::Up if line == 0 => 0,
                     Move::Down if line + 1 >= buffer.lines() => buffer.text().len(),
-                    _ => {
-                        let next = if to == Move::Up { line - 1 } else { line + 1 };
-                        let text = buffer.line(next);
-                        let within = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
-                        buffer.line_start(next) + within
-                    }
+                    _ => at_column(buffer, if to == Move::Up { line - 1 } else { line + 1 }, want),
                 }
             }
             Move::LineStart => buffer.line_start(line),
@@ -262,6 +257,15 @@ impl Caret {
         };
         let anchor = if extend { self.anchor } else { head };
         Caret { anchor, head, goal, ..Caret::default() }
+    }
+
+    /// Moved to `line` (a page's move: the view moved, the caret with it), its column kept as ↑↓
+    /// keep it, the selection gone.
+    pub fn paged(&self, buffer: &Buffer, line: usize) -> Caret {
+        let start = buffer.line_start(buffer.line_of(self.head));
+        let want = self.goal.unwrap_or_else(|| buffer.text()[start..self.head].graphemes(true).count());
+        let head = at_column(buffer, line.min(buffer.lines() - 1), want);
+        Caret { goal: Some(want), ..Caret::at(head) }
     }
 
     /// A press of `clicks` at byte `at`: 1 puts the caret there, 2 selects the word, 3 the line.
@@ -333,6 +337,12 @@ impl Caret {
         };
         [buffer.line_of(sel.start) as u32, buffer.line_of(last.max(sel.start)) as u32]
     }
+}
+
+/// Line `line`'s byte at grapheme column `want`, or its end.
+fn at_column(buffer: &Buffer, line: usize, want: usize) -> usize {
+    let text = buffer.line(line);
+    buffer.line_start(line) + text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i)
 }
 
 /// The line break the file uses: `\r\n` if its first line ends so, else `\n`.

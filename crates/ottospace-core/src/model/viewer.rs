@@ -3,6 +3,7 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -27,6 +28,17 @@ impl Model {
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
         matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
             && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
+    }
+
+    /// True if viewer `pane` draws its Edit. With the editor on, a file typed into in place (or
+    /// being read to be) has none; a diff keeps it (its after, in the editor), and so do drawn
+    /// markdown and a file the editor cannot take (too large, not text: the user's editor).
+    pub fn viewer_edit_shown(&self, pane: PaneId) -> bool {
+        let typed = |view: &Viewer| {
+            super::caret::takes_caret(view)
+                || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
+        };
+        self.viewer_editable(pane) && !(self.features.on(Feature::Editor) && self.viewer(pane).is_some_and(typed))
     }
 
     /// The focused viewer, while ottospace has the keyboard: its keys move it.
@@ -439,14 +451,34 @@ impl Model {
         if self.caret_key(id, key, effects) {
             return;
         }
+        // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
+        let last = self.view_doc(id).filter(|(view, _)| view.caret.is_some()).map(|(_, doc)| doc.buffer.lines() - 1);
         let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
+                let (was, page) = (view.top, view.page);
                 let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
+                let top = last.map_or(top, |last| top.min((last as u32).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
+                }
+                // The editor's caret goes as far as the view, and stays on show (`editor`).
+                if let Some((view, doc)) = self.view_doc(id)
+                    && let Some(caret) = &view.caret
+                {
+                    let line = doc.buffer.line_of(caret.head) as i64 + top as i64 - was as i64;
+                    let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
+                    let line = line.clamp(top.min(last) as i64, last as i64) as usize;
+                    if line != doc.buffer.line_of(caret.head) {
+                        view.caret = Some(caret.paged(&doc.buffer, line));
+                    }
+                    // Paged onto the last line: the room under it on show too.
+                    let end = doc.buffer.lines() as u32 - 1;
+                    if let Some(top) = view.follow_to_end(line as u32, end) {
+                        effects.push(Effect::ViewerScroll { pane: id, top });
+                    }
                 }
             }
             Press::Unbound if key == "ctrl-g" => self.viewer_edit(Some(id), effects),
@@ -530,10 +562,22 @@ impl Model {
         }
     }
 
-    /// ⌃G or Edit: a terminal beside the viewer runs the user's editor on its file.
+    /// ⌃G or Edit: a terminal beside the viewer runs the user's editor on its file. With the
+    /// editor on, a diff's opens its after beside it instead, to type into.
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_editable(id)) else { return };
         let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
+        if self.features.on(Feature::Editor) && self.viewers.get(&id).is_some_and(|view| view.diff) {
+            self.show_tab_of(id, effects);
+            let after = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(id), effects);
+            // Its source, as the diff showed it: drawn markdown takes no typing.
+            let mut view = Viewer::at(&path, None, None);
+            if view.shows == Shows::Markdown {
+                view.shows = Shows::Code;
+            }
+            self.viewers.insert(after, view);
+            return effects.push(Effect::ViewFile { pane: after });
+        }
         if self.doc(id).is_some_and(super::editing::Doc::unsaved) {
             return effects.push(Effect::Notice { text: super::editing::SAVE_FIRST.into() });
         }
@@ -881,6 +925,50 @@ mod tests {
         zoom(&mut m, ZoomStep::In);
         m.update(Action::ViewerPlay { pane: None, play: true });
         assert_eq!(m.viewer(doc).map(|v| (v.zoom, v.playing)), Some((None, None)));
+    }
+
+    #[test]
+    fn with_the_editor_edit_shows_only_where_typing_cannot_and_a_diff_edits_its_after() {
+        const SRC: &str = "/w/app/src/main.rs";
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        let from = m.focused.unwrap_or_default();
+        open(&mut m, SRC, Some(from), false);
+        let code = m.focused.unwrap_or_default();
+        open(&mut m, DOC, Some(from), false);
+        let doc = m.focused.unwrap_or_default();
+        m.update(Action::OpenDiff { path: SRC.into(), beside: Some(from) });
+        let diff = m.focused.unwrap_or_default();
+        // On: code being read or read is typed into in place, no Edit; drawn markdown and a diff
+        // keep it, and so does code too large to type into.
+        assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [false, true, true]);
+        read(&mut m, code, SRC, 3);
+        assert!(!m.viewer_edit_shown(code));
+        m.update(
+            Action::ViewerRead { pane: code, path: SRC.into(), read: Read::TooLarge { bytes: 9 << 20 } }
+                .sent_by(Origin::System),
+        );
+        assert!(m.viewer_edit_shown(code));
+        // A diff's Edit: its after beside it, the file not the diff, focused.
+        let effects = m.update(Action::ViewerEdit { pane: Some(diff) });
+        let after = m.focused.unwrap_or_default();
+        assert!(![code, doc, diff].contains(&after) && effects.contains(&Effect::ViewFile { pane: after }));
+        assert_eq!(file(&m, after).as_deref(), Some(SRC));
+        assert_eq!(m.viewer(after).map(|v| v.diff), Some(false));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::EditFile { .. })), "{effects:?}");
+        // A markdown diff's after: its source, to type into.
+        m.update(Action::OpenDiff { path: DOC.into(), beside: Some(from) });
+        let md = m.focused.unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(md) });
+        let source = m.focused.unwrap_or_default();
+        assert_eq!(m.viewer(source).map(|v| (v.diff, v.shows)), Some((false, Shows::Code)));
+        // Off: every one has Edit, and a diff's runs the user's editor.
+        let off = crate::features::Features::all().with(Feature::Editor, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [true, true, true]);
+        let effects = m.update(Action::ViewerEdit { pane: Some(diff) });
+        let shown = file(&m, diff);
+        assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if Some(path) == shown.as_ref())));
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`

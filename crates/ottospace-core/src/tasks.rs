@@ -442,9 +442,17 @@ pub struct Task {
     /// a model pick rewrites `agent`. `None`: the worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// Its agent's effort level, the user's pick (`@claude@high`, the pickers). `None`: its saved
+    /// agent's, else the worker's (`Model::task_effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
+    /// The worker an agent suggested when it filed it (`task_new`'s `machine`): a chip the user
+    /// picks before ↵, never a move by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::workers::WorkerId>,
     /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -479,14 +487,22 @@ pub struct Task {
     /// the state, the inbox); only its file has them (`file_json`).
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "texts")]
     pub queued: Vec<Queued>,
-    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
-    /// gone, then removed (`Model::settle_images`). The state has their count.
+    /// Messages its agent drafted for others' agents (`session_send`), oldest first: kept over a
+    /// restart. The state has each one's id, ends, status and time; its words are in its file alone.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        serialize_with = "count",
-        deserialize_with = "valid_images"
+        serialize_with = "crate::drafts::seen",
+        deserialize_with = "valid_each"
     )]
+    pub drafts: Vec<crate::drafts::Draft>,
+    /// Tasks whose message was the last delivered between them and this one: its next to one of them
+    /// is a reply.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub to_answer: std::collections::BTreeSet<TaskId>,
+    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
+    /// gone, then removed (`Model::settle_images`). The state has their count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// When it was filed (milliseconds since 1970). `None`: filed before this was kept.
     #[serde(default)]
@@ -643,6 +659,9 @@ impl Task {
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
         }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.drafts.is_empty()) {
+            fields.insert("drafts".into(), serde_json::to_value(&self.drafts).unwrap_or_default());
+        }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.images.is_empty()) {
             fields.insert("images".into(), serde_json::to_value(&self.images).unwrap_or_default());
         }
@@ -709,6 +728,7 @@ pub struct Ref {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Assign {
     pub agent: Option<String>,
+    pub effort: Option<String>,
     pub paths: Vec<String>,
     /// Where each path was found, in the same order; or empty.
     pub resolved: Vec<String>,
@@ -820,12 +840,16 @@ pub struct Queued {
     pub id: u64,
     pub text: String,
     /// The images pasted with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// Queued by a remote device without `control`: never sent by itself to an agent that asks
     /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub device: bool,
+    /// The draft it is (`drafts::Draft::id`), an agent's message the user approved: its words are
+    /// not the user's, so it goes alone and is never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<u64>,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -899,9 +923,13 @@ impl Pasted {
     }
 }
 
-/// Pasted images read back from a file: each one that is not a name ottospace makes is left out,
-/// never the task or the message it is in.
-fn valid_images<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Pasted>, D::Error> {
+/// Pasted images or drafts read back from a file: each one that is not as ottospace writes it (an
+/// image's name, the state's copy of a draft) is left out, never the task or the message it is in.
+fn valid_each<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Kept {
@@ -978,8 +1006,12 @@ impl Tasks {
         tasks.retain(|task| (1..=MAX_ID).contains(&task.id));
         tasks.sort_by_key(|task| task.id);
         tasks.dedup_by_key(|task| task.id);
+        // A draft's id is one of all tasks': of two files' drafts with one id the first is kept.
+        let mut drafts = std::collections::BTreeSet::new();
         for task in &mut tasks {
             task.priority = task.priority.clamp(1, 9);
+            crate::drafts::restored(task.id, &mut task.drafts);
+            task.drafts.retain(|draft| drafts.insert(draft.id));
             // A file from before snoozes were a Later: its `snoozed_until` comes back as one. Beside
             // a time to start (the build before kept both), the start stays, as it did there.
             if let Some(until) = task.old_snooze.take() {
@@ -1019,7 +1051,7 @@ impl Tasks {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
         let (id, dismissed, project, repo) = (self.next_id, false, None, None);
-        let Assign { agent, paths, resolved, skills } = Assign::default();
+        let Assign { agent, effort, paths, resolved, skills } = Assign::default();
         self.list.push(Task {
             id,
             title,
@@ -1034,7 +1066,9 @@ impl Tasks {
             worktree: None,
             agent,
             persona: None,
+            effort,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths,
@@ -1044,6 +1078,8 @@ impl Tasks {
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -1206,7 +1242,7 @@ impl Tasks {
     /// keep, and those past the twentieth, are dropped. Where the paths were found is kept only
     /// if it is known for every one of them.
     pub fn assign(&mut self, id: TaskId, assign: Assign) {
-        let Assign { agent, paths, resolved, skills } = assign;
+        let Assign { agent, effort, paths, resolved, skills } = assign;
         let fits = |name: &String| !name.is_empty() && name.chars().count() <= MAX_TAG;
         let kept = |names: Vec<String>| names.into_iter().filter(fits).take(MAX_TAGS).collect();
         let found = |path: &String| path.starts_with('/') && path.chars().count() <= MAX_RESOLVED;
@@ -1219,6 +1255,7 @@ impl Tasks {
         let (paths, places): (Vec<String>, Vec<Option<String>>) = pairs.unzip();
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             (task.agent, task.paths, task.skills) = (agent.filter(fits), paths, kept(skills));
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
             task.resolved = places.into_iter().flatten().collect();
         }
     }
@@ -1227,6 +1264,13 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// Its agent's effort level, the user's pick: `None`, its agent's own.
+    pub fn set_effort(&mut self, id: TaskId, effort: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
         }
     }
 
@@ -1244,6 +1288,13 @@ impl Tasks {
     pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.job = job;
+        }
+    }
+
+    /// The worker an agent suggested for it.
+    pub fn set_suggested(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.suggested = machine;
         }
     }
 
@@ -1665,7 +1716,9 @@ mod tests {
             worktree: None,
             agent: None,
             persona: None,
+            effort: None,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths: Vec::new(),
@@ -1675,6 +1728,8 @@ mod tests {
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -1789,9 +1844,11 @@ mod tests {
         let a = tasks.add("a".into(), 1, State::Captured);
         let many: Vec<String> = (0..30).map(|n| format!("/p{n}")).collect();
         let skills = vec!["deploy".into(), String::new(), "x".repeat(MAX_TAG + 1)];
-        let assign = Assign { agent: Some("claude".into()), paths: many, resolved: Vec::new(), skills };
+        let effort = Some("--max".into());
+        let assign = Assign { agent: Some("claude".into()), effort, paths: many, resolved: Vec::new(), skills };
         tasks.assign(a, assign);
         let task = tasks.get(a).unwrap();
+        assert_eq!(task.effort, None, "no effort level");
         assert_eq!(
             (task.agent.as_deref(), task.paths.len(), &task.skills, task.resolved.len()),
             (Some("claude"), MAX_TAGS, &vec!["deploy".to_string()], 0)

@@ -113,6 +113,8 @@ pub struct Desktop {
     undo: Vec<Undone>,
     /// Apps opened to go in a region: each one's first new window goes there.
     pending: Vec<Pending>,
+    /// The apps' menu's list as it opened: a window that comes meanwhile never shifts a row.
+    pub(crate) listed: Vec<(String, String)>,
 }
 
 /// An arrangement's windows as they were, and whether the user made it.
@@ -137,7 +139,14 @@ struct Pending {
 
 impl Default for Desktop {
     fn default() -> Self {
-        Desktop { windows: Vec::new(), grants: BTreeMap::new(), arrange: true, undo: Vec::new(), pending: Vec::new() }
+        Desktop {
+            windows: Vec::new(),
+            grants: BTreeMap::new(),
+            arrange: true,
+            undo: Vec::new(),
+            pending: Vec::new(),
+            listed: Vec::new(),
+        }
     }
 }
 
@@ -151,6 +160,11 @@ impl Desktop {
     pub fn waits(&self) -> bool {
         !self.pending.is_empty()
     }
+}
+
+/// The grants as the settings say: an Off one is no grant.
+pub(super) fn grants_read(grants: Option<&BTreeMap<String, Level>>) -> BTreeMap<String, Level> {
+    grants.into_iter().flatten().filter(|(_, level)| **level != Level::Off).map(|(a, l)| (a.clone(), *l)).collect()
 }
 
 /// Whether `app` names `window`'s app: its bundle id or its name, in any case.
@@ -171,6 +185,11 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
             Frame::new(display.x + r.x.clamp(0., display.w - w), display.y + r.y.clamp(0., display.h - h), w, h)
         }
     }
+}
+
+/// Whether a window at `a` is where `b` says: a point or two of rounding apart at most.
+pub fn near(a: Frame, b: Frame) -> bool {
+    [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
 }
 
 /// Whether `region` is one a window can go to: a rect needs a size.
@@ -210,6 +229,11 @@ impl Model {
     /// The desktop's windows, the grants and the switch.
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
+    }
+
+    /// How many apps grant agents See or Act.
+    pub fn desktop_granted(&self) -> usize {
+        self.desktop.grants.len()
     }
 
     /// The level `app` grants agents: Off until the user grants it.
@@ -281,7 +305,9 @@ impl Model {
             Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
                 return Some(BAD_RECT);
             }
-            Action::AppOpen { region: Some(region), .. } if !sized(*region) => return Some(BAD_RECT),
+            Action::AppOpen { region: Some(region), .. } if !sized(*region) && origin != Origin::User => {
+                return Some(BAD_RECT);
+            }
             Action::WindowPlace { window, .. } => vec![*window],
             Action::WindowTile { windows, .. } if windows.is_empty() && origin != Origin::User => {
                 return Some(NO_WINDOWS);
@@ -325,7 +351,7 @@ impl Model {
     }
 
     /// Carries out a desktop action of `origin`, once `desktop_refusal` let it.
-    pub(super) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
+    pub(crate) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
         let by_user = origin == Origin::User;
         match action {
             Action::DesktopWindows { mut windows } => {
@@ -334,12 +360,16 @@ impl Model {
                 self.desktop.windows = windows;
                 self.place_pending(effects);
             }
+            // Its level already: nothing written.
+            Action::DesktopGrant { app, level } if self.desktop_level(&app) == level => {}
             Action::DesktopGrant { app, level } => {
                 if level == Level::Off {
                     self.desktop.grants.remove(&app);
                 } else {
-                    self.desktop.grants.insert(app, level);
+                    self.desktop.grants.insert(app.clone(), level);
                 }
+                // This app alone, into the file as it is now: a grant edited by hand since stays.
+                effects.push(Effect::SaveDesktopGrant { app, level });
             }
             // The user's unsized rect is a step that does nothing (`desktop_refusal`).
             Action::WindowPlace { window, display, region } if sized(region) => {
@@ -363,7 +393,8 @@ impl Model {
                 self.arrange(ids.into_iter().zip(frames).collect(), by_user, effects);
             }
             Action::AppOpen { app, region } => {
-                if let Some(region) = region {
+                // The user's own with a rect of no size: opened, placed nowhere.
+                if let Some(region) = region.filter(|region| sized(*region)) {
                     let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
                     self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
                     self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });
@@ -398,7 +429,6 @@ impl Model {
     /// the user moved since is theirs.
     fn undoable(&self, origin: Origin) -> Vec<Move> {
         let Some(last) = self.desktop.undo.last() else { return Vec::new() };
-        let near = |a: Frame, b: Frame| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.);
         let unmoved = |m: &Move| {
             origin == Origin::User
                 || last
@@ -435,6 +465,32 @@ impl Model {
         }
         self.desktop_moved(&moves);
         effects.push(Effect::MoveWindows { moves });
+    }
+
+    /// The apps the status bar's list offers, by name: each with a window on the desktop, and each
+    /// granted whose app is not running. Its `app` (bundle id, else name) and name.
+    pub fn desktop_apps(&self) -> Vec<(String, String)> {
+        let mut apps: Vec<(String, String)> = Vec::new();
+        for w in &self.desktop.windows {
+            if !apps.iter().any(|(app, _)| *app == w.app) {
+                apps.push((w.app.clone(), w.name.clone()));
+            }
+        }
+        for app in self.desktop.grants.keys() {
+            if !apps.iter().any(|(listed, _)| listed == app) {
+                apps.push((app.clone(), app.clone()));
+            }
+        }
+        // Two apps of one name: each says its id, `Notes (com.example.notes)`.
+        let names: Vec<String> = apps.iter().map(|(_, name)| name.to_lowercase()).collect();
+        for (app, name) in &mut apps {
+            if names.iter().filter(|n| **n == name.to_lowercase()).count() > 1 {
+                *name = format!("{name} ({app})");
+            }
+        }
+        apps.sort_by_key(|(app, name)| (name.to_lowercase(), app.clone()));
+        apps.truncate(u16::MAX.into());
+        apps
     }
 
     /// The windows where they were sent, until the shell reads them again.
@@ -523,6 +579,47 @@ mod tests {
         assert_eq!(m.desktop().windows().len(), 1);
         let displays = m.displays_view();
         assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+    }
+
+    #[test]
+    fn the_user_grants_an_app_from_the_status_bars_menu_and_it_is_kept() {
+        use crate::row_menu::MenuOf;
+        let mut m = model();
+        let open = Action::RowMenu { row: MenuOf::DesktopApps, dots: None, keys: false };
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+        m.update(open.sent_by(Origin::User));
+        let labels = |m: &Model| -> Vec<String> {
+            m.row_menu().map(|(_, items)| items.iter().map(|i| m.menu_label(*i)).collect()).unwrap_or_default()
+        };
+        assert_eq!(labels(&m), ["Slack · Off", "Zoom · Off"]);
+        // A window that comes while it is open shifts no row: the first is still Slack.
+        let windows = vec![window(3, "Asana", 0., false), window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(labels(&m), ["Slack · Off", "Zoom · Off"]);
+        // Slack: its levels, then See.
+        m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
+        assert_eq!(labels(&m), ["✓ Off", "See"], "no Act: no desktop act exists yet");
+        assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
+        assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::See }));
+        // Its level again: nothing written.
+        let again = Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See };
+        assert!(m.update(again.sent_by(Origin::User)).is_empty());
+        assert_eq!(m.desktop_level("com.example.slack"), Level::See);
+        // Read back from the settings: an Off one is none; a granted app not running is listed.
+        let text = r#"{"desktop_grants": {"com.example.notes": "act", "com.example.zoom": "off"}}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        assert_eq!(m.desktop_level("com.example.slack"), Level::Off);
+        assert_eq!(m.desktop_level("com.example.notes"), Level::Act);
+        let names: Vec<String> = m.desktop_apps().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names, ["Asana", "com.example.notes", "Slack", "Zoom"]);
+        // Two apps of one name say their ids.
+        let mut windows = vec![window(1, "Slack", 0., false), window(4, "Slack", 0., false)];
+        windows[1].app = "com.other.slack".into();
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        let names: Vec<String> = m.desktop_apps().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names, ["com.example.notes", "Slack (com.example.slack)", "Slack (com.other.slack)"]);
     }
 
     #[test]

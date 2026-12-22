@@ -252,7 +252,7 @@ fn a_declined_meeting_is_not_in_the_reply() {
 }
 
 #[test]
-fn a_reply_serializes_as_the_sdk_fixture_says() {
+fn a_reply_serializes_as_the_fixture_says() {
     // Monday in Los Angeles: an all-day event, a call in a room, then a tentative meeting.
     let la = Table::fixed(-8 * 3_600);
     let (from, to) = span(None, None, midnight(2026, 11, 16) + 17 * 3_600, &la).expect("today");
@@ -268,8 +268,7 @@ fn a_reply_serializes_as_the_sdk_fixture_says() {
         Event { title: "Planning".into(), show: crate::ics::Show::Tentative, ..event(3, day + 9 * H + 30 * M, 60) },
     ]);
     c.call_seen(Some(false), day);
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../sdk/test/calendar.json")).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/calendar-reply.json")).unwrap();
     let got = serde_json::to_value(answer(&c, (from, to), Workday::default(), &la)).unwrap();
     assert_eq!(got, fixture, "{}", serde_json::to_string_pretty(&got).unwrap());
 }

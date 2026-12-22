@@ -1,0 +1,31 @@
+# Under Reduce Motion (`editor` flag): a long last line's ends and a selection land at
+# once: no glide, no trail, no bounce.
+{"env": {"OTTOSPACE_REDUCE_MOTION": "1"}}
+{"write": "code/long.rs", "text": "let made_up_{N} = {N};\n", "repeat": 5999, "tail": "let tide = \"tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide \"; // END_OF_FILE", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/long.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"settle": 400}
+{"record": "start"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-down", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "cmd-left", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "cmd-right", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "shift-down", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-shift-down", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "cmd-shift-up", "as": "user"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 400}
+{"settle": 600}
+{"record": "stop"}
+{"shot": "end"}

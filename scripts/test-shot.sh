@@ -56,6 +56,34 @@ field() { image stats "$1" | /usr/bin/python3 -c "import json,sys; print(json.lo
 # The instances' own folders: none may be left.
 leftovers() { find "$TMPDIR" -maxdepth 1 -name 'ottospace-shot-*' | wc -l | tr -d ' '; }
 
+echo "# key captions (pure: no instance)"
+# py <expr>: the value of a Python expression over scripts/shot's functions.
+py() {
+  /usr/bin/python3 -c 'import importlib.machinery as m, sys
+s = m.SourceFileLoader("shot", sys.argv[1]).load_module()
+print(eval(sys.argv[2], vars(s)))' "$shot" "$1"
+}
+is() { [ "$(py "$1")" = "$2" ] || { out="$(py "$1") != $2"; return 1; }; }
+check "⇧⌘↓: modifiers in macOS order" is 'key_glyph("cmd-shift-down")' "⇧⌘↓"
+check "⌥→, PgDn, ⎋, ↩" is '" ".join(map(key_glyph, ["alt-right", "pagedown", "escape", "enter"]))' "⌥→ PgDn ⎋ ↩"
+check "a letter as typed, ⌘ a capital" is '[key_glyph("g"), key_glyph("G"), key_glyph("cmd-s")]' "['g', 'G', '⌘S']"
+check "three of a key in one request: ×3" is 'run_text(key_runs("down down down"))' "↓ ×3"
+check "two: both" is 'run_text(key_runs("down down"))' "↓ ↓"
+check "letters in one request: as typed (gg)" is 'run_text(key_runs("g g"))' "gg"
+check "text typed in one request: as typed" is 'run_text(key_runs("h i space t"))' "hi t"
+check "quick repeats are one caption, its stop after the last" \
+  is 'captions([(100, "down"), (300, "down"), (600, "down")], 5000)' "[(100, 1300, '↓ ×3', True)]"
+check "a slow repeat is a new caption" \
+  is '[c[2] for c in captions([(100, "down"), (900, "down")], 5000)]' "['↓', '↓']"
+check "the next key cuts a caption, unfaded" \
+  is 'captions([(100, "cmd-down"), (400, "cmd-up")], 5000)' "[(100, 400, '⌘↓', False), (400, 1100, '⌘↑', True)]"
+check "typed text and a named key: each its own run" is 'run_text(key_runs("g o space o n enter"))' "go on  ↩"
+check "a long caption keeps its end, 32 long" is '(lambda t: len(t) == 32 and t[0] == "…" and t.endswith("ghij"))(run_text(key_runs(" ".join("abcdefghij" * 5))))' "True"
+check "a key cut 10 ms after still shows a frame" is 'captions([(100, "down"), (110, "up")], 5000)[0][1] - 100 >= 1000 / FPS' "True"
+check "the recording's end cuts the last" is 'captions([(100, "G")], 500)' "[(100, 500, 'G', True)]"
+pill() { image pill "⇧⌘↓ ×3" "$work/pill.png" 26 >/dev/null && [ "$(field "$work/pill.png" w)" -gt 60 ]; }
+check "a pill is drawn" pill
+
 echo "# one scenario"
 run "$shot" first-run --bin "$bin" --out "$work/out"
 png="$work/out/first-run/empty.png"
@@ -114,6 +142,12 @@ echo "# refusals"
 run "$shot" no-such-scenario --bin "$bin" --out "$work/none"
 check "an unknown scenario fails, naming the others" says "no scenario no-such-scenario"
 check "and leaves nothing" [ "$(leftovers)" = 0 ]
+run "$shot" first-run --fps 60 --bin "$bin" --out "$work/none"
+check "--fps without --record is refused" says "--fps: with --record, 1 to 120"
+run "$shot" first-run --record --fps 0 --bin "$bin" --out "$work/none"
+check "--fps out of range is refused" says "--fps: with --record, 1 to 120"
+run "$shot" first-run --no-keys --bin "$bin" --out "$work/none"
+check "--no-keys without --record is refused" says "--no-keys: with --record"
 
 echo
 echo "$passed passed, $failed failed"

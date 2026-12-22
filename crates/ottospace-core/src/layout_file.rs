@@ -1363,6 +1363,7 @@ mod tests {
         m.workbooks.set_worktree(1, Some("/code/app".into()));
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!((m.space(), m.workbooks.bound_to(1)), (&Owner::Task { id: 1 }, Some(1)));
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
@@ -1525,6 +1526,7 @@ mod tests {
         let mut m = workspace();
         for line in ["second", "third"] {
             m.update(Action::OpenCompose { text: line.into() });
+            m.update(Action::ComposeWorktree { new: Some(false) });
             m.update(Action::ComposeEnter);
         }
         m.update(Action::TalkFront { task: 2 });

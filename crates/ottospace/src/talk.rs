@@ -206,7 +206,7 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model } => {
+            Start::Resume { runner, session, model, effort } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
@@ -217,6 +217,7 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
+                        effort.as_deref(),
                         resumed(
                             task.is_some(),
                             task.and_then(|id| self.model.task_instructions(id)).as_deref(),
@@ -259,14 +260,16 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            _ => None,
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
+            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());
         match (home, std::fs::canonicalize(dir).ok()) {
@@ -437,13 +440,21 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if kind == "chat-row" || kind == "chat-group" || kind == "chat-file" {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
                 match kind {
+                    // A call's row that leads somewhere, as its click.
+                    "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    // Its piece beside, as its click.
+                    "chat-proof" => {
+                        if let Some(row) = self.proof_row(subject, id) {
+                            self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                        }
+                    }
                     "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
@@ -611,9 +622,23 @@ impl Workspace {
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
+            // The machine chip's label: as its click, the user's alone.
+            ("talk", "talk-machine", _) => {
+                let Some((task, (worker, _, picked))) = task.and_then(|t| Some((t, self.model.machine_chip(t)?)))
+                else {
+                    return true;
+                };
+                Action::TaskMachine { task, machine: (!picked).then_some(worker) }
+            }
             ("talk", "talk-model", _) => {
                 if let Some(subject) = shown {
                     self.open_row_menu(MenuOf::Model(subject), true, window, cx);
+                }
+                return true;
+            }
+            ("talk", "talk-effort", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Effort(subject), true, window, cx);
                 }
                 return true;
             }
@@ -894,6 +919,36 @@ impl Workspace {
         ran.or_else(|| self.model.agent_dir(subject)).or(moved).or(dir).or_else(home)
     }
 
+    /// An agent's suggestion of a worker for a task not started (`Model::machine_chip`): the
+    /// user's click runs it there, again here; ↵ then starts it where the chip says. Under the
+    /// page's composer too: never hidden with the native foot.
+    fn machine_chip(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        let task = subject.task()?;
+        let (worker, name, picked) = self.model.machine_chip(task)?;
+        let (text, tip) = match picked {
+            true => (format!("Runs on {name} · run here instead"), "It starts on that worker: click to run it here"),
+            false => (format!("Suggested: run on {name}"), "Its agent suggested this worker: click to run it there"),
+        };
+        let machine = (!picked).then_some(worker);
+        let button = div()
+            .id("talk-machine")
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .text_color(rgb(if picked { theme::TEXT } else { theme::MUTED }))
+            .when(picked, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(text)
+            .child(self.controls.mark("talk:talk-machine"))
+            // The press must not reach the drawer, which takes the keyboard on a press.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                drop(this.dispatch(Action::TaskMachine { task, machine }, this.input, window, cx))
+            }))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))));
+        Some(div().flex_none().px_3().pb_1().w_full().text_xs().flex().child(button))
+    }
+
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
     pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
@@ -913,6 +968,11 @@ impl Workspace {
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = self.model.talk_switch(subject);
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
+            // No other model to switch to: the effort chip, if any, after the line.
+            if let Some(effort) = self.effort_button(subject, cx) {
+                let line = div().min_w_0().truncate().child(rest);
+                return Some(div().child(foot.flex().items_center().gap_1().child(line).child(effort)));
+            }
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
         let after = rest[model.len()..].to_string();
@@ -921,7 +981,9 @@ impl Workspace {
         let button =
             div()
                 .id("talk-model")
-                .flex_none()
+                // Short of room it is cut, never the mode after it.
+                .min_w_0()
+                .truncate()
                 .ml(px(-4.))
                 .px_1()
                 .rounded_sm()
@@ -935,8 +997,33 @@ impl Workspace {
                     this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
-        let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
+        let row = foot.flex().items_center().child(button);
+        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
         Some(div().child(row))
+    }
+
+    /// The effort chip beside the model's (`effort_chip`): it opens the levels its model takes.
+    fn effort_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let level = self.model.effort_chip(subject)?;
+        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Effort(_)));
+        let (of, now) = (subject.clone(), self.model.effort_now(subject));
+        let tip = if now { "Change effort: it goes on at it now" } else { "Change effort: from its next start" };
+        Some(
+            div()
+                .id("talk-effort")
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{level} ▾"))
+                .child(self.controls.mark("talk:talk-effort"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Effort(of.clone()), false, window, cx)
+                }))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
+        )
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1062,8 +1149,6 @@ impl Workspace {
         // Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(subject, cx);
         let done = finish.pop_if(|_| self.model.finish(subject).is_some_and(|b| b.done));
-        // The agent goes on, its rail item with it.
-        let close = self.drawer_collapse("talk:talk-close", cx);
         // One line, the rest on hover with the facts.
         let tip: gpui::SharedString = match facts.is_empty() {
             true => title.clone().into(),
@@ -1094,8 +1179,7 @@ impl Workspace {
                     .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
-            .child(self.drawer_pull_button(cx))
-            .child(close);
+            .children(self.drawer_arrows(subject, cx));
         let prompt = prompt.map(|prompt| {
             let line = div().flex_1().min_w_0().truncate().child(prompt);
             div()
@@ -1177,8 +1261,7 @@ impl Workspace {
             .child(back)
             .child(muted("›".into()))
             .child(kind)
-            .child(self.drawer_pull_button(cx))
-            .child(self.drawer_collapse("talk:talk-close", cx));
+            .children(self.drawer_arrows(subject, cx));
         let task = div().flex_1().min_w_0().truncate().child(format!("Task: {}", face.about));
         let task = div().h(px(18.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(task);
         let status = transcript.and_then(|t| t.sub_status(&face.id)).unwrap_or_default();
@@ -1382,7 +1465,8 @@ impl Workspace {
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
             // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)));
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)))
+            .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {

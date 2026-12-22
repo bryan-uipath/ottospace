@@ -17,3 +17,8 @@ global-min-publish-age = "7 days"
 # `rust-version` (Cargo.toml) is a floor for building, not a cap on updates: newest versions,
 # whatever their own rust-version. Run `cargo update` on the latest stable.
 incompatible-rust-versions = "allow"
+
+# The worker for any Linux, static: linked by Rust's own linker, so a Mac builds it too
+# (`cargo build -p ottospace-worker --target x86_64-unknown-linux-musl`).
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

@@ -197,7 +197,7 @@ pub enum CameraStep {
         stamp: u64,
         view: Option<View>,
     },
-    /// Turned round the point looked at, in degrees.
+    /// Turned, in degrees (`View::orbited`).
     Orbit {
         yaw: f32,
         pitch: f32,
@@ -209,7 +209,8 @@ pub enum CameraStep {
         dz: f32,
         up: f32,
     },
-    /// Nearer by `factor` (under 1: in), keeping `about` (plan units from the city's middle).
+    /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
+    /// 1: out, back to that middle).
     Zoom {
         factor: f32,
         about: [f32; 2],
@@ -1203,6 +1204,7 @@ mod tests {
     fn a_task_that_joined_a_space_floats_on_its_city() {
         let mut m = task_in_app();
         m.update(Action::OpenCompose { text: "second".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!(m.space_tasks(&Owner::Task { id: 1 }), [1, 2], "task 2 joined task 1's space");
         m.update(Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System));
@@ -1218,6 +1220,7 @@ mod tests {
         let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![app, web] });
         m.update(Action::OpenCompose { text: "third >web".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert!(m.space_tasks(&Owner::Task { id: 1 }).contains(&3), "task 3 joined task 1's space");
         assert_eq!(m.task_worktree(3), Some("/code/web"));

@@ -1,6 +1,7 @@
 //! Claude Code. Transcripts: `<config dir>/projects/<slugged cwd>/<session id>.jsonl`.
 //! Live processes: `<config dir>/sessions/<pid>.json`. Schema seen in Claude Code 2.1.322.
 
+use ottospace_core::model::call_rows;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -505,7 +506,13 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let diff = cursor.edits.then(|| ottospace_core::diff::claude(tool, &block["input"])).flatten();
         let gist = cursor.edits.then(|| ottospace_core::gist::claude(tool, &block["input"])).flatten();
         let label = station::tool_label(tool);
-        let detail = cursor.words.then(|| ottospace_core::glance::call_detail(tool, &block["input"])).flatten();
+        // The input whole where its row is read from it (`call_rows::SPECIAL`) and it has no words of its own.
+        let whole = call_rows::special(&label).is_some_and(|special| special.keeps == call_rows::Keeps::Input);
+        let whole = whole.then(|| block["input"].to_string());
+        let detail = cursor
+            .words
+            .then(|| ottospace_core::glance::call_detail(tool, &block["input"]).or(whole.as_deref()))
+            .flatten();
         let cut = |detail| ottospace_core::transcript::cut(detail, ottospace_core::glance::MAX_DETAIL);
         let detail = detail.map(|detail| ottospace_core::transcript::Text::new(cut(detail)));
         emit(What::ToolStart { id: id.clone(), tool: label, station, summary: summary.clone(), detail, diff, gist });
@@ -857,7 +864,11 @@ mod tests {
             { "type": "tool_use", "id": "r", "name": "Read", "input": { "file_path": "/w/a.rs" } },
             { "type": "tool_use", "id": "b", "name": "Bash", "input": { "command": "rg -n loop src" } },
             { "type": "tool_use", "id": "l", "name": "Bash", "input": { "command": long } },
-            { "type": "tool_use", "id": "t", "name": "TodoWrite", "input": { "todos": [] } }]);
+            { "type": "tool_use", "id": "t", "name": "TodoWrite", "input": { "todos": [] } },
+            { "type": "tool_use", "id": "m", "name": "mcp__ottospace_task__agent_memory",
+              "input": { "key": "k", "note": "n", "scope": "repo" } },
+            { "type": "tool_use", "id": "w", "name": "mcp__ottospace_task__web_open",
+              "input": { "url": "https://example.com/a" } }]);
         let record = serde_json::json!({ "type": "assistant", "message": { "id": "m", "content": blocks } });
         let read = |mut cursor: Cursor| {
             let mut events = Vec::new();
@@ -868,13 +879,18 @@ mod tests {
             });
             details.collect::<Vec<_>>()
         };
-        assert_eq!(read(Cursor::with_edits()), [None, None, None, None]);
+        assert_eq!(read(Cursor::with_edits()), [None, None, None, None, None, None]);
         let seen = read(Cursor::with_words());
         assert_eq!(
             (seen[0].as_deref(), seen[1].as_deref(), &seen[3]),
             (Some("/w/a.rs"), Some("rg -n loop src"), &None)
         );
         assert_eq!(seen[2].as_ref().map(String::len), Some(ottospace_core::glance::MAX_DETAIL), "cut");
+        // A memory save's input whole: its row reads it again from the file.
+        let memory =
+            seen[4].as_deref().map(|d| ottospace_core::memory::row(d, ottospace_core::transcript::Call::Done, None));
+        assert_eq!(memory.flatten().map(|row| row.0).as_deref(), Some("Remembered · this repository"));
+        assert_eq!(seen[5].as_deref(), Some(r#"{"url":"https://example.com/a"}"#), "a page opened, to open again");
     }
 
     #[test]

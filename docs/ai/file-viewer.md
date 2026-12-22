@@ -28,6 +28,8 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
   says where a motion goes. ⌃G or Edit: `Effect::EditFile`, the user's editor in a terminal beside
   the viewer, run as Open Settings runs it (`Terminal::edit`); none on a picture, by its name (`viewer_editable`).
+  With `editor` on, Edit is not drawn where the viewer is typed into in place (`viewer_edit_shown`);
+  a diff's Edit, or ⌃G, opens its after beside it, in the editor.
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose
   links: a chat's, judged in its repository; a viewer's, in its file's folder), with larger caps
   (`markdown::FILE`); code and text as a virtual list of lines with numbers; a picture.
@@ -75,7 +77,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   the main thread: kept as the lexer's (or plain).
 - **Title menu** (`MenuOf::Title`): a viewer's or an agent's page's (`Page::File`) header title is
   a button, its full path (`~/…`) in a tooltip; the user's click (only theirs: `TITLE_USERS`) opens
-  Copy path, Reveal in Finder and, for a page, Open in browser (`Effect::OpenFileInBrowser`; a test
+  Copy path, Reveal in Finder and, for a page or a picture, Open in browser (`Effect::OpenFileInBrowser`; a test
   run counts `counts.browser_opens`, opens none). A press that moves drags the pane, as before.
 - **Kept** in `layout.json` (and marks, workspaces) as `RecordKind::File { path, top }`.
 - **B, the fixture**: `crates/ottospace/tests/fixtures/markdown/fixture.md` and `checker.png`.
@@ -89,6 +91,14 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   (`Action::ViewerText`) after `ViewerRead`, and pointer events as `ViewerPoint { line, column }`
   (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
   (`Effect::ViewerScroll`). ⌘C is the user's (`clip::Verb::Copied`).
+- **Motion** (`editor`, row 5): the model moves at once; the shell eases what is drawn
+  (`viewer::Motion`, `glide`, one damped spring in closed form, ζ 0.72: a retarget keeps its place
+  and speed, a move lands past its place by under 4% of it, never drawn past the file's ends): the caret glides from where
+  it is painted (an edit or a drag snaps),
+  `ViewerScroll` eases the list's offset (an edit's follow snaps; the wheel takes over mid-way),
+  and the text scrolls sideways to keep the caret `glide::MARGIN` from either edge. The core is
+  told where an eased scroll ends, never where it is on the way. Reduce Motion or `editor` off: at
+  once. `counts.editor_frames`: none at rest.
   State: `cursor` (head) and `selection` (`[anchor, head]`, only when not empty), byte offsets.
 - **Editing** (`editor`, row 3): `model/editing.rs` keeps a `Doc` per file, by its real path
   (`ViewerText`'s `file`, the shell's `canonicalize`: a link and its target are one), shared by

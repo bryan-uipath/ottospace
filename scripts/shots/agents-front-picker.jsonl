@@ -1,0 +1,14 @@
+# The bar over an agent's file (✎ in Agents), its model picker open: made-up `bob`'s
+# runner's models, `default` first; a pick writes the file's frontmatter, the rest kept.
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6.3-astra\neffort: high\n---\n\nYou are Bob. Review pull requests in depth.\n","first":true}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"agents"}
+{"until":"agents_bar.rows.3","exists":true}
+{"settle":500}
+{"hover":"agent-edit:@bob"}
+{"settle":300}
+{"click":"agent-edit:@bob"}
+{"settle":800}
+{"click":"agent-front:1:model"}
+{"settle":400}
+{"shot":"model"}

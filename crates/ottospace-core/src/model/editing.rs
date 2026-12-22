@@ -91,6 +91,11 @@ fn counted(buffer: &Buffer) -> u32 {
 /// `view` after its text changed: its lines counted again, its marks and picked rows within them.
 fn recounted(view: &mut Viewer, buffer: &Buffer) {
     let lines = counted(buffer);
+    // Its end as far again as the lines it gained or lost, until the shell tells it: a follow
+    // after an undo reaches the lines it brought back.
+    if let (Read::Shown { lines: was }, Some(most)) = (&view.read, view.most) {
+        view.most = Some((most + lines).saturating_sub(*was));
+    }
     view.read = Read::Shown { lines };
     view.marked = view.marked.and_then(|at| at.within(lines));
     if view.select.is_some_and(|[a, b]| a.max(b) >= lines) {
@@ -266,6 +271,11 @@ impl Model {
         }
     }
 
+    /// Replace `over` in viewer `id`'s text with `text`, one undo step of its own.
+    pub(super) fn viewer_replace(&mut self, id: PaneId, over: Range<usize>, text: &str, effects: &mut Vec<Effect>) {
+        self.change(id, over, text, Run::Alone, false, effects);
+    }
+
     /// `over` replaced by `text` in viewer `id`, joining the open undo step if `run` goes on
     /// from it; the caret after it (`mark`: what landed is the input method's, marked).
     fn change(&mut self, id: PaneId, over: Range<usize>, text: &str, run: Run, mark: bool, effects: &mut Vec<Effect>) {
@@ -306,7 +316,7 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
-            if let Some(top) = view.follow(line) {
+            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }
@@ -588,6 +598,8 @@ mod tests {
         assert_eq!(text(&m, id), "a\r\n    let x = 1;\r\n", "over `\\r\\n` at once");
         keys(&mut m, &["alt-backspace"]);
         assert_eq!(text(&m, id), "a\r\n    let x = \r\n", "⌥⌫: the word and what follows it");
+        keys(&mut m, &["cmd-z", "ctrl-w"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = \r\n", "⌃W: as ⌥⌫");
         // ⌦ a space, ⌥⌦ to `let`'s end; Tab indents as the file does (its least indent, 1: two spaces).
         keys(&mut m, &["cmd-left", "delete", "alt-delete", "tab"]);
         assert_eq!(text(&m, id), "a\r\n   x = \r\n");

@@ -2,7 +2,9 @@
 
 A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
 `window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
-`layout_undo` and `app_open` (2026-12-21). Not yet: the grants' UI, `displays`' free regions.
+`layout_undo` and `app_open` (2026-12-21), and the grants' UI: the status bar's robot, kept in
+`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
+pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -134,7 +136,7 @@ POST say (a voice device) ────────────────┘
 ```
 
 - **The key**: `ask_key`, as `capture_key` is set (modifiers and a key, `"off"`). Behind a flag
-  (`ask`) until the owner is happy with it. Default `alt-space` (⌥Space, the owner's pick; not
+  (`ask`) until the owner was happy with it (retired 2026-12-21: always on). Default `alt-space` (⌥Space, the owner's pick; not
   ⌘Space, Spotlight's). Global, from any app, as Capture's is: held, it no longer types a
   non-breaking space, and the ChatGPT app or Raycast may want it too (then set another).
 - **Right ⌥ dictates into the open panel**, as into the new-task box: dictation's key is read only
@@ -201,8 +203,8 @@ come first.
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped on close. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
-   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. With `ask` on,
-   ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
+   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
+   returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
    and the meter), waiting, the proposal (what, to which task, the exact words) or the line. Esc
@@ -270,7 +272,7 @@ come first.
    only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
    Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
    message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
-   why. A proposal whose own task was dismissed, or any with Ask off, shows none (its Send is gone).
+   why. A proposal whose own task was dismissed shows none (its Send is gone).
    Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
    ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
@@ -295,6 +297,8 @@ come first.
    that job, and stage 5 waits.
 5. **A pane points at a window** instead of holding it (a slot as a reference); then live
    placement and parking go. Only once stage 4 said yes.
+   The app pane goes after #1300 and agents reading and acting on desktop windows (stages 2 to 4,
+   or `app_*` taking a window id) (owner, 2026-12-21): [remove-app-pane.md](remove-app-pane.md).
 
 ## Open questions for the owner
 

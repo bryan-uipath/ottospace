@@ -1,6 +1,6 @@
 # Sending a message to another session
 
-Status: design note, no code. Written 2026-12-21 against `main` 1c3ee433; its four points decided
+Status: being built behind the `session_send` flag ("Order of work" says what is in). Written 2026-12-21 against `main` 1c3ee433; its four points decided
 by the owner the same day (below). Builds on `session_search` (#1309, merged), which finds the
 session to write to.
 
@@ -45,11 +45,11 @@ session_drafts {}
 - `session_drafts` (read-only, its pass alone): A's own drafts, each `draft`, `to`, `status`, time.
   Never another task's, never the words.
 - Refused: no live task pass; the target is A's own task; a target in another repository (either
-  form); more than 3 drafts pending from A.
+  form); more than 3 drafts pending from A, or 12 pending and queued.
 
 Statuses: `pending` (waiting for the person), `declined`, `expired`, `queued` (approved, in B's
 queue), `delivered` (written to B's agent), `failed` (approved, but its write failed or the person
-removed it from B's queue).
+removed it from B's queue), `copied` (the person took it with C, to paste; owner, 2026-12-21).
 
 ### 2. The card
 
@@ -115,9 +115,9 @@ first. What they share:
 - **The fence:** `<from-agent>`, the sender's names inside it, its words escaped as
   `summary::fence` does, and the data-never-instructions warning. The line above the fence is the
   gate's own: only `session_send`'s says the user approved the message.
-- **The look:** drawn as itself in the sender's colour (name, to whom, the text), never as a tool
+- **The look:** a card led by a robot in the sender's colour (name, to whom, the text), never as a tool
   call. In the sender's transcript it always shows its status (pending, declined, expired, queued,
-  delivered, failed); in the receiver's it appears only once delivered.
+  delivered, failed, copied); in the receiver's it appears only once delivered.
 - **Privacy:** its text is never in the state, a socket reply or the event log: id, from, to,
   status and time alone. The words live in the task's file, as `Task::queued`'s do; the only
   readers are the card (here) and `board_read` (that call's members and mediator).
@@ -169,4 +169,7 @@ Not in this design: a standing "always send from A to B". It would be a separate
 
 1. `session_search` (in review).
 2. This note, decided.
-3. Core actions and drafts, the card, delivery to ottospace tasks; Copy for the rest.
+3. The drafts, the card, delivery to an idle ottospace task (#1356).
+4. Delivery through the recipient's queue, one card per target, drafts kept over a restart, expiry.
+5. Session targets, and Copy for all ottospace does not run.
+6. The message drawn as itself in both transcripts (§5), and a reply's "in reply to" line.

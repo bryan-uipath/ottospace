@@ -274,13 +274,38 @@ pub fn dirs_of(dir: &Path, home: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     Ok(dirs.into_iter().filter(|d| d == root || (common.is_some() && crate::git::common_dir(d) == common)).collect())
 }
 
+/// The folder and title of `reader`'s session `id`, if it is one a search of `dirs` would read:
+/// `dirs_of` the asking task's folder.
+pub fn session_in(
+    reader: &dyn SessionReader,
+    dirs: &[PathBuf],
+    id: &str,
+) -> io::Result<Option<(PathBuf, Option<String>)>> {
+    let found = reader.sessions(dirs)?.into_iter().find(|s| s.id == id && own(&s.cwd, dirs));
+    Ok(found.map(|session| (session.cwd.clone(), reader.title(&session))))
+}
+
+/// One repository holds both folders: their nearest `.git` leads to one shared folder, so a
+/// worktree counts as its repository and a repository inside another does not. The same folder
+/// outside a repository is one too.
+pub fn same_repository(a: &Path, b: &Path) -> bool {
+    let of = |dir: &Path| {
+        let dir = dir.canonicalize().ok()?;
+        let root = dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
+        Some(root.map_or(dir, |root| crate::git::common_dir(&root).unwrap_or(root)))
+    };
+    of(a).zip(of(b)).is_some_and(|(a, b)| a == b)
+}
+
 /// `cwd` is in one of `dirs` and no repository of its own sits between: the folders from `cwd` up
-/// to its checkout (the longest of `dirs` it is in), that checkout left out, have no `.git`.
+/// to its checkout (the longest of `dirs` it is in), that checkout left out, have no `.git`. Its real
+/// folder is of that repository too: a link in it may lead to another's.
 fn own(cwd: &Path, dirs: &[PathBuf]) -> bool {
     let Some(top) = dirs.iter().filter(|d| cwd.starts_with(d)).max_by_key(|d| d.as_os_str().len()) else {
         return false;
     };
-    !cwd.ancestors().take_while(|a| a != top).any(|a| a.join(".git").exists())
+    let linked = cwd.canonicalize().is_ok_and(|real| real != cwd && !same_repository(&real, top));
+    !linked && !cwd.ancestors().take_while(|a| a != top).any(|a| a.join(".git").exists())
 }
 
 #[cfg(all(test, unix))]
@@ -450,6 +475,27 @@ mod tests {
         assert!(find(&w, "nothing-matches-this", MAX_HITS, &[]).hits.is_empty());
     }
 
+    /// One session's place, for `session_send`: found only where a search would read it.
+    #[test]
+    fn a_session_is_placed_in_its_repository_alone() {
+        let w = world("place");
+        let of = |reader: &dyn SessionReader, id| session_in(reader, std::slice::from_ref(&w.repo), id).unwrap();
+        assert_eq!(of(&w.claude, C2).map(|(cwd, _)| cwd), Some(w.repo.join("src")));
+        assert_eq!(of(&w.codex, X1).map(|(cwd, _)| cwd), Some(w.repo.clone()));
+        for id in [C3, C4, X1, "", "../x"] {
+            assert_eq!(of(&w.claude, id), None, "{id}");
+        }
+        assert_eq!(of(&w.codex, X2), None);
+        // A link in the repository to another one's folder.
+        let (other, link) = (w.repo.join("vendor/lib"), w.repo.join("shared"));
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        fs::create_dir_all(w.repo.join(".git")).unwrap();
+        let config = w._root.0.join("claude");
+        claude_session(&config, &link, "aaaaaaaa-0000-4000-8000-000000000005", "zebracorn linked", "x", "");
+        assert!(find(&w, "zebracorn linked", MAX_HITS, &[]).hits.iter().all(|h| !h.session.ends_with('5')));
+        assert_eq!(of(&w.claude, "aaaaaaaa-0000-4000-8000-000000000005"), None);
+    }
+
     #[test]
     fn a_query_is_words() {
         assert_eq!(terms("Auth: token refresh, token").unwrap(), ["auth", "token", "refresh"]);
@@ -524,6 +570,29 @@ mod tests {
             fs::write(admin.join(name).join("commondir"), "../..\n").unwrap();
         }
         fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.join("wt").display())).unwrap();
+        // One repository: its worktree too; never another, nor one nested in it.
+        let nested = app.join("vendor/lib");
+        fs::create_dir_all(&nested).unwrap();
+        repo_at(&nested);
+        assert!(same_repository(&app.join("src"), &wt));
+        assert!(!same_repository(&app, &other) && !same_repository(&app, &nested));
+        // A folder whose `.git`, a file or a link, points into a repository that does not name it.
+        let [file, link, wt_link] = ["file", "link", "wt-link"].map(|name| root.0.join(name));
+        [&file, &link, &wt_link].iter().for_each(|dir| fs::create_dir_all(dir).unwrap());
+        fs::copy(wt.join(".git"), file.join(".git")).unwrap();
+        std::os::unix::fs::symlink(app.join(".git"), link.join(".git")).unwrap();
+        std::os::unix::fs::symlink(wt.join(".git"), wt_link.join(".git")).unwrap();
+        // Its own entry's folder, gone, now links to it: the entry still names another folder.
+        fs::copy(admin.join("wt/commondir"), admin.join("gone/commondir")).unwrap();
+        let old = root.0.join("old");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(admin.join("gone/gitdir"), old.join(".git").display().to_string()).unwrap();
+        fs::write(file.join(".git"), format!("gitdir: {}\n", admin.join("gone").display())).unwrap();
+        std::os::unix::fs::symlink(file.join(".git"), old.join(".git")).unwrap();
+        for dir in [file, link, wt_link, old] {
+            assert!(!same_repository(&app, &dir) && !same_repository(&wt, &dir), "{dir:?}");
+            assert_eq!(dirs_of(&dir, Some(&home)).unwrap(), [dir]);
+        }
         assert_eq!(dirs_of(&app, Some(&home)).unwrap(), [app, wt]);
     }
 }

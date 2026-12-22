@@ -1,0 +1,11 @@
+{"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
+# The drawer foot: the effort chip beside the model's (the worker's `default_effort`, high), for a
+# model its CLI lists levels for (Opus 5.6, its stand-in's). Before: none. Its menu: `effort-menu`.
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.model","is":"claude-opus-5-6"}
+{"settle":300}
+{"shot":"foot"}

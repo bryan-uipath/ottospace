@@ -26,6 +26,11 @@ impl Rng {
         (self.next() % n.max(1) as u64) as usize
     }
 
+    /// A number from `from` up to `to`.
+    pub(crate) fn within(&mut self, from: f32, to: f32) -> f32 {
+        from + (to - from) * (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
     /// True one time in `n`.
     pub(crate) fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0

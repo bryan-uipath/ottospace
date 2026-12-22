@@ -450,6 +450,13 @@ impl Model {
                 at = group.items.end;
                 continue;
             }
+            // An agent's message, sent or received: neither a call nor the user's words.
+            if let Some(m) = crate::chat_page::message_row(self, &chat.subject, items[at]) {
+                let status = m.status.map(|status| format!(" · {status}")).unwrap_or_default();
+                entries.push(Line::Note { text: format!("{}{status}: {}", m.who, m.text) });
+                at += 1;
+                continue;
+            }
             let line = match &items[at].entry {
                 Entry::User { text, .. } => Some(match chat.asked.as_ref().filter(|(id, _)| *id == items[at].id) {
                     Some((_, parts)) => user_line(parts),
@@ -481,7 +488,9 @@ impl Model {
     fn remote_waiting(&self, chat: Option<&super::chat::Chat>, task: TaskId) -> Vec<Waiting> {
         let held = chat.and_then(|chat| chat.queued.clone()).map(|text| Waiting { id: None, text });
         let queue = self.queue_of(&Subject::Task(task)).iter();
-        held.into_iter().chain(queue.map(|q| Waiting { id: Some(q.id), text: q.text.clone() })).collect()
+        // Another agent's by its row's line: never as the user's words.
+        let text = |q: &crate::tasks::Queued| q.draft.map_or_else(|| q.text.clone(), |_| self.queued_line(q));
+        held.into_iter().chain(queue.map(|q| Waiting { id: Some(q.id), text: text(q) })).collect()
     }
 
     /// Task `task`'s workspace: each pane of its space's tabs in reading order, with its own
@@ -593,8 +602,7 @@ impl Model {
         if !grants.control && self.remote_unasked(task) {
             return Err(Refused::Unasked);
         }
-        let used: usize = self.queue_of(&subject).iter().map(|queued| queued.text.chars().count()).sum();
-        if used + text.chars().count() > super::chat::MAX_QUEUE {
+        if !self.queue_room(&subject, text) {
             return Err(Refused::Full);
         }
         Ok(())
@@ -1300,6 +1308,7 @@ mod tests {
             next_fire: Some(9),
             model: None,
             agent: None,
+            effort: None,
             permission: Some(BYPASS.into()),
             body: "Made up.".into(),
             hash: "h1".into(),

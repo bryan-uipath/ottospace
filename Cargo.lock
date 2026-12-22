@@ -2722,7 +2722,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/bryan-uipath/gpui?rev=097092d4c3095aaf6b9744165e06c11aa9ffbc14#097092d4c3095aaf6b9744165e06c11aa9ffbc14"
+source = "git+https://github.com/bryan-uipath/gpui?rev=f99bf5d1e2d5a4d1792bf20ab77693d5469933e0#f99bf5d1e2d5a4d1792bf20ab77693d5469933e0"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
@@ -4673,6 +4673,7 @@ dependencies = [
  "ottospace-remote",
  "ottospace-routines",
  "ottospace-sessions",
+ "ottospace-worker-core",
  "pollster 1.0.3",
  "psl",
  "pulldown-cmark",
@@ -4821,6 +4822,7 @@ name = "ottospace-worker-window"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "ottospace-link",
  "ottospace-worker-core",
  "serde_json",
 ]

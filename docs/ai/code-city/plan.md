@@ -244,8 +244,9 @@ rise's share as a uniform and each box's start as an instance value: nothing is 
 scene is made once (the picture's thread keeps the last). Frames measured offscreen: release at
 most 6 ms at 2,000 files and 8 ms at 20,000; a dev build 6 and 23 ms (load average 18 to 40).
 A frame of the rise rendered slower than 12 ms ends it for that city: its standing picture fades
-in over 250 ms instead. Reduce Motion: at once. No frames at rest (`counts.city_rise_frames`,
-`counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
+in over 250 ms instead. It plays once a folder, its clock from its first frame made (a slow layout
+uses up none of it; `counts.city_rises`). Reduce Motion: at once. No frames at rest
+(`counts.city_rise_frames`, `counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
 again paints its city at once, with no rise. `scripts/bench`: `city_2000_ms`, `city_20000_ms`.
 
 ## The camera (built by the user's pointer, slice 7; following navigation proposed)
@@ -257,7 +258,8 @@ in the layout file (`layout.json`'s `cameras`, a moved one only) so a restart sh
 moved by `Action::CityCamera` from the user only (a client's is refused), clamped (pitch 12° to
 80°, zoom 0.05 to 1, the point looked at over the plan; checked by the property test). The shell
 translates: a middle drag pans by the ground under the pointer (`Camera::ground`), the wheel's
-lines zoom about it, a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
+lines zoom in about it (out: back to the city's middle, there at the whole city; from 0.95 out a
+turn is about that middle too, wherever it was panned), a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
 ⌥ turns, ⌘ zooms (GPUI 0.2.2 delivers no pinch or rotate). Esc during a drag cancels it to where
 it began (`Grab`, `Cancel`); a moved camera shows a quiet "Reset view" button at the place's
 corner, which brings back the fitted view, eased over 200 ms (at once under Reduce Motion;

@@ -201,6 +201,19 @@
     return r;
   }
 
+  // A call whose row leads somewhere (`call_rows::Link`): what it did, how it stands; a click goes there.
+  function link(c) {
+    const l = c.link, r = el("div", "call proof" + (c.sub ? " sub" : ""));
+    r.dataset.row = c.id;
+    ctl(r, "chat-row:" + key + ":" + c.id);
+    r.appendChild(el("span", "plead", l.mark));
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words", l.label));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur" + (l.lit ? " lit" : ""), l.said));
+    return r;
+  }
+
   // A proof row's lead becomes its picture once the app sent it.
   function pictured(root) {
     for (const s of root.querySelectorAll(".plead[data-proof]")) {
@@ -213,6 +226,7 @@
 
   function call(c) {
     if (c.proof) return proof(c);
+    if (c.link) return link(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);
@@ -297,6 +311,7 @@
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
+      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); d.appendChild(b); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);
@@ -654,12 +669,12 @@
     return d;
   }
 
-  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
-  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
+  // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
     const d = el("div", "c8-menu c8-up");
     const h = el("div", "h");
-    h.appendChild(el("span", null, "Model"));
+    h.appendChild(el("span", null, m.head));
     d.appendChild(h);
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
@@ -678,6 +693,24 @@
       d.appendChild(i);
     });
     d.appendChild(el("div", "c8-mf", m.foot));
+    d.addEventListener("scroll", report, { passive: true });
+    return d;
+  }
+
+  // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
+  function mentionEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
+      i.dataset.mention = n;
+      i.appendChild(el("span", "ck"));
+      const nm = el("span", "nm", r.name);
+      if (r.colour) { const dot = el("span", "c8-dot"); dot.style.background = r.colour; nm.prepend(dot); }
+      nm.appendChild(el("small", null, m.details[n]));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
     d.addEventListener("scroll", report, { passive: true });
     return d;
   }
@@ -943,7 +976,8 @@
       const acts = el("span", "acts");
       const edit = ctl(el("span", "ib", "✎"), "talk:queue-edit:" + r.id); edit.title = "Back in the composer, unsent"; edit.dataset.queue = r.id; edit.dataset.edit = "1";
       const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
-      acts.appendChild(edit); acts.appendChild(x);
+      if (r.edit) acts.appendChild(edit); // an agent's words are never the user's to edit
+      acts.appendChild(x);
       item.appendChild(acts);
       list.appendChild(item);
     });
@@ -986,7 +1020,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts" };
+  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -1044,7 +1078,7 @@
       const p = ctl(el("span", "pick" + cls), id);
       // The clock's mark is a clock, never typed.
       if (mark === "~") p.appendChild(icon("clock", "m ti"));
-      else if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      else if (mark && mark !== "!") p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
@@ -1054,8 +1088,8 @@
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.worktree != null) {
-        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+      if (p.mark === ">" && t.place) {
+        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
         w.lastChild.textContent = "⇄";
         w.dataset.act = "worktree";
       }
@@ -1115,7 +1149,9 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
-    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
+    if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
@@ -1162,6 +1198,11 @@
     if (menu) {
       foot.appendChild(menuEl(menu));
       // A long menu scrolls: the keys' row kept in view.
+      const cur = foot.querySelector(".c8-mi.cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
+    if (f.mention && !menu) {
+      foot.appendChild(mentionEl(f.mention));
       const cur = foot.querySelector(".c8-mi.cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
@@ -1826,10 +1867,11 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || cp || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
+    if (act || q || b || cp || o || img || c || k || mi || mn || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
+    if (mn) return post({ t: "mention", n: +mn.dataset.mention });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });
