@@ -11422,7 +11422,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
-            .children(segments.awake)
+            .child(segments.awake)
     }
 }
 

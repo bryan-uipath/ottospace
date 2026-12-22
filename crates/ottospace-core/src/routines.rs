@@ -1193,7 +1193,7 @@ mod tests {
         use crate::transcript::{Event, Outcome};
         let mut m = Model::default();
         // Not of stay awake: its hold on an armed run due would join the effects.
-        m.features = m.features.with(crate::features::Feature::Awake, false);
+        m.awake.mode = crate::awake::Mode::Off;
         let set = |last_due| Action::SetRoutines {
             dir: Some("/r".into()),
             listed: vec![Routine { last_due, ..cron("ci", Some(60_000)) }],
@@ -1619,7 +1619,7 @@ mod tests {
         use crate::tasks::State;
         let mut m = Model::default();
         // Not of stay awake: its hold on a working agent would join the effects.
-        m.features = m.features.with(crate::features::Feature::Awake, false);
+        m.awake.mode = crate::awake::Mode::Off;
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
         let ask = Action::RoutineReport { name: "ci".into() };
@@ -2102,7 +2102,7 @@ mod tests {
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.next_due(), Some(3_600_000), "ticks as it comes within 12 hours");
         m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
-        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock until its agent works");
+        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock");
         m.update(Action::RoutinesPause { on: true, now: 3_600_000 });
         assert_eq!(m.awake.held, Hold::None, "paused: nothing runs");
     }

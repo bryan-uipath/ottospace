@@ -17,7 +17,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
-const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13772,14 +13771,14 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
         o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}));
         o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone()
     };
-    let otto = Otto::launch_with("awake", &[AWAKE]);
+    let otto = Otto::launch("awake");
     assert_eq!(holds(&otto), 1, "on the adapter: held");
     drop(otto);
-    let otto = Otto::launch_with("awake-battery", &[AWAKE, ("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
+    let otto = Otto::launch_with("awake-battery", &[("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
     assert_eq!(holds(&otto), 0, "on battery: none");
     drop(otto);
     let home = user_folder("awake-off", &json!({"awake": "off"}).to_string());
-    let otto = Otto::launch_with("awake-off", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("awake-off", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(holds(&otto), 0, "off in the settings: none");
     drop(otto);
     // A task kept at work from the run before holds with no step of the user's.
@@ -13787,7 +13786,7 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
     std::fs::create_dir_all(home.join("tasks")).unwrap();
     let task = json!({"id": 1, "title": "made-up fix", "state": "running"});
     std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
-    let otto = Otto::launch_with("awake-restored", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("awake-restored", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let counted = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone();
     otto.wait_for("the restored task's hold", |o| Some(counted(o)).filter(|n| *n == 1));
 }
@@ -13796,7 +13795,7 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
-    let otto = Otto::launch_with("awake-cup", &[AWAKE]);
+    let otto = Otto::launch("awake-cup");
     let cup = |o: &Otto| o.drawn()["status_bar"]["awake"].clone();
     let shown = otto.wait_for("the cup", |o| Some(cup(o)).filter(|c| c["rect"].is_array()));
     assert_eq!((&shown["mode"], &shown["held"], &shown["left"]), (&json!("auto"), &json!("none"), &Value::Null));
@@ -13811,21 +13810,24 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
     let menu = open(&otto);
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     let rows = ["Off", "✓ Auto · nothing at work or due", "On for 1 hour", "On for 4 hours", "On for 8 hours"];
-    assert_eq!(labels, [&rows[..], &["✓ Keep screen unlocked"]].concat(), "{menu}");
+    assert_eq!(labels, [&rows[..], &["Keep screen unlocked"]].concat(), "{menu}");
     assert!(rect(&menu["items"][5]["rect"])[1] < p[1], "opens above the bar: {menu}");
-    // On for 4 hours: held, the screen kept unlocked, its time left beside the cup.
+    // On for 4 hours: held, the screen free to lock by default, its time left beside the cup.
     otto.user_click(at(rect(&menu["items"][3]["rect"]), 0.5, 0.5));
     let on = otto.wait_for("on", |o| Some(cup(o)).filter(|c| c["mode"] == "on"));
-    assert_eq!((&on["held"], &on["left"]), (&json!("unlocked"), &json!("4h")), "{on}");
+    assert_eq!((&on["held"], &on["left"]), (&json!("system"), &json!("4h")), "{on}");
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["awake_holds"], 1);
-    assert!(open(&otto)["items"][3]["label"].as_str().unwrap().starts_with("✓ On for 4 hours · 4h left"));
+    // Keep screen unlocked: the display held on too.
+    otto.user_click(at(rect(&open(&otto)["items"][5]["rect"]), 0.5, 0.5));
+    otto.wait_for("unlocked", |o| Some(cup(o)).filter(|c| c["held"] == "unlocked"));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["awake_holds"], 2);
+    let menu = open(&otto);
+    assert!(menu["items"][3]["label"].as_str().unwrap().starts_with("✓ On for 4 hours · 4h left"), "{menu}");
+    assert_eq!(menu["items"][5]["label"], "✓ Keep screen unlocked", "{menu}");
     // Off: nothing holds.
     otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let off = otto.wait_for("off", |o| Some(cup(o)).filter(|c| c["mode"] == "off"));
     assert_eq!((&off["held"], &off["left"]), (&json!("none"), &Value::Null), "{off}");
-    drop(otto);
-    let otto = Otto::launch("awake-cup-off");
-    assert_eq!(otto.drawn()["status_bar"]["awake"], Value::Null, "no cup while its flag is off");
 }
 
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
@@ -13840,8 +13842,7 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     // Every 6 hours: always within 12, and no fire while the test runs but on the hour.
     let file = "---\nname: made-up-check\nmodel: claude\ntrigger:\n  cron: \"0 */6 * * *\"\n---\n\nMade-up check.\n";
     std::fs::write(dir.join("made-up-check.md"), file).unwrap();
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "awake")];
-    let otto = Otto::launch_with("awake-routine", &env);
+    let otto = Otto::launch_with("awake-routine", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
     let last = std::cell::Cell::new(None);
@@ -13853,7 +13854,7 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     assert_eq!(holds(&otto), 0, "not armed: nothing held");
     otto.user_click(arm);
     otto.wait_for("the run's hold", |o| Some(holds(o)).filter(|n| *n == 1));
-    // Awake, the screen free to lock: only a run's agent at work keeps it unlocked.
+    // Awake, the screen free to lock: only Keep screen unlocked, with a run's agent at work, holds it unlocked.
     let cup = otto
         .wait_for("the cup lit", |o| Some(o.drawn()["status_bar"]["awake"].clone()).filter(|c| c["held"] == "system"));
     otto.user_click(at(rect(&cup["rect"]), 0.5, 0.5));

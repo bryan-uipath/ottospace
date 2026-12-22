@@ -3410,7 +3410,7 @@ export interface Snapshot {
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
    * title); the agents of every workspace; the Mac's load (`usage`: its text,
    * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); Stay
-   * awake's ☕ (`awake`, null while its flag is off); how many steps a narrow window shortened them
+   * awake's ☕ (`awake`); how many steps a narrow window shortened them
    * (0 to 5).
    */
   status_bar: {
@@ -3440,7 +3440,7 @@ export interface Snapshot {
       mode: "off" | "auto" | "on";
       held: "none" | "system" | "unlocked";
       left: string | null;
-    } | null;
+    };
     shrink: number;
   };
   /**

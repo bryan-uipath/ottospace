@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
 use ottospace_core::awake::{Hold, Mode};
-use ottospace_core::features::Feature;
 use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part, Place, Usage, Widths};
@@ -184,7 +183,7 @@ pub struct Segments {
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
-    pub awake: Option<Stateful<Div>>,
+    pub awake: Stateful<Div>,
     pub fit: Fit,
 }
 
@@ -299,8 +298,7 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
-        // ☕ (`awake` flag), and a timed On's time left beside it, which may be left out.
-        let awake = self.model.features.on(Feature::Awake);
+        // ☕, and a timed On's time left beside it, which may be left out.
         let left = self.awake_left();
         let awake_left = left.as_ref().map_or(0., |text| width(window, text) + 6.);
         let widths = Widths {
@@ -314,17 +312,16 @@ impl Workspace {
             agents_short: width(window, &agents.text(true)),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + usize::from(awake);
+        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
         // The load's gap is in its width: it may be left out. So is the time left; the cup is not.
-        let cup = if awake { 12. } else { 0. };
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - cup;
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 12.;
         let fit = status_bar::fit(room, widths);
         Segments {
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
-            awake: awake.then(|| self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx)),
+            awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
             fit,
         }
     }
@@ -487,10 +484,9 @@ impl Workspace {
         }
     }
 
-    /// A timed On's time left, as the bar says it: `3h 12m`. None while the flag is off: no ☕.
+    /// A timed On's time left, as the bar says it: `3h 12m`.
     pub(crate) fn awake_left(&self) -> Option<String> {
-        let on = self.model.features.on(Feature::Awake);
-        self.model.awake.left(now_ms()).filter(|_| on).map(ottospace_core::calendar::span)
+        self.model.awake.left(now_ms()).map(ottospace_core::calendar::span)
     }
 
     /// ☕: lit while it holds, grey in Auto holding none, crossed out when Off; a timed On's time
@@ -580,13 +576,13 @@ impl Workspace {
                 "rect": rect,
                 "heaviest": self.model.heavy_lines(&self.status_heavy),
             })),
-            // Stay awake's ☕ while its flag is on: what holds, and a timed On's time left as drawn.
-            "awake": self.model.features.on(Feature::Awake).then(|| serde_json::json!({
+            // Stay awake's ☕: what holds, and a timed On's time left as drawn.
+            "awake": serde_json::json!({
                 "rect": self.controls.bounds("status:awake").map(crate::rect),
                 "mode": match self.model.awake.mode { Mode::Off => "off", Mode::Auto => "auto", Mode::On { .. } => "on" },
                 "held": match self.model.awake.held { Hold::None => "none", Hold::System => "system", Hold::Unlocked => "unlocked" },
                 "left": self.awake_left().filter(|_| !fit.awake_left_hidden),
-            })),
+            }),
             "shrink": fit.steps(),
         })
     }
