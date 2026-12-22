@@ -34290,6 +34290,70 @@ fn a_pane_a_call_opened_opens_again_from_its_row() {
     }
 }
 
+/// A task an agent filed (`task_new`) and a setting it proposed (`settings_propose`) are rows of their
+/// own: the user's click opens the setting's card while it waits, and the task's conversation.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_a_call_filed_and_a_setting_it_proposed_open_from_their_rows() {
+    let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
+        let name = if bin.is_some() { "filed-web" } else { "filed" };
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130010";
+        let line = |kind: &str, content: Value| {
+            json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
+                .to_string()
+        };
+        let call = |id: &str, tool: &str, input: Value, reply: Value| {
+            let end =
+                json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": reply.to_string()});
+            let start =
+                json!({"type": "tool_use", "id": id, "name": format!("mcp__ottospace_task__{tool}"), "input": input});
+            [line("assistant", start), line("user", end)].join("\n")
+        };
+        let turn = [
+            call("toolu_a", "task_new", json!({"line": "second >app"}), json!({"ok": true, "task": {"id": 2}})),
+            call(
+                "toolu_b",
+                "settings_propose",
+                json!({"key": "opacity", "value": 0.8, "why": "made-up"}),
+                json!({"ok": true, "status": "pending", "revision": 1}),
+            ),
+            json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+        ]
+        .join("\n");
+        let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
+        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let otto = match &bin {
+            Some(bin) => launch_web(bin, name, &env_refs),
+            None => launch_env(name, &env),
+        };
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+        otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(1);
+        let rows = otto.wait_for("both rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 2));
+        let (task, setting) = (rows[0].0.clone(), rows[1].0.clone());
+        let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+        let decisions = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["decisions"].clone();
+        // Nothing waits: its row opens nothing.
+        otto.user_click(middle(otto.control(&setting)));
+        assert_eq!(decisions(&otto), Value::Null);
+        let ask = json!({"cmd": "settings_propose", "key": "opacity", "value": 0.8, "why": "made-up"});
+        let revision = otto.call(ask)["revision"].clone();
+        otto.click(middle(otto.control(&setting)), 1);
+        assert_eq!(decisions(&otto), Value::Null, "a client's click");
+        otto.user_click(middle(otto.control(&setting)));
+        otto.wait_for("its card", |o| (decisions(o)["week"]["setting"] == revision).then_some(()));
+        otto.user_key("escape");
+        otto.wait_for("the conversation again", |o| o.control_opt(&task));
+        otto.user_click(middle(otto.control(&task)));
+        otto.wait_for("the task's conversation", |o| {
+            (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == 2).then_some(())
+        });
+    }
+}
+
 /// An agent's `agent_memory` calls in its transcript: each a quiet row of its own, a save's and a
 /// forget's, never their words in the state. Its Agents row's Memory opens its memory's file.
 #[test]

@@ -3221,10 +3221,12 @@ impl Workspace {
     pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
         use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
+        // One that leads nowhere now (its task dismissed) is an ordinary call.
+        let item = item.filter(|item| self.model.call_link(item, None).is_some());
         let Some(mut go) = item.and_then(go) else { return false };
         // No pane left on it: the file is read again.
-        let Go::Pane(opened) = &mut go;
-        if self.model.opened_pane(opened).is_none()
+        if let Go::Pane(opened) = &mut go
+            && self.model.opened_pane(opened).is_none()
             && let Opened::File { path, page } = opened
         {
             *page = self.draws_as_page(path);
