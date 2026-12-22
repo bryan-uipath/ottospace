@@ -948,7 +948,8 @@
       const acts = el("span", "acts");
       const edit = ctl(el("span", "ib", "✎"), "talk:queue-edit:" + r.id); edit.title = "Back in the composer, unsent"; edit.dataset.queue = r.id; edit.dataset.edit = "1";
       const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
-      acts.appendChild(edit); acts.appendChild(x);
+      if (r.edit) acts.appendChild(edit); // an agent's words are never the user's to edit
+      acts.appendChild(x);
       item.appendChild(acts);
       list.appendChild(item);
     });

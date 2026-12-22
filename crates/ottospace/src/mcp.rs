@@ -283,7 +283,7 @@ const TOOLS: [Tool; 44] = [
     },
     Tool {
         name: "session_drafts",
-        about: "Your drafts' statuses: pending, declined, expired, delivered, failed.",
+        about: "Your drafts' statuses: pending, declined, expired, queued, delivered, failed.",
         cmd: Some("session_drafts"),
         args: &[],
     },

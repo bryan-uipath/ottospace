@@ -941,6 +941,7 @@ function task(value: unknown, at: string): Task {
     ...(o.line === undefined ? {} : { line: str(o.line, `${at}.line`) }),
     ...(o.body === undefined ? {} : { body: str(o.body, `${at}.body`) }),
     ...(o.queued === undefined ? {} : { queued: num(o.queued, `${at}.queued`) }),
+    ...(o.drafts === undefined ? {} : { drafts: list(sessionDraft)(o.drafts, `${at}.drafts`) }),
     ...(o.images === undefined ? {} : { images: num(o.images, `${at}.images`) }),
     ...(o.handoff === undefined ? {} : { handoff: handoffSeen(o.handoff, `${at}.handoff`) }),
     created: orNull(num)(o.created, `${at}.created`),
@@ -1349,7 +1350,10 @@ export function sessionSendReply(value: unknown): SessionSendReply {
   return { ok: true, status: o.status, draft: num(o.draft, "draft") };
 }
 
-const draftStatus = oneOf(["pending", "declined", "expired", "delivered", "failed"] as const, "a draft's status");
+const draftStatus = oneOf(
+  ["pending", "declined", "expired", "queued", "delivered", "failed"] as const,
+  "a draft's status",
+);
 
 function sessionDraft(value: unknown, at: string): SessionDraft {
   const o = fields(value, at);

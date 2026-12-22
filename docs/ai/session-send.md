@@ -1,6 +1,6 @@
 # Sending a message to another session
 
-Status: design note, no code. Written 2026-12-21 against `main` 1c3ee433; its four points decided
+Status: being built behind the `session_send` flag ("Order of work" says what is in). Written 2026-12-21 against `main` 1c3ee433; its four points decided
 by the owner the same day (below). Builds on `session_search` (#1309, merged), which finds the
 session to write to.
 
@@ -169,4 +169,7 @@ Not in this design: a standing "always send from A to B". It would be a separate
 
 1. `session_search` (in review).
 2. This note, decided.
-3. Core actions and drafts, the card, delivery to ottospace tasks; Copy for the rest.
+3. The drafts, the card, delivery to an idle ottospace task (#1356).
+4. Delivery through the recipient's queue, one card per target, drafts kept over a restart, expiry.
+5. Session targets, and Copy for all ottospace does not run.
+6. The message drawn as itself in both transcripts (§5), and a reply's "in reply to" line.

@@ -1,7 +1,7 @@
 //! Messages an agent drafts for another task's agent (`session_send`, flag `session_send`): each
 //! waits for the user's ↵ on its card in Decisions. Design: `docs/ai/session-send.md`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::tasks::TaskId;
 
@@ -11,28 +11,32 @@ pub const MAX_TEXT: usize = 4_000;
 pub const MAX_WHY: usize = 280;
 /// How many drafts of one task may wait at once.
 pub const MAX_PENDING: usize = 3;
-/// How many decided drafts are kept for `session_drafts`, the newest.
-const KEPT: usize = 50;
+/// How many decided drafts a task keeps for `session_drafts`, the newest.
+const KEPT: usize = 20;
+/// How long a draft waits for the user, in ms: a day.
+pub const EXPIRES_MS: u64 = 24 * 60 * 60 * 1000;
 /// Why a client's or a timer's send or decline is refused.
 pub const USERS_ALONE: &str = "only the user sends or declines an agent's message";
 
 /// Where a draft is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Waiting for the user.
     Pending,
     Declined,
-    /// Its sender's or its recipient's task ended first.
+    /// Its sender's or its recipient's task ended first, or a day went by.
     Expired,
+    /// Approved: in the recipient's queue (`tasks::Queued::draft`).
+    Queued,
     /// Handed to the recipient's agent.
     Delivered,
-    /// Approved, but its agent never got it.
+    /// Approved, but its agent never got it, or the user took it off the queue.
     Failed,
 }
 
 /// What an agent gives: to whom, its words, and why the recipient needs them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Given {
     pub to: TaskId,
     pub text: String,
@@ -57,8 +61,9 @@ impl Given {
     }
 }
 
-/// A draft. Its words never change; they are on its card alone, never in the state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A draft. Its words never change; they are on its card and in its
+/// sender's task's file alone, never in the state (`seen`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub id: u64,
     pub from: TaskId,
@@ -90,45 +95,42 @@ impl Draft {
     }
 }
 
-/// Every draft of this run, oldest first. Not kept over a restart.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Drafts {
-    pub list: Vec<Draft>,
-    /// The last id given: never given twice.
-    last: u64,
+/// A task's drafts in the state: each as `Draft::seen`, never its words. Its file has them whole
+/// (`Task::file_json`).
+pub(crate) fn seen<S: serde::Serializer>(drafts: &[Draft], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(drafts.iter().map(Draft::seen))
 }
 
-impl Drafts {
-    pub fn get(&self, id: u64) -> Option<&Draft> {
-        self.list.iter().find(|d| d.id == id)
-    }
+/// Drafts read back from a task's file: one that is not whole (the state's copy) is left out,
+/// never its task.
+pub(crate) fn kept<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Draft>, D::Error> {
+    let each = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(each.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
+}
 
-    pub fn of(&self, from: TaskId) -> impl Iterator<Item = &Draft> {
-        self.list.iter().filter(move |d| d.from == from)
-    }
+/// `drafts` with the oldest decided gone past `KEPT`: a waiting or queued one never goes.
+pub(crate) fn trim(drafts: &mut Vec<Draft>) {
+    let done = |d: &Draft| !matches!(d.status, Status::Pending | Status::Queued);
+    let mut over = drafts.iter().filter(|d| done(d)).count().saturating_sub(KEPT);
+    drafts.retain(|d| {
+        let goes = over > 0 && done(d);
+        over -= usize::from(goes);
+        !goes
+    });
+}
 
-    pub fn pending(&self) -> impl Iterator<Item = &Draft> {
-        self.list.iter().filter(|d| d.status == Status::Pending)
-    }
-
-    pub(crate) fn add(&mut self, from: TaskId, name: String, dirs: [String; 2], given: Given, at: u64) {
-        self.last += 1;
-        self.list.push(Draft { id: self.last, from, name, dirs, given, at, status: Status::Pending });
-    }
-
-    pub(crate) fn set(&mut self, id: u64, status: Status) {
-        if let Some(draft) = self.list.iter_mut().find(|d| d.id == id) {
-            draft.status = status;
-        }
-        // The oldest decided go; a waiting one never does.
-        let decided = self.list.iter().filter(|d| d.status != Status::Pending).count();
-        let mut over = decided.saturating_sub(KEPT);
-        self.list.retain(|d| {
-            let goes = over > 0 && d.status != Status::Pending;
-            over -= usize::from(goes);
-            !goes
-        });
-    }
+/// `drafts` as read from task `from`'s file, which the user or a notes repository may edit: its
+/// own alone, each within a new one's limits, at most `MAX_PENDING` waiting.
+pub(crate) fn restored(from: TaskId, drafts: &mut Vec<Draft>) {
+    let mut waiting = 0;
+    // Its sender's name as a new draft has it: what the card shows is what is sent.
+    drafts.iter_mut().for_each(|d| d.name = crate::capture::plain(&d.name, crate::tasks::NAME_MOST));
+    drafts.retain(|d| {
+        let own = d.from == from && d.given.wrong().is_none();
+        waiting += usize::from(own && d.status == Status::Pending);
+        own && (d.status != Status::Pending || waiting <= MAX_PENDING)
+    });
+    trim(drafts);
 }
 
 #[cfg(test)]
@@ -171,16 +173,29 @@ mod tests {
         assert!(given("a", &"y".repeat(MAX_WHY + 1)).wrong().is_some());
     }
 
+    fn draft(id: u64, status: Status) -> Draft {
+        let (name, dirs) = (String::new(), Default::default());
+        Draft { id, from: 1, name, dirs, given: given("x", "w"), at: 0, status }
+    }
+
     #[test]
     fn the_oldest_decided_drafts_go_and_a_waiting_one_never_does() {
-        let mut drafts = Drafts::default();
-        let add = |drafts: &mut Drafts, text| drafts.add(1, String::new(), Default::default(), given(text, "w"), 0);
-        add(&mut drafts, "first");
-        for _ in 0..KEPT + 5 {
-            add(&mut drafts, "x");
-            drafts.set(drafts.last, Status::Declined);
-        }
-        assert_eq!(drafts.list.len(), KEPT + 1);
-        assert_eq!(drafts.pending().map(|d| d.id).collect::<Vec<_>>(), [1]);
+        let mut drafts = vec![draft(1, Status::Pending), draft(2, Status::Queued)];
+        drafts.extend((3..KEPT as u64 + 8).map(|id| draft(id, Status::Declined)));
+        trim(&mut drafts);
+        assert_eq!(drafts.iter().map(|d| d.id).take(3).collect::<Vec<_>>(), [1, 2, 8]);
+        assert_eq!(drafts.len(), KEPT + 2);
+    }
+
+    /// A file edited by hand brings no draft a new one could not be.
+    #[test]
+    fn a_file_brings_back_no_draft_that_would_be_refused() {
+        let mut drafts: Vec<Draft> = (1..=5).map(|id| draft(id, Status::Pending)).collect();
+        drafts[0].from = 9;
+        drafts[1].given.text = "a\u{202e}b".into();
+        drafts[2].name = format!("a\u{202e}\nb{}", "x".repeat(90));
+        restored(1, &mut drafts);
+        assert!(drafts[0].name.starts_with("a bxx") && drafts[0].name.chars().count() < 50, "{}", drafts[0].name);
+        assert_eq!(drafts.iter().map(|d| d.id).collect::<Vec<_>>(), [3, 4, 5]);
     }
 }
