@@ -53,6 +53,7 @@ pub mod filed;
 pub mod fill;
 pub mod fly;
 pub mod focus;
+pub mod front;
 #[cfg(test)]
 mod fuzz;
 pub mod gist;

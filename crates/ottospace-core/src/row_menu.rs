@@ -98,6 +98,8 @@ pub enum Item {
     /// The conversation's model menu: the task is handed, at the user's next message, to the one
     /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
+    /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
+    Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
@@ -176,6 +178,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
+            Item::Front(_) => "front",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
         }
@@ -226,6 +229,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
+            Item::Front(_) => "Front",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
         }
@@ -272,6 +276,8 @@ pub enum MenuOf {
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
     Back,
+    /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
+    Front(crate::model::PaneId, crate::front::Field),
 }
 
 impl From<ListRow> for MenuOf {
@@ -395,6 +401,10 @@ impl Model {
                     .chain((agents..all).map(Item::Persona))
                     .collect();
             }
+            MenuOf::Front(pane, field) => {
+                let count = self.front_choices(*pane, *field).len().min(u8::MAX.into());
+                return (0..count as u8).map(Item::Front).collect();
+            }
             MenuOf::Effort(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
@@ -510,6 +520,10 @@ impl Model {
                 format!("{check}{title}{place}")
             }
             // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::Front(at) => {
+                let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
+                self.front_label(*pane, *field, at)
+            }
             Item::AgentColour(colour) => {
                 let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
@@ -561,6 +575,7 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
@@ -726,6 +741,8 @@ impl Model {
             }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Its frontmatter set as the menu closes (`front_pick`).
+            (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
             (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
@@ -764,6 +781,11 @@ impl Model {
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.agent_colour(key, *colour, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Front(pane, field), selected, items, .. }) = &menu
+            && let Some(Item::Front(at)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.front_pick(*pane, *field, *at, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
