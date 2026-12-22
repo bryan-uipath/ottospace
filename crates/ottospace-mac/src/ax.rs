@@ -47,6 +47,19 @@ pub fn is_active(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|app| app.isActive())
 }
 
+/// Brings the app with this pid to the front, its minimised windows out of the Dock first: activating
+/// alone leaves them there. Without Accessibility, the app alone. False: no such app, or AppKit refused.
+pub fn activate(pid: i32) -> bool {
+    if is_trusted(false) {
+        // Each read capped at 0.25 s: a frozen app never holds the start up.
+        for window in Window::all_quick(pid).iter().filter(|window| window.minimized()) {
+            let _ = write_attr(&window.element, "AXMinimized", CFBoolean::new(false));
+        }
+    }
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
+}
+
 /// Whether this process (or its parent terminal) has Accessibility access; optionally prompts.
 pub fn is_trusted(prompt: bool) -> bool {
     let key = CFString::from_static_str("AXTrustedCheckOptionPrompt");

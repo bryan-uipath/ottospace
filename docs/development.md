@@ -22,7 +22,8 @@ cd ottospace
 cargo run -p ottospace
 ```
 
-A window opens. Press ⌘D to open a terminal pane.
+A window opens. Press ⌘D to open a terminal pane. With another ottospace running, it is brought
+to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev cargo run -p ottospace`.
 
 ## The `ottospace` command
 
