@@ -249,6 +249,10 @@ impl Model {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let Some(caret) = view.caret.clone() else { return };
         match key {
+            // Visual's selection whole (⌘⌫ there), else the key's.
+            EditKey::Delete { .. } if view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) => {
+                self.change(id, selection, "", Run::Deleting, false, effects);
+            }
             EditKey::Delete { back, by } => {
                 let gone = caret.deletion(&doc.buffer, back, by);
                 self.change(id, gone, "", Run::Deleting, false, effects);
@@ -497,9 +501,12 @@ impl Model {
     /// The gutter's + on viewer `pane`'s `line` (`editor`): a comment on the
     /// caret's selected lines, if `line` is one of them, else on that line.
     pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
+        let selection = self.viewer_selection(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let Some(caret) = view.caret.as_ref().filter(|_| view.selectable() && line < view.rows()) else { return };
-        let [first, last] = caret.lines(&doc.buffer);
+        // Visual's selection, both ends' characters in it.
+        let shown = selection.map(|sel| crate::caret::Caret::span(sel.start, sel.end, None));
+        let [first, last] = shown.as_ref().unwrap_or(caret).lines(&doc.buffer);
         let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
         view.select = Some(picked);
         effects.extend(self.comment_open(pane));

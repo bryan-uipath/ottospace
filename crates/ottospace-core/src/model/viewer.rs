@@ -476,7 +476,12 @@ impl Model {
                     let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
                     let line = line.clamp(top.min(last) as i64, last as i64) as usize;
                     if line != doc.buffer.line_of(caret.head) {
-                        view.caret = Some(caret.paged(&doc.buffer, line));
+                        let paged = caret.paged(&doc.buffer, line);
+                        // Visual keeps its anchor: a page grows the selection.
+                        view.caret = Some(match view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) {
+                            true => crate::caret::Caret::span(caret.anchor, paged.head, paged.goal),
+                            false => paged,
+                        });
                     }
                     // Paged onto the last line: the room under it on show too.
                     let end = doc.buffer.lines() as u32 - 1;

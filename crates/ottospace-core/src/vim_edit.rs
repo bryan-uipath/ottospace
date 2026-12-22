@@ -9,6 +9,7 @@ use serde::{Serialize, Serializer};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::buffer::Buffer;
+use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
 
 /// Who has the keys: Normal's commands, typing, or a selection grown by motions.
@@ -242,6 +243,18 @@ pub fn normal_at(buffer: &Buffer, at: usize) -> usize {
     buffer.snap(at.min(start + last))
 }
 
+/// An exclusive selection (a drag's, ⇧→'s) as Visual's: its later end, past the last character
+/// selected, steps back onto it.
+pub fn inclusive(buffer: &Buffer, caret: &Caret) -> Caret {
+    let before = |at: usize| buffer.text()[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+    let mut now = caret.clone();
+    match now.head > now.anchor {
+        true => now.head = before(now.head),
+        false => now.anchor = before(now.anchor),
+    }
+    now
+}
+
 /// The grapheme after the one at `at`, or the text's end.
 pub fn next(buffer: &Buffer, at: usize) -> usize {
     let text = buffer.text();
@@ -312,35 +325,42 @@ pub fn moved(
             first_non_blank(buffer, to)
         }
     };
-    // Never the empty row after a final line break.
-    (normal_at(buffer, to.min(buffer.line_start(last) + buffer.line(last).len())), None)
+    // A motion from a line of the text stops at its last line's end, not on the empty line after
+    // a final break (`w` at the last word); one from that empty line (`o` made it) stays there.
+    let to = if line <= last { to.min(buffer.line_start(last) + buffer.line(last).len()) } else { to };
+    (normal_at(buffer, to), None)
 }
 
-/// A character's kind for word motions: 0 blank, 1 punctuation, 2 a word's (letters, digits, `_`).
-fn kind(c: char) -> u8 {
-    match c {
-        _ if c.is_whitespace() => 0,
-        _ if c.is_alphanumeric() || c == '_' => 2,
+/// A character's kind for word motions, by its first `char`: 0 blank, 1 punctuation, 2 a word's
+/// (letters, digits, `_`).
+fn kind(g: &str) -> u8 {
+    match g.chars().next().unwrap_or(' ') {
+        c if c.is_whitespace() => 0,
+        c if c.is_alphanumeric() || c == '_' => 2,
         _ => 1,
     }
 }
 
+/// True if a line with nothing on it starts at `i` (`\n` or `\r\n` there, a break or the text's
+/// start before it).
+fn empty_line(text: &str, i: usize) -> bool {
+    (text[i..].starts_with('\n') || text[i..].starts_with("\r\n")) && (i == 0 || text.as_bytes()[i - 1] == b'\n')
+}
+
 /// `w`: the next word's start, or an empty line's; none left, the text's end.
 fn word_start(text: &str, at: usize) -> usize {
-    let mut chars = text[at..].char_indices().map(|(i, c)| (at + i, c)).peekable();
+    let mut chars = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g)).peekable();
     let Some((_, first)) = chars.next() else { return at };
     let k = kind(first);
     if k != 0 {
-        while chars.next_if(|(_, c)| kind(*c) == k).is_some() {}
+        while chars.next_if(|(_, g)| kind(g) == k).is_some() {}
     }
     // Over blanks to the next word; a line with nothing on it is one.
-    let mut broke = first == '\n';
-    for (i, c) in chars {
-        match c {
-            '\n' if broke => return i,
-            '\n' => broke = true,
-            _ if kind(c) == 0 => {}
-            _ => return i,
+    for (i, g) in chars {
+        match g {
+            _ if kind(g) != 0 => return i,
+            "\n" | "\r\n" if empty_line(text, i) => return i,
+            _ => {}
         }
     }
     text.len()
@@ -348,20 +368,19 @@ fn word_start(text: &str, at: usize) -> usize {
 
 /// `b`: the start of the word before `at`, or of an empty line; none, the text's start.
 fn word_back(text: &str, at: usize) -> usize {
-    let mut chars = text[..at].char_indices().rev().peekable();
-    while let Some(&(i, c)) = chars.peek() {
-        if kind(c) != 0 {
+    let mut chars = text[..at].grapheme_indices(true).rev().peekable();
+    while let Some(&(i, g)) = chars.peek() {
+        if kind(g) != 0 {
             break;
         }
-        // An empty line's start: a break after a break, or at the text's start.
-        if c == '\n' && i + 1 < at && (i == 0 || text.as_bytes()[i - 1] == b'\n') {
+        if empty_line(text, i) {
             return i;
         }
         chars.next();
     }
-    let Some(&(mut start, c)) = chars.peek() else { return 0 };
-    let k = kind(c);
-    while let Some((i, _)) = chars.next_if(|(_, c)| kind(*c) == k) {
+    let Some(&(mut start, g)) = chars.peek() else { return 0 };
+    let k = kind(g);
+    while let Some((i, _)) = chars.next_if(|(_, g)| kind(g) == k) {
         start = i;
     }
     start
@@ -369,11 +388,12 @@ fn word_back(text: &str, at: usize) -> usize {
 
 /// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end).
 fn word_end(text: &str, at: usize) -> usize {
-    let mut chars = text[at..].char_indices().map(|(i, c)| (at + i, c)).skip(1).skip_while(|(_, c)| kind(*c) == 0);
-    let Some((mut end, c)) = chars.next() else { return at };
-    let k = kind(c);
-    for (i, c) in chars {
-        if kind(c) != k {
+    let graphemes = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g));
+    let mut chars = graphemes.skip(1).skip_while(|(_, g)| kind(g) == 0);
+    let Some((mut end, g)) = chars.next() else { return at };
+    let k = kind(g);
+    for (i, g) in chars {
+        if kind(g) != k {
             break;
         }
         end = i;
@@ -393,11 +413,29 @@ pub fn find(buffer: &Buffer, at: usize, text: &str, forward: bool, count: Option
             let from = next(buffer, at);
             hay[from..].find(text).map(|i| from + i).or_else(|| hay.find(text))
         } else {
-            hay[..at].rfind(text).or_else(|| hay.rfind(text))
+            // A match that starts before `at`, though it may end past it.
+            let mut end = (at + text.len()).saturating_sub(1).min(hay.len());
+            while !hay.is_char_boundary(end) {
+                end -= 1;
+            }
+            hay[..end].rfind(text).or_else(|| hay.rfind(text))
         };
-        found.map(|i| buffer.snap(i))
+        found
     };
-    (0..count.unwrap_or(1).max(1)).try_fold(at, |at, _| one(at))
+    // Past one round of the text, a count goes round again: only what is left of a round is taken.
+    let (count, mut at, mut first) = (count.unwrap_or(1).max(1), at, None);
+    let mut n = 0;
+    while n < count {
+        at = one(at)?;
+        n += 1;
+        match first {
+            None => first = Some(at),
+            Some(first) if first == at => n = count - (count - n) % (n - 1),
+            _ => {}
+        }
+    }
+    // Snapped once: `snap` reads its line from the start, too slow for each of `99999n`'s.
+    Some(buffer.snap(at))
 }
 
 #[cfg(test)]
@@ -516,6 +554,32 @@ mod tests {
         let e = Buffer::new("e\u{301}x\n\n");
         assert_eq!((normal_at(&e, 4), next(&e, 0)), (3, 3), "a cluster is one character");
         assert_eq!(normal_at(&e, 5), 5, "an empty line's start is its own");
+    }
+
+    #[test]
+    fn words_step_whole_graphemes_and_stop_on_empty_crlf_lines() {
+        let b = Buffer::new("e\u{301}clair test");
+        assert_eq!(go(&b, 0, Motion::Word, None), "e\u{301}clair ".len());
+        let crlf = Buffer::new("one\r\n\r\ntwo\r\n");
+        assert_eq!(go(&crlf, 7, Motion::Back, None), 5, "the empty line between");
+        let blank = Buffer::new("a\n   \nb\n");
+        assert_eq!(go(&blank, 0, Motion::Word, None), 6, "a blank line is not a word");
+    }
+
+    #[test]
+    fn a_huge_search_count_and_overlaps_stay_quick_and_go_back() {
+        let long = Buffer::new(&"x".repeat(100_000));
+        assert!(find(&long, 0, "x", true, Some(99_999)).is_some());
+        let b = Buffer::new("banana");
+        assert_eq!(find(&b, 1, "ana", true, None), Some(3));
+        assert_eq!(find(&b, 3, "ana", false, None), Some(1));
+    }
+
+    #[test]
+    fn the_empty_line_after_the_last_break_is_kept_once_the_caret_is_on_it() {
+        let b = Buffer::new("abc\n");
+        assert_eq!(go(&b, 4, Motion::LineStart, None), 4);
+        assert_eq!(go(&b, 0, Motion::Word, None), 2);
     }
 
     #[test]

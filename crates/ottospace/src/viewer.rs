@@ -592,6 +592,13 @@ pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     }
 }
 
+/// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
+fn alt_typed(event: &KeyDownEvent) -> Option<String> {
+    let m = event.keystroke.modifiers;
+    let typed = event.keystroke.key_char.as_deref().filter(|_| m.alt && !m.platform && !m.control)?;
+    (typed.chars().count() == 1 && !typed.chars().any(char::is_control)).then(|| typed.to_string())
+}
+
 impl Workspace {
     /// When `sync_viewers` next looks for a change on disk: the main loop sleeps until then.
     pub(crate) fn viewers_due(&self) -> Option<Instant> {
@@ -1045,7 +1052,8 @@ impl Workspace {
             let commands = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id)).is_some();
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
-                .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten());
+                .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
+                .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
             let id = self.model.keyboard_viewer();
             self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
@@ -1452,7 +1460,7 @@ impl Workspace {
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));
         let front = self.front_bar(id, cx);
-        let mode = foot.is_none().then(|| self.vim_foot(id)).flatten();
+        let mode = self.vim_foot(id, foot.is_some());
         pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot).into_any_element()
     }
 
@@ -1526,8 +1534,9 @@ impl Workspace {
         canvas(|_, _, _| {}, paint).absolute().size_full()
     }
 
-    /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed.
-    fn vim_foot(&self, id: PaneId) -> Option<gpui::Div> {
+    /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed;
+    /// `over` a foot (a conflict's, the comments'), above it.
+    fn vim_foot(&self, id: PaneId, over: bool) -> Option<gpui::Div> {
         let mode = self.model.viewer_mode(id)?;
         let colour = match mode {
             Mode::Normal => theme::MUTED,
@@ -1537,7 +1546,8 @@ impl Workspace {
         let search = self.model.viewer_search(id).map(|typed| {
             div().px_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(format!("{typed}▏"))
         });
-        let foot = div().absolute().bottom_1().right_3().flex().items_center().gap_2().text_xs();
+        let foot =
+            div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
         Some(foot.children(search).child(crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour))))
     }
 

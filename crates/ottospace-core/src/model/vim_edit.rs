@@ -30,9 +30,13 @@ impl Model {
     pub(super) fn vim_takes(view: &Viewer, key: &str) -> bool {
         let Some(vim) = &view.vim else { return false };
         let modified = ["cmd-", "alt-", "ctrl-", "shift-"].iter().any(|m| key.contains(m));
+        let typed = vim.search().is_some() || vim.pending().is_some();
         match vim.mode {
             Mode::Insert => key == "escape",
-            _ => vim.search().is_some() || !modified,
+            // Esc with nothing to end is the viewer's (its marked lines) or the toast's.
+            Mode::Normal if key == "escape" => typed,
+            // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
+            _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
 
@@ -117,8 +121,8 @@ impl Model {
                         return true;
                     }
                     Enter::Above => {
-                        let indent =
-                            &buffer.line(line)[..buffer.line(line).len() - buffer.line(line).trim_start().len()];
+                        let all = buffer.line(line);
+                        let indent = &all[..all.len() - all.trim_start_matches([' ', '\t']).len()];
                         let text = format!("{indent}{}", caret::line_ending(buffer));
                         let at = start + indent.len();
                         self.viewer_replace(id, start..start, &text, effects);
@@ -245,6 +249,7 @@ mod tests {
         assert_eq!(m.viewer_mode(id), Some(Mode::Normal));
         assert!(m.viewer_takes("j") && m.viewer_takes("$") && m.viewer_takes("enter"));
         assert!(!m.viewer_takes("cmd-p") && !m.viewer_takes("ctrl-tab"), "shortcuts stay theirs");
+        assert!(!m.viewer_takes("escape"), "Esc with nothing typed is not vim's");
         typed(&mut m, "x");
         assert_eq!(text(&m, id), TEXT, "Normal types nothing");
         keys(&mut m, &["j", "w", "w"]);
@@ -316,6 +321,48 @@ mod tests {
         assert_eq!((text(&m, id), m.viewer_mode(id)), (format!("f{}", &TEXT[3..]), Some(Mode::Normal)));
     }
 
+    /// A selection made as in any editor (a double click, a drag, ⇧→, ⌘A) is Visual's with the
+    /// same characters: copy, cut and ⌘⌫ take what was selected, no more.
+    #[test]
+    fn a_pointer_or_shift_selection_is_visual_with_the_same_characters() {
+        let (mut m, id) = opened(TEXT, true);
+        let down = |clicks| Pointer::Down { clicks, shift: false };
+        m.update(Action::ViewerPoint { pane: id, line: 0, column: 4, pointer: down(2) });
+        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "main"))));
+        m.update(Action::ViewerPoint { pane: id, line: 0, column: 0, pointer: down(1) });
+        for column in [1, 2] {
+            m.update(Action::ViewerPoint { pane: id, line: 0, column, pointer: Pointer::Drag });
+        }
+        m.update(Action::ViewerPoint { pane: id, line: 0, column: 2, pointer: Pointer::Up });
+        assert_eq!(m.viewer_copy(), Some((id, "fn")));
+        keys(&mut m, &["escape", "0", "shift-right"]);
+        assert_eq!((m.viewer_mode(id), m.viewer_copy()), (Some(Mode::Visual), Some((id, "f"))));
+        keys(&mut m, &["escape", "cmd-a"]);
+        assert_eq!(m.viewer_copy(), Some((id, TEXT)));
+        keys(&mut m, &["escape", "g", "g", "w", "v", "e", "cmd-backspace"]);
+        assert_eq!(text(&m, id), TEXT.replacen("main", "", 1));
+    }
+
+    /// ⌘ shortcuts and pages are the viewer's mid-count and mid-search; paging in Visual grows it.
+    #[test]
+    fn shortcuts_and_pages_pass_through_a_count_a_search_and_visual() {
+        let lines: String = (0..60).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&lines, true);
+        keys(&mut m, &["i"]);
+        typed(&mut m, "x");
+        keys(&mut m, &["escape", "/", "l"]);
+        let saves = keys(&mut m, &["cmd-s"]).into_iter().filter(|e| matches!(e, Effect::SaveFile { .. })).count();
+        assert_eq!((saves, m.viewer_search(id).as_deref()), (1, Some("/l")));
+        keys(&mut m, &["escape", "3", "cmd-z"]);
+        assert_eq!(text(&m, id), lines);
+        let pages = keys(&mut m, &["escape", "pagedown"]);
+        assert!(pages.iter().any(|e| matches!(e, Effect::ViewerScroll { .. })), "{pages:?}");
+        keys(&mut m, &["g", "g", "V", "ctrl-d"]);
+        let (anchor, head) = at(&m, id);
+        assert_eq!((m.viewer_mode(id), anchor), (Some(Mode::VisualLine), 0));
+        assert!(head > lines.find("line 5").unwrap(), "{head}");
+    }
+
     #[test]
     fn search_goes_to_the_next_match_wraps_and_n_repeats() {
         let (mut m, id) = opened(TEXT, true);
@@ -360,7 +407,7 @@ mod tests {
     #[test]
     fn only_the_user_presses_vims_keys_and_the_setting_off_ends_them() {
         let (mut m, id) = opened(TEXT, true);
-        for key in ["j", "i", "o", "v", "escape", "/"] {
+        for key in ["j", "i", "o", "v", "/"] {
             let action = Action::ViewerKey { key: key.into() };
             assert_eq!(m.refusal(&action, Origin::Socket), Some(super::super::editing::USERS_ALONE), "{key}");
         }

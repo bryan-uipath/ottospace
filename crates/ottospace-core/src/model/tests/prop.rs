@@ -2647,7 +2647,6 @@ const MAKERS: &[Make] = &[
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
                 r#"{"editor": {"vim": true}}"#,
-                r#"{"editor": {"vim": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
