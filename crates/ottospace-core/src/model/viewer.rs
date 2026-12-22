@@ -30,12 +30,15 @@ impl Model {
             && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
     }
 
-    /// True if viewer `pane` draws its Edit. With the editor on, a file typed into in place has
-    /// none; a diff keeps it (its after, in the editor) and drawn markdown (the user's editor).
+    /// True if viewer `pane` draws its Edit. With the editor on, a file typed into in place (or
+    /// being read to be) has none; a diff keeps it (its after, in the editor), and so do drawn
+    /// markdown and a file the editor cannot take (too large, not text: the user's editor).
     pub fn viewer_edit_shown(&self, pane: PaneId) -> bool {
-        self.viewer_editable(pane)
-            && !(self.features.on(Feature::Editor)
-                && self.viewer(pane).is_some_and(|view| !view.diff && matches!(view.shows, Shows::Code | Shows::Text)))
+        let typed = |view: &Viewer| {
+            super::caret::takes_caret(view)
+                || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
+        };
+        self.viewer_editable(pane) && !(self.features.on(Feature::Editor) && self.viewer(pane).is_some_and(typed))
     }
 
     /// The focused viewer, while ottospace has the keyboard: its keys move it.
@@ -547,7 +550,12 @@ impl Model {
         if self.features.on(Feature::Editor) && self.viewers.get(&id).is_some_and(|view| view.diff) {
             self.show_tab_of(id, effects);
             let after = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(id), effects);
-            self.viewers.insert(after, Viewer::at(&path, None, None));
+            // Its source, as the diff showed it: drawn markdown takes no typing.
+            let mut view = Viewer::at(&path, None, None);
+            if view.shows == Shows::Markdown {
+                view.shows = Shows::Code;
+            }
+            self.viewers.insert(after, view);
             return effects.push(Effect::ViewFile { pane: after });
         }
         if self.doc(id).is_some_and(super::editing::Doc::unsaved) {
@@ -911,8 +919,16 @@ mod tests {
         let doc = m.focused.unwrap_or_default();
         m.update(Action::OpenDiff { path: SRC.into(), beside: Some(from) });
         let diff = m.focused.unwrap_or_default();
-        // On: code is typed into in place, no Edit; drawn markdown and a diff keep it.
+        // On: code being read or read is typed into in place, no Edit; drawn markdown and a diff
+        // keep it, and so does code too large to type into.
         assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [false, true, true]);
+        read(&mut m, code, SRC, 3);
+        assert!(!m.viewer_edit_shown(code));
+        m.update(
+            Action::ViewerRead { pane: code, path: SRC.into(), read: Read::TooLarge { bytes: 9 << 20 } }
+                .sent_by(Origin::System),
+        );
+        assert!(m.viewer_edit_shown(code));
         // A diff's Edit: its after beside it, the file not the diff, focused.
         let effects = m.update(Action::ViewerEdit { pane: Some(diff) });
         let after = m.focused.unwrap_or_default();
@@ -920,12 +936,19 @@ mod tests {
         assert_eq!(file(&m, after).as_deref(), Some(SRC));
         assert_eq!(m.viewer(after).map(|v| v.diff), Some(false));
         assert!(!effects.iter().any(|e| matches!(e, Effect::EditFile { .. })), "{effects:?}");
+        // A markdown diff's after: its source, to type into.
+        m.update(Action::OpenDiff { path: DOC.into(), beside: Some(from) });
+        let md = m.focused.unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(md) });
+        let source = m.focused.unwrap_or_default();
+        assert_eq!(m.viewer(source).map(|v| (v.diff, v.shows)), Some((false, Shows::Code)));
         // Off: every one has Edit, and a diff's runs the user's editor.
         let off = crate::features::Features::all().with(Feature::Editor, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [true, true, true]);
         let effects = m.update(Action::ViewerEdit { pane: Some(diff) });
-        assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == SRC)), "{effects:?}");
+        let shown = file(&m, diff);
+        assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if Some(path) == shown.as_ref())));
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`
