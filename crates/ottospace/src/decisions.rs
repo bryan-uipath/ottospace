@@ -377,7 +377,7 @@ impl Workspace {
         };
         let reply = draft
             .answers
-            .map(|to| div().text_xs().text_color(rgb(theme::MUTED)).child(format!("In reply to task {to}'s message")));
+            .map(|to| div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::drafts::in_reply_to(to)));
         let after = self.model.drafts_after(id);
         let after = (after > 0).then(|| format!("{after} more for {named} after this one"));
         let body = div()

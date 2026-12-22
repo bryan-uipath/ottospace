@@ -127,10 +127,7 @@ impl Draft {
     /// name is an agent's words too. e.g. "The agent of task 12 sent you ... <from-agent>..".
     /// `received` reads it back.
     pub fn message(&self) -> String {
-        let (from, name) = (self.from, &self.name);
-        let reply = self.answers.map(|to| format!("{REPLY}{to}'s message\n")).unwrap_or_default();
-        let said = format!("\nTask {from}'s name: {name}\n{reply}\n{}\n", self.given.text.trim());
-        format!("{SENDER}{from}{APPROVED}{}", crate::summary::fence(FENCE, &said).trim_end())
+        written(self.from, &self.name, self.answers, self.given.text.trim())
     }
 
     /// As `session_drafts` shows it: never its words.
@@ -148,24 +145,37 @@ pub struct Received {
     pub text: String,
 }
 
-/// `message` as `Draft::message` writes it, or `None`: any other text.
+/// The one form of a message, fenced: `received` takes no other.
+fn written(from: TaskId, name: &str, answers: Option<TaskId>, text: &str) -> String {
+    let reply = answers.map(|to| in_reply_to(to) + "\n").unwrap_or_default();
+    let said = format!("\nTask {from}'s name: {name}\n{reply}\n{text}\n");
+    format!("{SENDER}{from}{APPROVED}{}", crate::summary::fence(FENCE, &said).trim_end())
+}
+
+/// What a reply says it answers: in its fence, on its card and in both transcripts.
+pub fn in_reply_to(task: TaskId) -> String {
+    format!("{REPLY}{task}'s message")
+}
+
+/// `message` as `Draft::message` writes it, to the byte, or `None`: any other text, the user's
+/// words around or between two of them too.
 pub fn received(message: &str) -> Option<Received> {
     let (from, rest) = message.strip_prefix(SENDER)?.split_once(APPROVED)?;
     let from: TaskId = from.parse().ok()?;
-    let said = rest.trim_end().strip_prefix("<from-agent>")?.strip_suffix("</from-agent>")?;
-    let said = said.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    let said = crate::summary::unfence(FENCE, rest)?;
     let (name, rest) = said.strip_prefix(&format!("\nTask {from}'s name: "))?.split_once('\n')?;
     let reply = rest
         .split_once('\n')
         .and_then(|(line, rest)| Some((line.strip_prefix(REPLY)?.strip_suffix("'s message")?.parse().ok()?, rest)));
     let (answers, text) = reply.map_or((None, rest), |(to, rest)| (Some(to), rest));
     let text = text.strip_prefix('\n')?.strip_suffix('\n')?.to_string();
-    Some(Received { from, name: name.to_string(), answers, text })
+    let read = Received { from, name: name.to_string(), answers, text };
+    (written(from, &read.name, answers, &read.text) == message).then_some(read)
 }
 
 /// The draft a `session_send` call's reply says it made: `{"ok":true,"status":"pending","draft":1}`,
 /// also as an MCP result's text. `None`: refused, or cut.
-pub(crate) fn reply_id(output: &str) -> Option<u64> {
+pub fn reply_id(output: &str) -> Option<u64> {
     crate::evidence::in_reply(output, &|reply| reply.get("draft")?.as_u64())
 }
 
@@ -267,6 +277,14 @@ mod tests {
             );
         }
         assert_eq!(received("The agent of task 12 sent you a mail"), None);
+        let (name, dirs) = ("n".to_string(), Default::default());
+        let given = given("a <b>", "w");
+        let draft =
+            Draft { id: 1, from: 12, name, title: None, answers: None, dirs, given, at: 0, status: Status::Pending };
+        let one = draft.message();
+        for other in [format!("{one}\nOnly the first.\n{one}"), one.clone() + "\n", one.replace("&lt;", "<")] {
+            assert_eq!(received(&other), None, "{other}");
+        }
         assert_eq!(reply_id(r#"[{"type":"text","text":"{\"ok\":true,\"status\":\"pending\",\"draft\":4}"}]"#), Some(4));
         assert_eq!(reply_id(r#"{"ok":false,"error":"to: your own task"}"#), None);
     }

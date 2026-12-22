@@ -957,6 +957,10 @@ impl Workspace {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
             (item.id, item.rev, opened).hash(&mut hasher);
+            // A message says where it is now, and its ends' names and colour as they are.
+            if let Some(message) = chat_page::message_row(&self.model, subject, item) {
+                (message.who, message.colour, message.status).hash(&mut hasher);
+            }
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
@@ -983,9 +987,6 @@ impl Workspace {
             let kept: Vec<u32> = self.model.evidence.of(task).map(|p| p.n).collect();
             let statuses = self.model.evidence.statuses(task).map(|pieces| format!("{pieces:?}"));
             (kept, statuses).hash(&mut hasher);
-            // A message says where it is now.
-            let drafts = self.model.tasks.get(task).map(|t| t.drafts.iter().map(|d| (d.id, d.status.said())));
-            drafts.into_iter().flatten().for_each(|draft| draft.hash(&mut hasher));
         }
         Some(hasher.finish())
     }
@@ -1059,7 +1060,8 @@ impl Workspace {
             _ => {
                 let mut rows = chat_page::rows(transcript, &seen);
                 // Each `task_evidence` call's piece: its row draws as proof.
-                let mut messages = chat_page::message_rows(&self.model, subject, transcript);
+                let message = |item| chat_page::message_row(&self.model, subject, item);
+                let mut messages: Vec<_> = transcript.items().filter_map(message).collect();
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
                 for row in &mut rows {
                     // An agent's message, sent or received: its row is the message.

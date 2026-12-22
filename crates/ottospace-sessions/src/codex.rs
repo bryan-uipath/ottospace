@@ -331,8 +331,7 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let patch = payload["input"].as_str().filter(|_| cursor.edits && tool == "apply_patch");
             let diff = patch.and_then(ottospace_core::diff::codex_patch);
             // Drawn by what they made, which their reply names: a proof, a message to another agent.
-            let own = [ottospace_core::evidence::TOOL, ottospace_core::drafts::TOOL].contains(&label.as_str());
-            if cursor.edits && own {
+            if cursor.edits && ottospace_core::transcript::keeps_reply(&label) {
                 track(&mut cursor.proofs, id.clone());
             }
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail: None, diff, gist: None });

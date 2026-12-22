@@ -216,7 +216,7 @@ pub enum Place {
 /// The piece a `task_evidence` call's reply says it kept: `{"ok":true,"evidence":{"n":2,…}}`,
 /// also as an MCP result's text (`[{"type":"text","text":"{…}"}]`). `None`: refused, or cut.
 pub(crate) fn reply_n(output: &str) -> Option<u32> {
-    in_reply(output, &|reply| Some(reply.get("evidence")?["n"].as_u64())).flatten().and_then(|n| u32::try_from(n).ok())
+    in_reply(output, &|reply| reply.get("evidence")?["n"].as_u64()).and_then(|n| u32::try_from(n).ok())
 }
 
 /// What `named` finds in a call's reply: in its JSON, or in one inside an MCP result's text.
@@ -475,6 +475,8 @@ pub(crate) mod tests {
         assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":2,"kind":"tests"}}"#), Some(2));
         let mcp = r#"[{"type":"text","text":"{\"ok\":true,\"evidence\":{\"n\":7}}"}]"#;
         assert_eq!(reply_n(mcp), Some(7));
+        let nested = r#"{"evidence":null,"content":[{"type":"text","text":"{\"evidence\":{\"n\":2}}"}]}"#;
+        assert_eq!(reply_n(nested), Some(2));
         assert_eq!(reply_n(r#"{"ok":false,"error":"the summary is empty"}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":4294967297}}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evid"#), None, "cut");

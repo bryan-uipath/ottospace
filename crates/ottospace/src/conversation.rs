@@ -1869,7 +1869,7 @@ impl Workspace {
             return self.proof_call(key, id, row, cx);
         }
         // An agent's message, sent or received: neither a call nor the user's words.
-        if let Some(message) = self.message_row(subject, id) {
+        if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
             return self.message(subject, key, message);
         }
         match &item.entry {
@@ -3077,12 +3077,6 @@ impl Workspace {
             .child(div().flex().flex_wrap().gap_1p5().children(tiles))
             .children(snippet)
             .children(stale)
-    }
-
-    /// Item `id`'s message between agents, if it is one.
-    fn message_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::MessageRow> {
-        let rows = ottospace_core::chat_page::message_rows(&self.model, subject, self.model.kept_transcript(subject)?);
-        rows.into_iter().find(|row| row.id == id)
     }
 
     /// A message between agents: who, its status, and its words beside the sender's colour. Plain

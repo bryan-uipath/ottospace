@@ -650,9 +650,17 @@ fn own(items: &[&Item]) -> Vec<bool> {
     out
 }
 
-/// A call drawn as what it made: a piece of proof, a message to another agent.
-fn own_row(tool: &str) -> bool {
+/// A call drawn by what its reply names, so its reply is kept: a piece of proof, a message to
+/// another agent.
+pub fn keeps_reply(tool: &str) -> bool {
     [crate::evidence::TOOL, crate::drafts::TOOL].contains(&tool)
+}
+
+/// A call that is its own row: proof, or a message drafted. A refused `session_send` is a call as
+/// any other.
+fn own_row(tool: &str, output: Option<&Text>) -> bool {
+    let drafted = || output.and_then(|output| crate::drafts::reply_id(output.text())).is_some();
+    tool == crate::evidence::TOOL || (tool == crate::drafts::TOOL && drafted())
 }
 
 /// Each run of two or more calls it counts (`own`), with only calls between: one group. Other
@@ -689,7 +697,7 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
         match &item.entry {
             // A piece of proof attached, or a message to another agent, is its own row: never folded
             // away in a run of calls.
-            Entry::Tool { tool, .. } if own_row(tool) => close(run.take(), n),
+            Entry::Tool { tool, output, .. } if own_row(tool, output.as_ref()) => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,
@@ -1546,7 +1554,7 @@ impl Transcript {
                     // Only a command's row opens on what it printed; a proof's reply names its piece,
                     // a message's its draft.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
-                    let proof = own_row(tool);
+                    let proof = keeps_reply(tool);
                     let keeps = |output: &Text| (command || proof) && !output.is_empty() && kept.is_none();
                     if let Some(output) = output.filter(keeps) {
                         grew = output.len();

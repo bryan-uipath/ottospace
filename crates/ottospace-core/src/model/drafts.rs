@@ -187,6 +187,16 @@ impl Model {
             task.drafts.push(draft);
         }
         crate::drafts::trim(&mut task.drafts);
+        let ends = self.message_draft(id).and_then(|d| Some((d.from, d.given.to.task()?)));
+        if let Some((from, to)) = ends.filter(|_| status == Status::Delivered) {
+            for task in &mut self.tasks.list {
+                match task.id {
+                    of if of == to => drop(task.to_answer.insert(from)),
+                    of if of == from => drop(task.to_answer.remove(&to)),
+                    _ => {}
+                }
+            }
+        }
     }
 
     pub(super) fn drafts_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -198,13 +208,8 @@ impl Model {
                 // As the card shows it whole: one short line, each character one that shows.
                 let name = shown(&self.row_named(&Subject::Task(from)));
                 let title = title.as_deref().map(shown);
-                // The last message delivered between the two was the other's: this answers it.
-                let last = |from: TaskId, to: TaskId| {
-                    let sent =
-                        |d: &&Draft| d.from == from && d.given.to.task() == Some(to) && d.status == Status::Delivered;
-                    self.every_draft().filter(sent).map(|d| d.id).max()
-                };
-                let answers = given.to.task().filter(|to| last(*to, from) > last(from, *to));
+                let owes = |to: &TaskId| self.tasks.get(from).is_some_and(|task| task.to_answer.contains(to));
+                let answers = given.to.task().filter(owes);
                 let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
                 let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
@@ -768,6 +773,29 @@ mod tests {
         assert!(m.message_draft(3).unwrap().message().contains(&format!("\nIn reply to task {a}'s message\n")));
     }
 
+    /// By what was delivered last, not drafted last: A's first waits in B's queue while B's own to A
+    /// goes; and a long history forgotten changes nothing.
+    #[test]
+    fn a_reply_goes_by_the_last_delivery() {
+        let (mut m, a, b) = two();
+        m.chat_mut(&Subject::Task(b)).unwrap().held = true;
+        draft(&mut m, a, b, "first");
+        send(&mut m);
+        draft(&mut m, b, a, "second");
+        send(&mut m);
+        assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Queued), Some(Status::Delivered)));
+        m.queue_send_all(&Subject::Task(b), false, &mut Vec::new());
+        for _ in 0..25 {
+            draft(&mut m, a, b, "x");
+            m.update(Action::DecisionsOpen);
+            key(&mut m, "n");
+        }
+        draft(&mut m, a, b, "no reply");
+        draft(&mut m, b, a, "a reply");
+        let last = |m: &Model, at: usize| m.tasks.list[at].drafts.last().unwrap().answers;
+        assert_eq!((last(&m, 0), last(&m, 1)), (None, Some(a)));
+    }
+
     /// In both transcripts it is a message, never a call nor the user's words: the sender's has its
     /// status, the recipient's has it only once delivered.
     #[test]
@@ -793,7 +821,8 @@ mod tests {
         events(&mut m, a, end("c1", r#"{"ok":true,"status":"pending","draft":1}"#));
         let rows = |m: &Model, id| {
             let of = Subject::Task(id);
-            crate::chat_page::message_rows(m, &of, &m.chat(&of).unwrap().transcript)
+            let items = m.chat(&of).unwrap().transcript.items();
+            items.filter_map(|item| crate::chat_page::message_row(m, &of, item)).collect::<Vec<_>>()
         };
         let sent = rows(&m, a);
         assert_eq!((sent.len(), sent[0].status, sent[0].text.as_str()), (1, Some("Waiting for you"), "the <cause>"));
@@ -802,5 +831,12 @@ mod tests {
         let got = rows(&m, b);
         assert_eq!((rows(&m, a)[0].status, got.len(), got[0].status), (Some("Delivered"), 1, None));
         assert!(got[0].who.starts_with(&format!("From task {a} ")) && got[0].text == "the <cause>");
+        // The summarizer's and the dispatcher's too: never as the user's words.
+        assert!(m.exchanges(b).any(|(tag, text)| tag == "other-agent" && text.contains("cause")));
+        assert!(!m.exchanges(b).any(|(tag, text)| tag == "user" && text.contains("cause")));
+        // A refused call is a call as any other.
+        events(&mut m, a, start("c2"));
+        events(&mut m, a, end("c2", r#"{"ok":false,"error":"no such task"}"#));
+        assert_eq!(rows(&m, a).len(), 1);
     }
 }

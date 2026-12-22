@@ -1112,6 +1112,7 @@ impl Gen<'_> {
             body: None,
             queued: Vec::new(),
             drafts: Vec::new(),
+            to_answer: Default::default(),
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
