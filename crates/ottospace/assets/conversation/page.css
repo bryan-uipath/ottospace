@@ -33,7 +33,10 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .out.in { color: var(--fg-2); }
 /* The user's own message: a raised card, a mono caps label. */
 .you { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 12px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.amsg { border-left: 2px solid; padding-left: 10px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An agent's message: a card led by a robot in its sender's colour. */
+.amsg { display: flex; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.amsg .ic { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.amsg-b { flex: 1; min-width: 0; }
 .amsg-h { font-size: 12px; color: var(--fg-2); display: flex; gap: 8px; }
 .amsg-s { margin-left: auto; flex: none; }
 .you .lbl { display: block; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; }
