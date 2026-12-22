@@ -287,8 +287,8 @@ pub enum Request {
         state: State,
         #[serde(default)]
         tab: Option<u32>,
-        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`),
-        /// else the request is refused. `paths`: what it is about, kept as given, not checked.
+        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`;
+        /// `codex@high` its effort too), else the request is refused. `paths`: what it is about, kept as given, not checked.
         #[serde(default)]
         agent: Option<String>,
         #[serde(default)]
@@ -536,7 +536,7 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
-    /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
+    /// For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
     /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn;
     /// `slip`, the web build's page drawing it: the step painted, its lines and controls).
@@ -754,6 +754,15 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Under Develop, on a web pane (`web_devtools` flag): `expression` run once in the page's main
+    /// world, its result by value (JSON, at most 32 KB). Develop is See and act and the profile's
+    /// `devtools` for the page's address (`local`: a page on this Mac). The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","type":"string",
+    /// "value":".."}}` (thrown: `threw`), not the state.
+    WebEval {
+        pane: PaneId,
+        expression: String,
+    },
     /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
     /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
     /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of
@@ -928,8 +937,8 @@ pub enum Request {
         by: Option<By>,
     },
     /// For tests (`test_refusal`): modifier changes, as the listener for ⌘⌘ would see them in
-    /// another app (`double_cmd::Flags`); a double tap returns as the return key does
-    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘ returns.
+    /// another app (`double_cmd::Flags`); a double tap says anything (Ask, `SayToggle`)
+    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘⌘ opens Ask.
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
@@ -1316,7 +1325,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
         Request::ModifierFlags { .. } => {
-            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
+            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ opens Ask")
         }
         Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::InputMethod { .. } => {

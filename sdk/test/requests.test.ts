@@ -168,6 +168,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.webOpen({ url: "http://localhost:5174/", profile: "work" }),
   (c) => c.webConsole({ pane: 1 }),
   (c) => c.webNetwork({ pane: 1, pattern: "/api/", limit: 20 }),
+  (c) => c.webEval({ pane: 1, expression: "document.title" }),
   (c) => c.webWait({ pane: 1, query: "Saved", gone: true, timeout_ms: 5000 }),
   (c) => c.webWait({ pane: 1, quiet: true, quiet_ms: 800, requests: "/api/" }),
   (c) => c.axOverlay({ refresh: true }),

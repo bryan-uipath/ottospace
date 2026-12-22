@@ -17,7 +17,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
-const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -3701,8 +3700,8 @@ fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
     let otto = Otto::launch_with("later-clock", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(otto.user_key("cmd-n")["compose_choices"]["when"], "now");
     otto.user_key("t i d y");
-    // Keys only: Tab to the clock (#, >, @, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
-    for mark in ["#", ">", "@", "~"] {
+    // Keys only: Tab to the clock (#, >, @, !, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
+    for mark in ["#", ">", "@", "!", "~"] {
         assert_eq!(otto.user_key("tab")["compose_picker"]["mark"], mark);
     }
     otto.wait_for("tomorrow's row", |o| {
@@ -4440,7 +4439,7 @@ fn a_remote_device_sends_a_queue_now_stops_a_turn_and_snoozes_a_task() {
 fn ask_sends_words_to_the_dispatcher_which_files_proposes_or_replies() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let (root, _record, mut env) = native_setup("ask-dispatch", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-dispatch", &fixtures, &[]);
     let router = root.join("router");
     let script = r#"#!/bin/sh
 in=$(cat)
@@ -4493,7 +4492,7 @@ esac
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ask_steps_through_the_kept_router_started_as_it_opens() {
     use std::os::unix::fs::PermissionsExt;
-    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-warm", &[], &[]);
     let (kept, starts) = (root.join("kept"), root.join("starts"));
     let script = format!(
         r#"#!/bin/sh
@@ -4548,7 +4547,7 @@ done
 fn an_ask_closed_while_it_waits_goes_on_in_a_task_of_its_own() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[]);
     let router = root.join("router");
     let script = r#"#!/bin/sh
 in=$(cat)
@@ -4616,7 +4615,7 @@ fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
     use std::os::unix::fs::PermissionsExt;
     let Some(bin) = web_bin() else { return };
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let extra = [("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")];
+    let extra = [("OTTOSPACE_E2E_WEB", "1")];
     let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
     let router = root.join("router");
     let script = r#"#!/bin/sh
@@ -4685,8 +4684,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     use std::os::unix::fs::PermissionsExt;
     let Some(bin) = web_bin() else { return };
     let fixtures = [("turn1.jsonl", said("On it."))];
-    let (root, _record, mut env) =
-        native_setup("ask-page", &fixtures, &[("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")]);
+    let (root, _record, mut env) = native_setup("ask-page", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     let fixture = root.join("heard.jsonl");
     std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"tell the rebase\",\"volatile\":\"to hurry\"}\n").unwrap();
     // The dispatcher's own words to task 1: held for Send.
@@ -7523,6 +7521,76 @@ fn the_models_are_the_clis_read_at_start_and_rechecked() {
     });
     assert_eq!(told, "Models: Claude Code 1 · Codex 1");
     offered(&["claude", "claude-opus-5-7", "codex", "codex-gpt-7-made-up"]);
+}
+
+/// The owner: "specify effort in ottospace (for runners + models that support it)". The effort
+/// picker shows only for a model its CLI lists levels for, offers those, and the agent starts with
+/// `--effort`: the picked level, else the worker's `default_effort`.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_effort_is_picked_for_a_model_that_takes_one_and_given_to_its_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-effort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    // Claude's `initialize` answer: Opus takes three levels, Haiku none.
+    let opus = json!({"value": "opus", "resolvedModel": "claude-opus-5-6", "supportsEffort": true,
+        "supportedEffortLevels": ["low", "high", "max"]});
+    let haiku = json!({"value": "haiku", "resolvedModel": "claude-haiku-5-5", "supportsEffort": false});
+    let response = json!({"request_id": "ottospace-models", "response": {"models": [opus, haiku]}});
+    std::fs::write(root.join("claude"), format!("{}\n", json!({"type": "control_response", "response": response})))
+        .unwrap();
+    let stand_in = root.join("models");
+    std::fs::write(
+        &stand_in,
+        format!("#!/bin/sh\n[ \"$1\" = app-server ] && exit 0\nexec cat '{}/claude'\n", root.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"repos": [], "session_dirs": {"claude": [sessions.join("claude")]},
+        "conversation_view": "terminal", "default_effort": "max"});
+    let home = user_folder("effort", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_MODELS", stand_in.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("effort", &env);
+    let effort = |reply: &Value| reply["compose_choices"]["effort"].clone();
+    // Once the CLI's list is read: Haiku takes none, no picker; Opus the picker, the worker's level.
+    otto.call(json!({"cmd": "compose", "text": "@"}));
+    otto.wait_for("the CLI's list", |o| {
+        menu(&o.call(json!({"cmd": "state"}))).0.contains(&"claude-opus-5-6".into()).then_some(())
+    });
+    otto.user_key("escape escape");
+    assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "a @claude-haiku-5-5 "}))), Value::Null);
+    otto.user_key("escape escape");
+    assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "one @claude-opus-5-6 "}))), "max effort");
+    // Its list: the worker's level first, then the levels Opus takes; ↓ ↓ ↵ takes `high`.
+    let box_ = otto.call(json!({"cmd": "state"}));
+    let open = otto.user_click(at(rect(&box_["compose_rects"]["picker:!"]), 0.5, 0.5));
+    let rows = open["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
+    let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
+    assert_eq!(names, ["default · max", "low", "high", "max"]);
+    otto.user_key("down down enter");
+    assert_eq!(effort(&otto.call(json!({"cmd": "state"}))), "high effort");
+    otto.user_key("enter");
+    let argv = |want: &'static str| {
+        let bin = bin.clone();
+        move |_: &Otto| agent_argv(&bin, "claude").filter(|argv| argv.windows(2).any(|w| w == ["--effort", want]))
+    };
+    let first = otto.wait_for("its agent at high", argv("high"));
+    assert!(first.windows(2).any(|w| w == ["--model", "claude-opus-5-6"]), "{first:?}");
+    // A task on the worker's runner with no level of its own: the worker's.
+    std::fs::remove_file(bin.join("claude.argv")).unwrap();
+    // The drawer has the keyboard: ⌘L gives it back.
+    otto.user_key("cmd-l");
+    otto.call(json!({"cmd": "compose", "text": "two @claude-opus-5-6 "}));
+    otto.user_key("enter");
+    otto.wait_for("its agent at the worker's level", argv("max"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A folder of repositories for a test of the new-task box: `flow-app`, with `src/export/a.md`
@@ -13772,14 +13840,14 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
         o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}));
         o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone()
     };
-    let otto = Otto::launch_with("awake", &[AWAKE]);
+    let otto = Otto::launch("awake");
     assert_eq!(holds(&otto), 1, "on the adapter: held");
     drop(otto);
-    let otto = Otto::launch_with("awake-battery", &[AWAKE, ("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
+    let otto = Otto::launch_with("awake-battery", &[("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
     assert_eq!(holds(&otto), 0, "on battery: none");
     drop(otto);
     let home = user_folder("awake-off", &json!({"awake": "off"}).to_string());
-    let otto = Otto::launch_with("awake-off", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("awake-off", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(holds(&otto), 0, "off in the settings: none");
     drop(otto);
     // A task kept at work from the run before holds with no step of the user's.
@@ -13787,7 +13855,7 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
     std::fs::create_dir_all(home.join("tasks")).unwrap();
     let task = json!({"id": 1, "title": "made-up fix", "state": "running"});
     std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
-    let otto = Otto::launch_with("awake-restored", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("awake-restored", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let counted = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone();
     otto.wait_for("the restored task's hold", |o| Some(counted(o)).filter(|n| *n == 1));
 }
@@ -13796,7 +13864,7 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
-    let otto = Otto::launch_with("awake-cup", &[AWAKE]);
+    let otto = Otto::launch("awake-cup");
     let cup = |o: &Otto| o.drawn()["status_bar"]["awake"].clone();
     let shown = otto.wait_for("the cup", |o| Some(cup(o)).filter(|c| c["rect"].is_array()));
     assert_eq!((&shown["mode"], &shown["held"], &shown["left"]), (&json!("auto"), &json!("none"), &Value::Null));
@@ -13811,21 +13879,24 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
     let menu = open(&otto);
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     let rows = ["Off", "✓ Auto · nothing at work or due", "On for 1 hour", "On for 4 hours", "On for 8 hours"];
-    assert_eq!(labels, [&rows[..], &["✓ Keep screen unlocked"]].concat(), "{menu}");
+    assert_eq!(labels, [&rows[..], &["Keep screen unlocked"]].concat(), "{menu}");
     assert!(rect(&menu["items"][5]["rect"])[1] < p[1], "opens above the bar: {menu}");
-    // On for 4 hours: held, the screen kept unlocked, its time left beside the cup.
+    // On for 4 hours: held, the screen free to lock by default, its time left beside the cup.
     otto.user_click(at(rect(&menu["items"][3]["rect"]), 0.5, 0.5));
     let on = otto.wait_for("on", |o| Some(cup(o)).filter(|c| c["mode"] == "on"));
-    assert_eq!((&on["held"], &on["left"]), (&json!("unlocked"), &json!("4h")), "{on}");
+    assert_eq!((&on["held"], &on["left"]), (&json!("system"), &json!("4h")), "{on}");
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["awake_holds"], 1);
-    assert!(open(&otto)["items"][3]["label"].as_str().unwrap().starts_with("✓ On for 4 hours · 4h left"));
+    // Keep screen unlocked: the display held on too.
+    otto.user_click(at(rect(&open(&otto)["items"][5]["rect"]), 0.5, 0.5));
+    otto.wait_for("unlocked", |o| Some(cup(o)).filter(|c| c["held"] == "unlocked"));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["awake_holds"], 2);
+    let menu = open(&otto);
+    assert!(menu["items"][3]["label"].as_str().unwrap().starts_with("✓ On for 4 hours · 4h left"), "{menu}");
+    assert_eq!(menu["items"][5]["label"], "✓ Keep screen unlocked", "{menu}");
     // Off: nothing holds.
     otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let off = otto.wait_for("off", |o| Some(cup(o)).filter(|c| c["mode"] == "off"));
     assert_eq!((&off["held"], &off["left"]), (&json!("none"), &Value::Null), "{off}");
-    drop(otto);
-    let otto = Otto::launch("awake-cup-off");
-    assert_eq!(otto.drawn()["status_bar"]["awake"], Value::Null, "no cup while its flag is off");
 }
 
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
@@ -13840,8 +13911,7 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     // Every 6 hours: always within 12, and no fire while the test runs but on the hour.
     let file = "---\nname: made-up-check\nmodel: claude\ntrigger:\n  cron: \"0 */6 * * *\"\n---\n\nMade-up check.\n";
     std::fs::write(dir.join("made-up-check.md"), file).unwrap();
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "awake")];
-    let otto = Otto::launch_with("awake-routine", &env);
+    let otto = Otto::launch_with("awake-routine", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
     let last = std::cell::Cell::new(None);
@@ -13853,7 +13923,7 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     assert_eq!(holds(&otto), 0, "not armed: nothing held");
     otto.user_click(arm);
     otto.wait_for("the run's hold", |o| Some(holds(o)).filter(|n| *n == 1));
-    // Awake, the screen free to lock: only a run's agent at work keeps it unlocked.
+    // Awake, the screen free to lock: only Keep screen unlocked, with a run's agent at work, holds it unlocked.
     let cup = otto
         .wait_for("the cup lit", |o| Some(o.drawn()["status_bar"]["awake"].clone()).filter(|c| c["held"] == "system"));
     otto.user_click(at(rect(&cup["rect"]), 0.5, 0.5));
@@ -15577,6 +15647,44 @@ fn a_running_agents_model_switches_from_the_foot() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The foot's effort chip, beside the model's, opens the levels its model takes. The user's pick
+/// is the level of the agent's next start (`--effort`): the CLI fixes it at start.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_foots_effort_chip_picks_the_level_of_its_next_start() {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
+        "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let (root, record, env) = native_setup("effort-chip", &[("turn1.jsonl", format!("{init}\n{done}"))], &[]);
+    let otto = launch_env("effort-chip", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "add a cache >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let turn =
+        |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["turn"].clone();
+    otto.wait_for("the turn's end", |o| std::fs::metadata(record.join("argv")).ok().filter(|_| turn(o).is_null()));
+    let argv = || std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(!argv().contains("--effort"), "none set: the CLI's own: {}", argv());
+    let button = otto.wait_for("the foot's effort", |o| o.control_opt("talk:talk-effort"));
+    // A client's click: no menu.
+    assert!(otto.click(at(button, 0.5, 0.5), 1)["row_menu"].is_null());
+    let menu = otto.user_click(at(button, 0.5, 0.5))["row_menu"].clone();
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["✓ Default · the CLI's", "low", "medium", "high", "xhigh", "max"], "{menu}");
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    // On no session of its own (the fake keeps none): kept for its next start, nothing ended.
+    let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    assert_eq!(task(&otto)["effort"], "high");
+    assert!(!argv().contains("--effort"), "{}", argv());
+    stop_the_agent(&otto);
+    otto.user_click(at(otto.wait_for("Start again", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    otto.wait_for("its start at high", |_| argv().lines().any(|line| line == "high").then_some(()));
+    assert!(argv().lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--effort", "high"]), "{}", argv());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A multi-select question: space and a click pick options, "Other…" takes the user's words,
 /// and ↵ sends them all, joined as Claude Code reads them (a label that holds `", "` quoted).
 /// The words never reach the state.
@@ -17183,6 +17291,164 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let all = otto.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
     let rows = all["captured"]["requests"].as_array().cloned().unwrap_or_default();
     assert!(rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200), "{all}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle: under Develop (See and act, the default profile's `devtools: local`, a page on
+/// this Mac) a task's `web_eval` runs once in the page: its result by value, what it threw, a result
+/// over 32 KB refused (`Workspace::serve_web_eval`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server("<title>made-up title</title><h1>made-up eval page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let eval = |expression: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        otto.raw(&json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression}).to_string())
+    };
+    let title = otto.wait_for("the title read", |_| {
+        let reply = eval("document.title");
+        (reply["captured"]["value"] == "made-up title").then_some(reply)
+    });
+    assert_eq!(
+        (title["captured"]["type"].as_str(), title["captured"]["untrusted"].as_bool()),
+        (Some("string"), Some(true))
+    );
+    // Awaited, by value.
+    let status = eval("await fetch('/made-up-missing').then(r => r.status)");
+    assert_eq!(status["captured"]["value"], 404, "{status}");
+    let object = eval("({flags: ['made-up'], n: 2})");
+    assert_eq!(object["captured"]["value"], json!({"flags": ["made-up"], "n": 2}), "{object}");
+    // Thrown: what it threw.
+    let thrown = eval("throw new Error('made-up failure')");
+    assert!(thrown["captured"]["threw"].as_str().unwrap_or_default().contains("made-up failure"), "{thrown}");
+    // Over 32 KB: refused, return less.
+    let big = eval("'x'.repeat(40000)");
+    assert!(big["error"].as_str().unwrap_or_default().contains("over 32 KB"), "{big}");
+    // A thrown string: itself, not "Uncaught".
+    let thrown = eval("throw 'made-up expired'");
+    assert_eq!(thrown["captured"]["threw"], "made-up expired", "{thrown}");
+    let thrown = eval("throw {code: 401}");
+    assert_eq!(thrown["captured"]["threw"], "Object", "{thrown}");
+    // A page with more errors than Chromium keeps (1,000, sent again at each read) still runs one.
+    eval("for (let i = 0; i < 1200; i++) console.error('made-up ' + i)");
+    let noisy = eval("1 + 1");
+    assert_eq!(noisy["captured"]["value"], 2, "{noisy}");
+    // No result in time: it may have run, never said not to have.
+    let late = eval("await new Promise(done => setTimeout(done, 7000))");
+    assert!(late["error"].as_str().unwrap_or_default().contains("may have run"), "{late}");
+    // Off while it runs: its result goes nowhere.
+    let (marks, seen) = page_server_seen("");
+    let robot = otto.control(&format!("agent:{page}"));
+    let dropped = std::thread::scope(|scope| {
+        let script = format!(
+            "fetch('http://127.0.0.1:{marks}/ran', {{mode: 'no-cors'}}); \
+             await new Promise(done => setTimeout(done, 4000)), 'made-up secret'"
+        );
+        let ran = scope.spawn(move || eval(&script));
+        // Off only once it runs: its result is what is dropped, not the script refused.
+        otto.wait_for("the script running", |_| seen.lock().unwrap().iter().any(|path| path == "/ran").then_some(()));
+        // One at a time.
+        let second = eval("1");
+        assert!(second["error"].as_str().unwrap_or_default().contains("still runs"), "{second}");
+        otto.user_click(at(robot, 0.5, 0.5));
+        otto.user_click(at(otto.control("agent-item:0"), 0.5, 0.5));
+        ran.join().unwrap()
+    });
+    assert!(dropped["error"].as_str().unwrap_or_default().contains("no longer See and act"), "{dropped}");
+    assert!(!dropped.to_string().contains("made-up secret"), "{dropped}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle: a script a task runs just after the user's ↻ navigates as the task, never as
+/// the user: a step past its reach (local, the default) is stopped (`web::Pages::scripted`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let (port, seen) = page_server_seen("<h1>made-up reload page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval-reach", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval-reach", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = |o: &Otto| {
+        std::thread::sleep(Duration::from_millis(1100));
+        o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string())
+    };
+    let first = otto.wait_for("the page", |o| Some(read(o)).filter(|r| r["ok"] == true));
+    assert!(first["captured"]["stopped"].is_null(), "{first}");
+    // A click the script took over: the user's click past the reach is stopped too.
+    let eval = |expression: &str| {
+        otto.wait_for("the script run", |o| {
+            std::thread::sleep(Duration::from_millis(320));
+            let ask = json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression});
+            Some(o.raw(&ask.to_string())).filter(|r| r["captured"]["value"] == 1)
+        })
+    };
+    let stopped = |what: &str| {
+        let reply = otto.wait_for(what, |o| Some(read(o)).filter(|r| r["captured"]["stopped"].as_str().is_some()));
+        assert_eq!(reply["captured"]["url"], url, "the page stays: {reply}");
+    };
+    eval("addEventListener('click', () => location = 'http://10.255.255.1/made-up'); 1");
+    std::thread::sleep(Duration::from_millis(500));
+    otto.user_click(at(otto.bounds(&[page])[0], 0.5, 0.5));
+    stopped("the click's step stopped");
+    // ↻ has no control of its own: found along the header, by the load it makes.
+    let loads = || seen.lock().unwrap().iter().filter(|path| *path == "/").count();
+    let robot = otto.control(&format!("agent:{page}"));
+    let left = otto.bounds(&[page])[0][0];
+    let before = loads();
+    let mut pressed = Instant::now();
+    let found = (1..20).any(|step| {
+        // Before the click before: a load may be seen one step late.
+        let last = pressed;
+        pressed = Instant::now();
+        otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
+        std::thread::sleep(Duration::from_millis(250));
+        loads() > before && {
+            pressed = last;
+            true
+        }
+    });
+    assert!(found, "no ↻ in the header");
+    otto.wait_for("nothing stopped since", |o| {
+        Some(o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string()))
+            .filter(|r| r["ok"] == true && r["captured"]["stopped"].is_null())
+    });
+    // Within the 2 s a navigation is the user's: later, the step is checked anyway.
+    eval("location = 'http://10.255.255.1/made-up'; 1");
+    assert!(pressed.elapsed() < Duration::from_millis(1950), "too late to tell: {:?}", pressed.elapsed());
+    stopped("the script's step stopped");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -25123,11 +25389,11 @@ fn a_lost_stream_greys_the_dot_and_the_bar_says_why_until_the_user_puts_it_away(
     );
 }
 
-/// ⌘ tapped twice, alone, returns as the return key does; ⌘C then ⌘, or a slow pair, does not.
+/// ⌘ tapped twice, alone, is ⌘⌘ (say anything); ⌘C then ⌘, or a slow pair, is not.
 /// The changes are made up (`modifier_flags`): a test run listens to no keyboard.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
+fn a_double_tap_of_cmd_counts_and_a_shortcut_does_not() {
     let otto = Otto::launch("double-cmd");
     let send = |changes: Value| {
         otto.call(json!({"cmd": "modifier_flags", "changes": changes}))["counts"]["double_cmds"].clone()
@@ -25141,7 +25407,7 @@ fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
     assert_eq!(send(double), 1);
 }
 
-/// With `ask` on, ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
+/// ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
 /// and the dispatcher's line shows, then closes by itself. Its proposal is sent on ↵; Esc while it
 /// listens drops the words and closes it. It never returns, nor brings the window forward.
 #[test]
@@ -25159,11 +25425,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     );
     std::fs::write(&router, script).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = [
-        ("OTTOSPACE_FEATURES", "ask"),
-        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
-        ("OTTOSPACE_SAY", router.to_str().unwrap()),
-    ];
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()), ("OTTOSPACE_SAY", router.to_str().unwrap())];
     let otto = Otto::launch_with("say-anything", &env);
     let double = |at: u64| {
         let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
@@ -27319,8 +27581,9 @@ fn a_conversation_pane_lets_its_tabs_city_show() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A new task's city pane glides in once its picture paints (`counts.city_glides`); none under
-/// Reduce Motion, none for a city pane the user opens.
+/// A new task's city pane glides in once its picture paints (`counts.city_glides`), its buildings
+/// having risen once (`counts.city_rises`; in a small window they rose again and again); none
+/// under Reduce Motion, none for a city pane the user opens.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
@@ -27337,10 +27600,11 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
     for calm in [false, true] {
         let name = if calm { "city-glide-calm" } else { "city-glide" };
         let home = user_folder(name, &json!({"repos": [app], "restore_layout": false}).to_string());
-        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap())];
+        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WINDOW", "1100x740")];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(name, &env);
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+        let rises = |o: &Otto| state(o)["counts"]["city_rises"].as_u64().unwrap();
         let glides = |o: &Otto| state(o)["counts"]["city_glides"].as_u64().unwrap();
         otto.call(json!({"cmd": "task_new", "line": "Fix the login loop >app"}));
         otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
@@ -27356,9 +27620,12 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
         });
         if calm {
             std::thread::sleep(Duration::from_millis(500));
-            assert_eq!(glides(&otto), 0, "none under Reduce Motion");
+            assert_eq!((glides(&otto), rises(&otto)), (0, 0), "none under Reduce Motion");
         } else {
             otto.wait_for("its glide", |o| (glides(o) == 1).then_some(()));
+            // None where a standing picture came first.
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(rises(&otto) <= 1, "never again: {}", rises(&otto));
         }
         // A city pane the user opens (Code City) does not glide.
         otto.call(json!({"cmd": "close", "pane": pane}));

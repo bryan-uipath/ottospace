@@ -110,6 +110,8 @@ pub enum AppUse {
     Open,
     /// Its page's requests listed (`web_network`, `web_devtools` flag).
     Network,
+    /// Script run in its page, under Develop (`web_eval`, `web_devtools` flag).
+    Eval,
 }
 
 impl AppUse {
@@ -128,6 +130,7 @@ impl AppUse {
             AppUse::Wait => "waited on",
             AppUse::Open => "opened",
             AppUse::Network => "listed the requests of",
+            AppUse::Eval => "ran script in",
         }
     }
 

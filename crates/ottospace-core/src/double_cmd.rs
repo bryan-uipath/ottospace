@@ -1,4 +1,4 @@
-//! ⌘⌘, the return key's other key: ⌘ tapped twice, alone. Read from modifier changes only;
+//! ⌘⌘, Ask's key (say anything): ⌘ tapped twice, alone. Read from modifier changes only;
 //! when the last other key or mouse button went down comes with each, as a time, never which.
 
 use serde::Deserialize;

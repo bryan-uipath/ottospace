@@ -540,7 +540,11 @@ impl Workspace {
         let counts = self.model.agents().text(false);
         let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
         let note = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
-        let low = "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it";
+        // Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
+        let low = match self.model.awake.held {
+            ottospace_core::awake::Hold::System => "Battery low: your Mac may lock · ⌃⌘Q locks it",
+            _ => "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it",
+        };
         let words = div()
             .relative()
             .left(px(shows.drift.0))

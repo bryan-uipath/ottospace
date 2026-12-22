@@ -442,6 +442,10 @@ pub struct Task {
     /// a model pick rewrites `agent`. `None`: the worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// Its agent's effort level, the user's pick (`@claude@high`, the pickers). `None`: its saved
+    /// agent's, else the worker's (`Model::task_effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -709,6 +713,7 @@ pub struct Ref {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Assign {
     pub agent: Option<String>,
+    pub effort: Option<String>,
     pub paths: Vec<String>,
     /// Where each path was found, in the same order; or empty.
     pub resolved: Vec<String>,
@@ -1019,7 +1024,7 @@ impl Tasks {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
         let (id, dismissed, project, repo) = (self.next_id, false, None, None);
-        let Assign { agent, paths, resolved, skills } = Assign::default();
+        let Assign { agent, effort, paths, resolved, skills } = Assign::default();
         self.list.push(Task {
             id,
             title,
@@ -1034,6 +1039,7 @@ impl Tasks {
             worktree: None,
             agent,
             persona: None,
+            effort,
             machine: None,
             alias: None,
             job: None,
@@ -1206,7 +1212,7 @@ impl Tasks {
     /// keep, and those past the twentieth, are dropped. Where the paths were found is kept only
     /// if it is known for every one of them.
     pub fn assign(&mut self, id: TaskId, assign: Assign) {
-        let Assign { agent, paths, resolved, skills } = assign;
+        let Assign { agent, effort, paths, resolved, skills } = assign;
         let fits = |name: &String| !name.is_empty() && name.chars().count() <= MAX_TAG;
         let kept = |names: Vec<String>| names.into_iter().filter(fits).take(MAX_TAGS).collect();
         let found = |path: &String| path.starts_with('/') && path.chars().count() <= MAX_RESOLVED;
@@ -1219,6 +1225,7 @@ impl Tasks {
         let (paths, places): (Vec<String>, Vec<Option<String>>) = pairs.unzip();
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             (task.agent, task.paths, task.skills) = (agent.filter(fits), paths, kept(skills));
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
             task.resolved = places.into_iter().flatten().collect();
         }
     }
@@ -1227,6 +1234,13 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// Its agent's effort level, the user's pick: `None`, its agent's own.
+    pub fn set_effort(&mut self, id: TaskId, effort: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
         }
     }
 
@@ -1665,6 +1679,7 @@ mod tests {
             worktree: None,
             agent: None,
             persona: None,
+            effort: None,
             machine: None,
             alias: None,
             job: None,
@@ -1789,9 +1804,11 @@ mod tests {
         let a = tasks.add("a".into(), 1, State::Captured);
         let many: Vec<String> = (0..30).map(|n| format!("/p{n}")).collect();
         let skills = vec!["deploy".into(), String::new(), "x".repeat(MAX_TAG + 1)];
-        let assign = Assign { agent: Some("claude".into()), paths: many, resolved: Vec::new(), skills };
+        let effort = Some("--max".into());
+        let assign = Assign { agent: Some("claude".into()), effort, paths: many, resolved: Vec::new(), skills };
         tasks.assign(a, assign);
         let task = tasks.get(a).unwrap();
+        assert_eq!(task.effort, None, "no effort level");
         assert_eq!(
             (task.agent.as_deref(), task.paths.len(), &task.skills, task.resolved.len()),
             (Some("claude"), MAX_TAGS, &vec!["deploy".to_string()], 0)

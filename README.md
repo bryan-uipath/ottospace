@@ -83,8 +83,8 @@ once, in System Settings > Privacy & Security:
 
 A window opens on your repositories. Press ⌘D to split with a new terminal, and ⌘/ to see every key.
 
-Click an app pane and the app has the keyboard. Tap ⌘ twice to give it back to ottospace, from
-any app, or press F18: [the return key](docs/reference.md#the-return-key).
+Click an app pane and the app has the keyboard. Click ottospace itself, or press F18, to give it
+back: [the return key](docs/reference.md#the-return-key). Tap ⌘ twice to say anything (Ask).
 
 ## Learn more
 

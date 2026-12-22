@@ -67,6 +67,9 @@ pub enum Item {
     CopyLink,
     /// The shown conversation's agent on another model: the runner's listed model at this place.
     Model(u8),
+    /// The shown task's agent at another effort: 0 none (its own), else the level at this place
+    /// less one (`Model::talk_efforts`).
+    Effort(u8),
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
@@ -156,6 +159,7 @@ impl Item {
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
+            Item::Effort(_) => "effort",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
@@ -205,6 +209,7 @@ impl Item {
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
+            Item::Effort(_) => "Effort",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
@@ -247,6 +252,8 @@ pub enum MenuOf {
     Link(Target, Option<crate::model::PaneId>),
     /// A conversation's model, at the drawer's foot: open only while that conversation shows.
     Model(crate::talk::Subject),
+    /// A task conversation's effort, beside its model: open only while that conversation shows.
+    Effort(crate::talk::Subject),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -259,7 +266,7 @@ pub enum MenuOf {
     Snooze(crate::tasks::TaskId),
     /// A task row's Snooze: for a time, while its row is listed.
     RowSnooze(crate::tasks::TaskId),
-    /// The status bar's ☕ (`awake` flag).
+    /// The status bar's ☕.
     Awake,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
@@ -388,6 +395,12 @@ impl Model {
                     .chain((agents..all).map(Item::Persona))
                     .collect();
             }
+            MenuOf::Effort(subject) => {
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
+                let count = if levels == 0 { 0 } else { levels + 1 };
+                return (0..count as u8).map(Item::Effort).collect();
+            }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
@@ -451,6 +464,17 @@ impl Model {
                     (true, _) => format!("✓ {short}"),
                     (_, true) => format!("{short} · next turn"),
                     _ => short,
+                }
+            }
+            // A level, the task's pick checked; first its own with no pick: `Default · high`.
+            Item::Effort(at) => {
+                let MenuOf::Effort(subject) = &menu.row else { return String::new() };
+                let (picked, own) = self.talk_effort_picks(subject);
+                let level = usize::from(at).checked_sub(1).and_then(|at| self.talk_efforts(subject).get(at).cloned());
+                let check = if level == picked { "✓ " } else { "" };
+                match level {
+                    Some(level) => format!("{check}{level}"),
+                    None => format!("{check}Default · {}", own.as_deref().unwrap_or("the CLI's")),
                 }
             }
             // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
@@ -533,13 +557,12 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
+            MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
-            MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
@@ -629,6 +652,13 @@ impl Model {
             (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
+            }
+            (MenuOf::Effort(subject), Item::Effort(at)) => {
+                let effort = match usize::from(*at).checked_sub(1) {
+                    Some(at) => Some(self.talk_efforts(subject).get(at)?.clone()),
+                    None => None,
+                };
+                return Some(Action::TalkEffort { effort });
             }
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
@@ -774,7 +804,7 @@ impl Model {
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. }) => self.chat_act(action, effects),
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
             Action::SpaceHistory { steps } => {

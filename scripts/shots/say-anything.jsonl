@@ -1,6 +1,6 @@
-# Say anything (`ask`): ⌘⌘ from another app (made-up changes), Ask's card listening, the
+# Say anything: ⌘⌘ from another app (made-up changes), Ask's card listening, the
 # dispatcher's line, then its proposal (a stand-in dispatcher, `router.sh`).
-{"env":{"OTTOSPACE_FEATURES":"ask","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"env":{"OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
 {"shot":"before"}
 {"cmd":"modifier_flags","changes":[{"at":1000,"cmd":true},{"at":1080,"cmd":false},{"at":1200,"cmd":true},{"at":1270,"cmd":false}]}

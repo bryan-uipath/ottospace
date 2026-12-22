@@ -192,7 +192,9 @@ impl Pages {
         false
     }
 
-    pub(crate) fn listen(&mut self, _pane: PaneId) -> Result<i32, &'static str> {
+    pub(crate) fn scripted(&self, _pane: PaneId, _sent: bool) {}
+
+    pub(crate) fn listen(&mut self, _pane: PaneId, _hear: Hear) -> Result<i32, &'static str> {
         Err("no page open in this pane: it opens once on show")
     }
 
@@ -414,8 +416,16 @@ fn public_host(host: url::Host<&str>) -> bool {
     }
 }
 
-/// A DevTools method's result, as JSON, once the page answers; None: it failed.
-pub(crate) type Answer = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
+/// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
+pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
+
+/// What `Pages::listen` keeps: the console's errors and warnings, or the script contexts. Never
+/// both: a page's 1,000 warnings would push its context out.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Hear {
+    Console,
+    Contexts,
+}
 
 #[cfg(feature = "web")]
 mod cef_pages {
@@ -513,6 +523,10 @@ mod cef_pages {
         ui_at: Option<std::time::Instant>,
         user_at: Option<std::time::Instant>,
         task_at: Option<std::time::Instant>,
+        /// A task ran script in this pane's page (`Pages::scripted`): what a click there does may be the
+        /// script's, so a click makes no navigation the user's. Never cleared: Back may bring that
+        /// document back, and what it stored outlives it.
+        scripted: bool,
         /// The main frame's navigation under way is the user's: its redirects are too.
         users: bool,
         /// Checked already (a task's `web_go`, a looked-up name): let through once.
@@ -582,7 +596,9 @@ mod cef_pages {
             let ago = |at: Option<std::time::Instant>| at.map(|at| now - at);
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
             // A frame within the page is never the user's: they navigate the page, not its frames.
-            let users = main && users_hop(redirect, self.users, gesture, lately);
+            let users = main && users_hop(redirect, self.users, gesture && !self.scripted, lately);
+            // Their click in a page a task scripted: checked, but its form goes to a name not checked yet.
+            let clicked = main && !redirect && users_hop(false, false, gesture, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
             if main && self.left.is_some() && url == "about:blank" {
                 return 0;
@@ -621,6 +637,9 @@ mod cef_pages {
                             self.look(url, host, frame);
                             return 1;
                         }
+                        // The user's sign-in: stopped, it would be a dead button. Its response's address
+                        // is checked (`came`); the script could have sent the form itself.
+                        (false, false) if clicked && !get => None,
                         (false, false) => Some(UNCHECKED),
                     }
                 }
@@ -1557,9 +1576,9 @@ mod cef_pages {
 
     thread_local! {
         /// The DevTools answers awaited, by message id: each to its asker.
-        static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
-        /// The DevTools events heard for a `web_console` read, by browser: from `listen` to `heard`.
-        static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
+        static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Result<Vec<u8>, Vec<u8>>>>> = RefCell::new(HashMap::new());
+        /// The DevTools events heard for a `web_console` or `web_eval`, by browser: from `listen` to `heard`.
+        static HEARD: RefCell<HashMap<i32, (super::Hear, Vec<(String, serde_json::Value)>)>> = RefCell::new(HashMap::new());
         /// The requests of each page a task holds, by browser (`Pages::records`), and whether its
         /// page's DevTools were open last frame: closing them turns `Network` off, so it is turned on again.
         static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool, bool)>> = RefCell::new(HashMap::new());
@@ -1606,7 +1625,8 @@ mod cef_pages {
                 result: Option<&[u8]>,
             ) {
                 if let Some(asker) = ASKED.with_borrow_mut(|asked| asked.remove(&message_id)) {
-                    let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
+                    let result = result.unwrap_or_default().to_vec();
+                    let _ = asker.send(if success != 0 { Ok(result) } else { Err(result) });
                 }
             }
 
@@ -1629,17 +1649,19 @@ mod cef_pages {
                     });
                     return;
                 }
-                if !HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                let Some(hear) = HEARD.with_borrow(|heard| heard.get(&id).map(|(hear, _)| *hear)) else { return };
+                if (hear == super::Hear::Contexts) != (method == "Runtime.executionContextCreated") {
                     return;
                 }
                 let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
-                // Only an error or warning is kept; a page logging without end keeps its last ones.
+                // Only an error or warning of the console's is kept; a page logging without end keeps its last ones.
                 let event = (method, params);
-                if ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
+                let console = hear == super::Hear::Console;
+                if console && ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
                     return;
                 }
                 HEARD.with_borrow_mut(|heard| {
-                    let Some(events) = heard.get_mut(&id) else { return };
+                    let Some((_, events)) = heard.get_mut(&id) else { return };
                     if events.len() >= 1000 {
                         events.remove(0);
                     }
@@ -2729,6 +2751,19 @@ mod cef_pages {
             Some(answer)
         }
 
+        /// A task's script goes to pane `pane`'s page now (`sent`), or has just answered: a navigation
+        /// after it is the task's, checked, as after its click (`Guard::step`). Answered, one of the
+        /// user's already under way stays theirs.
+        pub(crate) fn scripted(&self, pane: PaneId, sent: bool) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            let guard = &mut page.frame.borrow_mut().guard;
+            guard.task_at = Some(std::time::Instant::now());
+            if sent {
+                (guard.users, guard.scripted) = (false, true);
+            }
+        }
+
         /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
         pub(crate) fn hidden(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
@@ -2800,29 +2835,29 @@ mod cef_pages {
             NET.with_borrow(|net| net.get(&id).filter(|(_, _, kept)| *kept).map(|(net, _, _)| net.clone()))
         }
 
-        /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
-        pub(crate) fn listen(&mut self, pane: PaneId) -> Result<i32, &'static str> {
+        /// From now, pane `pane`'s page's events `hear` names are kept, for `heard`: its browser's id.
+        pub(crate) fn listen(&mut self, pane: PaneId, hear: super::Hear) -> Result<i32, &'static str> {
             const NONE: &str = "no page open in this pane: it opens once on show";
             let Pages::Running(pages) = self else { return Err(NONE) };
             let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return Err(NONE) };
             let Some(host) = page.browser.host() else { return Err(NONE) };
             let id = page.browser.identifier();
             if HEARD.with_borrow(|heard| heard.contains_key(&id)) {
-                return Err("a read of this page's console is still on: try again in a moment");
+                return Err("a read of this page is still on: try again in a moment");
             }
             if page.tools.is_none() {
                 page.tools = host
                     .add_dev_tools_message_observer(Some(&mut Answers::new(Host, Rc::downgrade(&page.frame))))
                     .map(Live::new);
             }
-            HEARD.with_borrow_mut(|heard| heard.insert(id, Vec::new()));
+            HEARD.with_borrow_mut(|heard| heard.insert(id, (hear, Vec::new())));
             Ok(id)
         }
 
         /// The events kept since `listen` of browser `browser`, oldest first; none kept after, its page
         /// open or closed.
         pub(crate) fn heard(&self, browser: i32) -> Vec<(String, serde_json::Value)> {
-            HEARD.with_borrow_mut(|heard| heard.remove(&browser)).unwrap_or_default()
+            HEARD.with_borrow_mut(|heard| heard.remove(&browser)).map(|(_, events)| events).unwrap_or_default()
         }
 
         /// Where each page went since the last look.

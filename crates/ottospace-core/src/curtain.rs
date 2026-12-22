@@ -232,7 +232,6 @@ pub fn drift(since: u64, now: u64, still: bool) -> (f32, f32) {
 mod tests {
     use super::*;
     use crate::awake::Mode;
-    use crate::features::{Feature, Features};
     use crate::model::{Action, Origin};
 
     fn up(m: &mut Model) {
@@ -342,9 +341,6 @@ mod tests {
         m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::User));
         let drawn = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(holds(&drawn), [Hold::Unlocked], "☕ off and unlocked off: still held");
-        let awake_off = Features::all().with(Feature::Awake, false);
-        let off = m.update(Action::SetFeatures { features: awake_off }.sent_by(Origin::System));
-        assert_eq!((holds(&off), m.awake.held), (vec![], Hold::Unlocked), "Stay awake's flag off: held");
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
         let lifted = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(holds(&lifted), [Hold::None], "lifted: released");
@@ -353,6 +349,7 @@ mod tests {
     #[test]
     fn stay_awakes_hold_wins_when_it_is_the_stronger() {
         let mut m = Model::default();
+        m.update(Action::AwakeUnlocked { on: true }.sent_by(Origin::User));
         m.update(Action::Awake { mode: Mode::On { until: 60_000, hours: 1 } }.sent_by(Origin::User));
         assert_eq!(m.awake.held, Hold::Unlocked);
         up(&mut m);
@@ -450,6 +447,7 @@ mod tests {
         assert!(!m.curtain_low_battery(), "lifted: says nothing");
         // Stay awake's On still holds it unlocked: the line would not be true, so none.
         let mut m = Model::default();
+        m.update(Action::AwakeUnlocked { on: true }.sent_by(Origin::User));
         m.update(Action::Awake { mode: Mode::On { until: 3_600_000, hours: 1 } }.sent_by(Origin::User));
         power(&mut m, Power::Battery, Some(5));
         up(&mut m);

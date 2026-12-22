@@ -109,6 +109,8 @@ import type {
   NetRequest,
   WebWaitReply,
   WebWaitQuietReply,
+  WebEvalReply,
+  EvalResult,
   WebOpenReply,
   WebProfile,
   ConsoleLine,
@@ -1584,6 +1586,7 @@ function composeChoices(value: unknown, at: string): Snapshot["compose_choices"]
     agent: str(o.agent, `${at}.agent`),
     default: bool(o.default, `${at}.default`),
     when: orNull(str)(o.when, `${at}.when`),
+    effort: orNull(str)(o.effort, `${at}.effort`),
   };
 }
 
@@ -1668,7 +1671,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
     usage: orNull(statusUsage)(o.usage, `${at}.usage`),
-    awake: orNull(statusAwake)(o.awake, `${at}.awake`),
+    awake: statusAwake(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
 }
@@ -4410,6 +4413,16 @@ function netRequest(value: unknown, at: string): NetRequest {
     bytes: orNull(num)(o.bytes, `${at}.bytes`),
     ms: orNull(num)(o.ms, `${at}.ms`),
   };
+}
+
+export function webEvalReply(value: unknown): WebEvalReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const out: EvalResult = { ...untrusted(captured, "captured") };
+  if (typeof captured.type === "string") out.type = captured.type;
+  if ("value" in captured) out.value = captured.value;
+  if (typeof captured.threw === "string") out.threw = captured.threw;
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), captured: out };
 }
 
 export function webNetworkReply(value: unknown): WebNetworkReply {

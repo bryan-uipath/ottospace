@@ -17,6 +17,7 @@ import {
   movesReply,
   webConsoleReply,
   webNetworkReply,
+  webEvalReply,
   webWaitReply,
   webWaitQuietReply,
   webOpenReply,
@@ -74,6 +75,7 @@ import type {
   WebWaitArgs,
   WebWaitReply,
   WebWaitQuietReply,
+  WebEvalReply,
   WebOpenReply,
   AppReadArgs,
   AppReadReply,
@@ -626,7 +628,7 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks it;
    * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
    */
   askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {
@@ -783,6 +785,10 @@ export class Client {
    */
   async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
     return webNetworkReply(await this.send({ cmd: "web_network", ...args }));
+  }
+  /** Under Develop: `expression` run once in the page; its result by value (at most 32 KB). */
+  async webEval(args: { pane: number; expression: string }): Promise<WebEvalReply> {
+    return webEvalReply(await this.send({ cmd: "web_eval", ...args }));
   }
   /**
    * At See on a web pane (`web_devtools` flag): waits until a node shows (`root` or `query`), its
@@ -950,7 +956,7 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): modifier changes as ⌘⌘'s listener would see them in another app;
-   * a double tap of ⌘ returns as the return key (`counts.double_cmds`). Rejects outside a test run.
+   * a double tap of ⌘ says anything (Ask; `counts.double_cmds`). Rejects outside a test run.
    */
   modifierFlags(args: {
     changes: { at: number; cmd: boolean; others?: boolean; input_at?: number | null }[];

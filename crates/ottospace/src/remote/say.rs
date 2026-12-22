@@ -10,7 +10,7 @@
 //! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
 //! router started for it. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 //!
-//! Ask (`ask` flag) shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
+//! Ask shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
 //! words find it warm. An ask never waits behind a device's say: busy, it starts a router of its
 //! own. Its key differs from any device's, so one never hears the other's context: a turn from the
 //! other side starts it again.
@@ -51,6 +51,12 @@ const KEPT_IDLE: Duration = Duration::from_secs(600);
 
 /// Counts each time the kept router was unwanted (`sweep`): one started before is never kept on.
 static UNWANTED: AtomicU64 = AtomicU64::new(0);
+
+/// Counts the listener's stops (`sweep`): a device's router started under an earlier listener, its
+/// context that listener's, is never kept on (its key names the count).
+static LISTENER_STOPS: AtomicU64 = AtomicU64::new(0);
+/// The listener ran at the last `sweep`.
+static LISTENING: AtomicBool = AtomicBool::new(false);
 
 /// A router run with no settings files failed other than by time (a login or provider set in the
 /// user's settings): routers start under the user's settings from then on.
@@ -244,9 +250,12 @@ pub(super) fn quit() {
     sweep(false, false);
 }
 
-/// Ends the kept router when it is no longer wanted (`on`: Ask or a listener) or
+/// Ends the kept router when it is no longer wanted (`on`: false at quit) or
 /// idle; a device's, once no listener runs (`devices`): its context is no one's to hear again.
 pub(super) fn sweep(on: bool, devices: bool) {
+    if LISTENING.swap(devices, SeqCst) && !devices {
+        LISTENER_STOPS.fetch_add(1, SeqCst);
+    }
     // One at work now is not kept on either (`route_kept`).
     if !on {
         UNWANTED.fetch_add(1, SeqCst);
@@ -371,8 +380,8 @@ impl Workspace {
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
         let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
-        // The kept router's key: what its context was gathered under.
-        let warm = format!("{by:?} {grants:?} {token}");
+        // The kept router's key: what its context was gathered under, and which listener's.
+        let warm = format!("{by:?} {grants:?} {token} {}", LISTENER_STOPS.load(SeqCst));
         // Tools only for a device as strong as the user (it may start and steer agents), and never
         // for a preview: a proposal acts on nothing.
         let tools = grants.control && grants.start && !propose;

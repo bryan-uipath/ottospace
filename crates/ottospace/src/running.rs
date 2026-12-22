@@ -187,7 +187,9 @@ mod tests {
         // Quitting (the lock emptied): no pid, so the start waits.
         first.set_len(0).unwrap();
         assert_eq!(hold_in(&dir, 20, |_| true).err(), Some(None));
-        // Released when the first one ends: the next start takes it.
+        // Released when the first one ends: the next start takes it. Unlocked, not only closed: a
+        // parallel test's child forked meanwhile holds the open file until it execs.
+        first.unlock().unwrap();
         drop(first);
         assert!(hold_in(&dir, 20, |_| false).unwrap().is_some());
         assert_eq!(fs::read_to_string(dir.join(LOCK)).unwrap(), "20");

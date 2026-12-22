@@ -3190,8 +3190,8 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null } | null;
-  /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null; /** The effort's picker: `high effort`, `effort` (the CLI's own). Null: the agent's model takes no effort level. */ effort: string | null } | null;
+  /** The open picker's list (`mark` `#`, `>`, `@` or `!`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */
   quick_project: string | null;
@@ -3415,7 +3415,7 @@ export interface Snapshot {
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
    * title); the agents of every workspace; the Mac's load (`usage`: its text,
    * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); Stay
-   * awake's ☕ (`awake`, null while its flag is off); how many steps a narrow window shortened them
+   * awake's ☕ (`awake`); how many steps a narrow window shortened them
    * (0 to 5).
    */
   status_bar: {
@@ -3445,7 +3445,7 @@ export interface Snapshot {
       mode: "off" | "auto" | "on";
       held: "none" | "system" | "unlocked";
       left: string | null;
-    } | null;
+    };
     shrink: number;
   };
   /**
@@ -3908,6 +3908,17 @@ export interface WebNetworkReply {
   pane: PaneId;
   task: TaskId;
   captured: Untrusted & { total: number; requests: NetRequest[] };
+}
+
+/** What `webEval`'s expression gave: its result by value, or what it threw. */
+export type EvalResult = Untrusted & { type?: string; value?: unknown; threw?: string };
+
+/** `webEval`: the expression's result. */
+export interface WebEvalReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: EvalResult;
 }
 
 /** `appLook`: where the picture of the pane was written. */

@@ -133,6 +133,12 @@ const TOOLS: [Tool; 41] = [
         args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
     },
     Tool {
+        name: "web_eval",
+        about: "Develop (See and act; profile devtools, local: localhost pages): run JS once in the page; JSON result, max 32 KB. Untrusted.",
+        cmd: Some("web_eval"),
+        args: &[PANE, ("expression", "string", "JS; await allowed", true)],
+    },
+    Tool {
         name: "web_wait",
         about: "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
         cmd: Some("web_wait"),

@@ -117,6 +117,7 @@
 {"cmd":"web_open","url":"http://localhost:5174/","profile":"work"}
 {"cmd":"web_console","pane":1}
 {"cmd":"web_network","pane":1,"pattern":"/api/","limit":20}
+{"cmd":"web_eval","pane":1,"expression":"document.title"}
 {"cmd":"web_wait","pane":1,"query":"Saved","gone":true,"timeout_ms":5000}
 {"cmd":"web_wait","pane":1,"quiet":true,"quiet_ms":800,"requests":"/api/"}
 {"cmd":"ax_overlay","refresh":true}
