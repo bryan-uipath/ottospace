@@ -1427,11 +1427,11 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
-    /// A task's agent saves `op` to its memory (`agent_memory`), checked by `Model::memory_op`.
-    /// Only a client's, with the task's pass.
+    /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
+    /// `text`, its file as written. Only a client's, with the task's pass.
     AgentMemory {
         id: TaskId,
-        op: crate::memory::Op,
+        text: String,
     },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
@@ -5567,13 +5567,6 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
-    /// Apply `op` to agent `agent`'s memory file at `path` as it reads now (`memory::apply`), and
-    /// write it whole in its place.
-    AgentMemory {
-        path: String,
-        agent: String,
-        op: crate::memory::Op,
-    },
     /// Write `text` to `path`, a built-in agent's file in the agents folder, unless a file is there
     /// already (`AgentOpen`): its folder made first.
     AgentSeed {
@@ -9259,7 +9252,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::AgentMemory { id, op } => self.agent_memory(id, op, effects),
+            Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -17441,7 +17434,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
-            Action::AgentMemory { id: 1, op: crate::memory::Op { section: "General".into(), key: None, note: None } },
+            Action::AgentMemory { id: 1, text: String::new() },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },

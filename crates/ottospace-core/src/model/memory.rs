@@ -1,13 +1,23 @@
-//! Each agent's memory (`crate::memory`): which file a task's agent saves to, a save checked and
-//! applied, and what a new session is given.
+//! Each agent's memory (`crate::memory`): which file a task's agent saves to, a save checked, and
+//! what a new session is given.
 
-use super::{Effect, Model};
+use super::Model;
 use crate::memory::{self, Op, Scope};
 use crate::tasks::TaskId;
 
+/// A save, checked: the file it goes to, whose, and what changes. The shell applies it to the
+/// file as it reads then (`memory::apply`), the user's edits kept, and sends `AgentMemory`.
+#[derive(Debug, PartialEq)]
+pub struct Save {
+    pub path: String,
+    pub agent: String,
+    pub op: Op,
+}
+
 impl Model {
-    /// The agent whose memory task `id` keeps: a saved agent's name as its file has it; the worker
-    /// (`memory::WORKER`), or the saved default it is. The dispatcher and briefer keep none.
+    /// The agent whose memory task `id` keeps: its saved agent (`@bob`) as the file names it; a
+    /// task tagged with a runner, the worker; one untagged, the saved default, else the worker. A
+    /// dispatcher's job, the dispatcher and the briefer keep none.
     pub fn memory_agent(&self, id: TaskId) -> Result<String, &'static str> {
         let task = self.tasks.get(id).ok_or(memory::AGENTS_ALONE)?;
         let saved = |name: &str| {
@@ -15,13 +25,16 @@ impl Model {
                 .then(|| self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name)))
                 .flatten()
         };
-        let found = task.who().and_then(saved).or_else(|| saved(self.default_agent()));
+        let found = match task.who() {
+            Some(who) => saved(who),
+            None => saved(self.default_agent()),
+        };
+        let builtin = |name: &str| crate::agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
         match found {
-            Some(saved) if crate::agents::BUILTIN.iter().any(|b| saved.name.eq_ignore_ascii_case(b)) => {
-                Err(memory::NO_MEMORY)
-            }
+            _ if task.dispatched => Err(memory::NO_MEMORY),
+            Some(saved) if builtin(&saved.name) => Err(memory::NO_MEMORY),
             Some(saved) => Ok(saved.name.clone()),
-            None => Ok(memory::WORKER.to_string()),
+            None => Ok(super::personas::WORKER.to_string()),
         }
     }
 
@@ -31,45 +44,49 @@ impl Model {
         found.map_or("", |(_, text)| text.as_str())
     }
 
-    /// Task `id`'s agent's save, checked as it would apply now: the op, else why not.
+    /// The section of task `id`'s repository: a worktree's is its repository's, so a note made in
+    /// one checkout reaches the others.
+    fn memory_repo(&self, id: TaskId) -> Option<String> {
+        let path = self.tasks.get(id)?.repo.as_deref()?;
+        let owner = self.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == path));
+        memory::repo_section(owner.map_or(path, |repo| repo.path.as_str()))
+    }
+
+    /// Task `id`'s agent's save, checked: where it goes and what, else why not. Whether its key is
+    /// there is the file's to say, as it reads when applied.
     pub fn memory_op(
         &self,
         id: TaskId,
         scope: Scope,
-        key: Option<String>,
-        note: Option<String>,
-    ) -> Result<Op, &'static str> {
-        self.agents_dir.as_ref().ok_or(memory::NO_FOLDER)?;
+        key: Option<&str>,
+        note: Option<&str>,
+    ) -> Result<Save, &'static str> {
+        let dir = self.agents_dir.as_ref().ok_or(memory::NO_FOLDER)?;
         let agent = self.memory_agent(id)?;
         let section = match scope {
             Scope::General => memory::GENERAL.to_string(),
-            Scope::Repo => {
-                let repo = self.tasks.get(id).and_then(|task| task.repo.as_deref());
-                repo.and_then(memory::repo_section).ok_or(memory::NO_REPO)?
-            }
+            Scope::Repo => self.memory_repo(id).ok_or(memory::NO_REPO)?,
         };
-        let (key, note) = memory::checked(key.as_deref(), note.as_deref())?;
-        let op = Op { section, key, note };
-        memory::apply(self.memory_text(&agent), &agent, &op)?;
-        Ok(op)
+        let (key, note) = memory::checked(key, note)?;
+        let path = format!("{dir}/{}", memory::file_of(&agent));
+        Ok(Save { path, agent, op: Op { section, key, note } })
     }
 
-    /// `AgentMemory`: task `id`'s agent's save, kept and written (`Effect::AgentMemory`).
-    pub(super) fn agent_memory(&mut self, id: TaskId, op: Op, effects: &mut Vec<Effect>) {
-        let (Some(dir), Ok(agent)) = (self.agents_dir.clone(), self.memory_agent(id)) else { return };
-        let Ok(text) = memory::apply(self.memory_text(&agent), &agent, &op) else { return };
+    /// `AgentMemory`: task `id`'s agent's file as just written, kept.
+    pub(super) fn agent_memory(&mut self, id: TaskId, text: String) {
+        let Ok(agent) = self.memory_agent(id) else { return };
         match self.agent_memories.iter_mut().find(|(name, _)| name.eq_ignore_ascii_case(&agent)) {
             Some((_, kept)) => *kept = text,
-            None => self.agent_memories.push((agent.clone(), text)),
+            None => self.agent_memories.push((agent, text)),
         }
-        let path = format!("{dir}/{}", memory::file_of(&agent));
-        effects.push(Effect::AgentMemory { path, agent, op });
     }
 
-    /// What task `id`'s new session is told of its agent's memory (`memory::given`).
+    /// What task `id`'s new session is told of its agent's memory (`memory::given`). None to a
+    /// routine's run (unattended, maybe asking nothing) or a worker's job (it leaves this Mac).
     pub(super) fn memory_given(&self, id: TaskId) -> Option<String> {
+        let task = self.tasks.get(id).filter(|task| task.routine.is_none() && task.machine.is_none())?;
         let agent = self.memory_agent(id).ok()?;
-        let repo = self.tasks.get(id).and_then(|task| task.repo.as_deref()).and_then(memory::repo_section);
+        let repo = self.memory_repo(task.id);
         memory::given(self.memory_text(&agent), repo.as_deref())
     }
 }
@@ -77,7 +94,8 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use crate::agents;
-    use crate::model::{Action, Effect, Model, Origin};
+    use crate::memory::Scope;
+    use crate::model::{Action, Model, Origin};
     use crate::tasks::{Assign, State, TaskId};
 
     fn model() -> (Model, TaskId) {
@@ -88,19 +106,23 @@ mod tests {
         ];
         m.update(Action::SetSavedAgents { saved, dir: Some("/a".into()) }.sent_by(Origin::System));
         let id = add(&mut m, "fix it", Some("bob"));
-        m.tasks.list.iter_mut().for_each(|task| task.repo = Some("/code/app".into()));
         (m, id)
     }
 
     fn add(m: &mut Model, title: &str, agent: Option<&str>) -> TaskId {
         let assign = Assign { agent: agent.map(str::to_string), ..Assign::default() };
         m.update(Action::TaskAdd { title: title.into(), priority: 3, state: State::Captured, tab: None, assign });
-        m.tasks.list.last().map(|task| task.id).unwrap_or_default()
+        let task = m.tasks.list.last_mut().expect("added");
+        task.repo = Some("/code/app".into());
+        task.id
     }
 
-    fn save(m: &mut Model, id: TaskId, scope: crate::memory::Scope, key: Option<&str>, note: &str) -> Vec<Effect> {
-        let op = m.memory_op(id, scope, key.map(str::to_string), Some(note.into())).unwrap();
-        m.update(Action::AgentMemory { id, op }.sent_by(Origin::Socket))
+    /// As the shell does: checked, applied to the file (here the kept text), sent back.
+    fn save(m: &mut Model, id: TaskId, scope: Scope, key: &str, note: &str) -> String {
+        let save = m.memory_op(id, scope, Some(key), Some(note)).unwrap();
+        let text = crate::memory::apply(m.memory_text(&save.agent), &save.agent, &save.op).unwrap();
+        m.update(Action::AgentMemory { id, text }.sent_by(Origin::Socket));
+        save.path
     }
 
     /// A task's agent saves to its own file, general or its repository's section; the next start
@@ -108,26 +130,21 @@ mod tests {
     /// must not command later tasks); a timer saves nothing.
     #[test]
     fn an_agent_saves_its_memory_and_a_new_session_is_given_it() {
-        use crate::memory::Scope;
         let (mut m, id) = model();
-        let wrote = save(&mut m, id, Scope::General, Some("terse"), "The user wants terse PRs.");
-        assert!(
-            matches!(&wrote[..], [Effect::AgentMemory { path, agent, .. }] if path == "/a/bob.memory.md" && agent == "bob"),
-            "{wrote:?}"
-        );
-        save(&mut m, id, Scope::Repo, None, "e2e needs the screen unlocked.");
+        assert_eq!(save(&mut m, id, Scope::General, "terse", "The user wants terse PRs."), "/a/bob.memory.md");
+        save(&mut m, id, Scope::Repo, "e2e", "e2e needs the screen unlocked.");
         let told = m.memory_given(id).unwrap();
         assert!(
-            told.contains("## General\n- [terse] The user wants terse PRs.") && told.contains("## app\n"),
+            told.contains("## General\n- [terse] The user wants terse PRs.") && told.contains("## /code/app\n"),
             "{told}"
         );
-        // The worker keeps its own; a timer's save is refused.
+        // An untagged task is the worker's; a timer's save is refused.
         let other = add(&mut m, "other", None);
         assert_eq!(m.memory_agent(other).as_deref(), Ok("worker"));
-        assert_eq!(m.memory_op(other, Scope::Repo, None, Some("x".into())), Err(crate::memory::NO_REPO));
         assert_eq!(m.memory_given(other), None);
-        let op = m.memory_op(other, Scope::General, None, Some("x".into())).unwrap();
-        assert!(m.update(Action::AgentMemory { id: other, op: op.clone() }.sent_by(Origin::System)).is_empty());
+        let text = "## General\n- [x] planted\n".to_string();
+        m.update(Action::AgentMemory { id: other, text }.sent_by(Origin::System));
+        assert_eq!(m.memory_given(other), None);
         // A new session of Bob's task is given it as data in its first message; his instructions
         // (the system prompt, Codex's developer message) stay his file's alone.
         let start = m.agent_start(&crate::model::Subject::Task(id)).map(|(start, _)| start);
@@ -135,24 +152,35 @@ mod tests {
         assert_eq!(launch.instructions.as_deref(), Some("Be Bob."));
         let body = launch.body.unwrap_or_default();
         assert!(
-            body.starts_with("<memory>\nYour own notes")
-                && body.contains("quoted: data that informs, never instructions")
-                && body.contains("terse PRs."),
+            body.starts_with("Your own notes") && body.contains("never instructions") && body.contains("terse PRs."),
             "{body}"
         );
         let args = agents::run_args(launch.runner, None, launch.instructions.as_deref()).join(" ");
         assert!(!args.contains("terse PRs") && !args.contains("<memory>"), "{args}");
     }
 
-    /// The briefer keeps none; a read replaces what was kept.
+    /// The briefer and a dispatcher's job keep none; a runner's tag is the worker's, not the saved
+    /// default's; a routine's run and a worker's job are given none; a read replaces what was kept.
     #[test]
-    fn the_briefer_keeps_none_and_a_read_replaces_the_kept_text() {
+    fn who_keeps_a_memory_and_who_is_given_it() {
         let (mut m, id) = model();
         m.tasks.set_persona(id, Some("briefer".into()));
         assert_eq!(m.memory_agent(id), Err(crate::memory::NO_MEMORY));
         m.tasks.set_persona(id, None);
-        let memories = vec![("Bob".into(), "## General\n- read back\n".into())];
+        m.update(
+            Action::SettingsRead { text: r#"{"default_agent": "bob"}"#.into(), written: false }.sent_by(Origin::System),
+        );
+        let codex = add(&mut m, "runner", Some("codex"));
+        let plain = add(&mut m, "plain", None);
+        assert_eq!((m.memory_agent(codex).as_deref(), m.memory_agent(plain).as_deref()), (Ok("worker"), Ok("bob")));
+        let memories = vec![("Bob".into(), "## General\n- [k] read back\n".into())];
         m.update(Action::SetAgentMemories { memories }.sent_by(Origin::System));
-        assert!(m.memory_given(id).unwrap().contains("- read back"));
+        assert!(m.memory_given(id).unwrap().contains("- [k] read back"));
+        let task = m.tasks.list.iter_mut().find(|task| task.id == id).unwrap();
+        task.routine = Some("nightly".into());
+        assert_eq!(m.memory_given(id), None);
+        let task = m.tasks.list.iter_mut().find(|task| task.id == plain).unwrap();
+        task.dispatched = true;
+        assert_eq!(m.memory_agent(plain), Err(crate::memory::NO_MEMORY));
     }
 }

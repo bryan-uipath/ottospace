@@ -920,7 +920,9 @@
             "description": "general|repo"
           }
         },
-        "required": [],
+        "required": [
+          "key"
+        ],
         "additionalProperties": false
       },
       "annotations": {

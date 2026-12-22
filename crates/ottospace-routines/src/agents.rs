@@ -51,18 +51,19 @@ pub fn read(dir: &Path) -> Vec<Saved> {
 /// name. A file that does not read is left out.
 pub fn memories(dir: &Path) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut read: Vec<(String, String)> = entries
+    let mut files: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
             let file = entry.file_name().into_string().ok().filter(|name| memory::is_memory_file(name))?;
             let name = file[..file.len() - ".memory.md".len()].to_string();
-            let path = std::fs::canonicalize(entry.path()).ok().filter(|_| !name.starts_with('.'))?;
-            Some((name, crate::plain(&path).ok()?))
+            (!name.starts_with('.')).then(|| (name, entry.path()))
         })
-        .take(MAX_AGENTS)
         .collect();
-    read.sort();
-    read
+    // Sorted before the cap, as `read`: the same files each time.
+    files.sort();
+    files.truncate(MAX_AGENTS);
+    let read = |(name, path): (String, PathBuf)| Some((name, crate::plain(&std::fs::canonicalize(path).ok()?).ok()?));
+    files.into_iter().filter_map(read).collect()
 }
 
 fn saved(name: String, text: &str) -> Saved {

@@ -306,7 +306,7 @@ const TOOLS: [Tool; 42] = [
         cmd: Some("agent_memory"),
         args: &[
             ("note", "string", "max 500 chars", false),
-            ("key", "string", "short id", false),
+            ("key", "string", "short id", true),
             ("scope", "string", "general|repo", false),
         ],
     },

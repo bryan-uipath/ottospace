@@ -3268,11 +3268,6 @@ impl Workspace {
                     let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
                     let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
                 }
-                Effect::AgentMemory { path, agent, op } => {
-                    if let Err(why) = memory_write(Path::new(path), agent, op) {
-                        self.error = Some(format!("{agent}.memory.md: {why}"));
-                    }
-                }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -4556,19 +4551,20 @@ impl Workspace {
                         let _ = reply.send(control::error("agent_memory requires a live task pass"));
                         continue;
                     };
-                    let checked = ottospace_core::memory::Scope::read(scope.as_deref())
-                        .and_then(|scope| self.model.memory_op(id, scope, key, note))
-                        .and_then(|op| Ok((self.model.memory_agent(id)?, op)));
-                    let (agent, op) = match checked {
-                        Ok(checked) => checked,
+                    // Checked, then applied to the file as it reads now: the reply says if it landed.
+                    let save = ottospace_core::memory::Scope::read(scope.as_deref())
+                        .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
+                        .map_err(String::from)
+                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
+                    let (text, save) = match save {
+                        Ok(saved) => saved,
                         Err(why) => {
-                            let _ = reply.send(control::error(why));
+                            let _ = reply.send(control::error(&why));
                             continue;
                         }
                     };
-                    let section = op.section.clone();
-                    self.dispatch(Action::AgentMemory { id, op }, Origin::Socket, window, cx);
-                    let memory = serde_json::json!({ "agent": agent, "section": section });
+                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
+                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
                     let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
                     continue;
                 }
@@ -13329,17 +13325,20 @@ mod tests {
 }
 
 /// Applies `op` to agent `agent`'s memory file as it reads now, the user's edits kept, and writes
-/// it whole in its place (a link: the file it points to).
-fn memory_write(path: &Path, agent: &str, op: &ottospace_core::memory::Op) -> Result<(), String> {
+/// it whole in its place (a link: the file it points to). The text written.
+fn memory_write(path: &Path, agent: &str, op: &ottospace_core::memory::Op) -> Result<String, String> {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let most = ottospace_core::memory::FILE_MAX as u64 * 2;
     let text = match path.exists() {
-        true => collect::read_plain(&path, most).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or("unreadable")?,
+        true => collect::read_plain(&path, most)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("over 64 KB or not UTF-8: trim it")?,
         false => String::new(),
     };
     let text = ottospace_core::memory::apply(&text, agent, op)?;
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
         return Err("no folder".into());
     };
-    config::write_private(dir, name, text.as_bytes()).map_err(|e| e.to_string())
+    config::write_private(dir, name, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text)
 }

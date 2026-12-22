@@ -22066,14 +22066,20 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
     let save = |line: Value| otto.raw(&line.to_string());
-    assert_eq!(save(json!({"cmd": "agent_memory", "note": "no pass"}))["ok"], false);
+    assert_eq!(save(json!({"cmd": "agent_memory", "note": "no pass", "key": "k"}))["ok"], false);
+    assert_eq!(save(json!({"cmd": "agent_memory", "pass": pass, "note": "no key"}))["ok"], false);
     let saved = save(json!({"cmd": "agent_memory", "pass": pass, "note": "terse PRs-7f3a", "key": "terse"}));
     assert_eq!(saved["memory"], json!({"agent": "bob", "section": "General"}), "{saved}");
-    let saved = save(json!({"cmd": "agent_memory", "pass": pass, "note": "e2e needs a screen-7f3a", "scope": "repo"}));
-    assert_eq!(saved["memory"]["section"], "app", "{saved}");
+    let saved = save(
+        json!({"cmd": "agent_memory", "pass": pass, "note": "e2e needs a screen-7f3a", "key": "e2e", "scope": "repo"}),
+    );
+    assert!(saved["memory"]["section"].as_str().is_some_and(|s| s.ends_with("/repos/app")), "{saved}");
     assert_eq!(save(json!({"cmd": "agent_memory", "pass": pass, "note": "x", "key": "no spaces"}))["ok"], false);
     let file = otto.wait_for("bob's memory", |_| std::fs::read_to_string(agents.join("bob.memory.md")).ok());
-    assert!(file.contains("## General\n\n- [terse] terse PRs-7f3a") && file.contains("## app\n\n- e2e"), "{file}");
+    assert!(
+        file.contains("## General\n\n- [terse] terse PRs-7f3a") && file.contains("/repos/app\n\n- [e2e] e2e"),
+        "{file}"
+    );
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("7f3a"), "the words are never in the state");
     // Bob's next task starts told it, after his instructions.
@@ -22088,6 +22094,10 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("e2e needs a screen-7f3a"))
     });
     assert!(stdin.contains("<memory>") && stdin.contains("terse PRs-7f3a"), "{stdin}");
+    // Gone from disk before the reply says so: a key with no note forgets it.
+    let forgot = save(json!({"cmd": "agent_memory", "pass": pass, "key": "terse"}));
+    assert_eq!(forgot["ok"], true, "{forgot}");
+    assert!(!std::fs::read_to_string(agents.join("bob.memory.md")).unwrap().contains("terse"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

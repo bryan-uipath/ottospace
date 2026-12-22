@@ -1836,12 +1836,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentMemory {
         id: g.task(),
-        // Now and then a section no file has, a key, or a forget (no note).
-        op: crate::memory::Op {
-            section: g.rng.pick(&["General", "app", "x"]).into(),
-            key: g.rng.coin().then(|| g.name(&["terse", "e2e"])),
-            note: g.rng.coin().then(|| g.text()),
-        },
+        // A file as written: made up, now and then empty.
+        text: g.rng.pick(&["", "## General\n- [k] x\n", "## /code/app\n- [e] y\n"]).into(),
     },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
@@ -8031,15 +8027,6 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
-                // A memory is saved by its task's agent alone, in the agents folder.
-                Effect::AgentMemory { path, .. } => {
-                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
-                    let theirs = origin != Origin::System && matches!(action, Action::AgentMemory { .. });
-                    ensure!(
-                        theirs && dir.is_some_and(|dir| path.starts_with(&dir) && path.ends_with(".memory.md")),
-                        "{origin:?}'s {action:?} wrote {path}"
-                    );
-                }
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -9862,14 +9849,6 @@ fn code(sent: &Envelope) -> String {
             "Action::TaskHandoff {{ id: {id}, given: Box::new(crate::handoff::Given {{ summary: {:?}.into(), open: vec![{}], ..Default::default() }}), at: {at} }}.sent_by(Origin::{:?})",
             given.summary,
             open.join(", "),
-            sent.origin
-        );
-    }
-    // A memory's save as the maker makes it.
-    if let Action::AgentMemory { id, op } = &sent.action {
-        let (section, key, note) = (&op.section, &op.key, &op.note);
-        return format!(
-            "Action::AgentMemory {{ id: {id}, op: crate::memory::Op {{ section: {section:?}.into(), key: {key:?}.map(String::from), note: {note:?}.map(String::from) }} }}.sent_by(Origin::{:?})",
             sent.origin
         );
     }
