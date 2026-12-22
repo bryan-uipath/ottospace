@@ -228,7 +228,7 @@ Design note: `docs/ai/attention/plan.md`.
     checkout. Outside a test run only the user starts a bug report (it pictures the window); the
     core refuses a `BugStart` of any other origin. The state's `bug.controls` (where the overlay's
     controls are drawn, by id, while a report is open) is null outside a test run.
-  - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
+  - `ask_bar` (`"text"`, `"confirm"`): Ask as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
     stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
     `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
@@ -332,7 +332,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker:!`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
@@ -381,7 +381,8 @@ Design note: `docs/ai/attention/plan.md`.
     pictures seen there (painted, or presented) `new`, `boxes`). `counts.city_reads`: the reads, a city on show or not;
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
     `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
-    `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
+    `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion), `counts.city_rises` the rises started
+    (one a folder a place shows);
     `counts.city_glides`: the glides of a new task's city pane in from where its city stood across
     the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
@@ -422,9 +423,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
-    anything: `SayToggle`). The state's
-    `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
+    double tap says anything (Ask, `SayToggle`), without bringing the window forward. The state's
+    `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ opens Ask.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
@@ -466,7 +466,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
 - `OTTOSPACE_MODELS=<program>` (read only under `OTTOSPACE_E2E`) stands for each runner's CLI asked
-  which models it offers (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
+  which models it offers, with their effort levels (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
   and its request lines on stdin, it prints the CLI's answer line. A test run that names none asks
   none: never the user's `claude` or `codex`, and the built-in lists stay.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that

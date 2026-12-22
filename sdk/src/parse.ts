@@ -1577,6 +1577,7 @@ function composeChoices(value: unknown, at: string): Snapshot["compose_choices"]
     agent: str(o.agent, `${at}.agent`),
     default: bool(o.default, `${at}.default`),
     when: orNull(str)(o.when, `${at}.when`),
+    effort: orNull(str)(o.effort, `${at}.effort`),
   };
 }
 

@@ -35,6 +35,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
+        MenuOf::Effort(_) => Some("talk:talk-effort".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -228,7 +229,8 @@ impl Workspace {
         };
         // A left press on a row the page drew: picked here, as the native row's click, before anything
         // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
-        let drawn = matches!(&menu.row, MenuOf::Model(subject) if self.chat_page_footed(subject));
+        let drawn =
+            matches!(&menu.row, MenuOf::Model(subject) | MenuOf::Effort(subject) if self.chat_page_footed(subject));
         if drawn
             && event.button == MouseButton::Left
             && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
@@ -248,7 +250,7 @@ impl Workspace {
     pub(crate) fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (menu, items) = self.model.row_menu()?;
         // The model menu of a conversation whose page holds its composer: the page draws it.
-        if let MenuOf::Model(subject) = &menu.row
+        if let MenuOf::Model(subject) | MenuOf::Effort(subject) = &menu.row
             && self.chat_page_footed(subject)
         {
             return None;
@@ -400,9 +402,10 @@ impl Workspace {
         let item = |(index, item): (usize, &ottospace_core::row_menu::Item)| {
             let drawn = self.controls.bounds(&item_control(index)).map(rect);
             let why = self.model.row_menu_why(index);
-            // A model's: its short name (a label, `haiku-5.5`), its check too; a ☕ row's as drawn.
+            // A model's: its short name (a label, `haiku-5.5`), its check too; an effort's level; a ☕ row's as drawn.
             let label = match item {
                 ottospace_core::row_menu::Item::Model(_)
+                | ottospace_core::row_menu::Item::Effort(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)

@@ -621,7 +621,7 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks it;
    * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
    */
   askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {
@@ -949,7 +949,7 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): modifier changes as ⌘⌘'s listener would see them in another app;
-   * a double tap of ⌘ returns as the return key (`counts.double_cmds`). Rejects outside a test run.
+   * a double tap of ⌘ says anything (Ask; `counts.double_cmds`). Rejects outside a test run.
    */
   modifierFlags(args: {
     changes: { at: number; cmd: boolean; others?: boolean; input_at?: number | null }[];
