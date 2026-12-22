@@ -89,10 +89,10 @@ impl Clock {
         None
     }
 
-    /// `step` now, and the window's next frame while it plays.
+    /// `step` now, and the window's next frame until it is over; none while nothing has begun it.
     pub(crate) fn frame(&mut self, window: &Window) -> Option<f32> {
         let share = self.step(Instant::now(), crate::dial::calm());
-        if share.is_some() {
+        if share.is_some() && self.since.is_some() {
             window.request_animation_frame();
         }
         share
@@ -181,7 +181,7 @@ mod tests {
     /// The files that ask for animation frames themselves, and how often: from before the clock.
     /// Only ever lowered: a new animation plays on `Clock`.
     const OWN_CLOCKS: &[(&str, usize)] = &[
-        ("city.rs", 5),
+        ("city.rs", 7),
         ("city/roof.rs", 1),
         ("fly.rs", 1),
         ("ghost.rs", 1),
@@ -214,7 +214,9 @@ mod tests {
         for path in paths {
             let file = path.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path).unwrap();
-            let asks = text.matches(".request_animation_frame()").count() + text.matches(".with_animation(").count();
+            // The calls' names, however they are called.
+            let calls = ["request_animation_frame(", "on_next_frame(", "with_animation(", "with_animations("];
+            let asks: usize = calls.iter().map(|call| text.matches(call).count()).sum();
             let most = OWN_CLOCKS.iter().find(|(of, _)| *of == file).map_or(0, |(_, most)| *most);
             if asks > most && file != "motion.rs" {
                 over.push(format!("(\"{file}\", {asks}), was {most}"));

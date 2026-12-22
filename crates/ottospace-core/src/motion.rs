@@ -4,18 +4,20 @@
 
 use std::collections::VecDeque;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::model::PaneId;
 
 /// A bug report keeps this long before its key, and at most this many moments of it.
-pub const RECENT_MS: u64 = 10_000;
-pub const MAX_RECENT: usize = 60;
+pub(crate) const RECENT_MS: u64 = 10_000;
+pub(crate) const MAX_RECENT: usize = 60;
 /// Moments kept: more than a report reads.
 const KEPT: usize = 200;
+/// Restarts this close to the first are one moment.
+const TOGETHER_MS: u64 = 1_000;
 
 /// Every animation on the shared clock. A new one is added here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Anim {
     /// A place's first city growing out of its grid, and its first picture fading in instead.
@@ -26,7 +28,7 @@ pub enum Anim {
     CityCamera,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// Its first frame.
@@ -40,7 +42,7 @@ pub enum Phase {
     GaveUp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
     ReduceMotion,
@@ -61,14 +63,14 @@ fn word(value: impl Serialize) -> String {
 }
 
 /// One moment of an animation, `ago` ms before it was read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Moment {
     pub ago: u64,
     pub anim: Anim,
     pub phase: Phase,
     pub pane: Option<PaneId>,
     pub why: Option<Why>,
-    /// Restarts in a row, as one: how many, `ago` the last's.
+    /// Restarts in a row within a second, as one: how many, `ago` the first's.
     pub times: u32,
 }
 
@@ -89,10 +91,11 @@ pub struct Log(VecDeque<(u64, Moment)>);
 
 impl Log {
     pub fn note(&mut self, now: u64, anim: Anim, pane: Option<PaneId>, phase: Phase, why: Option<Why>) {
-        // An animation restarted every frame is one moment, or it would push out all others.
+        // An animation restarted every frame is one moment a second, or it would push out all others.
         let last = self.0.iter_mut().rev().find(|(_, m)| (m.anim, m.pane) == (anim, pane));
-        if let Some((at, last)) = last.filter(|(_, m)| phase == Phase::Restart && m.phase == phase) {
-            (*at, last.times) = (now, last.times.saturating_add(1));
+        let together = |at: u64| now.saturating_sub(at) < TOGETHER_MS;
+        if let Some((_, last)) = last.filter(|(at, m)| phase == Phase::Restart && m.phase == phase && together(*at)) {
+            last.times = last.times.saturating_add(1);
             return;
         }
         if self.0.len() == KEPT {
@@ -105,8 +108,6 @@ impl Log {
     pub fn recent(&self, now: u64) -> Vec<Moment> {
         let aged = self.0.iter().map(|(at, m)| Moment { ago: now.saturating_sub(*at), ..*m });
         let mut recent: Vec<Moment> = aged.filter(|m| m.ago <= RECENT_MS).collect();
-        // A restart's time moved on: by time again.
-        recent.sort_by_key(|m| std::cmp::Reverse(m.ago));
         recent.split_off(recent.len().saturating_sub(MAX_RECENT))
     }
 }
@@ -129,14 +130,17 @@ mod tests {
         let mut log = Log::default();
         log.note(0, Anim::CityRise, Some(1), Phase::Start, None);
         log.note(5, Anim::CityGlide, Some(1), Phase::Start, None);
-        for n in 0..1_000 {
+        for n in 0..2_000 {
             log.note(10 + n, Anim::CityRise, Some(1), Phase::Restart, None);
             log.note(10 + n, Anim::CityRise, Some(2), Phase::Restart, None);
         }
-        let lines: Vec<String> = log.recent(1_009).iter().map(Moment::line).collect();
-        let restarts = ["-0.000s city_rise restart x1000 pane 1", "-0.000s city_rise restart x1000 pane 2"];
-        assert_eq!(lines[..2], ["-1.009s city_rise start pane 1", "-1.004s city_glide start pane 1"]);
-        assert_eq!(lines[2..], restarts);
+        let lines: Vec<String> = log.recent(2_010).iter().map(Moment::line).collect();
+        assert_eq!(lines[..2], ["-2.010s city_rise start pane 1", "-2.005s city_glide start pane 1"]);
+        let (first, second) = ("-2.000s city_rise restart x1000 pane", "-1.000s city_rise restart x1000 pane");
+        assert_eq!(
+            lines[2..],
+            [format!("{first} 1"), format!("{first} 2"), format!("{second} 1"), format!("{second} 2")]
+        );
     }
 
     #[test]

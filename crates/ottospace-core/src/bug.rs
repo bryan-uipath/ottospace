@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::{Captured, fence_lines, fence_word, plain, quoted, shows, span, unit};
 use crate::edit::Field;
 use crate::model::PaneId;
-use crate::motion::{MAX_RECENT, Moment};
+use crate::motion::Moment;
 use crate::tasks::TaskId;
 
 /// Why a client's or a timer's bug report is refused.
@@ -361,9 +361,10 @@ pub struct Facts {
     pub window: [f64; 2],
     pub under: Vec<Under>,
     pub events: Vec<Event>,
-    /// The animations just before the report's key. None in a brief written before they were kept.
+    /// The animations just before the report's key, a line each: a brief of another version, with
+    /// names this one does not know, still reads. None in one written before they were kept.
     #[serde(default)]
-    pub motion: Vec<Moment>,
+    pub motion: Vec<String>,
 }
 
 /// A mark as the brief keeps it: the user's comment, cleaned.
@@ -409,7 +410,7 @@ pub fn brief(task: TaskId, report: &Report, build: &str, os: &str, log: &[String
         window: report.size,
         under,
         events: events(log),
-        motion: report.motion.iter().take(MAX_RECENT).copied().collect(),
+        motion: report.motion.iter().map(Moment::line).collect(),
     };
     Brief {
         task,
@@ -499,7 +500,7 @@ pub fn markdown(brief: &Brief, dir: Option<&str>) -> String {
     }
     out.push_str(&quoted(&fence, &events));
     out.push_str("\n## The animations just before the report (seconds before its key was pressed)\n\n");
-    let mut motion: Vec<String> = facts.motion.iter().map(Moment::line).collect();
+    let mut motion = facts.motion.clone();
     if motion.is_empty() {
         motion.push("(none recorded: only those on the shared clock are)".into());
     }
@@ -644,6 +645,9 @@ mod tests {
         assert!(md.contains("App panes are blanked"), "{md}");
         assert!(md.contains("| -2.710s city_rise start pane 3\n| -2.310s city_rise end pane 3"), "{md}");
         assert!(md.contains("## When it is fixed") && md.contains("--draft"), "{md}");
+        // One of a later version, with an animation of its own, still reads.
+        let later = ottospace_json(&brief).replace("city_rise", "not_known_here");
+        assert!(serde_json::from_str::<Brief>(&later).is_ok(), "{later}");
         for never in ["secret-app", "Meeting with Bob", "2026-11-18"] {
             assert!(!md.contains(never) && !ottospace_json(&brief).contains(never), "{never} in {md}");
         }

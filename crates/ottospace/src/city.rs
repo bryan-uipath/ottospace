@@ -782,7 +782,7 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
-/// The pane a floor is, for the motion log.
+/// The pane a floor is.
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
         Floor::Pane(pane) => Some(pane),
@@ -1962,6 +1962,9 @@ impl Workspace {
         }
         // Places gone are forgotten; a picture or failure no place asks for or shows is dropped.
         drawn.places.retain(|floor, _| floors.contains(floor));
+        // So is its camera's ease, cut now: nothing steps it, and it would be said to end much later.
+        let places = self.city_places();
+        self.city_ease.borrow_mut().take_if(|on| !places.contains(&on.at));
         // A live layer of a place gone (its tab switched away, a pane over it) goes with it, and
         // the window is drawn again without its rectangle.
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
@@ -2518,7 +2521,12 @@ impl Workspace {
                 Some(p) if p.kind == city => (since.elapsed() >= GLIDE_WAIT).then_some(Why::Late),
                 _ => Some(Why::Gone),
             };
-            why.map(|why| crate::motion::gave_up(Anim::CityGlide, Some(*pane), why)).is_none()
+            // Held at its start already, it plays all the same: not given up.
+            let held = self.city_easing(At::Pane(*pane)) && why == Some(Why::Late);
+            if let Some(why) = why.filter(|_| !held) {
+                crate::motion::gave_up(Anim::CityGlide, Some(*pane), why);
+            }
+            why.is_none()
         });
         let hold = |glide| {
             if let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&floor) {
@@ -3075,10 +3083,7 @@ impl Workspace {
     pub(crate) fn sync_city_small(&mut self, window: &Window, cx: &mut Context<Self>) {
         let mut panes: Vec<ottospace_core::PaneId> = (self.city_drawn.borrow().places.iter())
             .filter(|(_, place)| place.measured && place.small)
-            .filter_map(|(floor, _)| match floor {
-                Floor::Pane(id) => Some(*id),
-                Floor::Main => None,
-            })
+            .filter_map(|(floor, _)| pane_of(*floor))
             .collect();
         panes.sort_unstable();
         if panes != self.model.city_small() {

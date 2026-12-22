@@ -27,7 +27,7 @@ moved. Each animation had its own clock, so nothing could say.
     -2.310s city_rise start pane 3
     -1.905s city_rise end pane 3
 
-- Several `start`s of one animation: it played again. `restart x40`: begun again every frame.
+- Several `start`s of one animation: it played again. `restart x40`: begun again 40 times within a second.
 - `start` and `end` at the same time: no frame of it showed between.
 - `cut` with a `start` at once after: replaced by another of itself.
 
