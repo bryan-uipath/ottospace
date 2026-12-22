@@ -319,11 +319,16 @@ impl Model {
     }
 
     /// Whether `caller` may press a key or move the focused pane now: only while the user is in a pane
-    /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too).
+    /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too). In no pane, no
+    /// task's agent: the key would be ottospace's.
     pub fn key_access(&self, caller: Caller) -> Result<(), String> {
-        match self.focused {
-            Some(pane) => self.pane_access(pane, caller),
-            None => self.tab_access(None, caller),
+        match (self.focused, caller) {
+            (Some(pane), _) => self.pane_access(pane, caller),
+            (None, Caller::Anyone) => Ok(()),
+            (None, Caller::Unknown) => Err(STALE_PASS.into()),
+            (None, Caller::Task(task)) => {
+                Err(format!("the user is in no pane: task {task}'s agent presses no key there"))
+            }
         }
     }
 
