@@ -1064,8 +1064,9 @@ impl Model {
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
         }
-        effects.push(sent(subject, next.text, next.images));
+        // Before the write: one that fails says so after it (`AgentSendFailed`).
         self.draft_set(next.draft, DraftStatus::Delivered, effects);
+        effects.push(sent(subject, next.text, next.images));
         self.chat_state(subject);
     }
 
@@ -1128,9 +1129,9 @@ impl Model {
 
     /// A queued message's row: its first line. e.g. "Task 12's message: the cause is a retry".
     pub fn queued_line(&self, queued: &Queued) -> String {
-        let first = |text: &str| text.trim().lines().next().unwrap_or_default().to_string();
+        let first = |text: &str| text.lines().next().unwrap_or_default().to_string();
         match (queued.draft, queued.draft.and_then(|id| self.message_draft(id))) {
-            (_, Some(draft)) => format!("Task {}'s message: {}", draft.from, first(&draft.given.text)),
+            (_, Some(draft)) => format!("Task {}'s message: {}", draft.from, first(draft.given.text.trim())),
             (Some(_), None) => "Another agent's message".into(),
             _ => first(&queued.text),
         }
@@ -1301,8 +1302,8 @@ impl Model {
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
             chat.transcript.send_with(&text, images.clone(), now);
-            effects.push(sent(&subject, text, images));
             self.draft_set(draft, DraftStatus::Delivered, effects);
+            effects.push(sent(&subject, text, images));
         } else if !owned {
             // No task to queue it: back in the composer, never lost.
             (chat.draft, chat.images) = (Field::lines_of(&text, MAX_DRAFT), images);

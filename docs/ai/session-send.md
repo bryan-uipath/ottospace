@@ -45,7 +45,7 @@ session_drafts {}
 - `session_drafts` (read-only, its pass alone): A's own drafts, each `draft`, `to`, `status`, time.
   Never another task's, never the words.
 - Refused: no live task pass; the target is A's own task; a target in another repository (either
-  form); more than 3 drafts pending from A.
+  form); more than 3 drafts pending from A, or 12 pending and queued.
 
 Statuses: `pending` (waiting for the person), `declined`, `expired`, `queued` (approved, in B's
 queue), `delivered` (written to B's agent), `failed` (approved, but its write failed or the person

@@ -5,7 +5,7 @@
 use super::decisions::On;
 use super::focus::WeekCard;
 use super::{Action, Effect, Model};
-use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_PENDING, Status};
+use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status};
 use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
@@ -59,6 +59,10 @@ impl Model {
         }
         if self.drafts_pending().iter().filter(|d| d.from == from).count() >= MAX_PENDING {
             return Some(format!("{MAX_PENDING} of your messages wait for the user already"));
+        }
+        let open = |d: &&Draft| d.from == from && matches!(d.status, Status::Pending | Status::Queued);
+        if self.every_draft().filter(open).count() >= MAX_OPEN {
+            return Some(format!("{MAX_OPEN} of your messages wait for their agents already"));
         }
         self.runs_no_agent(to).then(|| format!("to: task {to} has no agent running in ottospace"))
     }
@@ -122,7 +126,6 @@ impl Model {
             _ => None,
         };
         let mut pending = self.drafts_pending();
-        pending.retain(|d| shown.is_some_and(|s| s.id == d.id) || self.draft_way(d).is_ok());
         // The very one on show, then its recipient's others, then the rest (a stable sort).
         pending.sort_by_key(|d| (shown.map(|s| s.id) != Some(d.id), shown.map(|s| s.given.to) != Some(d.given.to)));
         let mut seen = Vec::new();
@@ -132,6 +135,8 @@ impl Model {
                 true
             }
         });
+        // Its first alone is asked: a shorter one never goes before it.
+        pending.retain(|d| shown.is_some_and(|s| s.id == d.id) || self.draft_way(d).is_ok());
         pending.iter().map(|d| d.id).collect()
     }
 
@@ -139,9 +144,10 @@ impl Model {
     pub(super) fn draft_set(&mut self, id: Option<u64>, status: Status, effects: &mut Vec<Effect>) {
         let Some(id) = id else { return };
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
-        for draft in task.drafts.iter_mut().filter(|d| d.id == id && d.status != status) {
-            draft.status = status;
+        if let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) {
+            let draft = Draft { status, ..task.drafts.remove(at) };
             effects.push(Effect::DraftStatus { draft: id, from: draft.from, to: draft.given.to, status });
+            task.drafts.push(draft);
         }
         crate::drafts::trim(&mut task.drafts);
     }
@@ -155,7 +161,7 @@ impl Model {
                 // As the card shows it whole: one short line, each character one that shows.
                 let name = crate::capture::plain(&self.row_named(&Subject::Task(from)), crate::tasks::NAME_MOST);
                 let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
-                let used = self.every_draft().map(|d| d.id).chain(queued).max().unwrap_or(0);
+                let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
                 self.draft_next = id + 1;
                 if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == from) {
@@ -202,8 +208,17 @@ impl Model {
 
     /// After every step: a draft waits no more once its sender's or its recipient's task ended or
     /// moved to a folder the shell did not check, or after a day; one the user took off its
-    /// recipient's queue failed.
+    /// recipient's queue failed. One already approved goes on after a day or its sender's end, but
+    /// never to a recipient that moved: it leaves that queue, failed.
     pub(super) fn settle_drafts(&mut self, effects: &mut Vec<Effect>) {
+        let moved: Vec<u64> = self
+            .every_draft()
+            .filter(|d| self.tasks.get(d.given.to).is_some_and(|task| task.dir() != Some(&d.dirs[1])))
+            .map(|d| d.id)
+            .collect();
+        for task in self.tasks.list.iter_mut().filter(|_| !moved.is_empty()) {
+            task.queued.retain(|q| q.draft.is_none_or(|id| !moved.contains(&id)));
+        }
         let stands = |d: &Draft| {
             let there = self.draft_dirs(d.from, d.given.to).as_ref() == Some(&d.dirs);
             there && self.undone(d.from) && self.undone(d.given.to) && self.now < d.at.saturating_add(EXPIRES_MS)
@@ -495,5 +510,68 @@ mod tests {
         assert_eq!(m.draft_card(), None);
         draft(&mut m, a, b, "y");
         assert_eq!(m.every_draft().count(), 1);
+    }
+
+    /// Only a recipient's oldest is asked: a shorter one that fits never goes before it.
+    #[test]
+    fn a_shorter_draft_never_passes_an_older_one_the_queue_has_no_room_for() {
+        let (mut m, a, b) = two();
+        let long = m.queued("x".repeat(crate::model::chat::MAX_QUEUE - 1_000), Vec::new());
+        m.queue_mut(&Subject::Task(b)).unwrap().push(long);
+        draft(&mut m, a, b, &"y".repeat(2_000));
+        draft(&mut m, a, b, "z");
+        assert!(m.drafts_ready().is_empty());
+        m.queue_mut(&Subject::Task(b)).unwrap().clear();
+        assert_eq!(m.drafts_ready(), [1]);
+    }
+
+    /// An old draft delivered after `KEPT` newer ones were decided keeps its record: `delivered`
+    /// comes before its write, a failed write puts it back as itself.
+    #[test]
+    fn the_draft_just_delivered_is_never_the_one_forgotten() {
+        let (mut m, a, b) = two();
+        m.chat_mut(&Subject::Task(b)).unwrap().held = true;
+        draft(&mut m, a, b, "first");
+        send(&mut m);
+        for _ in 0..25 {
+            draft(&mut m, a, b, "x");
+            m.update(Action::DecisionsOpen);
+            key(&mut m, "n");
+        }
+        let mut effects = Vec::new();
+        m.queue_send_all(&Subject::Task(b), false, &mut effects);
+        let at = |found: fn(&Effect) -> bool| effects.iter().position(found);
+        let told = at(|e| matches!(e, Effect::DraftStatus { status: Status::Delivered, .. }));
+        assert!(told.is_some() && told < at(|e| matches!(e, Effect::AgentSend { .. })), "{effects:?}");
+        assert_eq!(status(&m, 1), Some(Status::Delivered));
+        let (task, text) = sends(&effects).remove(0);
+        m.update(Action::AgentSendFailed { task, text, images: Vec::new() }.sent_by(Origin::System));
+        assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Failed), vec![Some(1)]));
+    }
+
+    /// Approved and still queued as its recipient moves to a folder nobody checked: it never goes.
+    #[test]
+    fn a_queued_message_leaves_a_recipient_that_moved() {
+        let (mut m, a, b) = two();
+        m.chat_mut(&Subject::Task(b)).unwrap().held = true;
+        draft(&mut m, a, b, "x");
+        send(&mut m);
+        assert_eq!(queue(&m, b), [Some(1)]);
+        m.tasks.list[1].repo = Some("/code/other".into());
+        m.settle_drafts(&mut Vec::new());
+        assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Failed), vec![]));
+    }
+
+    /// Two files' drafts with one id (a tasks folder two Macs share): the first is kept.
+    #[test]
+    fn two_files_drafts_never_share_an_id() {
+        let (mut m, a, b) = two();
+        draft(&mut m, a, b, "x");
+        let mut tasks = m.tasks.list.clone();
+        let copy = Draft { from: b, ..tasks[0].drafts[0].clone() };
+        tasks[1].drafts = vec![copy.clone(), Draft { id: u64::MAX, ..copy }];
+        let mut back = crate::tasks::Tasks::default();
+        back.restore(tasks, 0);
+        assert_eq!(back.list.iter().map(|t| t.drafts.len()).collect::<Vec<_>>(), [1, 0]);
     }
 }

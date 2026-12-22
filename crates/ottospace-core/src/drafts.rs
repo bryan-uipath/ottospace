@@ -11,7 +11,12 @@ pub const MAX_TEXT: usize = 4_000;
 pub const MAX_WHY: usize = 280;
 /// How many drafts of one task may wait at once.
 pub const MAX_PENDING: usize = 3;
-/// How many decided drafts a task keeps for `session_drafts`, the newest.
+/// How many of one task's drafts may wait at once, for the user or in a queue: with `KEPT`, what
+/// its file has room for (`config::load_tasks`).
+pub const MAX_OPEN: usize = 12;
+/// Ids a file may bring back: more would leave none for new drafts.
+pub(crate) const MAX_ID: u64 = 1 << 53;
+/// How many decided drafts a task keeps for `session_drafts`, those decided last.
 const KEPT: usize = 20;
 /// How long a draft waits for the user, in ms: a day.
 pub const EXPIRES_MS: u64 = 24 * 60 * 60 * 1000;
@@ -101,14 +106,8 @@ pub(crate) fn seen<S: serde::Serializer>(drafts: &[Draft], serializer: S) -> Res
     serializer.collect_seq(drafts.iter().map(Draft::seen))
 }
 
-/// Drafts read back from a task's file: one that is not whole (the state's copy) is left out,
-/// never its task.
-pub(crate) fn kept<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Draft>, D::Error> {
-    let each = Vec::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(each.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
-}
-
-/// `drafts` with the oldest decided gone past `KEPT`: a waiting or queued one never goes.
+/// `drafts` with the first decided gone past `KEPT`: a waiting or queued one never goes. A draft
+/// goes last as its status changes (`Model::draft_set`), so the one just changed stays.
 pub(crate) fn trim(drafts: &mut Vec<Draft>) {
     let done = |d: &Draft| !matches!(d.status, Status::Pending | Status::Queued);
     let mut over = drafts.iter().filter(|d| done(d)).count().saturating_sub(KEPT);
@@ -126,7 +125,7 @@ pub(crate) fn restored(from: TaskId, drafts: &mut Vec<Draft>) {
     // Its sender's name as a new draft has it: what the card shows is what is sent.
     drafts.iter_mut().for_each(|d| d.name = crate::capture::plain(&d.name, crate::tasks::NAME_MOST));
     drafts.retain(|d| {
-        let own = d.from == from && d.given.wrong().is_none();
+        let own = d.from == from && d.id < MAX_ID && d.given.wrong().is_none();
         waiting += usize::from(own && d.status == Status::Pending);
         own && (d.status != Status::Pending || waiting <= MAX_PENDING)
     });
