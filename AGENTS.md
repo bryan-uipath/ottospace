@@ -596,7 +596,7 @@ Design note: `docs/ai/attention/plan.md`.
   bundle's tests once (`e2e-web.yml`, up to three tries each). The nightly run keeps the issue "Flaky tests", one of its own (never one a
   person opened; `issues: write` on that job only); a run by hand writes its body to the summary
   only. Never on pull requests.
-- A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md` or `LICENSE` runs no
+- A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
   workflow on the pull request but `pr-title.yml`. Such a pull request has no other checks to wait
   for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
   trails `main` by docs commits.
@@ -695,9 +695,13 @@ Design note: `docs/ai/attention/plan.md`.
   default) plus any the change needs, and the body names them (`scripts/shot` prints them).
 - If a picture cannot be taken (the screen is locked: a locked screen draws nothing), the pull
   request says so and waits; it is not merged unseen.
+- Before pictures need no build of the base: give the installed app,
+  `--bin-before ~/Applications/ottospace.app/Contents/MacOS/ottospace` (saves minutes and gigabytes). Only
+  while it stands for the base: `git log <commit>..origin/main -- <paths shown>` is empty (`commit` in
+  `~/.ottospace/install/current`), or it is the build the bug was reported on. The body names its commit.
 - Visual evidence: take it locally, `scripts/shot --compare <base> <scenario>…`; no CI takes a pull request's pictures. Add
   a scenario under `scripts/shots/` for a view none covers. A change to `scripts/shot` or its scenarios runs
-  `scripts/test-shot.sh` locally and pastes its output. See `docs/development.md`.
+  `scripts/test-shot.sh` locally and pastes its output. See `DEVELOPMENT.md`.
 - A tool, CLI, parser or CI change pastes the command's output instead.
 - A pull request's checks are Linux only: no e2e, no picture, no compile of `ottospace-mac` or the
   shell (see "CI"). So a visual change's before and after pictures, taken locally, are in its body, and its e2e evidence is a local smoke run's summary (`scripts/e2e-for --smoke --run --wait --ci-size`). More is optional: `scripts/e2e-for --run --wait --ci-size`, or `pr-e2e` (`pr-e2e-apps` for hosting, parking or adopting windows).
@@ -822,8 +826,8 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 
 - `README.md` is the front page: the pitch, install, setup and links. Keep it short. Detail lives in
   `docs/reference.md` (status tables and roadmap, keys, panes, settings, `ottospace ctl`, hosting, the list
-  of design docs), `docs/install.md` (`osi`, other builds, the app bundle) and `docs/development.md`
-  (building, tests, crates, CI, releasing). A new key, setting or capability goes in `docs/reference.md`.
+  of design docs), `docs/install.md` (`osi`, other builds, the app bundle), `DEVELOPMENT.md`
+  (building, tests, CI, releasing) and `ARCHITECTURE.md` (core and shell, crates, trust boundaries). A new key, setting or capability goes in `docs/reference.md`.
 - `site/` is the static site (`index.html`, `docs.html`, `shots/`), deployed to GitHub Pages by
   `.github/workflows/pages.yml`. Keep it in step with README's claims: when one changes, change the
   other, and `site/docs.html` in step with `docs/reference.md`. Neither presents a roadmap item as

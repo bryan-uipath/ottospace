@@ -684,7 +684,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     let r = otto.drawn();
     assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (Value::Null, json!(true)));
-    // Again: hidden; its ← too.
+    // Again: hidden.
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
@@ -713,7 +713,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
             .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
             .then_some(())
     });
-    otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
 }
 
@@ -4669,7 +4669,9 @@ esac
         otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
     assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
     assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
-    // Its row folds it, the user's click alone.
+    // Its row folds it, the user's click alone; first in the scroll, which stays at its foot.
+    let mid = at(rect(&otto.drawn()["drawer"]["body"]), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": mid[0], "y": mid[1], "dy": 3000., "precise": true, "as": "user"}));
     let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
     otto.click(at(fold, 0.5, 0.5), 1);
     assert_eq!(page(&otto)["dispatched"]["open"], true);
@@ -16962,7 +16964,7 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
         assert!(reply["ok"] == false && error.contains(part), "{reply} has no {part:?}");
     };
     let last = format!("127.0.0.1:{port}");
-    refused(go("http://10.0.0.1/"), "not on the internet or this Mac");
+    refused(go("http://10.0.0.1/"), "on the local network");
     // The setting off, as the user saves it: this Mac is refused as the local network is.
     let mut settings: Value =
         serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
@@ -16973,8 +16975,8 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     otto.wait_for("the setting applied", |o| {
         (o.call(json!({"cmd": "state"}))["tasks_progress"]["view"] == "project").then_some(())
     });
-    refused(go(&format!("http://127.0.0.1:{port}/off")), "this Mac or the local network");
-    refused(go(&format!("http://localhost:{port}/off")), "this Mac or the local network");
+    refused(go(&format!("http://127.0.0.1:{port}/off")), "not on the internet");
+    refused(go(&format!("http://localhost:{port}/off")), "not on the internet");
     std::thread::sleep(Duration::from_millis(500));
     let pages: Vec<String> =
         seen.lock().unwrap().iter().filter(|p| *p != "/favicon.ico" && !p.starts_with("/loaded")).cloned().collect();
@@ -18475,6 +18477,41 @@ fn the_page_model_menu_switches_from_the_next_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A proof row on show (`chat-proof`) leaves the page's other controls theirs: the model menu's
+/// rows take the user's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_model_menu_switches_under_a_proof_row() {
+    let Some(bin) = web_bin() else { return };
+    let tool = "mcp__ottospace_task__task_evidence";
+    let session = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let input = json!({"kind": "snippet", "text": "made up", "summary": "made-up words"});
+    let call = json!({"type": "assistant", "session_id": session, "parent_tool_use_id": null,
+        "message": {"content": [{"type": "tool_use", "id": "toolu_a", "name": tool, "input": input}]}});
+    let result = json!({"type": "user", "session_id": session,
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "made-up reply"}]}});
+    let turn = format!("{call}\n{result}\n{}", said("Done."));
+    let (otto, root, record) = web_chat("page-model-proof", &bin, &[("turn1.jsonl", turn)], "", &[]);
+    otto.call(
+        json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "text": "made up", "summary": "made-up words"}),
+    );
+    otto.wait_for("the proof row", |o| {
+        let entries =
+            o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        entries.as_array()?.iter().any(|e| e["proof"].is_object()).then_some(())
+    });
+    otto.wait_for("the proof row's place", |o| {
+        o.controls().iter().any(|(id, _)| id.starts_with("chat-proof:1:")).then_some(())
+    });
+    otto.user_click(at(otto.control("talk:talk-model"), 0.5, 0.5));
+    let row = otto.wait_for("the menu's rows", |o| o.control_opt("row-menu:4"));
+    otto.user_click(at(row, 0.5, 0.5));
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("haiku asked", |_| stdin().contains("claude-haiku-5-5").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
 /// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
 /// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
@@ -18596,10 +18633,15 @@ fn said(words: &str) -> String {
     )
 }
 
-/// The drawer's stopped page (`state.page_stops`, pane null), once there is one.
+/// The open conversation's stopped page (`state.page_stops`), once there is one: its pane's, or
+/// the drawer's (pane null).
 fn talk_stop(o: &Otto) -> Option<Value> {
-    let stops = o.call(json!({"cmd": "state"}))["page_stops"].clone();
-    stops.as_array()?.iter().find(|stop| stop["pane"].is_null()).cloned()
+    let state = o.call(json!({"cmd": "state"}));
+    // Its own, not another conversation's kept beside it.
+    let subject = &state["state"]["talk"]["task"];
+    let own = |p: &&Value| p["kind"]["type"] == "conversation" && p["kind"]["subject"] == *subject;
+    let pane = state["state"]["panes"].as_array()?.iter().find(own).map_or(Value::Null, |p| p["id"].clone());
+    state["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned()
 }
 
 /// The `page_stopped` lines of the event log in `root`'s home.
@@ -18627,6 +18669,9 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["drawer"]["page"]["ready"], false, "it never ran");
     assert!(otto.control_opt("page-reload:talk").is_none(), "no Reload: it would stop again");
+    // Its header is the native one: in a pane, without the drawer's arrows.
+    let arrows = ["talk:talk-wide", "talk:talk-close"].map(|id| otto.control_opt(id));
+    assert_eq!(arrows, [None, None], "a pane is no drawer");
     // The stop in the transcript's place; the native composer stays, the user's to type in.
     otto.wait_for("the native composer", |o| o.control_opt("talk:chat-btw"));
     let lines = stopped_lines(&root);
@@ -18990,7 +19035,7 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     let draft = |o: &Otto| now(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     let foot = otto.wait_for("the ghost", |o| Some(page_foot(o)).filter(|f| f["ghost"] == true));
-    assert_eq!(foot["brief"], json!({"state": "ready", "open": true, "needs": true}), "{foot}");
+    assert_eq!(foot["brief"], json!({"state": "ready", "open": true, "needs": true, "shelf": null}), "{foot}");
     // ⇥ takes the ghost text; emptied, it shows again.
     page_field(&otto);
     otto.user_key("tab");
@@ -19398,8 +19443,9 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
     wheel(3000.);
     otto.user_click([body[0] + 16., page_top(&otto, body) + 40.]);
     wheel(-3000.);
-    let composer = otto.control("talk:composer");
-    let end = [composer[0] + composer[2] - 16., composer[1] - 30.];
+    // Over the brief's row, which is over the composer (no summarizer: "No brief", once it settles).
+    let foot = otto.wait_for("the brief's row", |o| o.control_opt("talk:brief-refresh"));
+    let end = [body[0] + body[2] - 40., foot[1] - 30.];
     for action in ["down", "up"] {
         let shift =
             json!({"cmd": "mouse", "action": action, "x": end[0], "y": end[1], "modifiers": ["shift"], "as": "user"});
@@ -25142,9 +25188,8 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
     assert_eq!(resumed["state"]["listen"]["status"], "on", "{resumed}");
     assert!(resumed["listen_lines"].as_array().unwrap().iter().any(|l| l["paused_ms"].is_u64()), "{resumed}");
 
-    // No × of its own: its collapse folds it into the left rail; the dot in the pane's header
-    // shows it again.
-    otto.user_click(at(otto.listen_rect("listen-collapse"), 0.5, 0.5));
+    // No × of its own: its rail icon folds it into the left rail; the dot in the pane's header shows it again.
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     let closed = otto.drawn();
     assert!(closed["listen_rects"].get("listen-view").is_none(), "{}", closed["listen_rects"]);
     otto.user_click(at(otto.listen_rect("listen-header:1"), 0.5, 0.5));
@@ -25428,7 +25473,7 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
         otto.user_click(at(otto.listen_rect("listen-back"), 0.5, 0.5));
     }
     // Put away, the file gone meanwhile, opened again: Today is read anew, not what it last listed.
-    otto.user_click(at(otto.listen_rect("listen-collapse"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert!(otto.drawn()["listen_rects"].get("listen-idle").is_none(), "{}", otto.drawn()["listen_rects"]);
     std::fs::remove_file(home.join("transcripts").join(&name)).unwrap();
     std::thread::sleep(Duration::from_millis(1_500));
@@ -25758,25 +25803,21 @@ fn in_a_narrow_sidebar_the_transcripts_time_stays_clear_of_the_meter() {
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
     otto.listen_hearing("speech");
-    // Left to right, apart: the time, the meter, Stop; the collapse arrow in the view.
+    // Left to right, apart: the time, the meter, Stop; the pin in the view.
     let apart = |o: &Otto| {
         let (clock, meter) = (o.listen_rect("listen-clock"), o.listen_rect("listen-hearing:speech"));
-        let (stop, view, collapse) =
-            (o.listen_rect("listen-stop:view"), o.listen_rect("listen-view"), o.listen_rect("listen-collapse"));
+        let (stop, view, pin) = (o.listen_rect("listen-stop:view"), o.listen_rect("listen-view"), o.control("bar:pin"));
         assert!(clock[0] + clock[2] <= meter[0] && meter[0] + meter[2] <= stop[0], "{clock:?} {meter:?} {stop:?}");
-        assert!(
-            collapse[2] >= 20.0 && collapse[0] + collapse[2] <= view[0] + view[2] + 1.0,
-            "{collapse:?} in {view:?}"
-        );
+        assert!(pin[2] >= 20.0 && pin[0] + pin[2] <= view[0] + view[2] + 1.0, "{pin:?} in {view:?}");
     };
     apart(&otto);
-    // Paused: the time, then ▶ where ⏸ was; the collapse arrow whole (a mark is cut to what shows).
+    // Paused: the time, then ▶ where ⏸ was; the pin whole (a mark is cut to what shows).
     otto.user_click(at(otto.listen_rect("listen-pause:view"), 0.5, 0.5));
     let (clock, resume) = (otto.listen_rect("listen-clock"), otto.listen_rect("listen-resume:view"));
-    let (view, collapse) = (otto.listen_rect("listen-view"), otto.listen_rect("listen-collapse"));
+    let (view, pin) = (otto.listen_rect("listen-view"), otto.control("bar:pin"));
     let stop = otto.listen_rect("listen-stop:view");
     assert!(clock[0] + clock[2] <= resume[0] && resume[0] + resume[2] <= stop[0], "{clock:?} {resume:?} {stop:?}");
-    assert!(collapse[2] >= 20.0 && collapse[0] + collapse[2] <= view[0] + view[2] + 1.0, "{collapse:?} in {view:?}");
+    assert!(pin[2] >= 20.0 && pin[0] + pin[2] <= view[0] + view[2] + 1.0, "{pin:?} in {view:?}");
     otto.user_click(at(resume, 0.5, 0.5));
     otto.listen_hearing("speech");
     // Dragged to its narrowest (200 pt): the meter's label and bars give way, the time stays.
@@ -26998,7 +27039,7 @@ fn made_up_gif(path: &Path, frames: u8, side: u32) {
     {
         let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
         for at in 0..frames {
-            let buffer = image::RgbaImage::from_pixel(side, side, image::Rgba([at * 60, 120, 200, 255]));
+            let buffer = image::RgbaImage::from_pixel(side, side, image::Rgba([at.wrapping_mul(60), 120, 200, 255]));
             let frame = image::Frame::from_parts(buffer, 0, 0, image::Delay::from_numer_denom_ms(60, 1));
             encoder.encode_frame(frame).unwrap();
         }
@@ -27062,11 +27103,38 @@ fn a_gif_plays_zooms_and_pauses_and_a_huge_or_broken_picture_is_said() {
     std::fs::write(&huge, &bmp).unwrap();
     let cut = dir.join("cut.gif");
     std::fs::write(&cut, b"GIF89a\x10\x00").unwrap();
-    for (path, said) in [(huge, "too_many_pixels"), (cut, "broken")] {
+    let not = dir.join("not.gif");
+    std::fs::write(&not, b"GI").unwrap();
+    for (n, (path, said)) in [(huge, "too_many_pixels"), (cut, "broken"), (not, "binary")].into_iter().enumerate() {
         let reply = otto.call(json!({"cmd": "open_file", "path": path}));
         let id = pane_ids(&reply).into_iter().max().unwrap();
         otto.wait_for(said, |o| (state(o)["state"]["viewers"][id.to_string()]["read"]["status"] == said).then_some(()));
+        // Its way out: the user's click opens it in the browser (counted here, never opened).
+        let button = otto.wait_for("the button", |o| o.control_opt(&format!("viewer-browser:{id}")));
+        otto.user_click(at(button, 0.5, 0.5));
+        assert_eq!(state(&otto)["counts"]["browser_opens"], n + 1);
+        // Each would split the one before: too narrow for its button.
+        otto.call(json!({"cmd": "close", "pane": id}));
     }
+}
+
+/// A GIF past the pixels kept decoded (1,000 × 1,000, 60 frames) plays: decoded as it goes, it
+/// passes the frames that would have been kept, loops, then says how many it has.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_long_gif_streams_past_the_pixels_kept_and_loops() {
+    let dir = support::temp(&format!("ottospace-e2e-picture-long-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gif = std::fs::canonicalize(&dir).unwrap().join("long.gif");
+    made_up_gif(&gif, 60, 1000);
+    let otto = Otto::launch("picture-long");
+    let reply = otto.call(json!({"cmd": "open_file", "path": gif}));
+    let id = pane_ids(&reply).into_iter().max().unwrap().to_string();
+    let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["viewers"][&id].clone();
+    otto.wait_for("the gif playing", |o| (drawn(o)["streams"] == true).then_some(()));
+    otto.wait_for("a frame past those kept", |o| (drawn(o)["frame"].as_u64() > Some(45)).then_some(()));
+    otto.wait_for("it loops", |o| (drawn(o)["frame"].as_u64() < Some(30)).then_some(()));
+    assert_eq!(drawn(&otto)["frames"], 60);
 }
 
 /// Under Reduce Motion an animated GIF stands on its first frame: no frame moves on.

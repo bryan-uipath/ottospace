@@ -440,10 +440,12 @@ impl Model {
                 Some(Kind::Web { .. }) => &[Item::CookieImport],
                 _ => &[],
             },
-            // Its file's path copied or shown in Finder; a page's also opened in the browser.
+            // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
             MenuOf::Title(id) => match self.title_path(*id) {
-                Some((_, true)) => &[Item::CopyPath, Item::Reveal, Item::OpenInBrowser],
-                Some((_, false)) => &[Item::CopyPath, Item::Reveal],
+                Some((path, page)) if page || crate::viewer::shows(path) == crate::viewer::Shows::Image => {
+                    &[Item::CopyPath, Item::Reveal, Item::OpenInBrowser]
+                }
+                Some(_) => &[Item::CopyPath, Item::Reveal],
                 None => &[],
             },
         };
@@ -911,14 +913,14 @@ impl Model {
         }
     }
 
-    /// A title menu's item taken: the path copied, shown in Finder, or a page opened in the browser.
+    /// A title menu's item taken: the path copied, shown in Finder, or a page or picture opened in the browser.
     fn title_act(&mut self, pane: crate::model::PaneId, item: Item, effects: &mut Vec<crate::model::Effect>) {
         use crate::model::Effect;
-        let Some((path, page)) = self.title_path(pane).map(|(path, page)| (path.to_string(), page)) else { return };
+        let Some(path) = self.title_path(pane).map(|(path, _)| path.to_string()) else { return };
         match item {
             Item::CopyPath => effects.push(Effect::CopyText { text: path }),
             Item::Reveal => effects.push(Effect::Reveal { path }),
-            Item::OpenInBrowser if page => effects.push(Effect::OpenFileInBrowser { path }),
+            Item::OpenInBrowser => effects.push(Effect::OpenFileInBrowser { path }),
             _ => {}
         }
     }
@@ -1425,10 +1427,10 @@ mod tests {
         open(&mut m, page);
         let browser = Effect::OpenFileInBrowser { path: path.into() };
         assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
-        // A viewer: copy and reveal, no browser.
-        let shot = "/tmp/brief/shot.png";
-        let file = Action::OpenFile {
-            path: shot.into(),
+        // A viewer of text: copy and reveal, no browser. A picture's: the browser too.
+        let shot = "/tmp/brief/shot.gif";
+        let file = |path: &str| Action::OpenFile {
+            path: path.into(),
             axis: Right,
             beside: None,
             reuse: false,
@@ -1436,11 +1438,21 @@ mod tests {
             owner: None,
             tab: false,
         };
-        m.update(file);
+        m.update(file("/tmp/brief/notes.txt"));
+        let text = m.focused.expect("a viewer");
+        open(&mut m, text);
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal]));
+        m.update(file(shot));
         let viewer =
             m.panes.iter().find(|p| p.kind == Kind::File { path: shot.into() }).map(|p| p.id).expect("a viewer");
         open(&mut m, viewer);
-        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal]));
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal, Item::OpenInBrowser]));
+        let browser = Effect::OpenFileInBrowser { path: shot.into() };
+        assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
+        // The same from the pane's own button; a text file's has none.
+        assert_eq!(m.update(Action::WebPopOut { pane: viewer }), [browser]);
+        assert_eq!(m.update(Action::WebPopOut { pane: text }), []);
+        open(&mut m, viewer);
         assert!(m.update(Action::RowMenuChoose { index: Some(0) }).contains(&Effect::CopyText { text: shot.into() }));
         // A terminal's title has no menu.
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });

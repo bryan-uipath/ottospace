@@ -77,7 +77,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   the main thread: kept as the lexer's (or plain).
 - **Title menu** (`MenuOf::Title`): a viewer's or an agent's page's (`Page::File`) header title is
   a button, its full path (`~/…`) in a tooltip; the user's click (only theirs: `TITLE_USERS`) opens
-  Copy path, Reveal in Finder and, for a page, Open in browser (`Effect::OpenFileInBrowser`; a test
+  Copy path, Reveal in Finder and, for a page or a picture, Open in browser (`Effect::OpenFileInBrowser`; a test
   run counts `counts.browser_opens`, opens none). A press that moves drags the pane, as before.
 - **Kept** in `layout.json` (and marks, workspaces) as `RecordKind::File { path, top }`.
 - **B, the fixture**: `crates/ottospace/tests/fixtures/markdown/fixture.md` and `checker.png`.
