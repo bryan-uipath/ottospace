@@ -8993,7 +8993,7 @@ impl Run {
                     );
                 }
                 // The seal plays for the user's own Done, of a task now done and put away.
-                Effect::Seal { task } => {
+                Effect::Seal { task, .. } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
                         user && matches!(

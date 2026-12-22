@@ -344,11 +344,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
-   drawer folds into its rail and the task leaves the rail, its workspace stays on the top row.
-   In about 0.8 s, no sound: the drawer
-   seals into a green ring with a tick that draws itself and a few sparks, slides into the rail,
-   and the task's rail item pops with a ✓ on its corner before it goes. With Reduce Motion the
-   tick shows still and the drawer fades, no sparks. A toast says
+   task leaves the rail, its workspace stays on the top row or closes with it. What is next is
+   live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
+   With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
    here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
