@@ -28635,7 +28635,12 @@ fn a_slow_worktrees_city_still_glides_in() {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let home = user_folder("city-slow", &json!({"repos": [app], "restore_layout": false}).to_string());
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WINDOW", "1100x740")];
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1100x740"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
     let otto = Otto::launch_with("city-slow", &env);
     otto.user_key("cmd-n");
     let typed = otto.user_key("s l o w space > a p p space");

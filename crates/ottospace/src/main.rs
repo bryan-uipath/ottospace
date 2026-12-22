@@ -12558,6 +12558,7 @@ impl Render for Workspace {
         let start = Instant::now();
         self.sidebar_build.set((None, 0));
         self.renders += 1;
+        self.city_glide_waits();
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
             let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
