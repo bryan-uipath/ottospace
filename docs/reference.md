@@ -9,10 +9,8 @@ Agents and tests can drive it over a local control socket. Rust + [GPUI](https:/
 
 ## Status
 
-Early prototype, macOS only. Today you can split a window into panes, run your shell in a pane,
-host another app's window in a pane, move focus by keyboard, keep a tasks inbox, and drive all of
-it over the control socket. Tabs and layout come back after quitting; terminals do not keep
-running, and the rest of the design is not built: see the
+Early software, macOS only. What works today is below; tabs and layout come back after quitting,
+terminals do not keep running. What is designed but not built: the
 [roadmap](#roadmap-designed-not-built) and the [plan](ai/1-initial-brainstorm/plan.md).
 
 ### Works today
@@ -64,11 +62,10 @@ None of these is in the app today.
 | Capability | State |
 |---|---|
 | Other key modes: insert | Designed |
-| Tasks: a worktree at kickoff, a brief pane, automatic cleanup when done | Designed |
-| Quick capture (⌘⌘): turn something on screen into a task and dispatch it to an agent | Designed |
+| Tasks: a brief pane | Designed |
 | Focus blocks: hide Slack, with an agent that can break through | Designed |
 | Fast app switcher | Designed |
-| Workspaces: the URL, channel or document each app showed; a workspace on the rail; a workspace of a task or a worktree | Designed |
+| Workspaces: the URL, channel or document each app showed; a workspace on the rail | Designed |
 | TypeScript scripting, with contextual quick actions in an action deck (Zoom meeting layout, spin for stand-up) | Designed |
 | Hide private panes while screen sharing | Designed |
 | Session restore beyond the layout: what each app showed (URLs, channels, documents) | Designed |
@@ -2585,7 +2582,7 @@ first brainstorm:
 [session-restore.md](ai/session-restore.md): the workspace back after quitting, in layers; layer 1, the layout file, as built.
 [terminal-persistence.md](ai/terminal-persistence.md): terminals and agents that outlive a quit or an update, held outside the app; with session restore, tasks come back as they were.
 [task-conversation.md](ai/task-conversation.md): a task's agent in a right drawer, the three zones, how an agent is started; stage 1 as built (the agent's terminal in the drawer), and what is later.
-[sessions-as-tasks.md](ai/sessions-as-tasks.md): a `claude` or `codex` started in a terminal as a read-only card among tasks: live, aged out, hidden until it needs you. Design note, not built.
+[sessions-as-tasks.md](ai/sessions-as-tasks.md): a `claude` or `codex` started in a terminal as a read-only card among tasks: live, aged out, hidden until it needs you. Built: Elsewhere in Tasks.
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ ottospace, one writer at a time, what cannot carry across. Design note, not built.
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it with one key, to tasks ottospace runs only (Copy for the rest); fenced as another agent's. Design note, not built.
 
@@ -2609,11 +2606,11 @@ first brainstorm:
 
 [transcripts.md](ai/transcripts.md): an app's audio transcribed on the Mac, live, started and stopped by the user alone. Slice 1 is in: the model, ⌘⌃T, the indicator and the drawer's lines, fed only by a test fixture. Then the file in `transcripts_dir`, heard lines handed over on a fixed tick, and the level meter with its label (Hearing speech, Listening, No sound for 30 s), drawn only. Then the app's real audio (ScreenCaptureKit) and Apple's on-device recogniser, the model's download, the menu bar's dot and the start reminder.
 
-[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply or a terminal, on-device; at a shell prompt the words become a command card you approve. Design note, not built.
+[dictation.md](ai/dictation.md): hold Right Option to dictate into the new-task box, a reply or a terminal, on-device; at a shell prompt the words become a command card you approve. Built.
 
 [slots.md](ai/slots.md): slots, panes that wait for a window (one window selector for slots, `windows` rules and transcripts' `meeting`), offer it, and empty when it closes. In: the selector (`windows` rules take `identifier`) and the model (its states, who may, the record in `layout.json`) and slice 3 on screen: ⋯ and its dialog, a slot's pane, new windows a slot selects. Next: the Zoom measurements, Launch and Close the pane.
 
-[zoom-out.md](ai/zoom-out.md): every tab of a workspace at once (⌘⇧\\), in three slices: the overview on a grid, free placement, the canvas. Not built.
+[zoom-out.md](ai/zoom-out.md): every tab of a workspace at once (⌘⇧\\), in three slices: the overview on a grid, free placement, the canvas. Built.
 
 [dock-strip.md](ai/dock-strip.md): a strip at the workspace's top or bottom edge for an app's small accessory window (Zoom's share control bar), sized by the window, not a ratio; options weighed, slices. Not built.
 
