@@ -20792,6 +20792,11 @@ mod tests {
         assert_eq!(m.key_access(Caller::Anyone), Ok(()));
         assert!(m.tab_access(None, Caller::Task(task)).is_err_and(|why| why.contains("not in task")));
         assert_eq!((m.tab_access(None, Caller::Anyone), m.tab_access(Some(0), Caller::Task(task))), (Ok(()), Ok(())));
+        // In no pane, none but a client with no pass.
+        let was = m.focused.take();
+        assert!(m.key_access(Caller::Task(task)).is_err() && m.key_access(Caller::Unknown).is_err());
+        assert_eq!(m.key_access(Caller::Anyone), Ok(()));
+        m.focused = was;
         // Nor while something over it has the keys: ⌘W would still close it.
         m.update(Action::ToggleKeys);
         assert!(m.key_access(Caller::Task(task)).is_err());
