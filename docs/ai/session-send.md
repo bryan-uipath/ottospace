@@ -104,6 +104,23 @@ The state has each draft's id, from, to, status and time: never `text` or `why` 
 read the state). No socket request gives the words: they are on the card alone. The event log
 records sends, declines and outcomes by id.
 
+### 5. Shared with the board
+
+`docs/ai/agents.md` step 12 (a call: agents of one task talk on a board, `board_post`) is the
+other way one agent writes to another. Both build on one core primitive, built by whichever ships
+first:
+
+- **An agent's message:** from (a task, and the agent within it), to, text, time. Delivered
+  through one `Effect` to the receiver's session: its next turn, or its queue.
+- **One fence:** `<from-agent>`, naming the sender, its words escaped, the same preamble.
+- **One look:** drawn as itself in the sender's colour (name, to whom, the text), never as a tool
+  call, in the sender's and the receiver's transcripts alike.
+
+Only the gate differs. Here, the person's ↵ on each message; on a board, the person's `@` tags
+starting the call, at most 2 rounds, between that call's members. Neither may deliver without
+its gate, and a gate never widens the other: a call's members cannot `session_send` around it
+unapproved, and an approved message joins no call.
+
 ## Decided (owner, 2026-12-21)
 
 1. **The person's own terminal sessions: Copy only**, live or ended. A `claude` or `codex` the

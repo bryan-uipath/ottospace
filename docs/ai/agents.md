@@ -132,6 +132,9 @@ mediates them to one refined answer. Each agent's conversation is visible in the
       member worktrees go when the call ends, as the task's do; their branches stay until then.
     - At most 4 members a call (decided). Open: a cap on turns per round, for cost; whether the
       board outlives the call (proposal: kept in the task, read with `board_read`).
+    - A post is the same agent's message as `session_send`'s (`docs/ai/session-send.md` §5): one
+      core primitive, one `<from-agent>` fence, one look; only the gate differs (the call's tags
+      and round cap here, the person's ↵ on each message there).
 13. Later: a call view, as a video call's: every agent of a task in one place, a tile each in its
     colour (what it does now, its last words), and one line that talks to them all at once, or to
     one by its tile. Built on step 12's call and board.
