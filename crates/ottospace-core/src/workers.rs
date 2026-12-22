@@ -32,6 +32,54 @@ pub struct Vitals {
     pub at: u64,
 }
 
+/// A task's job on its worker (plan §7): its `Start`, as sent, so one never written survives a
+/// quit, and what the worker said of it. Kept in the user's own `workers/jobs.json`, never in the
+/// task's file: a task file written by another must not send a prompt to a worker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    /// The worker it was made for: kept only while the task still names it.
+    pub worker: WorkerId,
+    pub runner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub alias: String,
+    pub prompt: String,
+    pub policy_rev: u64,
+    pub stage: JobState,
+    /// The user stopped it: never taken up again after a quit (its worker's lease ends it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
+impl Job {
+    /// Whether it is taken up again under its id after a quit: the worker may have it, or its
+    /// `Start` waits.
+    pub fn resumes(&self) -> bool {
+        self.stage != JobState::Gone && !self.stopped
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    /// Its `Start` never written: the worker cannot have it.
+    Unsent,
+    /// Written, unanswered: the worker may have it (an `Accepted` lost).
+    Sent,
+    /// The worker has it.
+    Running,
+    /// The worker has none: it refused it, or its job list lacks it.
+    Gone,
+}
+
+impl JobState {
+    /// Whether the worker cannot have it: *Run here* runs it once (plan §7).
+    pub fn not_there(self) -> bool {
+        matches!(self, JobState::Unsent | JobState::Gone)
+    }
+}
+
 /// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline. `New`:
 /// paired (or this Mac started) at `since`, not connected yet: connecting a while, then offline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,10 +274,20 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (Action::WorkerSaid { worker, .. }, Origin::Worker(from)) if *worker == from => None,
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
-        (Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }, Origin::User) => None,
-        (Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }, _) => {
-            Some(USERS_ALONE)
-        }
+        (
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. },
+            Origin::User,
+        ) => None,
+        (
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. },
+            _,
+        ) => Some(USERS_ALONE),
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
@@ -248,8 +306,12 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesReach { .. },
             _,
         ) => Some(PAIRS_ALONE),
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, Origin::System) => None,
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, _) => Some(LINKS_ALONE),
+        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }, Origin::System) => {
+            None
+        }
+        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }, _) => {
+            Some(LINKS_ALONE)
+        }
         _ => None,
     }
 }

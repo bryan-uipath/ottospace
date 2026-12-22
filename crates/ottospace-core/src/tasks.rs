@@ -449,6 +449,10 @@ pub struct Task {
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// Its job on its worker while one is under way. Never read from or written to its file (the
+    /// folder may be shared): the shell keeps it privately (`Job`).
+    #[serde(skip)]
+    pub job: Option<crate::workers::Job>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -650,10 +654,10 @@ impl Task {
 
     /// The task as it is written to its file. A reference keeps what it is, its name, its id
     /// then and its app's name: not a window's title, a terminal's directory or program, or
-    /// where an app is installed. The tasks folder may be shared; those stay in memory.
+    /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), ..self.clone() }
+        Task { refs: self.refs.iter().map(kept).collect(), job: None, ..self.clone() }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -1032,6 +1036,7 @@ impl Tasks {
             persona: None,
             machine: None,
             alias: None,
+            job: None,
             paths,
             resolved,
             skills,
@@ -1229,6 +1234,16 @@ impl Tasks {
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.machine = machine;
+            // A job is its worker's: none here or on another.
+            if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
+                task.job = None;
+            }
+        }
+    }
+
+    pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.job = job;
         }
     }
 
@@ -1652,6 +1667,7 @@ mod tests {
             persona: None,
             machine: None,
             alias: None,
+            job: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),

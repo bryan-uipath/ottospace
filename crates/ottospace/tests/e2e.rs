@@ -30964,7 +30964,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
 /// real `ottospace-worker` over loopback, its folder `app` granted, the fake `claude` on its
 /// `PATH` replaying `fixtures` (`turn1.jsonl`, …), each a list of lines.
 struct Rig {
-    otto: Otto,
+    otto: Option<Otto>,
+    name: String,
     home: PathBuf,
     wdir: PathBuf,
     fake: PathBuf,
@@ -30975,8 +30976,11 @@ impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
         use std::process::Stdio;
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let settings =
-            json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal"});
+        // This Mac's `app` too: Run here runs there, never in the home folder.
+        let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
+        fake_repo(&app);
+        let app = app.canonicalize().unwrap();
+        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
         let otto = Otto::launch_with(name, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
@@ -30997,14 +31001,14 @@ impl Rig {
             r#"{{"claudeAiOauth":{{"accessToken":"at","refreshToken":"rt","expiresAt":{expires}}},"mcpOAuth":{{}}}}"#
         );
         std::fs::write(fake.join("sign-in.json"), store).unwrap();
-        let mut rig = Rig { otto, home, wdir, fake, run: None };
+        let mut rig = Rig { otto: Some(otto), name: name.into(), home, wdir, fake, run: None };
         let policy = rig.wdir.join("policy.json");
         // Its user lets this Mac approve each shell command (a hand-written policy leaves it off).
         let policy_json =
             json!({"folders": [{"alias": "app", "path": work, "write": true}], "main_approves_shell": true});
         std::fs::write(&policy, policy_json.to_string()).unwrap();
         assert!(rig.worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "granted");
-        let otto = &rig.otto;
+        let otto = rig.otto();
         otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
         otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
         let addr = format!("127.0.0.1:{port}");
@@ -31041,18 +31045,20 @@ impl Rig {
         let run = self.worker(&["run"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
         self.run = Some(Killed(run.unwrap()));
         let online = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(());
-        self.otto.wait_for("online", online);
+        self.otto().wait_for("online", online);
     }
 
     /// The user's own line, typed in a new task's box and filed.
     fn file(&self, keys: &str) -> Value {
-        self.otto.call(json!({"cmd": "split", "kind": "empty"}));
-        self.otto.user_key("cmd-n");
-        self.otto.user_key(keys);
-        self.otto.user_key("enter");
-        self.otto.wait_for("the task filed", |o| {
+        let before = self.tasks().len();
+        self.otto().call(json!({"cmd": "split", "kind": "empty"}));
+        self.otto().user_key("cmd-n");
+        self.otto().user_key(keys);
+        self.otto().user_key("enter");
+        self.otto().wait_for("the task filed", |o| {
             let state = o.call(json!({"cmd": "state"}));
-            state["state"]["tasks"]["list"].as_array()?.first().cloned()
+            let list = state["state"]["tasks"]["list"].as_array()?.clone();
+            (list.len() > before).then(|| list.last().cloned()).flatten()
         })
     }
 
@@ -31062,7 +31068,35 @@ impl Rig {
     }
 
     fn chat(&self) -> Value {
-        self.otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone()
+        self.otto().call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone()
+    }
+
+    fn otto(&self) -> &Otto {
+        self.otto.as_ref().expect("running")
+    }
+
+    fn tasks(&self) -> Vec<Value> {
+        let state = self.otto().call(json!({"cmd": "state"}));
+        state["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The app quit and started again on the same folder: its tasks read back.
+    fn relaunch(&mut self) {
+        self.otto = None;
+        self.otto = Some(Otto::launch_with(&self.name, &[("OTTOSPACE_HOME", self.home.to_str().unwrap())]));
+    }
+
+    /// The worker's `run` ended, and offline here.
+    fn stop(&mut self) {
+        self.run = None;
+        let gone = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] != "online").then_some(());
+        self.otto().wait_for("the worker gone", gone);
+    }
+
+    /// The worker's row's tasks *Run here* is offered for.
+    fn run_here(&self) -> Value {
+        self.otto().call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+        self.otto().drawn()["machines"]["workers"][0]["run_here"].clone()
     }
 }
 
@@ -31104,7 +31138,7 @@ fn rig_result() -> String {
 fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     let rig =
         Rig::new("machines-task", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
-    let otto = &rig.otto;
+    let otto = rig.otto();
     // The user's own line, tagged: filed for atlas, its folder by its alias (no `app` here).
     let task = rig.file("s a y space h i space % a t l a s space > a p p");
     assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
@@ -31121,6 +31155,52 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);
 }
 
+/// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
+/// it survives a quit, and *Run here* is offered, as the worker cannot have it. Run here, it never
+/// reaches the worker; the other goes out once the worker connects, and then Run here is not
+/// offered (the worker may have it: a lost `Accepted` must never mean two runs).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_while_its_worker_is_away_waits_across_a_quit_and_runs_here_on_the_users_word() {
+    let mut rig = Rig::new("machines-here", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    rig.stop();
+    let here = rig.file("h e r e space % a t l a s space > a p p");
+    rig.file("t h e r e space % a t l a s space > a p p");
+    let here = here["id"].clone();
+    let offered = |rig: &Rig| rig.run_here().as_array().map(Vec::len) == Some(2);
+    rig.otto().wait_for("Run here for both", |_| offered(&rig).then_some(()));
+    // Quit and back: both kept, both still unsent.
+    rig.relaunch();
+    // Kept in the user's own file, never in a task's: the tasks folder may be shared.
+    use std::os::unix::fs::PermissionsExt;
+    let private = rig.home.join("workers/jobs.json");
+    let mode = std::fs::metadata(&private).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600), "{}", private.display());
+    let jobs: Value = serde_json::from_slice(&std::fs::read(&private).unwrap_or_default()).unwrap_or_default();
+    assert_eq!(jobs.as_array().map(Vec::len), Some(2), "{jobs}");
+    let files: Vec<String> = (std::fs::read_dir(rig.home.join("tasks")).into_iter().flatten().flatten())
+        .filter(|f| f.file_name().to_str().is_some_and(|n| n.ends_with(".json") && !n.starts_with('.')))
+        .map(|f| std::fs::read_to_string(f.path()).unwrap_or_default())
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().all(|text| !text.contains("\"job\"")), "{files:?}");
+    let kept = rig.tasks();
+    assert!(kept.iter().all(|t| t["machine"].is_u64()), "{kept:?}");
+    rig.otto().wait_for("Run here for both again", |_| offered(&rig).then_some(()));
+    // Under its worker's row, opened.
+    rig.otto().user_click(at(rig.otto().control("machine:0"), 0.5, 0.5));
+    let control = format!("machine-run-here:{here}");
+    rig.otto().user_click(at(rig.otto().control(&control), 0.5, 0.5));
+    rig.otto()
+        .wait_for("here on this Mac", |_| rig.tasks().into_iter().find(|t| t["id"] == here && t["machine"].is_null()));
+    rig.start();
+    let stdin = rig
+        .otto()
+        .wait_for("the other's prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("Task: there")));
+    assert!(!stdin.contains("Task: here"), "never sent: {stdin}");
+    rig.otto().wait_for("no Run here once written", |_| (rig.run_here() == json!([])).then_some(()));
+}
+
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let
 /// it, by default), the request shows whole on a card in the task's conversation here, and the
 /// user's Allow there goes back to the worker, whose agent then runs it and replies.
@@ -31133,7 +31213,7 @@ fn a_workers_shell_command_is_approved_on_a_card_here() {
         ("turn1-allowed.jsonl", vec![rig_text("It printed hi."), rig_result()]),
     ];
     let rig = Rig::new("machines-approve", &fixtures);
-    let otto = &rig.otto;
+    let otto = rig.otto();
     rig.file("r u n space i t space % a t l a s space > a p p");
     let card = otto.wait_for("its card here", |_| {
         let card = rig.chat()["transcript"]["cards"][0].clone();

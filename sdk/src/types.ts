@@ -1452,6 +1452,8 @@ export interface MachineRow {
   open: boolean;
   /** Its tasks not done. */
   tasks: number;
+  /** Its tasks *Run here* is offered for: the worker cannot have their job. */
+  run_here: number[];
 }
 
 export interface SkillsBar {

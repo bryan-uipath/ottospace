@@ -2367,6 +2367,7 @@ function machineRow(value: unknown, at: string): MachineRow {
     lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
     open: bool(o.open, `${at}.open`),
     tasks: num(o.tasks, `${at}.tasks`),
+    run_here: list(num)(o.run_here, `${at}.run_here`),
   };
 }
 
