@@ -797,6 +797,13 @@ impl Net {
         self.rows.iter_mut().for_each(|(_, _, row, _)| row.forget());
     }
 
+    /// A `Page.frameDetached`: that frame's document is gone.
+    pub fn detached(&mut self, params: &serde_json::Value) {
+        if let (Some(live), Some(frame)) = (&mut self.live, params["frameId"].as_str()) {
+            live.remove(frame);
+        }
+    }
+
     /// What request `params` sent, on its row, the last one.
     fn keep_body(&mut self, params: &serde_json::Value) {
         let request = &params["request"];
@@ -805,9 +812,10 @@ impl Net {
         let kept = params["type"].as_str() != Some("Document")
             && self.develop.is_some_and(|devtools| develops(from, devtools).is_ok())
             && self.live.as_ref().is_none_or(|live| live.values().any(|of| params["loaderId"].as_str() == Some(of)));
-        let Some((_, _, row, _)) = self.rows.last_mut().filter(|_| kept) else { return };
-        let Some(sent) = request["postData"].as_str() else {
-            // Over `NET_BODY_SENT`, or a file's.
+        let on = self.develop.is_some();
+        let Some((_, _, row, _)) = self.rows.last_mut().filter(|_| on) else { return };
+        let Some(sent) = request["postData"].as_str().filter(|_| kept) else {
+            // Another document's, a navigation's, over `NET_BODY_SENT` or a file's: said, not given.
             row.body_cut = request["hasPostData"].as_bool() == Some(true);
             return;
         };
@@ -1678,6 +1686,7 @@ mod tests {
         form["type"] = json!("Document");
         net.heard(send, &form);
         assert!(body(&net, "b").is_some() && body(&net, "form").is_none());
+        assert!(net.list(Some("example/form"), None).0[0].body_cut, "said, not given");
         // A frame within the page forgets nothing; the page's next document (an error page too) does.
         let went = |frame: &str, parent: Option<&str>, loader: &str| json!({"frame": {"id": frame, "parentId": parent, "loaderId": loader}});
         net.navigated(&went("inner", Some("top"), "L1a"));
@@ -1692,6 +1701,8 @@ mod tests {
         net.heard(send, &posted("d", DEV, "L2a", json!("inner")));
         assert_eq!(body(&net, "beacon"), None);
         assert_eq!((body(&net, "c").as_deref(), body(&net, "d").as_deref()), (Some("new"), Some("inner")));
+        net.detached(&json!({"frameId": "inner", "reason": "remove"}));
+        assert_eq!(net.live.as_ref().map(HashMap::len), Some(1), "a frame gone is forgotten");
         assert_eq!(net.list(None, None).1, 8, "their rows stay");
     }
 

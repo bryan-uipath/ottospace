@@ -1644,11 +1644,13 @@ mod cef_pages {
                 let Some(browser) = browser else { return };
                 let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
-                if method == "Page.frameNavigated" {
+                if matches!(method.as_str(), "Page.frameNavigated" | "Page.frameDetached") {
                     let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
                     NET.with_borrow_mut(|net| {
-                        if let Some((net, ..)) = net.get_mut(&id) {
-                            net.navigated(&params);
+                        match net.get_mut(&id) {
+                            Some((net, ..)) if method == "Page.frameNavigated" => net.navigated(&params),
+                            Some((net, ..)) => net.detached(&params),
+                            None => {}
                         }
                     });
                     return;
@@ -2818,7 +2820,11 @@ mod cef_pages {
                 let inspected = self.inspected(pane);
                 // `Page` on while bodies are kept: it says when the page goes to another document
                 // (`Net::navigated`). Asked first, before any body is heard.
-                let developed = NET.with_borrow(|net| net.get(&id).is_some_and(|(net, ..)| net.developed()));
+                // On again as the user's DevTools close (one session: they may have turned it off); left on
+                // under them, it only sends events.
+                let developed = NET.with_borrow(|net| {
+                    net.get(&id).is_some_and(|(net, open, _)| net.developed() && (inspected || !open))
+                });
                 match (developed, on && bodies.is_some()) {
                     (false, true) => drop(self.devtools(pane, "Page.enable", serde_json::json!({}))),
                     (true, false) if !inspected => drop(self.devtools(pane, "Page.disable", serde_json::json!({}))),
