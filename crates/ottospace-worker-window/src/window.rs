@@ -305,9 +305,7 @@ impl Panel {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
-        // The pairing screen showed the policy as it was: a main must not pair under another.
-        if self.pairing.as_ref().is_some_and(|p| p.outcome.is_none()) {
-            self.said = Some((false, "finish or cancel the pairing first".into()));
+        if self.pairing_holds_policy() {
             return;
         }
         if self.state.as_ref().is_some_and(|s| s.policy == d) {
@@ -325,9 +323,22 @@ impl Panel {
         });
     }
 
+    /// The pairing screen showed the policy as it was: a main must not pair under another, so no
+    /// save while one is open (said why).
+    fn pairing_holds_policy(&mut self) -> bool {
+        let open = self.pairing.as_ref().is_some_and(Pairing::open);
+        if open {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
+        }
+        open
+    }
+
     /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
     fn save_now(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
+        if self.pairing_holds_policy() {
+            return;
+        }
         self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
             if this.draft.as_ref() == Some(&d) {
                 this.draft = None;
@@ -654,7 +665,8 @@ impl Render for Panel {
         let Some(state) = state else { return root };
         // Paired, nothing granted yet: the Mac can start nothing until a folder is.
         let policy = self.policy().cloned().unwrap_or_default();
-        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() {
+        let pairing = self.pairing.as_ref().is_some_and(Pairing::open);
+        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() && !pairing {
             root = root.child(
                 section("Next: a folder for the Mac's tasks")
                     .child("Its tasks work only in folders granted here; change them any time under Grants.")

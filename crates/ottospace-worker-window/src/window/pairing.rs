@@ -116,6 +116,11 @@ impl Pairing {
         }
     }
 
+    /// Not ended yet: the policy it showed must hold until it does.
+    pub(crate) fn open(&self) -> bool {
+        self.outcome.is_none()
+    }
+
     pub(crate) fn answer(&mut self, allow: bool) {
         self.answered = true;
         if let Some(stdin) = &mut self.stdin {
@@ -160,5 +165,8 @@ mod tests {
         p.read("Allow? [y/N] Paired with bryans-mac. A running worker dials it now; else: ottospace-worker run");
         assert_eq!(p.paired.as_deref(), Some("bryans-mac"));
         assert!(p.outcome.is_none(), "paired once `pair` exits 0, not on a line");
+        assert!(p.open(), "open: no policy saved until it ends");
+        p.outcome = Some((false, "rejected".into()));
+        assert!(!p.open());
     }
 }
