@@ -1,0 +1,8 @@
+{"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
+# The new-task box for Opus 5.6: the effort picker beside the agent's (the worker's level, high).
+# Before: none. Its list: `effort-picker`.
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"add a cache @claude-opus-5-6 "}
+{"until":"compose_rects.picker:@","exists":true}
+{"settle":800}
+{"shot":"box"}

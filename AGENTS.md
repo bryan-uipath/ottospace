@@ -332,7 +332,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker:!`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
@@ -381,7 +381,8 @@ Design note: `docs/ai/attention/plan.md`.
     pictures seen there (painted, or presented) `new`, `boxes`). `counts.city_reads`: the reads, a city on show or not;
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
     `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
-    `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
+    `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion), `counts.city_rises` the rises started
+    (one a folder a place shows);
     `counts.city_glides`: the glides of a new task's city pane in from where its city stood across
     the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
@@ -465,7 +466,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
 - `OTTOSPACE_MODELS=<program>` (read only under `OTTOSPACE_E2E`) stands for each runner's CLI asked
-  which models it offers (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
+  which models it offers, with their effort levels (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
   and its request lines on stdin, it prints the CLI's answer line. A test run that names none asks
   none: never the user's `claude` or `codex`, and the built-in lists stay.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that

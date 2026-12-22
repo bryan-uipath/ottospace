@@ -157,6 +157,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// The default agent's effort level (`low`, `medium`, `high`, `xhigh`, `max`): passed where its
+    /// runner and model take it. Default: none, the CLI's own.
+    #[serde(default)]
+    pub default_effort: Option<String>,
     /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
     /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
     #[serde(default)]
@@ -519,6 +523,9 @@ impl Settings {
                     "{name:?} is not `claude`, `codex`, one with a model (`codex-gpt-6-astra`) or a saved agent's name"
                 ));
             }
+        }
+        if let Some(level) = settings.default_effort.as_deref().filter(|level| !crate::agents::is_effort(level)) {
+            return Err(format!("default_effort: {level:?} is not an effort level, e.g. `high`"));
         }
         // Only a runner whose tools can be turned off translates; its model, a name.
         if let Some(dictation) = &settings.dictation {
@@ -1035,6 +1042,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        default_effort: _,
         agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
@@ -1498,6 +1506,10 @@ mod tests {
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
         assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
         // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "high" }"#);
+        assert_eq!((settings.default_effort.as_deref(), wrong.len()), (Some("high"), 0));
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "--max" }"#);
+        assert_eq!((settings.default_effort, wrong.len()), (None, 1));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);

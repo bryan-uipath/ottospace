@@ -77,7 +77,7 @@ impl Model {
     fn activity(&self, paths: &[&str]) -> (Activity, Option<TaskId>) {
         let in_paths = |dir: Option<&str>| dir.is_some_and(|dir| paths.contains(&dir));
         let there: Vec<&Task> =
-            self.tasks.list.iter().filter(|t| t.undone() && in_paths(self.task_worktree(t.id))).collect();
+            self.tasks.list.iter().filter(|t| t.undone() && in_paths(self.task_checkout(t))).collect();
         let of = |activity| there.iter().filter(move |t| self.task_activity(t) == activity);
         if let Some(task) = of(Activity::NeedsYou).min_by_key(|t| (t.priority, t.id)) {
             return (Activity::NeedsYou, Some(task.id));
