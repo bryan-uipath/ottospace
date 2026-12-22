@@ -3303,7 +3303,9 @@ impl Workspace {
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
                     let _ = path.parent().map(std::fs::create_dir_all);
-                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    // Private, as `memory_write` makes a memory file: a seed's mode is kept by later saves.
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
                     let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
                 }
                 Effect::AgentFront { path, sets } => {

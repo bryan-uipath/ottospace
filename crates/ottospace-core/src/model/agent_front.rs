@@ -18,11 +18,12 @@ pub struct FrontNow {
 }
 
 impl Model {
-    /// Viewer `pane`'s file, if it is an agent's: `<agents folder>/<name>.md`. Its path and name.
+    /// Viewer `pane`'s file, if it is an agent's: `<agents folder>/<name>.md`, never a memory's
+    /// (`<name>.memory.md`). Its path and name.
     fn front_file(&self, pane: PaneId) -> Option<(String, String)> {
         let Kind::File { path } = &self.pane(pane)?.kind else { return None };
         self.viewers.get(&pane)?;
-        let (dir, file) = path.rsplit_once('/')?;
+        let (dir, file) = path.rsplit_once('/').filter(|(_, file)| !crate::memory::is_memory_file(file))?;
         let name = crate::projects::md_stem(file).filter(|name| crate::agents::is_name(name))?;
         (Some(dir) == self.agents_dir.as_deref()).then(|| (path.clone(), name.to_string()))
     }
@@ -159,7 +160,7 @@ mod tests {
         let saved = vec![crate::agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.")];
         let dir = Some("/made/up/agents".to_string());
         m.update(Action::SetSavedAgents { saved, dir }.sent_by(Origin::System));
-        m.update(Action::AgentOpen { name: "@bob".into() }.sent_by(Origin::User));
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: false }.sent_by(Origin::User));
         let pane = m.focused.unwrap();
         (m, pane)
     }
@@ -170,6 +171,15 @@ mod tests {
         let at = items.iter().position(|item| m.menu_label(*item).trim_start_matches("✓ ") == label);
         let index = Some(at.unwrap_or_else(|| panic!("no {label}")));
         m.update(Action::RowMenuChoose { index }.sent_by(Origin::User))
+    }
+
+    #[test]
+    fn an_agents_memory_has_no_bar() {
+        let (mut m, _) = bob();
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: true }.sent_by(Origin::User));
+        let pane = m.focused.unwrap_or_default();
+        assert!(m.pane(pane).is_some_and(|p| p.kind == Kind::File { path: "/made/up/agents/bob.memory.md".into() }));
+        assert_eq!(m.agent_front(pane), None);
     }
 
     #[test]

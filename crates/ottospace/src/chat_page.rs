@@ -1048,6 +1048,7 @@ impl Workspace {
             row_open: &row_open,
             drilled: drilled.as_deref(),
             repo: repo.as_deref(),
+            place: repo.as_deref().and_then(|repo| self.model.memory_place(repo)),
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
