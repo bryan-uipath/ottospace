@@ -720,17 +720,14 @@ fn listen_double_cmd() -> Option<String> {
     None
 }
 
-/// The return keys that work, as the status bar and ⌘/ name them: `⌘⌘ or F18`. None: none.
-/// With `ask` on, ⌘⌘ says anything instead (`say_keys`).
-fn return_keys(ask: bool) -> Option<String> {
-    let double = (DOUBLE_CMD.load(Relaxed) && !ask).then_some("⌘⌘");
-    let keys: Vec<&str> = double.into_iter().chain(RETURN_KEY.get().map(String::as_str)).collect();
-    (!keys.is_empty()).then(|| keys.join(" or "))
+/// The return key that works, as the status bar and ⌘/ name it: `F18`. None: none.
+fn return_keys() -> Option<String> {
+    RETURN_KEY.get().cloned()
 }
 
-/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for and `ask` is on.
-fn say_keys(ask: bool) -> Option<String> {
-    (ask && DOUBLE_CMD.load(Relaxed)).then(|| "⌘⌘".into())
+/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for.
+fn say_keys() -> Option<String> {
+    DOUBLE_CMD.load(Relaxed).then(|| "⌘⌘".into())
 }
 
 /// The window while it fills its display, in Accessibility's coordinates.
@@ -1325,7 +1322,7 @@ struct Workspace {
     /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
     origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
-    /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
+    /// Where ⌘⌘ has got to, and the double taps heard (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
     /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
@@ -3576,23 +3573,14 @@ impl Workspace {
         }
     }
 
-    /// The user's modifier changes: a double ⌘ says anything (`ask`), else returns, as the return
-    /// key. Saying never brings ottospace forward.
+    /// The user's modifier changes: a double ⌘ says anything (Ask), from any app or ottospace's
+    /// own window. Saying never brings ottospace forward.
     fn modifier_changes(&mut self, changes: Vec<double_cmd::Flags>, window: &Window, cx: &mut Context<Self>) {
         let taps = self.cmd_taps.run(changes);
-        // In ottospace's own window ⌘⌘ only says: returning there does nothing.
-        if !self.on(Feature::Ask) && window.is_window_active() {
-            return;
-        }
         for _ in 0..taps {
             self.double_cmds += 1;
-            if self.on(Feature::Ask) {
-                self.key_used(Binding::SayAnything);
-                self.dictate_say(now_ms(), window, cx);
-            } else {
-                self.key_used(Binding::ReturnKey);
-                self.return_to_ottospace(window, cx);
-            }
+            self.key_used(Binding::SayAnything);
+            self.dictate_say(now_ms(), window, cx);
         }
     }
 
@@ -6122,7 +6110,7 @@ impl Workspace {
                 // How often GPUI's own handlers were kicked to draw again (`stall`): after a change
                 // of the displays, or frames that stopped.
                 "redraws": self.redraws,
-                // ⌘⌘ double taps that returned (`modifier_flags`).
+                // ⌘⌘ double taps heard (`modifier_flags`).
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
@@ -11304,7 +11292,7 @@ Open the conversation (⌘⇧R)"
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = theme::accent(self.model.mode());
         // Name the return key only if it works: a wrong hint strands the user in the app.
-        let app_hint = match return_keys(self.on(Feature::Ask)) {
+        let app_hint = match return_keys() {
             Some(keys) => format!("{keys} returns"),
             None => "click to return".to_string(),
         };

@@ -3045,7 +3045,7 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// ⌥Space: the Ask panel opens (`ask`). Only the user's.
+    /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
     /// Esc or a click outside: it closes. Only the user's.
     AskBarClose,
@@ -3438,7 +3438,7 @@ pub enum Action {
         id: String,
         at: u64,
     },
-    /// ⌘⌘ (`ask`), say anything: Ask opens and listens hands-free; again, it stops and its words
+    /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
     /// are asked. `id` and `at` are the shell's. Only the user's.
     SayToggle {
         id: String,
@@ -4563,18 +4563,6 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
-            Action::AskBarOpen
-            | Action::AskBarClose
-            | Action::AskBarSubmit { .. }
-            | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm
-            | Action::AskBarKey { .. }
-            | Action::AskBarAnswer { .. }
-            | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
-            | Action::AskUndo { .. }
-            | Action::AskTaskFiled { .. }
-            | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4672,6 +4660,18 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo
+            | Action::AskBarOpen
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
+            | Action::AskBarRouted { .. }
+            | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
+            | Action::SayToggle { .. }
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
@@ -5760,7 +5760,7 @@ pub enum Effect {
         app: String,
         front: bool,
     },
-    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`), with what the
+    /// The user's words from Ask that no local match knew: the dispatcher's, with what the
     /// user looked at. The shell writes the router's input (`Model::remote_say_input`, its passes
     /// hidden); its answer comes back as `AskBarRouted { id }`.
     AskDispatch {
@@ -6194,7 +6194,7 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
-    /// The Ask panel while open (`ask`). Not in the state yet.
+    /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
     /// Asks sent to the dispatcher so far: the next one's id.
@@ -11665,10 +11665,6 @@ impl Model {
         }
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);
-        }
-        if !self.features.on(Feature::Ask) {
-            self.ask_bar = None;
-            self.ask_off();
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {

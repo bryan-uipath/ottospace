@@ -4439,7 +4439,7 @@ fn a_remote_device_sends_a_queue_now_stops_a_turn_and_snoozes_a_task() {
 fn ask_sends_words_to_the_dispatcher_which_files_proposes_or_replies() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let (root, _record, mut env) = native_setup("ask-dispatch", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-dispatch", &fixtures, &[]);
     let router = root.join("router");
     let script = r#"#!/bin/sh
 in=$(cat)
@@ -4492,7 +4492,7 @@ esac
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ask_steps_through_the_kept_router_started_as_it_opens() {
     use std::os::unix::fs::PermissionsExt;
-    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-warm", &[], &[]);
     let (kept, starts) = (root.join("kept"), root.join("starts"));
     let script = format!(
         r#"#!/bin/sh
@@ -4547,7 +4547,7 @@ done
 fn an_ask_closed_while_it_waits_goes_on_in_a_task_of_its_own() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[]);
     let router = root.join("router");
     let script = r#"#!/bin/sh
 in=$(cat)
@@ -4615,7 +4615,7 @@ fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
     use std::os::unix::fs::PermissionsExt;
     let Some(bin) = web_bin() else { return };
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
-    let extra = [("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")];
+    let extra = [("OTTOSPACE_E2E_WEB", "1")];
     let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
     let router = root.join("router");
     let script = r#"#!/bin/sh
@@ -4684,8 +4684,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     use std::os::unix::fs::PermissionsExt;
     let Some(bin) = web_bin() else { return };
     let fixtures = [("turn1.jsonl", said("On it."))];
-    let (root, _record, mut env) =
-        native_setup("ask-page", &fixtures, &[("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")]);
+    let (root, _record, mut env) = native_setup("ask-page", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     let fixture = root.join("heard.jsonl");
     std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"tell the rebase\",\"volatile\":\"to hurry\"}\n").unwrap();
     // The dispatcher's own words to task 1: held for Send.
@@ -25237,11 +25236,11 @@ fn a_lost_stream_greys_the_dot_and_the_bar_says_why_until_the_user_puts_it_away(
     );
 }
 
-/// ⌘ tapped twice, alone, returns as the return key does; ⌘C then ⌘, or a slow pair, does not.
+/// ⌘ tapped twice, alone, is ⌘⌘ (say anything); ⌘C then ⌘, or a slow pair, is not.
 /// The changes are made up (`modifier_flags`): a test run listens to no keyboard.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
+fn a_double_tap_of_cmd_counts_and_a_shortcut_does_not() {
     let otto = Otto::launch("double-cmd");
     let send = |changes: Value| {
         otto.call(json!({"cmd": "modifier_flags", "changes": changes}))["counts"]["double_cmds"].clone()
@@ -25255,7 +25254,7 @@ fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
     assert_eq!(send(double), 1);
 }
 
-/// With `ask` on, ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
+/// ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
 /// and the dispatcher's line shows, then closes by itself. Its proposal is sent on ↵; Esc while it
 /// listens drops the words and closes it. It never returns, nor brings the window forward.
 #[test]
@@ -25273,11 +25272,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     );
     std::fs::write(&router, script).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = [
-        ("OTTOSPACE_FEATURES", "ask"),
-        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
-        ("OTTOSPACE_SAY", router.to_str().unwrap()),
-    ];
+    let env = [("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()), ("OTTOSPACE_SAY", router.to_str().unwrap())];
     let otto = Otto::launch_with("say-anything", &env);
     let double = |at: u64| {
         let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
