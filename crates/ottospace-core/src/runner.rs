@@ -60,6 +60,8 @@ pub struct RunnerSpec {
     pub models: &'static [&'static str],
     /// Its model ids start with its name, so a tag is the id itself: `claude-opus-5-5`.
     pub ids_named: bool,
+    /// How a run is given an effort level (`agents::effort_args`). `None`: it takes none.
+    pub effort: Option<Effort>,
     pub terminal: Terminal,
     pub structured: Structured,
     pub disk: Disk,
@@ -76,6 +78,22 @@ pub struct RunnerSpec {
     /// user's allow rules, MCP servers, hooks, skills or commands, every tool asked. A remote
     /// worker runs only a runner that has it (plan §5). `None`: not known, so not run there.
     pub confined: Option<Confined>,
+}
+
+/// `RunnerSpec::effort`: its argument and the levels offered where its CLI listed none for a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effort {
+    pub arg: EffortArg,
+    pub levels: &'static [&'static str],
+}
+
+/// How a run takes its effort level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffortArg {
+    /// `<flag> <level>`.
+    Flag(&'static str),
+    /// A config override: `<flag> <key>="<level>"`.
+    Config { flag: &'static str, key: &'static str },
 }
 
 /// `RunnerSpec::confined`.
@@ -282,6 +300,8 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     icon: "icons/runner-claude.svg",
     models: &["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     ids_named: true,
+    // `claude --help` (2.1.354): `--effort <level>`; `initialize` lists each model's levels.
+    effort: Some(Effort { arg: EffortArg::Flag("--effort"), levels: &["low", "medium", "high", "xhigh", "max"] }),
     terminal: Terminal {
         program: "claude",
         model_flag: "--model",
@@ -389,6 +409,11 @@ const CODEX: RunnerSpec = RunnerSpec {
         "gpt-6-luna",
     ],
     ids_named: false,
+    // `-c model_reasoning_effort=…` (the TUI and `app-server`); `model/list` gives each model's levels.
+    effort: Some(Effort {
+        arg: EffortArg::Config { flag: "-c", key: "model_reasoning_effort" },
+        levels: &["low", "medium", "high"],
+    }),
     terminal: Terminal {
         program: "codex",
         model_flag: "--model",
@@ -513,6 +538,7 @@ mod tests {
         table += &row("asks the user", &|spec| format!("{:?}", spec.structured.asks));
         table += &row("side question (btw)", &|spec| spec.structured.side_question.to_string());
         table += &row("model set mid-flight", &|spec| spec.structured.set_model.to_string());
+        table += &row("effort", &|spec| format!("{:?}", spec.effort.map(|effort| effort.arg)));
         table += &row("held (live holder on disk)", &|spec| spec.disk.held.to_string());
         table += &row("cwd on disk", &|spec| spec.disk.cwd.to_string());
         table += &row("cwd moves with the agent", &|spec| spec.disk.cwd_moves.to_string());

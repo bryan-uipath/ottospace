@@ -4230,7 +4230,11 @@ impl Workspace {
                     None
                 }
                 Request::TaskAdd { title, priority, state, tab, agent, paths, skills } => {
-                    let assign = Assign { agent, paths, skills, resolved: Vec::new() };
+                    // `claude@high`: the agent and its effort.
+                    let split = agent.as_deref().map(ottospace_core::agents::split);
+                    let (agent, effort) =
+                        split.map(|(name, level)| (name.to_string(), level.map(String::from))).unzip();
+                    let assign = Assign { agent, effort: effort.flatten(), paths, skills, resolved: Vec::new() };
                     if assign.agent.is_none() && assign.skills.is_empty() {
                         // No name to check: nothing to read.
                         self.dispatch(
@@ -5342,6 +5346,7 @@ impl Workspace {
                 claude: named.claude,
                 codex: named.codex,
                 default: live.default_agent.clone(),
+                effort: live.default_effort.clone(),
                 shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
             };
             self.dispatch(agents, Origin::System, window, cx);
@@ -6154,6 +6159,7 @@ impl Workspace {
                     "picker:#",
                     "picker:>",
                     "picker:@",
+                    "picker:!",
                     "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
