@@ -696,6 +696,7 @@
       i.appendChild(el("span"));
       d.appendChild(i);
     });
+    d.addEventListener("scroll", report, { passive: true });
     return d;
   }
 

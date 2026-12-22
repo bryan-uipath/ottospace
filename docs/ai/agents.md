@@ -113,7 +113,9 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     - One tag, not the task's own agent: step 10's handover, as the menu's pick. The message is
       held, the agent saves a handoff, the tagged one starts from it and gets the message; a tag
       that leads the message is dropped (`@bob fix it` → `fix it`), one mid-sentence kept.
-    - Its own agent's tag: a message as any.
+      Refused, the draft kept, while another agent's handover holds a message already, or while
+      its agent stops; a message the queue refuses leaves the draft and any pick as they were.
+    - Its own agent's tag: a message as any; a pick of another waiting is taken back.
     - Two tags or more: no handover yet. Sent as typed; the composer's hint says, until the next
       key, that a call of several agents comes later (step 12).
     A client's ↵ hands nothing over: `HandoffContinue` is the user's.

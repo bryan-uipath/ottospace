@@ -6329,6 +6329,9 @@ pub struct Model {
     /// The conversation whose last message tagged several agents: its composer says so once.
     #[serde(skip)]
     several: Option<crate::talk::Subject>,
+    /// The conversation `mention` was done in.
+    #[serde(skip)]
+    mention_of: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -6994,6 +6997,7 @@ impl Default for Model {
             menu: Menu::default(),
             mention: Menu::default(),
             several: None,
+            mention_of: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -11031,8 +11035,6 @@ impl Model {
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
-            | Action::TalkSend
-            | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
             | Action::QueueSendAll
@@ -11050,6 +11052,9 @@ impl Model {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+            action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
+            action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }

@@ -398,6 +398,11 @@ impl Model {
     /// An edit of `talk_draft`. Words typed on "Other…" pick it.
     pub(super) fn talk_edit(&mut self, edit: crate::edit::Edit) {
         self.several = None;
+        self.talk_edit_field(edit);
+        self.mention_edited();
+    }
+
+    fn talk_edit_field(&mut self, edit: crate::edit::Edit) {
         let Some(chat) = self.shown_draft_chat_mut() else { return };
         if chat.deny {
             return drop(chat.note.apply(edit));
@@ -1586,12 +1591,6 @@ impl Model {
 
     pub(crate) fn chat_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         let shown = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
-        // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
-        let plain = shown.as_ref().is_some_and(|subject| !self.edits(subject) && !self.is_ending(subject));
-        let commenting = self.shown_chat().is_some_and(|chat| chat.commenting > 0);
-        if matches!(action, Action::TalkSend | Action::TalkSendNow) && self.by_user && plain && !commenting {
-            self.mention_send(effects);
-        }
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
             Action::AgentEvents { .. } if self.by_user => {}
@@ -2294,7 +2293,7 @@ pub(in crate::model) mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Replace { range: None, text: text.into() } });
     }
 
-    fn card(ticket: u64, cut: bool) -> Event {
+    pub(in crate::model) fn card(ticket: u64, cut: bool) -> Event {
         let (tool, label, detail) = ("Bash".into(), "git".into(), Text::new("command: git"));
         Event::Permission { ticket, tool, label, detail, len: 12, cut, claim: Text::default(), questions: Vec::new() }
     }

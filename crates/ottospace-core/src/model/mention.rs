@@ -2,14 +2,21 @@
 //! (`talk_agents`), and on ↵ one tag hands the task over at that message (step 10's handover).
 //! Two tags or more are a call of several agents (step 12, not built): sent as typed, said once.
 
-use super::chat::Handover;
-use super::{Effect, Menu, Model};
+use super::chat::{Chat, Handover};
+use super::{Action, Effect, Menu, Model};
 use crate::complete::{self, Candidate, Dropdown};
 use crate::compose;
+use crate::edit::{Edit, Motion};
 use crate::talk::Subject;
 
 /// What the composer says once after a message that tagged two agents or more.
-pub const SEVERAL: &str = "a call of several agents comes later: sent as typed to this one";
+pub const SEVERAL: &str = "a call of several agents comes later: sent as typed";
+
+/// Why a tag's message waits: another agent takes the task at a message held already.
+const TAKEN: &str = "another agent takes this task at a message already held: send this after";
+
+/// Why a tag's message waits: its agent is stopping.
+const STOPPING: &str = "the agent is stopping: tag another once it has";
 
 /// The user's act on the composer's `@` dropdown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +27,18 @@ pub enum Mention {
     Take { index: usize },
     /// Esc: closed for this tag.
     Close,
+}
+
+/// What ↵ on a draft that tags agents does before it sends.
+enum Plan {
+    /// One agent, not the task's own: it takes the task at this message, the draft as `text`.
+    Hand { id: crate::tasks::TaskId, key: String, text: String },
+    /// The task's own agent: a pick of another waiting is taken back.
+    Own { id: crate::tasks::TaskId, key: String },
+    /// Two or more: sent as typed, said once.
+    Several,
+    /// Not sent: why.
+    Refuse(&'static str),
 }
 
 /// The word an agent is tagged by: `bob`, `worker`, `codex-gpt-6-astra`.
@@ -42,30 +61,49 @@ fn tagged<'a>(text: &str, agents: &'a [Handover]) -> Vec<&'a Handover> {
     found
 }
 
+/// `text` without the tag of `to` that leads it: `@bob, fix it` → `fix it`. A tag alone stays:
+/// the message must say something.
+fn untagged(text: &str, to: &Handover) -> String {
+    let trimmed = text.trim_start();
+    let lead = trimmed.split_whitespace().next().unwrap_or("");
+    let rest = trimmed[lead.len()..].trim_start();
+    let named = lead.strip_prefix('@').map(|name| name.trim_end_matches(compose::clause_end));
+    match named {
+        Some(name) if name.eq_ignore_ascii_case(word(to)) && !rest.is_empty() => rest.to_string(),
+        _ => text.to_string(),
+    }
+}
+
 impl Model {
-    /// The `@` tag at the shown composer's cursor: where it starts and what is typed of it. Only
-    /// in a task's own draft, nothing selected or being composed by an input method.
-    fn mention_at(&self) -> Option<(usize, char, String)> {
-        let chat = self.shown_draft_chat().filter(|chat| !chat.deny && !chat.answers_other())?;
+    /// The shown composer while `@` may finish there: a running task's, with the keyboard, no card
+    /// or side question taking its keys, nothing selected or being composed by an input method.
+    fn mention_chat(&self) -> Option<&Chat> {
+        let chat = self.shown_draft_chat().filter(|chat| chat.transcript.live && !chat.transcript.preview)?;
         chat.subject.task()?;
         let field = &chat.draft;
-        if !field.selection().is_empty() || field.marked().is_some() {
-            return None;
-        }
+        let plain = field.selection().is_empty() && field.marked().is_none();
+        (plain && self.talk_typing() && !chat.deny && !chat.answers_other()).then_some(chat)
+    }
+
+    /// The `@` tag at the shown composer's cursor: where it starts and what is typed of it.
+    fn mention_at(&self) -> Option<(usize, char, String)> {
+        let field = &self.mention_chat()?.draft;
         let before = &field.text()[..field.cursor()];
         let (mark, typed) = compose::completing(before).filter(|(mark, _)| *mark == '@')?;
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
     /// The composer's `@` dropdown while its cursor is in a tag and Esc has not closed it: the
-    /// agents of the model menu, the likelier first.
+    /// agents of the model menu, the likelier first. Only names a tag reads back as itself.
     pub fn mention_menu(&self) -> Option<Dropdown> {
         let key = self.mention_at()?;
-        if self.mention.key.as_ref() == Some(&key) && self.mention.dismissed {
+        let subject = self.mention_chat()?.subject.clone();
+        let mine = self.mention_of.as_ref() == Some(&subject);
+        if mine && self.mention.key.as_ref() == Some(&key) && self.mention.dismissed {
             return None;
         }
-        let subject = self.shown_draft_chat()?.subject.clone();
-        let candidates = self.talk_agents(&subject).into_iter().map(|to| {
+        let candidates = self.talk_agents(&subject).into_iter().filter(|to| compose::taggable('@', word(to)));
+        let candidates = candidates.map(|to| {
             let name = word(&to).to_string();
             // The worker says what it runs; a saved agent its kind; a model its runner's name for it.
             let detail = match () {
@@ -80,7 +118,7 @@ impl Model {
         if rows.is_empty() {
             return None;
         }
-        let same = self.mention.key.as_ref().is_some_and(|(at, ..)| *at == start);
+        let same = mine && self.mention.key.as_ref().is_some_and(|(at, ..)| *at == start);
         let moved =
             self.mention.moved.as_ref().filter(|_| same).and_then(|name| rows.iter().position(|r| r.name == *name));
         let selected = complete::selected(moved, &typed, false, &rows);
@@ -89,26 +127,49 @@ impl Model {
 
     /// A row's colour, as the model menu draws it: an agent's own (`theme::IDENTITY`), none for a model.
     pub fn mention_colour(&self, name: &str) -> Option<u8> {
-        let subject = self.shown_draft_chat()?.subject.clone();
+        let subject = self.mention_chat()?.subject.clone();
         self.talk_agents(&subject).into_iter().find(|to| word(to) == name).and_then(|to| to.colour)
     }
 
-    /// The composer's keys while its dropdown shows: ↑ ↓ move, ↵ and ⇥ take, Esc closes.
-    pub fn mention_key(&self, key: &str, mods: crate::keys::Mods) -> Option<crate::model::Action> {
+    /// The draft's word under the cursor and what row `index` puts there, if that changes it.
+    fn mention_taking(&self, index: usize) -> Option<(std::ops::Range<usize>, String)> {
+        let row = self.mention_menu()?.rows.into_iter().nth(index)?;
+        let field = &self.mention_chat()?.draft;
+        let (word, text) = compose::completion_at(field.text(), field.cursor(), &row.name);
+        let changes = field.text().get(word.clone()) != Some(text.trim_end());
+        (changes && field.fits(word.clone(), &text)).then_some((word, text))
+    }
+
+    /// The composer's keys while its dropdown shows: ↑ ↓ move, ↵ and ⇥ take, Esc closes. A tag
+    /// spelled out already takes nothing: ↵ sends.
+    pub fn mention_key(&self, key: &str, mods: crate::keys::Mods) -> Option<Action> {
         let menu = self.mention_menu()?;
         let bare = !mods.cmd && !mods.ctrl && !mods.alt && !mods.shift;
+        let index = menu.selected.unwrap_or(0);
         let act = match key {
             "up" if bare => Mention::Move { delta: -1 },
             "down" if bare => Mention::Move { delta: 1 },
-            "enter" | "tab" if bare => Mention::Take { index: menu.selected.unwrap_or(0) },
+            "enter" | "tab" if bare && self.mention_taking(index).is_some() => Mention::Take { index },
             "escape" => Mention::Close,
             _ => return None,
         };
-        Some(crate::model::Action::TalkMention { act })
+        Some(Action::TalkMention { act })
+    }
+
+    /// True while ↵ held down must send nothing: the dropdown shows, or the tag before the cursor
+    /// was just finished (`@bob `), the repeat of the ↵ that took it.
+    pub fn mention_holds(&self) -> bool {
+        let Some(chat) = self.mention_chat() else { return false };
+        let before = &chat.draft.text()[..chat.draft.cursor()];
+        let last = before.ends_with(' ').then(|| before.split_whitespace().last()).flatten();
+        let agents = self.talk_agents(&chat.subject);
+        let finished = last.is_some_and(|last| tagged(last, &agents).len() == 1);
+        finished || self.mention_menu().is_some()
     }
 
     pub(super) fn mention_act(&mut self, act: Mention) {
         let Some(menu) = self.mention_menu() else { return };
+        self.mention_of = self.mention_chat().map(|chat| chat.subject.clone());
         match act {
             Mention::Move { delta } => {
                 let to = complete::moved(menu.selected, delta, menu.rows.len());
@@ -117,14 +178,23 @@ impl Model {
             }
             Mention::Close => self.mention = Menu { key: self.mention_at(), dismissed: true, moved: None },
             Mention::Take { index } => {
-                let Some(row) = menu.rows.get(index) else { return };
+                let Some((word, text)) = self.mention_taking(index) else { return };
                 let Some(chat) = self.shown_draft_chat_mut() else { return };
-                let (word, text) = compose::completion_at(chat.draft.text(), chat.draft.cursor(), &row.name);
-                if chat.draft.fits(word.clone(), &text) {
-                    chat.draft.splice(word, &text);
+                chat.draft.splice(word, &text);
+                // A space was there already: the cursor goes past it, out of the tag.
+                if !text.ends_with(' ') {
+                    chat.draft.apply(Edit::Move { to: Motion::Right, select: false });
                 }
                 self.mention = Menu::default();
             }
+        }
+    }
+
+    /// An edit of the draft: off the tag Esc closed, a new `@` there opens the dropdown again.
+    pub(super) fn mention_edited(&mut self) {
+        let at = self.mention_at().map(|(start, ..)| start);
+        if self.mention.key.as_ref().map(|(start, ..)| *start) != at {
+            self.mention = Menu::default();
         }
     }
 
@@ -133,35 +203,63 @@ impl Model {
         (self.several.as_ref() == Some(subject)).then_some(SEVERAL)
     }
 
-    /// ↵ or ⌘↵ in the shown composer, before it sends: one agent tagged (not the task's own) is
-    /// picked to take the task at this message, the tag that leads it dropped; two or more say so.
-    pub(super) fn mention_send(&mut self, effects: &mut Vec<Effect>) {
-        let Some(chat) = self.shown_draft_chat().filter(|chat| !chat.deny && !chat.answers_other()) else { return };
-        let (subject, text) = (chat.subject.clone(), chat.draft.text().to_string());
-        let Some(id) = subject.task() else { return };
-        let agents = self.talk_agents(&subject);
-        let tags = tagged(&text, &agents);
+    /// What the shown draft's tags make of ↵. None: no agent tagged, or not a running task's.
+    fn mention_plan(&self) -> Option<Plan> {
+        let chat = self.shown_draft_chat().filter(|chat| chat.transcript.live && !chat.deny)?;
+        let (subject, text) = (&chat.subject, chat.draft.text());
+        let id = subject.task()?;
+        let agents = self.talk_agents(subject);
+        let tags = tagged(text, &agents);
+        let other = |key: &str| self.handing(id).is_some_and(|h| h.armed && h.to.key != key);
+        Some(match tags.as_slice() {
+            [] => return None,
+            [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
+            [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
+            [to] if other(&to.key) => Plan::Refuse(TAKEN),
+            [to] => Plan::Hand { id, key: to.key.clone(), text: untagged(text, to) },
+            _ => Plan::Several,
+        })
+    }
+
+    /// The user's ↵ or ⌘↵ on a draft that tags agents (`mention_plan`), then the send itself
+    /// (`chat_act`). A handover set up for a message that was not sent (the queue full) is undone.
+    pub(super) fn mention_send(&mut self, action: Action, effects: &mut Vec<Effect>) {
+        let Some(subject) = self.shown_draft_chat().map(|chat| chat.subject.clone()) else {
+            return self.chat_act(action, effects);
+        };
         self.several = None;
-        match tags.as_slice() {
-            [to] if !self.handover_own(id, &to.key) => {
-                let key = to.key.clone();
-                // `@bob fix it`: Bob gets "fix it". A tag alone stays: the message must say something.
-                let trimmed = text.trim_start();
-                let lead = trimmed.split_whitespace().next().unwrap_or("");
-                let rest = trimmed[lead.len()..].trim_start();
-                let leads = lead
-                    .strip_prefix('@')
-                    .is_some_and(|name| name.trim_end_matches(compose::clause_end).eq_ignore_ascii_case(word(to)));
-                if leads && !rest.is_empty() {
-                    let rest = rest.to_string();
-                    if let Some(chat) = self.shown_draft_chat_mut() {
-                        chat.draft.splice(0..chat.draft.text().len(), &rest);
-                    }
+        let sent = |m: &Model| m.chat(&subject).is_none_or(|chat| chat.draft.text().trim().is_empty());
+        match self.mention_plan() {
+            None => self.chat_act(action, effects),
+            Some(Plan::Refuse(why)) => effects.push(Effect::Notice { text: why.into() }),
+            Some(Plan::Own { id, key }) => {
+                if self.handing(id).is_some() {
+                    self.handoff_continue(id, Some(key), effects);
+                }
+                self.chat_act(action, effects);
+            }
+            Some(Plan::Several) => {
+                self.chat_act(action, effects);
+                if sent(self) {
+                    self.several = Some(subject);
+                }
+            }
+            Some(Plan::Hand { id, key, text }) => {
+                let (draft, was) = (self.chat(&subject).map(|chat| chat.draft.clone()), self.handing(id).cloned());
+                if let Some(chat) = self.chat_mut(&subject) {
+                    let all = 0..chat.draft.text().len();
+                    chat.draft.splice(all, &text);
                 }
                 self.handoff_continue(id, Some(key), effects);
+                self.chat_act(action, effects);
+                if !sent(self) {
+                    if let (Some(chat), Some(draft)) = (self.chat_mut(&subject), draft) {
+                        chat.draft = draft;
+                    }
+                    self.handing.retain(|handing| handing.task != id);
+                    self.handing.extend(was);
+                }
             }
-            [_, _, ..] => self.several = Some(subject),
-            _ => {}
         }
     }
 }
@@ -189,6 +287,14 @@ mod tests {
         effects.iter().any(|e| matches!(e, Effect::AgentSend { text, .. } if text.contains("task_handoff")))
     }
 
+    fn draft(m: &Model) -> String {
+        m.talk_draft().map(|f| f.text().to_string()).unwrap_or_default()
+    }
+
+    fn key(m: &Model, key: &str) -> Option<Action> {
+        m.mention_key(key, crate::keys::Mods::default())
+    }
+
     #[test]
     fn an_at_in_the_composer_lists_the_model_menus_agents_and_takes_one() {
         let (mut m, _) = with_bob();
@@ -197,17 +303,47 @@ mod tests {
         assert_eq!(menu.rows[0].name, "bob");
         assert!(menu.rows.iter().all(|row| !["dispatcher", "briefer"].contains(&row.name.as_str())));
         assert!(m.mention_colour("bob").is_some());
-        let enter = m.mention_key("enter", crate::keys::Mods::default());
-        assert_eq!(enter, Some(Action::TalkMention { act: Mention::Take { index: 0 } }));
+        assert_eq!(key(&m, "enter"), Some(Action::TalkMention { act: Mention::Take { index: 0 } }));
         m.update(Action::TalkMention { act: Mention::Take { index: 0 } });
-        assert_eq!(m.talk_draft().map(|f| f.text().to_string()).as_deref(), Some("@bob "));
-        assert!(m.mention_menu().is_none());
-        // Esc closes it for this tag; ↵ then sends.
+        assert_eq!(draft(&m), "@bob ");
+        assert!(m.mention_menu().is_none() && m.mention_holds(), "its ↵ held sends nothing");
+        // Esc closes it for this tag; ↵ then sends. Deleted and typed again, it opens again.
         typed(&mut m, "x @a");
         assert!(m.mention_menu().is_some());
         m.update(Action::TalkMention { act: Mention::Close });
         assert!(m.mention_menu().is_none());
-        assert_eq!(m.mention_key("enter", crate::keys::Mods::default()), None);
+        assert_eq!(key(&m, "enter"), None);
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Left } });
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Left } });
+        typed(&mut m, "@a");
+        assert!(m.mention_menu().is_some(), "a new tag: open again");
+    }
+
+    #[test]
+    fn a_row_taken_before_words_moves_past_them_and_a_spelled_tag_sends() {
+        let (mut m, _) = with_bob();
+        typed(&mut m, "@b fix it");
+        for _ in 0.." fix it".len() {
+            m.update(Action::FieldEdit { edit: Edit::Move { to: Motion::Left, select: false } });
+        }
+        m.update(Action::TalkMention { act: Mention::Take { index: 0 } });
+        assert_eq!(draft(&m), "@bob fix it");
+        assert!(m.mention_menu().is_none(), "the cursor is past the tag");
+        // Spelled out: ↵ is the send's.
+        m.update(Action::FieldEdit { edit: Edit::Move { to: Motion::End, select: false } });
+        typed(&mut m, " @bob");
+        assert!(m.mention_menu().is_some());
+        assert_eq!(key(&m, "enter"), None);
+    }
+
+    #[test]
+    fn no_dropdown_while_a_card_has_the_keys() {
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@b");
+        assert!(m.mention_menu().is_some());
+        events(&mut m, &two, vec![Event::TurnStarted, crate::model::chat::tests::card(7, false)]);
+        assert!(m.mention_menu().is_none());
+        assert_eq!(key(&m, "enter"), None);
     }
 
     #[test]
@@ -220,6 +356,30 @@ mod tests {
         assert!(asks(&sent), "{sent:?}");
         // Held for Bob, its leading tag dropped.
         assert_eq!(texts(&m, &two), ["fix the made-up tests"]);
+        // Another agent while Bob's waits: refused, the draft kept.
+        typed(&mut m, "@ana write the docs");
+        let refused = m.update(Action::TalkSend);
+        assert!(refused.iter().any(|e| matches!(e, Effect::Notice { text } if text == TAKEN)));
+        assert_eq!(draft(&m), "@ana write the docs");
+        assert_eq!(m.handing(id).map(|h| h.to.key.as_str()), Some("@bob"));
+        // A client's ↵ hands nothing over.
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@bob go");
+        m.update(Action::TalkSend.sent_by(Origin::Socket));
+        assert!(m.handing(two.task().unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_tags_message_the_queue_refuses_changes_nothing() {
+        let (mut m, two) = with_bob();
+        let id = two.task().unwrap();
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        typed(&mut m, &"x".repeat(crate::model::chat::MAX_QUEUE - 3));
+        m.update(Action::TalkSend);
+        typed(&mut m, "@bob fix it");
+        m.update(Action::TalkSend);
+        assert_eq!(draft(&m), "@bob fix it");
+        assert!(m.handing(id).is_none());
     }
 
     #[test]
@@ -227,6 +387,8 @@ mod tests {
         let (mut m, two) = with_bob();
         let id = two.task().unwrap();
         events(&mut m, &two, vec![Event::TurnStarted]);
+        // A pick of Bob waits; its own agent's tag takes it back.
+        m.update(Action::HandoffContinue { id, agent: Some("@bob".into()) });
         typed(&mut m, "@worker go on");
         m.update(Action::TalkSend);
         assert!(m.handing(id).is_none());

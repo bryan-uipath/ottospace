@@ -1091,7 +1091,8 @@ impl Workspace {
         let subject = chat.subject.clone();
         let (key, mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
         // ↵ held on a question card: one answer, not the next tab's and Send's too.
-        if event.is_held && key == "enter" && chat.form().is_some() {
+        // Nor, on the `@` dropdown or the tag it just finished, the send of a tag alone.
+        if event.is_held && key == "enter" && (chat.form().is_some() || self.model.mention_holds()) {
             return cx.stop_propagation();
         }
         // Esc held: one press. Its repeat would back out of a sub-agent, then stop the turn.
@@ -3911,7 +3912,18 @@ impl Workspace {
             .border_color(rgb(theme::BORDER_STRONG))
             .shadow(crate::dialog::shadow())
             .occlude()
-            .children(rows);
+            .children(rows)
+            .children(menu.rows.len().checked_sub(most).filter(|more| *more > 0).map(|more| {
+                let note = format!("{more} more: ↑ ↓");
+                div()
+                    .h(px(theme::CONTROL))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child(note)
+            }));
         Some(gpui::deferred(list))
     }
 
