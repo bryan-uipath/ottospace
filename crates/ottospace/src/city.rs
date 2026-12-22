@@ -4226,30 +4226,51 @@ fn name_agent(
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
 
-/// What an icon stands at, whatever the camera: its file, its step down the beam, its place in a row.
-type Spot = (Option<String>, usize, i32);
+/// What an icon stands at, whatever the camera: the box drawn for its file (none: a row), and its
+/// place there: how far down the beam, how far aside, of how many.
+#[derive(Clone, Debug, PartialEq)]
+struct Spot {
+    on: Option<String>,
+    place: (usize, i32, usize),
+}
 
-/// An icon's glide: the spot it goes to, how far off it began and when, and where it was last drawn.
+/// An icon's glide: the spot it goes to, how far off it began, when and for how long, and where it
+/// was last drawn.
 #[derive(Clone)]
 struct Glided {
     spot: Spot,
     off: Point<Pixels>,
     since: Instant,
+    over: Duration,
     shown: Point<Pixels>,
 }
 
 /// Where an icon is drawn now, gliding to `to` from where it was (`was`), at once under Reduce
-/// Motion. Only another spot starts a glide: `to` moved by the camera takes the icon with it.
+/// Motion. Only another spot starts a glide: `to` moved by the camera takes the icon with it. One
+/// moved to another place at its box on the way there still ends when it would have.
 fn glide(was: Option<&Glided>, spot: Spot, to: Point<Pixels>, now: Instant, calm: bool) -> Glided {
     let none = point(px(0.), px(0.));
-    let (off, since) = match was {
-        Some(was) if was.spot == spot => (was.off, was.since),
-        Some(was) => (was.shown - to, now),
-        None => (none, now),
+    let (off, since, over) = match was {
+        Some(was) if was.spot == spot => (was.off, was.since, was.over),
+        Some(was) => {
+            let left = (was.since + was.over).saturating_duration_since(now);
+            let on_the_way = was.spot.on == spot.on && !left.is_zero();
+            (was.shown - to, now, if on_the_way { left } else { GLIDE })
+        }
+        None => (none, now, Duration::ZERO),
     };
-    let t = (now.duration_since(since).as_secs_f32() / GLIDE.as_secs_f32()).min(1.);
-    let off = if calm || t >= 1. || off.magnitude() < 0.5 { none } else { off };
-    Glided { spot, off, since, shown: to + off * (1. - t).powi(3) }
+    let gone = now.duration_since(since);
+    if calm || gone >= over {
+        return Glided { spot, off: none, since, over, shown: to };
+    }
+    let left = 1. - gone.as_secs_f32() / over.as_secs_f32();
+    Glided { spot, off, since, over, shown: to + off * left.powi(3) }
+}
+
+/// `at`, moved so an icon of `side` there is all inside `bounds` (a camera moved while it glides).
+fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -> Point<Pixels> {
+    let half = point(side.width / 2., side.height / 2.);
+    at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
 /// Each agent's icon (`Scene::marks`): over the building it is at, at its beam's end, a cone of
@@ -4293,6 +4314,8 @@ fn agents(
         (START.get_or_init(Instant::now).elapsed().as_secs_f64() / STATION_CYCLE.as_secs_f64()).fract() as f32
     };
     let marks = made.scene.marks(&boxes);
+    // The place id of the box drawn: a layout made again numbers its blocks anew.
+    let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for (agent, mark) in floating.iter().zip(&marks) {
@@ -4322,9 +4345,10 @@ fn agents(
         };
         let Some((down, to)) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
-        let file = agent.at.clone().filter(|_| foot.is_some());
-        let spot = (file, down, f32::from(offset.x) as i32);
-        let glided = glide(before.map(|icon| &icon.glided), spot, to, now, calm);
+        let on = mark.over.filter(|_| foot.is_some()).and_then(stands_on);
+        let spot = Spot { on, place: (down, f32::from(offset.x) as i32, mark.fan.1) };
+        let mut glided = glide(before.map(|icon| &icon.glided), spot, to, now, calm);
+        glided.shown = within(glided.shown, bounds, side);
         let shown = glided.shown;
         gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
@@ -4432,13 +4456,13 @@ fn agents(
                     let j = beside.entry(i).or_default();
                     let dx = fanned * (ICON + FAN_GAP) / 2. - FAN_GAP / 2. + SUB_GAP + SUB_ICON / 2. + *j as f32 * step;
                     *j += 1;
-                    ((sub.at.clone(), 0, dx as i32), end + point(px(dx), px(0.)))
+                    (Spot { on: stands_on(i), place: (0, dx as i32, 0) }, end + point(px(dx), px(0.)))
                 }
                 None if k < in_row => {
                     k += 1;
                     let offset = (k as f32 - 1. - (in_row as f32 - 1.) / 2.) * step;
                     let to = point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.));
-                    ((None, 0, offset as i32), to)
+                    (Spot { on: None, place: (0, offset as i32, in_row) }, to)
                 }
                 None => continue,
             };
@@ -4448,7 +4472,8 @@ fn agents(
                 continue;
             }
             let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
-            let glided = glide(was.map(|s| &s.glided), spot, to, now, calm);
+            let mut glided = glide(was.map(|s| &s.glided), spot, to, now, calm);
+            glided.shown = within(glided.shown, bounds, size);
             let at = glided.shown;
             gliding |= at != to;
             let small = Bounds::centered_at(at, size);
@@ -4862,21 +4887,39 @@ mod tests {
         assert_eq!(rise.next(true, true, true, t + ms(200)), over, "Reduce Motion turned on");
     }
 
-    /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time.
+    /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
+    /// when the move changes the icon's place at its box. Another box starts one.
     #[test]
     fn a_moving_camera_never_starts_an_icons_glide_again() {
         let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));
-        let spot = |file: &str| (Some(file.to_string()), 0, 0);
-        let was = glide(None, spot("a.rs"), at(0.), now, false);
-        let mut last = glide(Some(&was), spot("b.rs"), at(100.), now, false);
-        assert_eq!(last.shown, at(0.));
+        let spot = |on: &str, down: usize| Spot { on: Some(on.into()), place: (down, 0, 1) };
+        let was = glide(None, spot("a.rs", 0), at(0.), now, false);
+        assert_eq!(was.shown, at(0.), "where it is first drawn");
+        let start = glide(Some(&was), spot("b.rs", 0), at(100.), now, false);
+        assert_eq!(start.shown, at(0.));
+        let mut last = start.clone();
         for n in 1..=10 {
             let to = at(100. + 10. * n as f32);
-            last = glide(Some(&last), spot("b.rs"), to, now + GLIDE * n / 10, false);
+            last = glide(Some(&last), spot("b.rs", 0), to, now + GLIDE * n / 10, false);
             assert_eq!((last.shown == to, last.since), (n == 10, now), "{n}");
+            if n == 5 {
+                assert_eq!(last.shown, at(150. - 100. / 8.), "half way");
+            }
         }
-        assert_eq!(glide(Some(&last), spot("b.rs"), at(5.), now + GLIDE * 2, false).shown, at(5.), "at rest: with it");
-        assert_eq!(glide(Some(&last), spot("a.rs"), at(5.), now + GLIDE * 2, true).shown, at(5.), "Reduce Motion");
+        // Its place down the beam changed by the camera, at 100 ms and again: it ends as it would have.
+        let mut last = start;
+        for (n, down) in [(3, 1), (6, 0), (9, 1)] {
+            last = glide(Some(&last), spot("b.rs", down), at(100.), now + GLIDE * n / 10, false);
+            assert_ne!(last.shown, at(100.), "{n}");
+        }
+        last = glide(Some(&last), spot("b.rs", 1), at(100.), now + GLIDE, false);
+        assert_eq!(last.shown, at(100.));
+        // At rest the camera takes it along; another box starts a glide, at once under Reduce Motion.
+        let later = now + GLIDE * 2;
+        last = glide(Some(&last), spot("b.rs", 1), at(5.), later, false);
+        assert_eq!(last.shown, at(5.));
+        assert_eq!(glide(Some(&last), spot("a.rs", 0), at(50.), later, false).shown, at(5.));
+        assert_eq!(glide(Some(&last), spot("a.rs", 0), at(50.), later, true).shown, at(50.));
     }
 
     /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays
