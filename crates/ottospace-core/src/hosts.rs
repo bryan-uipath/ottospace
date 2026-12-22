@@ -2,6 +2,7 @@
 //! agents, listed by the user's own `janus`, one of them set up as a worker over SSH on the user's word.
 //! Pure: the shell runs `janus` and says what came of it.
 
+use crate::capture::plain;
 use crate::workers::{Os, State, Worker};
 
 /// The most agents listed, and the longest name or status kept of one.
@@ -92,11 +93,6 @@ fn is_id(id: &str) -> bool {
     (1..=LONGEST).contains(&id.len())
         && id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
-
-/// One line of another program's words, as the pane may show it.
-pub fn plain(text: &str, most: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(most).collect::<String>().trim().to_string()
 }
 
 /// `janus agents list --json`: `{"agents": [{"id", "name", "status", "os", ..}]}`.

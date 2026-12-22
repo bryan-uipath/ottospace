@@ -608,6 +608,10 @@ impl Workspace {
             rows.push(hint(detail_line(worker, now)));
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
+            let port = self.model.workers_reach.port();
+            if down.is_some() && !self.workers.listens(Some(crate::workers::loopback(port))) {
+                rows.push(hint(format!("SSH: port {port} is not open on this Mac: another program may hold it.")));
+            }
             rows.extend(
                 down.and_then(|host| self.workers.janus.why(host))
                     .map(|why| hint(format!("SSH: {}", why.trim_start_matches("ssh: ")))),

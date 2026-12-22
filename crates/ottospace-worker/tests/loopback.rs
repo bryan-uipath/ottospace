@@ -1080,10 +1080,12 @@ fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
     let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        (&said["os"], &said["folders"]),
-        (&serde_json::json!(std::env::consts::OS), &serde_json::json!(["app"]))
-    );
+    let folders = |w: &World| -> Vec<String> {
+        let policy = w.command(&["policy"]).output().unwrap().stdout;
+        let policy: serde_json::Value = serde_json::from_slice(&policy).unwrap();
+        policy["folders"].as_array().unwrap().iter().map(|f| f["alias"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!((&said["os"], folders(&w)), (&serde_json::json!(std::env::consts::OS), vec!["app".to_string()]));
     let peer = serde_json::from_value(said["key"].clone()).unwrap();
     let pins = vec![Pin { peer, pairing, state: PinState::Active, written: now() }];
     w.run();
@@ -1112,9 +1114,30 @@ fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
     }
     drop(stdin);
     assert!(child.wait().unwrap().success());
-    // Joined again with the worker running: a repository made since is shared too.
+    // Joined again with the worker running: a repository made since is shared, one gone is not, and the
+    // pairing stays, whatever the main offers: the worker may dial with it before the main hears.
     std::fs::create_dir_all(w.dir.0.join("nohome/web/.git")).unwrap();
-    let (child, _) = say(&w, &["join"], &join);
+    std::fs::remove_dir_all(w.dir.0.join("nohome/workspace/app")).unwrap();
+    let again = serde_json::json!({"main": main, "name": "test-main", "pairing": random32(8)});
+    let (child, _) = say(&w, &["join"], &again);
     let said: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
-    assert_eq!(said["folders"], serde_json::json!(["app", "web"]));
+    assert_eq!(said["pairing"], serde_json::json!(pairing));
+    assert_eq!(folders(&w), ["web"]);
+}
+
+/// Joined again, its service would be started again: not while a job runs.
+#[test]
+fn no_join_while_a_job_runs() {
+    let mut w = World::new("joinbusy");
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    let mut child = w.command(&["join"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let join = serde_json::json!({"main": w.keys.public(), "name": "test-main", "pairing": random32(7)});
+    writeln!(child.stdin.take().unwrap(), "{join}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let why = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && why.contains("a task runs there"), "{why}");
 }

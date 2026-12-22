@@ -987,7 +987,8 @@ impl Workspace {
             self.workers.janus.look();
         }
         match &self.workers.keys {
-            Some(keys) if self.workers.listens(None) => {
+            // This Mac's own port, never another program's.
+            Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
                 let (port, main) = (self.model.workers_reach.port(), keys.public());
                 self.workers.janus.keep(&hosts, port, main);
             }
@@ -1022,8 +1023,11 @@ impl Workspace {
         let now = now_ms();
         let book = self.workers.book.as_mut().ok_or("the paired workers were not read")?;
         let old = book.find(&joined.key).filter(|p| !p.revoked).map(|p| p.name.clone());
-        let mut taken: Vec<&str> = book.paired.iter().filter(|p| !p.revoked).map(|p| p.name.as_str()).collect();
-        taken.extend(self.model.workers.iter().map(|w| w.name.as_str()));
+        // The name of the worker it was (another key) is free: the core removes that one.
+        let id = Some(&joined.host.id);
+        let others = book.paired.iter().filter(|p| !p.revoked && p.host.as_ref() != id);
+        let mut taken: Vec<&str> = others.map(|p| p.name.as_str()).collect();
+        taken.extend(self.model.workers.iter().filter(|w| w.host.as_ref() != id).map(|w| w.name.as_str()));
         let name = old.unwrap_or_else(|| core_workers::unique_name(&core_workers::tag_name(&joined.host.name), &taken));
         let pin = Pin { peer: joined.key, pairing: joined.pairing, state: PinState::Active, written: now };
         let host = Some(joined.host.id);
@@ -1246,6 +1250,11 @@ impl Workspace {
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })
     }
+}
+
+/// Where a Janus agent's forward leads.
+pub(crate) fn loopback(port: u16) -> SocketAddr {
+    (std::net::Ipv4Addr::LOCALHOST, port).into()
 }
 
 /// A kept worker as the core lists it: its link not up yet.

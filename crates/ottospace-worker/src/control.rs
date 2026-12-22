@@ -151,7 +151,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
-    print(Reply::ok(replace(home, new)?))
+    print(Reply::ok(replace(home, new, None)?))
 }
 
 /// The policy in force: a running worker's, else the file's.
@@ -163,13 +163,22 @@ pub(crate) fn current(home: &Home) -> Result<Policy, String> {
     }
 }
 
-/// `new` in force, its folders already canonical: by the running worker, else in the file.
-pub(crate) fn replace(home: &Home, new: Policy) -> Result<String, String> {
-    if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())), base: None }) {
+/// What a running worker's window is shown; none runs: `None`.
+pub(crate) fn state(home: &Home) -> Option<ottospace_worker_core::control::State> {
+    ask(home, &Req::State)?.state.map(|state| *state)
+}
+
+/// `new` in force, its folders already canonical: by the running worker, else in the file. `base`: the
+/// revision it was made from, refused if that changed meanwhile.
+pub(crate) fn replace(home: &Home, new: Policy, base: Option<u64>) -> Result<String, String> {
+    if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())), base }) {
         return if reply.ok { Ok(reply.text) } else { Err(reply.text) };
     }
     let _held = home.lock()?;
     let mut policy = home.policy()?;
+    if base.is_some_and(|b| b != policy.rev) {
+        return Err("the policy changed meanwhile: not saved; try again".into());
+    }
     let host = Host { sandbox: false, locked: false, local_ui: false };
     let rev = policy.change(new, Origin::Local, host, &home.data()).map_err(|why| why.text().to_string())?;
     home.save_policy(&policy)?;

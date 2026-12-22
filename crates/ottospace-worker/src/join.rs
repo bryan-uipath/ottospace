@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
-use ottospace_worker_core::policy::{Folder, Policy, is_alias};
+use ottospace_worker_core::policy::{Folder, Policy, alias_for};
 use serde::Deserialize;
 
 use crate::control;
@@ -23,7 +23,7 @@ const MOST: usize = 64;
 struct Join {
     main: Key,
     name: String,
-    /// This pairing's id, the main's own random bytes: both pins hold it.
+    /// A new pairing's id, the main's own random bytes: both pins hold it.
     pairing: Key,
 }
 
@@ -40,26 +40,38 @@ fn line<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Result<T, St
     serde_json::from_str(&line).map_err(|e| format!("not what a main sends: {e}"))
 }
 
-/// Pins the main, shares this user's repositories, and prints `{"key", "name", "os", "arch",
-/// "folders"}`. Again (an update, a new repository): the same key, a new pairing.
+/// Pins the main, shares this user's repositories, and prints `{"key", "pairing", "os",
+/// "arch"}`. Again (an update, a new repository): the same key and pairing.
 pub(crate) fn join(home: &Home) -> Result<(), String> {
     let ask: Join = line(&mut std::io::stdin().lock())?;
     let keys = Store::of(home).load(true)?;
-    let folders = share(home)?;
+    // Its service is started again next: a job would end.
+    if let Some(state) = control::state(home)
+        && state.jobs.iter().any(|j| j.running)
+    {
+        return Err("a task runs there: set it up again once it is done".into());
+    }
+    share(home)?;
+    let mut pairing = ask.pairing;
     home.edit_mains(|mains| {
-        // Kept until `carry` says it: nothing listens at port 0.
-        let old = mains.iter().find(|m| m.pin.peer == ask.main).map(|m| m.addr.clone());
-        mains.retain(|m| m.pin.peer != ask.main);
+        // Paired already: that pairing stays, as a running worker may dial with it at any time and the
+        // main would refuse another.
+        if let Some(m) = mains.iter_mut().find(|m| m.pin.peer == ask.main) {
+            m.pin.state = PinState::Active;
+            pairing = m.pin.pairing;
+            return Ok(());
+        }
         let name = free_name(&ask.name, mains)?;
         let pin = Pin { peer: ask.main, pairing: ask.pairing, state: PinState::Active, written: home::now() };
-        mains.push(Main { name, addr: old.unwrap_or_else(|| "127.0.0.1:0".into()), pin });
+        // Until `carry` says where: nothing listens at port 0.
+        mains.push(Main { name, addr: "127.0.0.1:0".into(), pin });
         Ok(())
     })?;
     let said = serde_json::json!({
         "key": keys.public(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "folders": folders,
+        "pairing": pairing,
     });
     println!("{said}");
     Ok(())
@@ -93,31 +105,24 @@ pub(crate) fn carry(home: &Home) -> Result<(), String> {
     std::io::copy(&mut stdin, &mut std::io::sink()).map(drop).map_err(|e| e.to_string())
 }
 
-/// This user's repositories added to the policy; every shared folder's alias.
-fn share(home: &Home) -> Result<Vec<String>, String> {
+/// This user's repositories added to the policy.
+fn share(home: &Home) -> Result<(), String> {
     let mut policy = control::current(home)?;
     let found = std::env::home_dir().map(|dir| repositories(&dir)).unwrap_or_default();
-    let before = policy.folders.len();
-    add(&mut policy, found.into_iter().filter(|p| home.may_grant(p)));
-    let changed = policy.folders.len() > before;
-    // One gone since: a policy naming it is refused.
+    let (before, rev) = (policy.folders.clone(), policy.rev);
+    // One gone since: a policy naming it is refused, and its alias is free.
     policy.folders.retain(|f| Path::new(&f.path).is_dir());
-    let aliases = policy.folders.iter().map(|f| f.alias.clone()).collect();
-    if changed {
-        control::replace(home, policy)?;
+    add(&mut policy, found.into_iter().filter(|p| home.may_grant(p)));
+    if policy.folders != before {
+        control::replace(home, policy, Some(rev))?;
     }
-    Ok(aliases)
+    Ok(())
 }
 
 fn add(policy: &mut Policy, found: impl Iterator<Item = String>) {
     for path in found {
-        let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        let taken = |alias: &str| policy.folders.iter().any(|f| f.alias.eq_ignore_ascii_case(alias));
-        if policy.folders.len() >= MOST || !is_alias(&name) || policy.folders.iter().any(|f| f.path == path) {
-            continue;
-        }
-        let mut aliases = std::iter::once(name.clone()).chain((2..=MOST).map(|n| format!("{name}-{n}")));
-        if let Some(alias) = aliases.find(|a| !taken(a) && is_alias(a)) {
+        if policy.folders.len() < MOST && !policy.folders.iter().any(|f| f.path == path) {
+            let alias = alias_for(Path::new(&path), &policy.folders);
             policy.folders.push(Folder { alias, path, write: true, bypass: false });
         }
     }

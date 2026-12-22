@@ -749,8 +749,7 @@ impl Worker<'_> {
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
         if !still_granted(&j.path) || !self.home.may_grant(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
-            self.send(main, &ToMain::Accepted { job: job.clone() });
-            return self.exited(main, job, None, None);
+            return self.not_started(main, job, resume, "that folder was moved or deleted here");
         }
         let now = home::now();
         let start = if resume {
@@ -813,16 +812,22 @@ impl Worker<'_> {
             }
             Err(e) => {
                 eprintln!("job {} failed to start: {e}", job.0);
-                self.send(main, &ToMain::Accepted { job: job.clone() });
-                // Why, in its conversation: signed out, say. Numbered above a resumed job's old events.
-                let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, now));
-                if resume && live.seq == 0 {
-                    (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000));
-                }
-                self.emit(main, &job, msg::Event::Note { text: format!("Not started. The worker says: {e}") });
-                self.exited(main, job, None, None);
+                self.not_started(main, job, resume, &e.to_string());
             }
         }
+    }
+
+    /// A job that ends before it began, and why in its conversation: signed out, say. Numbered above a
+    /// resumed job's old events.
+    fn not_started(&mut self, main: Key, job: JobId, resume: bool, why: &str) {
+        self.send(main, &ToMain::Accepted { job: job.clone() });
+        let now = home::now();
+        let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, now));
+        if resume && live.seq == 0 {
+            (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000));
+        }
+        self.emit(main, &job, msg::Event::Note { text: format!("Not started. The worker says: {why}") });
+        self.exited(main, job, None, None);
     }
 
     /// The job's process under its mark: every process it starts inherits it on fd 4 (`tree`). The

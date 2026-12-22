@@ -89,10 +89,16 @@ impl Model {
                 match step {
                     Step::At(stage) => self.hosts.connecting = Some((host, stage)),
                     Step::Failed { why } => self.hosts.failed = Some((host, why)),
-                    // Set up again: the same key, the new pairing's row replaces its old one.
+                    // Set up again: the same key and pairing, its row stays (its link may be up already).
+                    // Another key (its worker's home was lost): the worker it was is removed.
                     Step::Joined { worker } => {
-                        self.workers.retain(|w| w.id != worker.id);
-                        self.add_worker(worker);
+                        let was = |w: &&Worker| w.host.is_some() && w.host == worker.host && w.id != worker.id;
+                        let gone: Vec<WorkerId> = self.workers.iter().filter(was).map(|w| w.id).collect();
+                        gone.into_iter().for_each(|id| self.remove_worker(id, effects));
+                        match self.workers.iter_mut().find(|w| w.id == worker.id) {
+                            Some(w) => w.host = worker.host,
+                            None => self.add_worker(worker),
+                        }
                         self.prune_open();
                     }
                 }
@@ -106,21 +112,7 @@ impl Model {
             }
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
-            Action::WorkerRemove { worker } => {
-                if self.workers.iter().any(|w| w.id == worker) {
-                    effects.push(Effect::WorkerForget(worker));
-                }
-                self.workers.retain(|w| w.id != worker);
-                self.machines_open.retain(|w| *w != worker);
-                let unstarted: Vec<TaskId> = (self.tasks.list.iter())
-                    .filter(|t| t.machine == Some(worker))
-                    .map(|t| t.id)
-                    .filter(|id| !self.task_started(*id))
-                    .collect();
-                for id in unstarted {
-                    self.tasks.set_machine(id, None);
-                }
-            }
+            Action::WorkerRemove { worker } => self.remove_worker(worker, effects),
             Action::WorkerSaid { worker, said } => {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
@@ -349,6 +341,26 @@ impl Model {
     /// The tasks on `worker` not done, oldest first: what its row shows open.
     pub fn worker_tasks(&self, worker: WorkerId) -> Vec<&crate::tasks::Task> {
         self.tasks.list.iter().filter(|t| t.machine == Some(worker) && t.undone()).collect()
+    }
+
+    fn remove_worker(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
+        if let Some(w) = self.workers.iter().find(|w| w.id == worker) {
+            effects.push(Effect::WorkerForget(worker));
+            // Removed while it is set up again: what comes of that adds it back no more.
+            if w.host.is_some() && w.host.as_ref() == self.hosts.connecting.as_ref().map(|(id, _)| id) {
+                self.hosts.connecting = None;
+            }
+        }
+        self.workers.retain(|w| w.id != worker);
+        self.machines_open.retain(|w| *w != worker);
+        let unstarted: Vec<TaskId> = (self.tasks.list.iter())
+            .filter(|t| t.machine == Some(worker))
+            .map(|t| t.id)
+            .filter(|id| !self.task_started(*id))
+            .collect();
+        for id in unstarted {
+            self.tasks.set_machine(id, None);
+        }
     }
 
     /// Its name must read as a `%` tag, and name it alone.
@@ -1009,8 +1021,25 @@ mod tests {
         assert_eq!((m.hosts.failed.clone(), m.workers.len()), (Some(("up".into(), "no".into())), 1));
         user(&mut m, ask("up"));
         user(&mut m, connect("up"));
-        shell(&mut m, step("up", Step::Joined { worker }));
+        shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
         assert_eq!((m.workers.len(), m.hosts.failed.clone()), (1, None));
+        // Removed while it is set up again: gone for good.
+        user(&mut m, ask("up"));
+        user(&mut m, connect("up"));
+        user(&mut m, Action::WorkerRemove { worker: worker.id });
+        assert_eq!(m.hosts.connecting, None);
+        shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
+        assert!(m.workers.is_empty());
+        user(&mut m, ask("up"));
+        user(&mut m, connect("up"));
+        shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
+        // Its key lost there: the worker it was is removed, its pin forgotten.
+        user(&mut m, ask("up"));
+        user(&mut m, connect("up"));
+        let anew = Worker { id: WorkerId(77), ..worker.clone() };
+        let effects = shell(&mut m, step("up", Step::Joined { worker: anew }));
+        assert!(effects.contains(&Effect::WorkerForget(worker.id)), "{effects:?}");
+        assert_eq!(m.workers.iter().map(|w| w.id).collect::<Vec<_>>(), [WorkerId(77)]);
         let off = Features::all().with(Feature::Workers, false);
         shell(&mut m, Action::SetFeatures { features: off });
         assert_eq!(m.hosts, crate::hosts::Hosts::default());

@@ -14,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ottospace_core::capture::plain;
 use ottospace_core::hosts::{self, Host, Stage};
 use ottospace_link::Key;
 
@@ -36,12 +37,14 @@ const MOST: u64 = 64 * 1024;
 
 /// The agent's worker, where it is kept there; and the user's service manager, which SSH may not name.
 const THERE: &str = r#"d="$HOME/.local/share/ottospace"; b="$d/ottospace-worker"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; "#;
-/// What it is, and the checksum of the worker it has (none: an empty line).
-const CHECK: &str = r#"uname -sm; sha256sum "$b" 2>/dev/null | cut -c1-64; echo"#;
+/// What it is, and the checksum of the worker it has (none: empty). Marked: a shell's own greeting may
+/// come first.
+const CHECK: &str = r#"echo "is:$(uname -sm)"; echo "has:$(sha256sum "$b" 2>/dev/null | cut -c1-64)""#;
 /// The worker from stdin, whole or not at all: `SUM` is this build's checksum.
 const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 755 "$n" && [ "$(sha256sum < "$n" | cut -c1-64)" = SUM ] && mv "$n" "$b" || { rm -f "$n"; echo "the worker did not arrive whole" >&2; exit 1; }"#;
 const JOIN: &str = r#""$b" join"#;
-const START: &str = r#""$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
+/// Lingering: it runs at boot, and once no SSH session is open.
+const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
@@ -200,7 +203,9 @@ fn worker() -> Result<PathBuf, String> {
         let up = |n: usize| exe.ancestors().nth(n).map(Path::to_path_buf);
         let app = up(2).map(|contents| contents.join("Resources/ottospace-worker-x86_64-linux"));
         let dev = up(2).map(|target| target.join("x86_64-unknown-linux-musl/release/ottospace-worker"));
-        app.into_iter().chain(dev).find(|p| p.is_file())
+        // A dev web bundle: `<target>/web/ottospace.app`.
+        let web = up(5).map(|target| target.join("x86_64-unknown-linux-musl/release/ottospace-worker"));
+        app.into_iter().chain(dev).chain(web).find(|p| p.is_file())
     };
     found.ok_or_else(|| "this build of ottospace carries no Linux worker: install the app (osi install)".into())
 }
@@ -213,13 +218,13 @@ fn set_up(program: &Path, setup: Setup, at: impl Fn(Stage)) -> Result<Joined, St
     let sum = sha256(&worker);
     at(Stage::Checking);
     let said = there(CHECK, &[], TIMEOUT)?;
-    let mut lines = said.lines().map(str::trim);
-    let what = lines.next().unwrap_or_default();
+    let marked = |mark: &str| said.lines().find_map(|l| l.trim().strip_prefix(mark)).unwrap_or_default();
+    let what = marked("is:");
     // A test run's agent is this Mac.
     if what != "Linux x86_64" && std::env::var_os("OTTOSPACE_E2E").is_none() {
-        return Err(format!("it is {}: the worker is for Linux x86_64", hosts::plain(what, 40)));
+        return Err(format!("it is {}: the worker is for Linux x86_64", plain(what, 40)));
     }
-    if lines.next() != Some(&sum) {
+    if marked("has:") != sum {
         at(Stage::Installing);
         there(&INSTALL.replace("SUM", &sum), &worker, UPLOAD)?;
     }
@@ -230,6 +235,8 @@ fn set_up(program: &Path, setup: Setup, at: impl Fn(Stage)) -> Result<Joined, St
     #[derive(serde::Deserialize)]
     struct Said {
         key: Key,
+        /// The one asked for, or, paired already, the one it has.
+        pairing: Key,
         os: String,
         arch: String,
     }
@@ -239,8 +246,8 @@ fn set_up(program: &Path, setup: Setup, at: impl Fn(Stage)) -> Result<Joined, St
         .ok_or("its worker said something this ottospace does not read")?;
     at(Stage::Starting);
     there(START, &[], TIMEOUT)?;
-    let (os, arch) = (hosts::plain(&said.os, 16), hosts::plain(&said.arch, 16));
-    Ok(Joined { host, key: said.key, pairing, os, arch })
+    let (os, arch) = (plain(&said.os, 16), plain(&said.arch, 16));
+    Ok(Joined { host, key: said.key, pairing: said.pairing, os, arch })
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -250,7 +257,7 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// The line of `err` that says why: the last that is no warning of `janus`'s own.
 fn reason(err: &str) -> Option<String> {
-    let lines = err.lines().map(|l| hosts::plain(l, 200));
+    let lines = err.lines().map(|l| plain(l, 200));
     lines.filter(|l| !l.is_empty() && !l.starts_with("Warning: ")).last()
 }
 
@@ -356,6 +363,15 @@ fn forward_port() -> Option<u16> {
     Some(20_000 + u16::from_le_bytes([random[0], random[1]]) % 12_000)
 }
 
+/// Each line of `from` to its end, one with no end in pieces: the agent's words fill no memory.
+fn lines(from: impl Read, mut each: impl FnMut(&str)) {
+    let (mut from, mut line) = (BufReader::new(from), Vec::new());
+    while from.by_ref().take(4096).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        each(String::from_utf8_lossy(&line).trim_end());
+        line.clear();
+    }
+}
+
 /// One SSH session: the forward, and `carry`, which has the worker dial it. Its stdin stays open
 /// here: this app gone, however, it ends there, and the forward with it. Returns why it ended.
 fn carry(
@@ -399,22 +415,22 @@ fn carry(
     if let Some(out) = child.0.stdout.take() {
         let why = why.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
+            lines(out, |line| {
                 if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
                     *why = None;
                 }
-            }
+            });
         });
     }
     let last = Arc::new(Mutex::new(String::new()));
     if let Some(err) = child.0.stderr.take() {
         let last = last.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                if let (Some(line), Ok(mut last)) = (reason(&line), last.lock()) {
+            lines(err, |line| {
+                if let (Some(line), Ok(mut last)) = (reason(line), last.lock()) {
                     *last = line;
                 }
-            }
+            });
         });
     }
     let mut until: Option<Instant> = None;
@@ -453,6 +469,13 @@ mod tests {
         assert_eq!(run(sh("cat; echo no >&2"), b"hello", TIMEOUT).as_deref(), Ok("hello"));
         assert_eq!(run(sh("echo why >&2; exit 3"), b"", TIMEOUT), Err("why".into()));
         assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
+    }
+
+    #[test]
+    fn a_line_with_no_end_is_read_in_pieces() {
+        let mut seen = Vec::new();
+        lines(format!("carrying\n{}", "x".repeat(9000)).as_bytes(), |l| seen.push(l.len()));
+        assert_eq!(seen, [8, 4096, 4096, 808]);
     }
 
     /// The upload: whole, or nothing left behind.
