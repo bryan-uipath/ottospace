@@ -9490,26 +9490,20 @@ impl Model {
                     self.act(Action::Focus { pane }, effects);
                     return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
+                // One behind: what is on show stays as it is, the keyboard too.
+                if index != self.active {
+                    return self.close_background_tab(index, effects);
+                }
                 self.leave(effects);
                 self.park_active();
-                let was_on_show = index == self.active;
                 // A space left with no tab gives way as a hidden one does.
                 let after = self.space_after(&self.tabs[index].space).map(|at| at - usize::from(at > index));
                 let tab = self.tabs.remove(index);
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
                 self.marks.forget_tab(tab.id);
-                // The tab on show stays; it may have moved one place left. Back before the panes close:
-                // a conversation's asks whether the tab on show has it too.
-                if !was_on_show {
-                    self.active -= usize::from(index < self.active);
-                    self.unpark_active();
-                }
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
-                }
-                if !was_on_show {
-                    return;
                 }
                 // Its right neighbour in its space takes its place, else the left one; its space
                 // left with none, the space beside it: Home is always there.
@@ -16264,7 +16258,7 @@ impl Model {
     }
 
     /// Closes tab `index`, not on show, with its panes; what is on show stays as it is: no app
-    /// parked, no mode ended. A closed workspace's tabs, once its Undo runs out.
+    /// parked, no mode ended.
     pub(crate) fn close_background_tab(&mut self, index: usize, effects: &mut Vec<Effect>) {
         if index == self.active || self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
             return;
@@ -28128,6 +28122,21 @@ mod tests {
         assert_eq!(m.update(Action::NewTab), [Effect::Parked(1), Effect::Opened(2)]);
         // Its empty place offers the new-task box.
         assert_eq!(m.mode(), Mode::Compose);
+    }
+
+    /// A client closes a tab behind the live app the user types in: the app is not parked.
+    #[test]
+    fn a_tab_behind_closed_parks_no_live_app() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::OpenRepo { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        m.update(Action::Enter { pane: 3 });
+        assert_eq!((m.live, m.active), (Some(3), 0));
+        let effects = m.update(Action::CloseTab { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(!effects.contains(&Effect::Parked(3)), "{effects:?}");
+        assert_eq!((m.live, m.tabs.len()), (Some(3), 2));
     }
 
     #[test]
