@@ -1604,6 +1604,15 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
+    /// The user's Sign in to Claude…: a terminal at the sign-in on that machine, over its SSH.
+    HostSignIn {
+        host: crate::hosts::HostId,
+    },
+    /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
+    HostSigned {
+        host: crate::hosts::HostId,
+        signed: Option<bool>,
+    },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
         ask: crate::hosts::Ask,
@@ -4369,8 +4378,10 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4693,7 +4704,9 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
             | Action::HostDo { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5422,6 +5435,16 @@ pub enum Effect {
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
+    },
+    /// The user's Sign in to Claude…: `pane`'s terminal runs the worker's `login claude` there, not a
+    /// shell. In one step with the pane's `Opened`, as `EditSettings`.
+    HostSignIn {
+        pane: PaneId,
+        host: crate::hosts::HostId,
+    },
+    /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
+    HostSignCheck {
+        host: crate::hosts::HostId,
     },
     /// The user's Create: the provider's `create` run (`Action::HostDone`).
     HostCreate {
@@ -8689,6 +8712,7 @@ impl Model {
         self.settle_one_layout(&mut effects);
         self.settle_selected();
         self.settle_zoom();
+        self.settle_sign_in(&mut effects);
         // Once the tab on show is known, before what the box's opening changes is settled.
         let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
@@ -11750,8 +11774,10 @@ impl Model {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -15946,15 +15972,21 @@ impl Model {
         if let Some(id) = open {
             return self.focus(id, effects);
         }
+        let id = self.home_terminal("Settings", effects);
+        self.settings_pane = Some(id);
+        effects.push(Effect::EditSettings { pane: id });
+    }
+
+    /// A new tab `title` with a terminal, for a program of ours to run in.
+    pub(crate) fn home_terminal(&mut self, title: &str, effects: &mut Vec<Effect>) -> PaneId {
         self.leave(effects);
         self.park_active();
         self.push_tab_of(Owner::Home);
         let id = self.open(Kind::Terminal, Axis::Right, None, effects);
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.title = "Settings".into();
+            tab.title = title.into();
         }
-        self.settings_pane = Some(id);
-        effects.push(Effect::EditSettings { pane: id });
+        id
     }
 
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
@@ -17404,8 +17436,10 @@ mod tests {
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
+        Action::HostSignIn { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
+        Action::HostSigned { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -18105,6 +18139,8 @@ mod tests {
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostSignIn { host: host.clone() },
+            Action::HostSigned { host: host.clone(), signed: Some(true) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -18897,6 +18933,7 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
+                    | Action::HostSignIn { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -18905,6 +18942,7 @@ mod tests {
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29459,6 +29497,7 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
+                    | Action::HostSignIn { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -29467,6 +29506,7 @@ mod tests {
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }

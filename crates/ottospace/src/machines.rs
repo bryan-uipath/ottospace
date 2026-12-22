@@ -553,6 +553,8 @@ impl Workspace {
                     }))
                     .into_any_element()
             };
+            let unsigned = hosts.signed.get(&host.id) == Some(&false) && self.model.host_signs_in(&host.id);
+            let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
             // ⋯, then Delete to confirm, as a worker's Remove.
             let more = self.model.host_may(&delete);
             let more = more.then(|| button("host-more", ghost_label("⋯"), ask(delete.clone()), cx));
@@ -597,6 +599,10 @@ impl Workspace {
                      Tasks run there as you, with the sign-ins it holds.",
                     host.name
                 )),
+                (None, false) if signing => {
+                    Some("Sign in in the terminal opened; it closes once you have.".to_string())
+                }
+                (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
                 (None, false) => match (worker, unfit) {
                     (Some(w), _) => Some(format!("Set up: a task tagged %{} runs there.", w.name)),
                     // Its state says it already.
@@ -605,6 +611,11 @@ impl Workspace {
                 },
             };
             rows.extend(said.map(hint));
+            if unsigned && !signing && !asked && !ending && under.is_none() {
+                let look = ui::Button::Primary("Sign in to Claude…".into());
+                let sign_in = button("host-sign-in", look, Action::HostSignIn { host: host.id.clone() }, cx);
+                rows.push(div().flex().justify_end().px_2().pb_1().child(sign_in).into_any_element());
+            }
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
             rows.extend(why.map(|(_, why)| failed(why)));
         }

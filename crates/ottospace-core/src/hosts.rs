@@ -106,6 +106,10 @@ pub struct Hosts {
     pub deleting: Option<HostId>,
     /// How that deletion's command ended: the list read now says whether the machine is gone.
     pub ended: Option<Result<(), String>>,
+    /// Whether Claude is signed in on one set up, once asked there.
+    pub signed: BTreeMap<HostId, bool>,
+    /// The terminal the user signs in through, and where.
+    pub signing: Option<(crate::model::PaneId, HostId)>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
@@ -128,6 +132,7 @@ impl Hosts {
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
+        self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
         // Its command ended, and no list is coming to say it is gone.
         if self.ended.is_some() && self.deleting.as_ref().is_some_and(|id| !self.of.contains_key(&id.provider)) {
             (self.deleting, self.ended) = (None, None);

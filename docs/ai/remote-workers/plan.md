@@ -248,6 +248,11 @@ the user writes that file, each command is an argv run by no shell, and a listin
 `create` and `delete` are optional commands there too. What `create` prints is not read: the list is read again, and
 Connect is the user's next act. A machine deleted takes its worker here with it.
 
+**The agent runs on the machine, signed in there once** (the owner, 2026-12-22: once a machine is fine if guided, once a
+task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
+file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
+find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+
 The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
 new random port each session: an SSH server held a frozen session's port for the 58 s watched.
 `ottospace-worker join` pins the main and shares the user's repositories; `carry`, alive as long as the session, says

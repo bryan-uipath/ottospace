@@ -81,6 +81,10 @@ impl Model {
                 }
                 self.host_gone(&provider, effects);
                 self.hosts.prune();
+                // Asked again at each Refresh: a sign-in ends (Claude's in about four weeks).
+                let listed = self.hosts.of.get(&provider).and_then(|l| l.list.as_ref()).into_iter().flatten();
+                let set_up = listed.filter(|h| h.ready && self.host_worker(&h.id).is_some());
+                effects.extend(set_up.map(|h| Effect::HostSignCheck { host: h.id.clone() }));
             }
             Action::HostAsk { ask } => {
                 self.hosts.asked = ask.filter(|ask| self.host_may(ask));
@@ -115,6 +119,16 @@ impl Model {
                     None => {}
                 }
             }
+            Action::HostSignIn { host } => self.sign_in(host, effects),
+            Action::HostSigned { host, signed } => match signed.filter(|_| self.host_worker(&host).is_some()) {
+                Some(signed) => {
+                    // Its terminal is gone: the user hears that it worked.
+                    if self.hosts.signed.insert(host, signed) == Some(false) && signed {
+                        effects.push(Effect::Told { text: "Claude is signed in there: tasks can run".into() });
+                    }
+                }
+                None => drop(self.hosts.signed.remove(&host)),
+            },
             Action::HostStepped { host, step } => {
                 if self.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host) {
                     return;
@@ -133,6 +147,7 @@ impl Model {
                             Some(w) => w.host = worker.host,
                             None => self.add_worker(worker),
                         }
+                        effects.push(Effect::HostSignCheck { host });
                         self.prune_open();
                     }
                 }
@@ -472,6 +487,34 @@ impl Model {
         let tasks = self.worker_tasks(w.id);
         let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
         tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
+    }
+
+    /// Whether the user can sign Claude in on `host` now: set up, running, not being deleted.
+    pub fn host_signs_in(&self, host: &HostId) -> bool {
+        self.workers_reach.providers.contains_key(&host.provider)
+            && self.hosts.find(host).is_some_and(|h| h.ready)
+            && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
+    }
+
+    /// A terminal at the sign-in on `host`; the one open for it already, again. One at a time.
+    fn sign_in(&mut self, host: HostId, effects: &mut Vec<Effect>) {
+        if let Some((pane, at)) = self.hosts.signing.clone() {
+            return if at == host {
+                self.focus(pane, effects)
+            };
+        }
+        if self.host_signs_in(&host) {
+            let pane = self.home_terminal("Sign in to Claude", effects);
+            self.hosts.signing = Some((pane, host.clone()));
+            effects.push(Effect::HostSignIn { pane, host });
+        }
+    }
+
+    /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
+    pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
+        if let Some((_, host)) = self.hosts.signing.take_if(|(pane, _)| !self.panes.iter().any(|p| p.id == *pane)) {
+            effects.push(Effect::HostSignCheck { host });
+        }
     }
 
     /// Whether `worker`'s machine is being deleted: by its id alone, as `host_may`.
@@ -1319,6 +1362,46 @@ mod tests {
         assert_eq!(shell(&mut m, done(&delete, Ok(()))), read);
         assert_eq!(shell(&mut m, said(&[])), [Effect::WorkerForget(gone)]);
         assert_eq!((m.workers.len(), m.hosts.all().count(), m.hosts.deleting.clone()), (0, 0, None));
+    }
+
+    /// A machine set up is asked whether Claude is signed in there; the user's Sign in opens one terminal
+    /// at it, and its close asks again.
+    #[test]
+    fn a_machine_set_up_is_signed_in_through_a_terminal() {
+        use crate::hosts::Host;
+        let mut m = Model::default();
+        let ssh = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: ssh.into(), written: false });
+        let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
+        let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let by = Box::new(m.workers_reach.providers["lab"].clone());
+        let host = Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
+        let read = Action::HostsRead { provider: "lab".into() };
+        let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
+        let sign = Action::HostSignIn { host: id.clone() };
+        let check = [Effect::HostSignCheck { host: id.clone() }];
+        user(&mut m, read.clone());
+        assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
+        m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
+        user(&mut m, read);
+        assert_eq!(shell(&mut m, said), check, "asked at each list");
+        shell(&mut m, Action::HostSigned { host: id.clone(), signed: Some(false) });
+        assert_eq!(m.hosts.signed.get(&id), Some(&false));
+        assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
+        let opened = user(&mut m, sign.clone());
+        let (pane, _) = m.hosts.signing.clone().unwrap();
+        assert!(opened.contains(&Effect::Opened(pane)));
+        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone() }), "{opened:?}");
+        user(&mut m, sign);
+        assert_eq!(m.panes.iter().filter(|p| p.kind == crate::model::Kind::Terminal).count(), 1, "one terminal");
+        assert!(shell(&mut m, Action::Close { pane: Some(pane) }).contains(&check[0]));
+        assert_eq!(m.hosts.signing, None);
+        let signed = Action::HostSigned { host: id.clone(), signed: Some(true) };
+        assert!(matches!(shell(&mut m, signed.clone())[..], [Effect::Told { .. }]));
+        assert!(shell(&mut m, signed).is_empty(), "said once");
+        shell(&mut m, Action::HostSigned { host: id.clone(), signed: None });
+        assert_eq!(m.hosts.signed.get(&id), None, "not known");
     }
 
     #[test]
