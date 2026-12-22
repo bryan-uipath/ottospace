@@ -35414,7 +35414,7 @@ fn a_settings_problems_toast_dispatches_a_task_told_what_is_wrong() {
     let stdin = otto.wait_for("its agent asked", |_| {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Fix settings.json"))
     });
-    for said in ["settings-dispatch", "unknown field `made_up`", "opacity: "] {
+    for said in ["settings-dispatch", "made_up: no such setting", "opacity: "] {
         assert!(stdin.contains(said), "{said}: {stdin}");
     }
     otto.wait_for("the toast gone", |o| o.drawn()["toast"].is_null().then_some(()));

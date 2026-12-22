@@ -324,6 +324,7 @@ impl Workspace {
                 text: SharedString::from(notice.text.clone()),
                 open: self.toast.hover.as_ref().is_some_and(|hover| same(hover, &notice)),
                 on_hover: Rc::new(on_hover),
+                over: send.is_some(),
                 actions: offer.into_iter().chain(new_task).chain(send).collect(),
                 close,
                 marks: vec![mark(marks, Mark::ToastCard(at)).into_any_element()],

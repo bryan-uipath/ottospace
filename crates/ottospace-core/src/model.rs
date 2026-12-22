@@ -20194,7 +20194,7 @@ mod tests {
         });
         let (body, cwd) = told.expect("its agent starts");
         assert_eq!(cwd.as_deref(), Some("/o"));
-        for said in ["/o/settings.json", "unknown field `editor`", "opacity: "] {
+        for said in ["/o/settings.json", "editor: no such setting", "opacity: "] {
             assert!(body.contains(said), "{said}: {body}");
         }
         // The line is put aside until it says something else.

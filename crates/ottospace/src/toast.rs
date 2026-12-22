@@ -46,6 +46,8 @@ pub(crate) struct Card {
     pub(crate) on_hover: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
+    /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
+    pub(crate) over: bool,
     /// Its ×, made with `button`.
     pub(crate) close: Stateful<Div>,
     /// Invisible children that note where it is drawn.
@@ -74,13 +76,27 @@ fn card(card: Card) -> Div {
         .children(card.title.map(|title| crate::cut_text(title).font_weight(gpui::FontWeight::SEMIBOLD)));
     let mut actions = card.actions;
     actions.truncate(ACTIONS);
+    let words = words.child(line);
+    // The buttons stay in the row at the foot, where they are at rest.
+    let (over, words) = if card.open && card.over { (Some(words), div().flex_1()) } else { (None, words) };
+    let row = crate::ui::notice_line(card.level, card.glyph, words)
+        .children(actions.into_iter().map(|action| action.underline()))
+        .child(card.close);
+    let body = match over {
+        Some(words) => {
+            let (background, ink) = ottospace_core::theme::notice(card.level);
+            let words = words.flex_none().px(px(ottospace_core::theme::SPACE_3)).pt(px(OPEN_PAD));
+            let words = words.text_size(px(ottospace_core::theme::TEXT_XS)).text_color(rgb(ink));
+            div().flex().flex_col().bg(rgb(background)).child(words).child(row.h(height).rounded_md())
+        }
+        // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
+        None if card.open => row.min_h(height).items_end().py(px(OPEN_PAD)),
+        None => row.h(height),
+    };
     // Occluded: a click on its body does not reach the pane under it.
-    crate::ui::notice_line(card.level, card.glyph, words.child(line))
-        .relative()
+    body.relative()
         .occlude()
         .w_full()
-        // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
-        .map(|this| if card.open { this.min_h(height).items_end().py(px(OPEN_PAD)) } else { this.h(height) })
         .child(pointed(card.on_hover))
         .rounded_md()
         .border_1()
@@ -91,8 +107,6 @@ fn card(card: Card) -> Div {
             blur_radius: px(18.),
             spread_radius: px(-4.),
         }])
-        .children(actions.into_iter().map(|action| action.underline()))
-        .child(card.close)
         .children(card.marks)
 }
 

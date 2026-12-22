@@ -759,6 +759,9 @@ impl Settings {
             let alone = serde_json::json!({ key.as_str(): value }).to_string();
             let Err(err) = Self::parse(&alone) else { return true };
             let message = err.rsplit_once(" at line ").map_or(err.as_str(), |(message, _)| message);
+            // Not the 60 keys there are: the toast is a few lines. A key inside a setting still lists its own.
+            let unknown = message.starts_with("unknown field") && !descriptions().contains_key(key.as_str());
+            let message = if unknown { "no such setting in this build" } else { message };
             wrong.push(format!("{key}: {message}"));
             false
         });
