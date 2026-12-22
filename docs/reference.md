@@ -2159,8 +2159,13 @@ Show machines lists them. A running Linux one has Connect…, then Connect: otto
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again… updates the worker and shares new repositories; not while a task
-runs there. Tasks there run as you, with the sign-ins the machine holds (`claude` signed in there first): the machine
+runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
+
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
+says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
+installed cannot say: Set up again….
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs

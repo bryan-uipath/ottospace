@@ -48,12 +48,17 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
+/// Whether a task there finds Claude signed in: `signed-in:yes` or `no`.
+const SIGNED: &str = r#""$b" signed-in claude"#;
+const SIGN_IN: &str = r#""$b" login claude"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
+    /// Whether Claude is signed in there, if it said.
+    Signed(HostId, u64, Option<bool>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -123,6 +128,22 @@ impl Machines {
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// Asks a machine set up whether Claude is signed in there.
+    pub(crate) fn signed(&self, host: HostId, ask: u64, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
+            let said =
+                said.ok().and_then(|said| match said.lines().find_map(|l| l.trim().strip_prefix("signed-in:")) {
+                    Some("yes") => Some(true),
+                    Some("no") => Some(false),
+                    _ => None,
+                });
+            let _ = tx.send(News::Signed(host, ask, said));
             ottospace_mac::wake::post();
         });
     }
@@ -208,6 +229,27 @@ fn command(argv: &[String]) -> Result<Command, String> {
 /// The provider's SSH command, running `script` on `host`.
 fn ssh(provider: &Provider, host: &HostId, options: &[&str], script: &str) -> Result<Command, String> {
     command(&provider.ssh_argv(&host.id, options, &format!("{THERE}{script}")))
+}
+
+/// `ssh`, by itself: `check` first, as signed out it might open a browser to sign in, uninvited; signed
+/// out since, `CI` says nobody is there to answer.
+fn unattended(provider: &Provider, host: &HostId, options: &[&str], script: &str) -> Result<Command, String> {
+    if let Some(check) = &provider.check {
+        run(command(check)?, &[], TIMEOUT)?;
+    }
+    let mut ssh = ssh(provider, host, options, script)?;
+    ssh.env("CI", "1");
+    Ok(ssh)
+}
+
+/// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
+pub(crate) fn sign_in(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
+    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{SIGN_IN}"));
+    let name = argv.first_mut().ok_or("no command")?;
+    let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
+    *name = program.to_string_lossy().into_owned();
+    argv.insert(0, program.parent().unwrap_or(Path::new("/bin")).to_string_lossy().into_owned());
+    Ok(argv)
 }
 
 /// The Linux worker this build carries: in the app's Resources; a dev build's, where

@@ -32426,6 +32426,15 @@ IFS=: read -r _ there _ port <<< "$forward"
 { read -r line; echo "${line/127.0.0.1:$there/127.0.0.1:$port}"; cat; } | /bin/sh -c "$script"
 "#,
     );
+    // Signed in once `auth login` wrote its config folder; it waits for the user's ↵ first.
+    script(
+        "bin/claude",
+        r#"case "$2" in
+login) echo "Open the link, then press return"; read -r _; touch "$CLAUDE_CONFIG_DIR/in" ;;
+status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"loggedIn": false}' ;;
+esac
+"#,
+    );
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
     script(
         "bin/systemctl",
@@ -32468,7 +32477,7 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null}));
+    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null}));
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -32484,6 +32493,26 @@ echo $! > "$D/run"
     assert_eq!((&m["workers"][0]["name"], &row["worker"]), (&json!("atlas"), &json!("atlas")));
     let listed = otto.call(json!({"cmd": "machines"}));
     assert_eq!(listed["machines"][1]["folders"], json!(["app"]), "its repository shared: {listed}");
+    // Claude signed out there: the row offers the sign-in, in a terminal that closes once it is done.
+    let row = |o: &Otto| o.drawn()["machines"]["hosts"]["providers"][1]["list"][0].clone();
+    let count = |o: &Otto| o.drawn()["terminals"].as_object().map(serde_json::Map::len);
+    let terminals = count(&otto);
+    let sign_in = otto.wait_for("Sign in to Claude", |o| o.control_opt("host-sign-in:0"));
+    assert_eq!(row(&otto)["signed_in"], false);
+    otto.click(at(sign_in, 0.5, 0.5), 1);
+    assert_eq!(count(&otto), terminals, "a client's click opens none");
+    otto.user_click(at(otto.control("host-sign-in:0"), 0.5, 0.5));
+    let pane = otto.wait_for("the sign-in", |o| {
+        let state = o.drawn();
+        let said = |t: &Value| t["lines"].to_string().contains("Open the link");
+        state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
+    });
+    otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
+    otto.wait_for("signed in", |o| (row(o)["signed_in"] == true).then_some(()));
+    assert_eq!(otto.control_opt("host-sign-in:0"), None);
+    otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
+    // The terminal had taken the keyboard, and the sidebar gone with it.
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());

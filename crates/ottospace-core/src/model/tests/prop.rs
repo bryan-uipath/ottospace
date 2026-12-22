@@ -2040,6 +2040,8 @@ const MAKERS: &[Make] = &[
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
+    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -3840,6 +3842,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
+            | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
@@ -8001,6 +8004,14 @@ impl Run {
                         && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
                     ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
                 }
+                Effect::HostSignIn { pane, host } => {
+                    let opened = effects.contains(&Effect::Opened(*pane));
+                    let asked = user && matches!(action, Action::HostSignIn { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostSignCheck { host, .. } => {
+                    ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
+                }
                 Effect::HostCreate { provider, .. } => {
                     let making = m.hosts.making.contains(provider);
                     ensure!(user && matches!(action, Action::HostDo { .. }) && making, "{origin:?} made a machine")
@@ -9459,7 +9470,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    ensure!((count(&first), count(&last)) == (2, 2), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations.
+                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }

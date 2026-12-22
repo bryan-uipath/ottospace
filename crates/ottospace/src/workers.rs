@@ -997,6 +997,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, signed) => Action::HostSigned { host, ask, signed },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
@@ -1065,6 +1066,17 @@ impl Workspace {
                 self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
             }
         }
+    }
+
+    /// `Effect::HostSignIn`: the worker's `login claude` there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1245,7 +1257,8 @@ impl Workspace {
         let h = &self.model.hosts;
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker })
+            let signed = h.signed.get(&a.id).and_then(|s| s.yes);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();

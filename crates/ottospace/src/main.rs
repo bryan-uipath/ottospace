@@ -2959,6 +2959,11 @@ impl Workspace {
                         let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
                             let file = config::settings_file().map_err(std::io::Error::other);
                             file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
+                        } else if let Some(host) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostSignIn { pane, host } if pane == id => Some(host),
+                            _ => None,
+                        }) {
+                            self.sign_in_terminal(host, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
@@ -3312,7 +3317,15 @@ impl Workspace {
                     }
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
-                Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
+                Effect::HostSignCheck { host, ask } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.signed(host.clone(), *ask, provider.clone());
+                    }
+                }
+                Effect::History { .. }
+                | Effect::HostSignIn { .. }
+                | Effect::EditSettings { .. }
+                | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
                 // A built-in's file as it runs now: never over one already there.
