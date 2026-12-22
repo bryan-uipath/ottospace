@@ -227,11 +227,15 @@ impl Workspace {
     /// "Keep last week's focus?"; or an agent's proposal of one setting. The words are drawn as they
     /// are: data, never followed.
     fn week_body(&self, card: WeekCard, (at, of): (usize, usize), cx: &mut Context<Self>) -> AnyElement {
+        if let WeekCard::Draft(id) = card {
+            return self.draft_body(id, (at, of), cx);
+        }
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let focus = &self.model.focus;
         let names =
             |areas: &[ottospace_core::focus::Area]| areas.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
-        let (title, purpose, areas, lines, keys): (&str, &str, Vec<_>, Vec<String>, Vec<_>) = match card {
+        let (title, purpose, areas, lines, keys): (&'static str, &'static str, Vec<_>, Vec<String>, Vec<_>) = match card
+        {
             WeekCard::Proposal(_) => {
                 let Some(p) = focus.pending.as_ref() else { return div().into_any_element() };
                 let now = focus.areas();
@@ -276,6 +280,7 @@ impl Workspace {
                 ];
                 ("Keep last week's focus?", "A new week: nothing is in focus until you say.", last, Vec::new(), keys)
             }
+            WeekCard::Draft(_) => return div().into_any_element(),
             // The key, its value now and the one proposed, exactly as it would be written; the
             // agent's reason quoted. Plain text: data, never followed.
             WeekCard::Setting(_) => {
@@ -314,6 +319,79 @@ impl Workspace {
             .children(self.changed_line())
             .children(rows)
             .children(lines.into_iter().map(|l| muted(l).into_any_element()));
+        self.week_panel(title, purpose, body, keys, (at, of), cx)
+    }
+
+    /// An agent's message to another task's agent (`session_send`): from, to, why, the words in
+    /// full as a quote in the sender's colour, and what ↵ does. Plain text: data, never followed.
+    fn draft_body(&self, id: u64, place: (usize, usize), cx: &mut Context<Self>) -> AnyElement {
+        let Some(draft) = self.model.drafts.get(id) else { return div().into_any_element() };
+        let (from, to) = (draft.from, draft.given.to);
+        let stopped = self.model.not_idle(to);
+        let who = |label: &'static str, id, name: String| {
+            let runner = self.model.runner_of(&Subject::Task(id)).map(|r| r.spec().display).unwrap_or_default();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(36.)).flex_none().text_xs().text_color(rgb(theme::MUTED)).child(label))
+                .children(self.task_badge(id, 18.))
+                // Whole, on more lines if need be: the sender's is said to the other agent.
+                .child(div().flex_1().min_w_0().child(format!("task {id} “{name}”")))
+                .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(runner))
+        };
+        let colour = theme::identity(self.model.tasks.get(from).and_then(|t| t.colour));
+        // Each line its own: a blank one keeps its height.
+        let lines = draft.given.text.trim().split('\n').map(|l| if l.is_empty() { " " } else { l }.to_string());
+        let quote = div()
+            .id(("draft-text", id))
+            .overflow_y_scroll()
+            .pl_3()
+            .border_l_2()
+            .border_color(rgb(colour))
+            .children(lines.map(|line| div().child(line)));
+        // As tall as its words, to a point: then it fades and scrolls, and says how much there is.
+        let quote = self.bars.area("draft-text", quote, theme::RAISED).flex_auto().flex_none().max_h(px(320.));
+        let count = draft.given.text.trim().split('\n').count();
+        let more = (count > 14 || draft.given.text.len() > 900).then(|| {
+            format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
+        });
+        let advice = match stopped {
+            None => format!("Send: task {to} is idle, it reads this as its next turn"),
+            Some(why) => format!("Not now: task {to} {why}. ↵ sends nothing; Esc leaves it waiting"),
+        };
+        let body = div()
+            .children(self.changed_line())
+            .child(div().flex().flex_col().gap_1().child(who("From", from, draft.name.clone())).child(who(
+                "To",
+                to,
+                self.model.row_named(&Subject::Task(to)),
+            )))
+            .child(div().text_color(rgb(theme::MUTED)).child(format!("“{}”", draft.given.why)))
+            .child(quote)
+            .children(more.map(|more| div().text_xs().text_color(rgb(theme::SNEAK)).child(more)))
+            .child(div().text_xs().child(advice));
+        let keys = vec![("draft-send", "Send", "↵", "enter"), ("draft-decline", "Decline", "N", "n")];
+        self.week_panel(
+            "A message from one agent to another",
+            "Nothing is sent until you send it.",
+            body,
+            keys,
+            place,
+            cx,
+        )
+    }
+
+    /// A card in the week's place: its frame, its `keys` as buttons (the first the primary), × and "n of m".
+    fn week_panel(
+        &self,
+        title: &'static str,
+        purpose: &'static str,
+        body: Div,
+        keys: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+        (at, of): (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // A click is its key: the core says what the key does.
         let last = keys.len().saturating_sub(1);
         let buttons: Vec<AnyElement> = keys

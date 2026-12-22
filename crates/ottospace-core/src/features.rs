@@ -39,10 +39,11 @@ pub enum Feature {
     GhostCursor,
     ChangeDots,
     WarmTarget,
+    SessionSend,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 10] = [
+pub const ALL: [Feature; 11] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -53,6 +54,7 @@ pub const ALL: [Feature; 10] = [
     Feature::GhostCursor,
     Feature::ChangeDots,
     Feature::WarmTarget,
+    Feature::SessionSend,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -126,6 +128,7 @@ impl Feature {
             Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
             Feature::WarmTarget => "warm_target",
+            Feature::SessionSend => "session_send",
         }
     }
 
@@ -140,7 +143,8 @@ impl Feature {
             | Feature::Workers
             | Feature::GhostCursor
             | Feature::ChangeDots
-            | Feature::WarmTarget => Stage::Experimental,
+            | Feature::WarmTarget
+            | Feature::SessionSend => Stage::Experimental,
         }
     }
 
@@ -162,6 +166,7 @@ impl Feature {
             Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
             Feature::WarmTarget => "Warm Cargo target in new worktrees",
+            Feature::SessionSend => "Messages between agents",
         }
     }
 
@@ -203,6 +208,9 @@ impl Feature {
             Feature::WarmTarget => {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
+            Feature::SessionSend => {
+                "A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to an idle task (design: docs/ai/session-send.md)"
+            }
         }
     }
 
@@ -223,6 +231,7 @@ impl Feature {
             Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
             Feature::WarmTarget => "feature off: warm_target",
+            Feature::SessionSend => "feature off: session_send",
         }
     }
 }
@@ -353,6 +362,7 @@ mod tests {
             Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
+            Feature::SessionSend,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -375,7 +385,8 @@ mod tests {
                 Feature::Workers,
                 Feature::GhostCursor,
                 Feature::ChangeDots,
-                Feature::WarmTarget
+                Feature::WarmTarget,
+                Feature::SessionSend
             ])
         );
         assert_eq!(
@@ -389,10 +400,11 @@ mod tests {
                 .with(Feature::Workers, true)
                 .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true),
+                .with(Feature::WarmTarget, true)
+                .with(Feature::SessionSend, true),
             Features::all()
         );
-        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " session_send,warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -439,7 +451,8 @@ mod tests {
                     ("workers", false),
                     ("ghost_cursor", false),
                     ("change_dots", false),
-                    ("warm_target", false)
+                    ("warm_target", false),
+                    ("session_send", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -464,7 +477,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

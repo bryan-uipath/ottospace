@@ -42,7 +42,9 @@ import {
   taskNewReply,
   taskHandoffReply,
   agentMemoryReply,
+  sessionDraftsReply,
   sessionSearchReply,
+  sessionSendReply,
   handoffReply,
   evidenceAttachReply,
   evidenceListReply,
@@ -132,7 +134,9 @@ import type {
   TaskHandoffReply,
   AgentMemoryReply,
   HandoffReply,
+  SessionDraftsReply,
   SessionSearchReply,
+  SessionSendReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -504,6 +508,17 @@ export class Client {
    */
   async sessionSearch(args: { query: string; limit?: number }): Promise<SessionSearchReply> {
     return sessionSearchReply(await this.send({ cmd: "session_search", ...args }));
+  }
+  /**
+   * Drafts a message to another task's agent (`session_send` flag; the caller's pass). It sends
+   * nothing: the user sends or declines it on its card.
+   */
+  async sessionSend(args: { to: { task: TaskId }; text: string; why: string }): Promise<SessionSendReply> {
+    return sessionSendReply(await this.send({ cmd: "session_send", ...args }));
+  }
+  /** The caller's own drafts and where each is, never their words. Read-only. */
+  async sessionDrafts(): Promise<SessionDraftsReply> {
+    return sessionDraftsReply(await this.send({ cmd: "session_drafts" }));
   }
   /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
