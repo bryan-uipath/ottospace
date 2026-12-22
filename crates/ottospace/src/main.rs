@@ -673,6 +673,7 @@ impl AssetSource for Assets {
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
             "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
+            "icons/go-forward.svg" => Some(include_bytes!("../assets/icons/go-forward.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -1129,7 +1130,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-}", NextTab, None),
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("ctrl--", GoBack, None),
-        // ⌃⇧-: macOS reports the shifted key, `_`.
+        // The first is the one shown. ⌃⇧= and ⌃⇧-: macOS reports the shifted keys, `+` and `_`.
+        KeyBinding::new("ctrl-=", GoForward, None),
+        KeyBinding::new("ctrl-+", GoForward, None),
         KeyBinding::new("ctrl-_", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
@@ -2660,7 +2663,7 @@ impl Workspace {
 
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
-    /// ⌃- / ⌃⇧-: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
+    /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
@@ -10781,6 +10784,7 @@ impl Workspace {
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let back = self.render_back(cx);
+        let forward = self.render_forward(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -11153,6 +11157,7 @@ Open the conversation (⌘⇧R)"
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
+                    .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))

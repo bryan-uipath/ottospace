@@ -960,7 +960,7 @@ pub enum Action {
     SpaceCycle {
         delta: i32,
     },
-    /// ⌃- (negative) and ⌃⇧-: back or forward that many spaces through those visited.
+    /// ⌃- (negative) and ⌃=: back or forward that many spaces through those visited.
     SpaceHistory {
         steps: i32,
     },

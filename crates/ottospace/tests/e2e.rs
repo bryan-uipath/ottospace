@@ -374,7 +374,7 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     assert_eq!(drawn(&otto.drawn()), [other]);
 }
 
-/// ⌃- goes back to the workspace visited before, ⌃⇧- forward again, a terminal focused.
+/// ⌃- goes back to the workspace visited before, ⌃= (or ⌃+, ⌃⇧-) forward again, a terminal focused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
@@ -393,6 +393,25 @@ fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     assert!(back.is_some() && back != second, "back to the first: {back:?}");
     otto.user_key("ctrl-_");
     assert_eq!(selected(&otto.user_key("ctrl-_")), second, "forward again");
+    for key in ["ctrl-=", "ctrl-+"] {
+        assert_eq!(selected(&otto.user_key("ctrl--")), None, "back to Home");
+        assert_eq!(selected(&otto.user_key(key)), second, "{key}: forward");
+    }
+}
+
+/// The top row's ›: a click goes forward to where ‹ came from; with nowhere to go, it does nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_forward_button_goes_forward_again() {
+    let otto = Otto::launch("forward-button");
+    let click = |id: &str| otto.user_click(at(otto.control(id), 0.5, 0.5));
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let made = selected(&plus(&otto));
+    assert!(made.is_some());
+    assert_eq!(selected(&click("top:forward")), made, "nothing forward: it stays");
+    assert_eq!(selected(&click("top:back")), None, "back to Home");
+    assert_eq!(selected(&click("top:forward")), made, "forward again");
 }
 
 /// The top row's ‹: a click goes back; a right click, or a hold, lists the spaces back, and an
