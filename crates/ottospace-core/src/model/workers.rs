@@ -93,23 +93,26 @@ impl Model {
                 }
             }
             Action::HostDone { ask, result } => {
-                let provider = match ask {
+                let (provider, listed) = match ask {
                     HostAsk::Create(provider) if self.hosts.making.remove(&provider) => {
                         self.hosts.unmade.extend(result.err().map(|why| (provider.clone(), why)));
-                        provider
+                        let listed = self.hosts.of.contains_key(&provider);
+                        (provider, listed)
                     }
                     HostAsk::Delete(host) if self.hosts.deleting.as_ref() == Some(&host) => {
                         self.hosts.ended = Some(result);
-                        host.provider
+                        (host.provider, true)
                     }
                     _ => return,
                 };
-                // Well or not, the list says what is there now. None on show (the settings changed): none read.
-                match self.workers_reach.providers.get(&provider).cloned() {
-                    Some(by) if self.hosts.of.contains_key(&provider) => {
-                        self.read_hosts(provider, by.into(), effects);
-                    }
-                    _ => self.host_gone(&provider, effects),
+                // Well or not, the list says what is there now; a making's only where one is on show (the
+                // settings may have changed). None to read: a deleted one's worker is the user's to remove.
+                let on = self.features.on(crate::features::Feature::Workers);
+                match self.workers_reach.providers.get(&provider).filter(|_| on).cloned() {
+                    Some(by) if listed => self.read_hosts(provider, by.into(), effects),
+                    Some(_) => {}
+                    None if self.hosts.ended.take().is_some() => self.hosts.deleting = None,
+                    None => {}
                 }
             }
             Action::HostStepped { host, step } => {
@@ -375,7 +378,7 @@ impl Model {
 
     /// The listed machine `id`, if it can be set up now (`hosts::unfit`).
     fn host_fits(&self, id: &HostId) -> Option<&crate::hosts::Host> {
-        if self.hosts.deleting.as_ref() == Some(id) {
+        if self.hosts.deleting.as_ref().is_some_and(|going| going.id == id.id) {
             return None;
         }
         self.hosts.find(id).filter(|h| crate::hosts::unfit(h, self.host_worker(id), self.now).is_none())
@@ -437,7 +440,7 @@ impl Model {
         effects.push(Effect::HostsRead { provider, by });
     }
 
-    /// `provider`'s list read (or none to read) once a deletion ended: the machine gone, its worker
+    /// `provider`'s list read once a deletion ended: the machine gone, its worker
     /// goes; else its row says so.
     fn host_gone(&mut self, provider: &str, effects: &mut Vec<Effect>) {
         let Some(host) = self.hosts.deleting.clone().filter(|h| h.provider == provider) else { return };
@@ -459,18 +462,22 @@ impl Model {
     }
 
     /// Whether `worker` runs a task, or may: one sent or waiting for its link, or its last word's
-    /// jobs; until its lease, its link lost, has ended them.
+    /// jobs until its lease, its link lost, has ended them. One never sent has no lease: it goes out
+    /// once the link is back.
     pub(crate) fn worker_in_use(&self, w: &Worker) -> bool {
         let over = matches!(w.link, Link::Lost { since }
             if w.offline_limit > 0 && self.now >= since.saturating_add(w.offline_limit));
         let job = |t: &crate::tasks::Task| t.job.as_ref().is_some_and(workers::Job::resumes);
-        let tasks = || self.worker_tasks(w.id).into_iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
-        !over && (w.vitals.is_some_and(|v| v.jobs > 0) || tasks())
+        let unsent = |t: &crate::tasks::Task| job(t) && t.job.as_ref().is_some_and(|j| j.stage.not_there());
+        let tasks = self.worker_tasks(w.id);
+        let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
+        tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
     }
 
-    /// Whether `worker`'s machine is being deleted.
+    /// Whether `worker`'s machine is being deleted: by its id alone, as `host_may`.
     pub(crate) fn leaving(&self, worker: WorkerId) -> bool {
-        self.hosts.deleting.as_ref().and_then(|host| self.host_worker(host)).is_some_and(|w| w.id == worker)
+        let Some(going) = &self.hosts.deleting else { return false };
+        self.workers.iter().any(|w| w.id == worker && w.host.as_ref().is_some_and(|h| h.id == going.id))
     }
 
     /// The tasks on `worker` not done, oldest first: what its row shows open.
@@ -1276,6 +1283,12 @@ mod tests {
         (m.workers[0].vitals, m.workers[0].link) = (None, Link::Up);
         let task = on_atlas(&mut m, workers::JobState::Sent);
         assert!(!may(&m), "sent, not in its vitals yet");
+        m.agents.clear();
+        m.workers[0].link = Link::Lost { since: 0 };
+        assert!(may(&m), "its lease ended it");
+        m.tasks.list.iter_mut().filter_map(|t| t.job.as_mut()).for_each(|j| j.stage = workers::JobState::Unsent);
+        assert!(!may(&m), "it goes out once the link is back");
+        m.workers[0].link = Link::Up;
         m.tasks.set_job(task, None);
         m.agents.clear();
         user(&mut m, ask(&delete));
