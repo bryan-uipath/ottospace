@@ -523,8 +523,9 @@ mod cef_pages {
         ui_at: Option<std::time::Instant>,
         user_at: Option<std::time::Instant>,
         task_at: Option<std::time::Instant>,
-        /// A task ran script in the document on show (`Pages::scripted`), until the next one commits: what
-        /// a click there does may be the script's, so a click makes no navigation the user's.
+        /// A task ran script in this pane's page (`Pages::scripted`): what a click there does may be the
+        /// script's, so a click makes no navigation the user's. Never cleared: Back may bring that
+        /// document back, and what it stored outlives it.
         scripted: bool,
         /// The main frame's navigation under way is the user's: its redirects are too.
         users: bool,
@@ -1893,22 +1894,8 @@ mod cef_pages {
         }
     }
 
-    wrap_load_handler! {
-        struct Loads { painter: Painter }
-
-        impl LoadHandler {
-            // The main frame's next document, committed (never a `pushState`): no task's script in it.
-            fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition: TransitionType) {
-                if frame.is_some_and(|frame| frame.is_main() != 0) {
-                    self.painter.frame.borrow_mut().guard.scripted = false;
-                }
-            }
-        }
-    }
-
     wrap_client! {
         struct PageClient {
-            load_handler: LoadHandler,
             render_handler: RenderHandler,
             life_span_handler: LifeSpanHandler,
             display_handler: DisplayHandler,
@@ -1918,10 +1905,6 @@ mod cef_pages {
         }
 
         impl Client {
-            fn load_handler(&self) -> Option<LoadHandler> {
-                Some(self.load_handler.clone())
-            }
-
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -3572,7 +3555,6 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
-            Loads::new(painter.clone()),
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some()),
             Shapes::new(painter.clone(), chat),
