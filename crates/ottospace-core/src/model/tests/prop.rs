@@ -2021,6 +2021,7 @@ const MAKERS: &[Make] = &[
     |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
     |g| Action::HostsSaid {
         provider: "lab".into(),
+        by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
     |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
@@ -7534,9 +7535,11 @@ impl Run {
         }
         // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
         // again from their files are as their files say. One started here with the flag off is this Mac's.
-        let flag_off = matches!(action, Action::AgentStarted { .. }) && !m.features.on(Feature::Workers);
-        let moves = flag_off || matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
-        for (id, machine) in started.iter().filter(|_| !moves) {
+        let off = !m.features.on(Feature::Workers);
+        let started_here =
+            |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
+        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
+        for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
         }
@@ -7970,7 +7973,7 @@ impl Run {
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
                 }
                 // A provider's command runs on the user's word alone, as the settings name it; one set up at a time, one that can be.
-                Effect::HostsRead { provider } => {
+                Effect::HostsRead { provider, .. } => {
                     let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
                     let known = m.workers_reach.providers.contains_key(provider);
                     let asked = matches!(action, Action::HostsRead { .. });
@@ -9983,6 +9986,8 @@ fn code(sent: &Envelope) -> String {
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("by", "crate::settings"),
+        ("fields", "crate::settings"),
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),

@@ -57,17 +57,18 @@ impl Model {
                 }
             }
             Action::HostsRead { provider } => {
-                if !self.workers_reach.providers.contains_key(&provider) {
-                    return;
-                }
+                let Some(by) = self.workers_reach.providers.get(&provider).cloned() else { return };
                 let listing = self.hosts.of.entry(provider.clone()).or_default();
                 if !listing.reading {
                     (listing.reading, listing.why) = (true, None);
-                    effects.push(Effect::HostsRead { provider });
+                    effects.push(Effect::HostsRead { provider, by: by.into() });
                 }
             }
-            Action::HostsSaid { provider, result } => {
-                // Its provider changed or gone meanwhile: not asked for any more.
+            Action::HostsSaid { provider, by, result } => {
+                // Its provider changed or gone meanwhile: another's machines, never this one's.
+                if self.workers_reach.providers.get(&provider) != Some(&*by) {
+                    return;
+                }
                 let Some(listing) = self.hosts.of.get_mut(&provider).filter(|l| l.reading) else { return };
                 listing.reading = false;
                 match result {
@@ -1010,11 +1011,19 @@ mod tests {
         let lab = r#"{"workers": {"providers": {"lab":
             {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
         m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let by = Box::new(m.workers_reach.providers["lab"].clone());
         assert!(m.update(read().sent_by(Origin::Socket)).is_empty(), "never an agent's");
-        assert_eq!(user(&mut m, read()), [Effect::HostsRead { provider: "lab".into() }]);
+        assert_eq!(user(&mut m, read()), [Effect::HostsRead { provider: "lab".into(), by: by.clone() }]);
         assert!(user(&mut m, read()).is_empty(), "one listing at a time");
-        let said = Ok(vec![host("up", true), host("down", false)]);
-        shell(&mut m, Action::HostsSaid { provider: "lab".into(), result: said });
+        let said = |by: &crate::settings::Provider, ids: &[&str]| Action::HostsSaid {
+            provider: "lab".into(),
+            by: by.clone().into(),
+            result: Ok(ids.iter().map(|id| host(id, *id == "up")).collect()),
+        };
+        // The settings changed as it was asked: the old commands' answer is not the new ones'.
+        shell(&mut m, said(&crate::settings::Provider { ready: "x".into(), ..(*by).clone() }, &["old"]));
+        assert!(m.hosts.of["lab"].reading && m.hosts.of["lab"].list.is_none());
+        shell(&mut m, said(&by, &["up", "down"]));
         assert!(user(&mut m, connect("up")).is_empty(), "not before its confirm shows");
         user(&mut m, ask("down"));
         assert_eq!(m.hosts.asked, None, "not running");
@@ -1060,6 +1069,11 @@ mod tests {
         let effects = shell(&mut m, step("up", Step::Joined { worker: anew }));
         assert!(effects.contains(&Effect::WorkerForget(worker.id)), "{effects:?}");
         assert_eq!(m.workers.iter().map(|w| w.id).collect::<Vec<_>>(), [WorkerId(77)]);
+        // Its way in changed as it is set up: what comes of that is no machine of the new one's.
+        user(&mut m, ask("up"));
+        user(&mut m, connect("up"));
+        m.update(Action::SettingsRead { text: lab.replace("\"ssh\", ", "\"other\", "), written: false });
+        assert_eq!(m.hosts, crate::hosts::Hosts::default());
         let off = Features::all().with(Feature::Workers, false);
         shell(&mut m, Action::SetFeatures { features: off });
         assert_eq!(m.hosts, crate::hosts::Hosts::default());

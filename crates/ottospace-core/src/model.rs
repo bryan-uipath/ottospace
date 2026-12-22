@@ -1591,6 +1591,8 @@ pub enum Action {
     /// What the listing said. The shell's alone.
     HostsSaid {
         provider: String,
+        /// The commands it was asked by: changed since, its answer is dropped.
+        by: Box<crate::settings::Provider>,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
     /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
@@ -5406,6 +5408,7 @@ pub enum Effect {
     /// The user asked for a provider's machines: list them (`Action::HostsSaid`).
     HostsRead {
         provider: String,
+        by: Box<crate::settings::Provider>,
     },
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
@@ -18072,7 +18075,7 @@ mod tests {
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
-            Action::HostsSaid { provider: "p".into(), result: Ok(Vec::new()) },
+            Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
             Action::HostAsk { host: None },
             Action::HostConnect { host: host.clone() },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },

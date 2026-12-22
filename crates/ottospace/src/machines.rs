@@ -470,7 +470,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let hosts = &self.model.hosts;
-        let listing = hosts.of.get(key).cloned().unwrap_or_default();
+        let none = Default::default();
+        let listing = hosts.of.get(key).unwrap_or(&none);
         let list = listing.list.as_deref().unwrap_or_default();
         let label = match (listing.reading, &listing.list) {
             (true, _) => "Listing…",

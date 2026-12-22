@@ -969,7 +969,7 @@ pub struct Workers {
 
 /// The user's commands for one provider's machines, each an argv, run by no shell. A first word with
 /// no `/` is looked for on `PATH`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provider {
     /// Its heading in Machines. Default: its key.
@@ -1370,7 +1370,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others).
-pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
+pub const WITHHELD: [&str; 6] =
+    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1989,6 +1990,12 @@ mod tests {
         assert!(wrong(r#"{"list": ["x"], "ssh": ["ssh", "{id}", "{command}"]}"#).contains("{options}"));
         assert!(wrong(r#"{"list": ["x"], "ssh": ["{id}", "{options}", "{command}"]}"#).contains("lab.ssh"));
         assert!(wrong(&format!(r#"{{"list": ["x"], "create": ["x"], {ssh}}}"#)).contains("create"));
+        // A command may name a secret: a client gets none, right or wrong.
+        for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);
+            let given = for_clients(&text);
+            assert!(!given.to_string().contains("s3cret") && given["withheld"][0] == "workers", "{given}");
+        }
         // The interfaces' boxes write beside it.
         let text = r#"{"workers": {"providers": {"lab": {"list": ["x"]}}}}"#;
         assert!(with_workers_interfaces(text, &["en0".into()]).unwrap().contains("\"lab\""));

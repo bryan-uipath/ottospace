@@ -996,7 +996,7 @@ impl Workspace {
         }
         for news in self.workers.hosts.news() {
             let action = match news {
-                hosts::News::Listed(provider, result) => Action::HostsSaid { provider, result },
+                hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
                 hosts::News::At(host, stage) => Action::HostStepped { host, step: Step::At(stage) },
                 hosts::News::Failed(host, why) => Action::HostStepped { host, step: Step::Failed { why } },
                 hosts::News::Joined(joined) => {

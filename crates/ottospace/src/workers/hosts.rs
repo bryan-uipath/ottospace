@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
 use ottospace_core::hosts::{self, Host, HostId, Stage};
-use ottospace_core::settings::Provider;
+use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
 
 use super::keys;
@@ -31,8 +31,9 @@ const RETRY_MOST: Duration = Duration::from_secs(60);
 const HELD: Duration = Duration::from_secs(60);
 /// A forward dropped stays this long: a removed worker is told over it first.
 const LINGER: Duration = Duration::from_secs(3);
-/// What is kept of a program's words.
+/// What is kept of a program's words, and of a list: more is said, never cut.
 const MOST: u64 = 64 * 1024;
+const LIST_MOST: u64 = 4 * 1024 * 1024;
 
 /// The machine's worker, where it is kept there; and the user's service manager, which SSH may not name.
 const THERE: &str = r#"d="$HOME/.local/share/ottospace"; b="$d/ottospace-worker"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; "#;
@@ -47,7 +48,7 @@ const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login o
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
-    Listed(String, Result<Vec<Host>, String>),
+    Listed(String, Box<Provider>, Result<Vec<Host>, String>),
     At(HostId, Stage),
     Joined(Box<Joined>),
     Failed(HostId, String),
@@ -89,13 +90,13 @@ impl Machines {
         self.rx.try_iter().collect()
     }
 
-    pub(crate) fn list(&self, key: String, provider: Provider) {
+    pub(crate) fn list(&self, key: String, provider: Box<Provider>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let listed = command(&provider.list)
-                .and_then(|list| run(list, &[], TIMEOUT))
+                .and_then(|list| run_most(list, &[], TIMEOUT, LIST_MOST))
                 .and_then(|json| hosts::parse(&key, &provider, &json));
-            let _ = tx.send(News::Listed(key, listed));
+            let _ = tx.send(News::Listed(key, provider, listed));
             ottospace_mac::wake::post();
         });
     }
@@ -119,7 +120,9 @@ impl Machines {
 
     /// One forward for each of `wanted`, to `port` here for the main `main`; the rest end.
     pub(crate) fn keep(&mut self, wanted: &[(HostId, Provider)], port: u16, main: Key) {
-        let same = |f: &Forward, (host, provider): &(HostId, Provider)| f.host == *host && f.provider == *provider;
+        let same = |f: &Forward, (host, provider): &(HostId, Provider)| {
+            f.host == *host && (&f.provider.check, &f.provider.ssh) == (&provider.check, &provider.ssh)
+        };
         self.forwards.retain(|f| f.port == port && f.main == main && wanted.iter().any(|w| same(f, w)));
         for want in wanted {
             if !self.forwards.iter().any(|f| same(f, want)) {
@@ -140,23 +143,20 @@ impl Machines {
 }
 
 /// A provider's program: a path (`~/` the user's home), or a name on `PATH`, else where Homebrew's and
-/// npm's are: an app started from the Dock has a short `PATH`. A test run finds none by name.
+/// npm's are: an app started from the Dock has a short `PATH`. A test run's is a full path.
 fn find(program: &str) -> Option<PathBuf> {
-    let home = std::env::home_dir();
-    if program.contains('/') {
-        let path = match program.strip_prefix("~/") {
-            Some(rest) => home?.join(rest),
-            None => PathBuf::from(program),
-        };
-        return Some(path).filter(|p| p.is_absolute() && p.is_file());
-    }
-    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+    let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+    if test_run && !program.starts_with('/') {
         return None;
+    }
+    if program.contains('/') {
+        let path = PathBuf::from(expand_home(program, &crate::config::user_home()));
+        return Some(path).filter(|p| p.is_absolute() && p.is_file());
     }
     let mut dirs: Vec<PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    if let Some(home) = home {
+    if let Some(home) = std::env::home_dir() {
         dirs.push(home.join(".local/bin"));
         let versions = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
         dirs.extend(versions.map(|v| v.path().join("bin")));
@@ -171,6 +171,8 @@ fn command(argv: &[String]) -> Result<Command, String> {
     let mut command = Command::new(&program);
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = program.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&path));
+    // Never the folder it was started in.
+    let dirs = dirs.filter(|dir| dir.is_absolute());
     if let Ok(path) = std::env::join_paths(dirs) {
         command.env("PATH", path);
     }
@@ -273,6 +275,10 @@ impl Drop for Group {
 
 /// `command` given `input`, to its end within `within`: what it printed, or why not.
 fn run(command: Command, input: &[u8], within: Duration) -> Result<String, String> {
+    run_most(command, input, within, MOST)
+}
+
+fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
     let mut child = Group::spawn(command)?;
     if let Some(mut stdin) = child.0.stdin.take() {
         let input = input.to_vec();
@@ -282,7 +288,7 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = pipe.map(|pipe| pipe.take(MOST).read_to_end(&mut bytes));
+            let _ = pipe.map(|pipe| pipe.take(most).read_to_end(&mut bytes));
             let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
         });
         rx
@@ -298,8 +304,10 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
         }
     };
     let said = |rx: Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let out = said(out);
     match status.success() {
-        true => Ok(said(out)),
+        _ if out.len() as u64 >= most => Err(format!("it printed more than {} KB", most / 1024)),
+        true => Ok(out),
         false => Err(reason(&said(err)).unwrap_or_else(|| format!("the command ended with {status}"))),
     }
 }
@@ -376,6 +384,10 @@ fn carry(
     // Signed out, `ssh` might open a browser to sign in, uninvited: `check` only says so.
     if let Some(Err(why)) = provider.check.as_ref().map(|check| run(command(check)?, &[], TIMEOUT)) {
         return why;
+    }
+    // Dropped as it was checked: another may have its place, so its port is never said.
+    if stop.load(Ordering::Relaxed) {
+        return String::new();
     }
     let Some(there) = forward_port() else { return "no random bytes for a port".into() };
     let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
@@ -459,6 +471,9 @@ mod tests {
         };
         assert_eq!(run(sh("cat; echo no >&2"), b"hello", TIMEOUT).as_deref(), Ok("hello"));
         assert_eq!(run(sh("echo why >&2; exit 3"), b"", TIMEOUT), Err("why".into()));
+        let long = |most| run_most(sh("head -c 100000 /dev/zero | tr '\\0' x"), b"", TIMEOUT, most);
+        assert!(long(MOST).is_err_and(|e| e.contains("more than 64 KB")));
+        assert_eq!(long(LIST_MOST).map(|out| out.len()), Ok(100_000));
         assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
     }
 

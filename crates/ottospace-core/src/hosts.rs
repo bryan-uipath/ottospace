@@ -104,6 +104,9 @@ impl Hosts {
         self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
         self.asked = self.asked.take().filter(|id| self.find(id).is_some());
         self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some());
+        // Set up by commands that reach another machine now: given up.
+        let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
+        self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
     }
 }
 
@@ -127,7 +130,7 @@ fn is_id(id: &str) -> bool {
 }
 
 /// What `provider`'s `list` printed: an array of objects, or an object with one under `items`. A
-/// machine with no plain id, name, status or system is left out.
+/// machine with no plain id, name, status or system is left out; every one of them, and it says why.
 pub fn parse(key: &str, provider: &Provider, json: &str) -> Result<Vec<Host>, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "its list is not JSON".to_string())?;
     let items = provider.items.as_ref().map_or(&v, |items| &v[items.as_str()]);
@@ -137,19 +140,30 @@ pub fn parse(key: &str, provider: &Provider, json: &str) -> Result<Vec<Host>, St
     })?;
     let fields = &provider.fields;
     let host = |a: &serde_json::Value| {
-        let text = |key: &str| a[key].as_str().map(|t| plain(t, LONGEST)).filter(|t| !t.is_empty());
+        let text = |key: &str| {
+            let said = a[key].as_str().map(|t| plain(t, LONGEST)).filter(|t| !t.is_empty());
+            said.ok_or_else(|| format!("its machines have no text {key:?} (`fields`)"))
+        };
         let status = text(&fields.status)?.to_lowercase();
         let os = match text(&fields.os)?.to_lowercase().as_str() {
             "linux" => Os::Linux,
             "windows" => Os::Windows,
             "macos" => Os::Mac,
-            _ => return None,
+            os => return Err(format!("{os:?} is no system it can be: linux, windows or macos")),
         };
-        let id = a[fields.id.as_str()].as_str().filter(|id| is_id(id))?.to_string();
+        let id = &a[fields.id.as_str()];
+        let id = id.as_u64().map(|n| n.to_string()).or_else(|| id.as_str().map(String::from));
+        let id = id
+            .filter(|id| is_id(id))
+            .ok_or_else(|| format!("its machines have no plain {:?} (`fields`)", fields.id))?;
         let ready = status == provider.ready.to_lowercase();
-        Some(Host { id: HostId { provider: key.into(), id }, name: text(&fields.name)?, os, ready, status })
+        Ok(Host { id: HostId { provider: key.into(), id }, name: text(&fields.name)?, os, ready, status })
     };
-    Ok(items.iter().filter_map(host).take(MOST).collect())
+    let (read, wrong): (Vec<_>, Vec<_>) = items.iter().map(host).partition(Result::is_ok);
+    match wrong.into_iter().find_map(Result::err) {
+        Some(why) if read.is_empty() => Err(why),
+        _ => Ok(read.into_iter().flatten().take(MOST).collect()),
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +201,13 @@ mod tests {
         let json = r#"[{"key": "i-0a.b_c", "label": "birch", "state": "up", "platform": "linux"}]"#;
         let hosts = parse("own", &provider(own), json).unwrap();
         assert_eq!((hosts[0].id.id.as_str(), hosts[0].name.as_str(), hosts[0].ready), ("i-0a.b_c", "birch", true));
+        // Read by the wrong names, they are not "none".
+        let numbered = json.replace("\"i-0a.b_c\"", "12345");
+        assert_eq!(parse("own", &provider(own), &numbered).unwrap()[0].id.id, "12345");
+        let wrong = |json: &str| parse("own", &provider(own), json).unwrap_err();
+        assert!(wrong(&json.replace("platform", "os")).contains("\"platform\""));
+        assert!(wrong(&json.replace("linux", "ubuntu")).contains("\"ubuntu\""));
+        assert_eq!(parse("own", &provider(own), "[]"), Ok(Vec::new()));
         assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
     }
 
