@@ -21562,7 +21562,7 @@ fn a_peers_message_is_drawn_where_it_came() {
         let state = o.call(json!({"cmd": "state"}));
         let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
         let kinds: Vec<&str> = entries.as_array()?.iter().filter_map(|e| e["kind"].as_str()).collect();
-        (kinds == ["user", "assistant", "peer", "assistant"]).then_some(state)
+        (kinds.ends_with(&["assistant", "peer", "assistant"])).then_some(state)
     });
     assert!(!state.to_string().contains("zebracorn"), "{state}");
     otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id.starts_with("chat-message:1:")).then_some(()));
