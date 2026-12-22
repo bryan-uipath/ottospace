@@ -107,8 +107,17 @@ pub(crate) fn subagent_path(path: &str) -> bool {
 impl Model {
     /// The listed checkout `dir` is in or below: a repository's own folder or a worktree, the longest.
     pub fn checkout_at(&self, dir: &str) -> Option<&str> {
-        let all = self.repos.iter().flat_map(paths);
-        all.filter(|path| sessions::below(dir, path)).max_by_key(|path| path.len())
+        // By bytes, `..` looked for once: every Repos row asks this of every task each frame, and
+        // `sessions::below` splits both paths each time. A `dir` not in one form (`/code//app`) goes there.
+        if dir.split('/').any(|part| part == "..") {
+            return None;
+        }
+        let plain = !dir.contains("//") && !dir.contains("/./");
+        let inside = |path: &&str| match plain {
+            true => crate::talk::below(dir, path).is_some(),
+            false => sessions::below(dir, path),
+        };
+        self.repos.iter().flat_map(paths).filter(inside).max_by_key(|path| path.len())
     }
 
     /// Where `dir` is, as the drawer says it (`talk::where_of`): the listed repository it is in,
@@ -510,8 +519,7 @@ impl Model {
         if let Some(of) = defaults.max_by_key(rank) {
             return Some((of, None));
         }
-        let working =
-            self.tasks.list.iter().filter(|task| !task.dismissed && self.task_worktree(task.id) == Some(path));
+        let working = self.tasks.list.iter().filter(|task| !task.dismissed && self.task_checkout(task) == Some(path));
         let latest = |task: &&crate::tasks::Task| (task.started_at, task.created, task.id);
         let mut working: Vec<&crate::tasks::Task> = working.collect();
         working.sort_by_key(latest);
@@ -634,7 +642,7 @@ impl Model {
         let works = |t: &&crate::tasks::Task| {
             !t.dismissed && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
         };
-        let inside = |t: &crate::tasks::Task| self.task_worktree(t.id).is_some_and(|w| sessions::below(w, path));
+        let inside = |t: &crate::tasks::Task| self.task_checkout(t).is_some_and(|w| sessions::below(w, path));
         self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
     }
 
@@ -794,5 +802,55 @@ impl Model {
             }
         };
         effects.push(Effect::Told { text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repos::{Repo, Worktree};
+
+    /// `checkout_at` compares bytes: it must find what `sessions::below`, part by part, would.
+    #[test]
+    fn a_folders_checkout_is_the_longest_it_is_in_part_by_part() {
+        let mut m = Model::default();
+        let tree = |path: &str| Worktree { name: path.into(), path: path.into(), branch: None, locked: false };
+        let worktrees = ["/code/app-2", "/code/app/.trees/fix", "/code/é"].map(tree).to_vec();
+        m.repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees }];
+        for (dir, at) in [
+            ("/code/app", Some("/code/app")),
+            ("/code/app/", Some("/code/app")),
+            ("/code//app/src", Some("/code/app")),
+            ("/code/./app-2", Some("/code/app-2")),
+            ("/code/app/.", Some("/code/app")),
+            ("/code/app/src/a..b", Some("/code/app")),
+            ("/code/app-2/src", Some("/code/app-2")),
+            ("/code/app/.trees/fix/src", Some("/code/app/.trees/fix")),
+            ("/code/app/.trees/fixed", Some("/code/app")),
+            ("/code/é/src", Some("/code/é")),
+            ("/code/app-3", None),
+            ("/code/app/../app-2", None),
+            ("/code", None),
+            ("code/app", None),
+            ("", None),
+        ] {
+            assert_eq!(m.checkout_at(dir), at, "{dir}");
+            let below = m.repos.iter().flat_map(paths).filter(|path| sessions::below(dir, path));
+            assert_eq!(below.max_by_key(|path| path.len()), at, "{dir}");
+        }
+    }
+
+    /// A task's folder is kept as written: one with `//` still keeps its worktree from being deleted.
+    #[test]
+    fn a_task_in_a_folder_written_unevenly_keeps_its_worktree() {
+        let mut m = Model::default();
+        let tree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
+        m.repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![tree] }];
+        let id = m.tasks.add("t".into(), 3, crate::tasks::State::NeedsYou);
+        for folder in ["/code//app-2/src", "/code/./app-2"] {
+            m.tasks.set_folder(id, Some(folder.into()));
+            assert_eq!(m.worktree_busy("/code/app-2"), Some(crate::repos::TASK_IN), "{folder}");
+            assert_eq!(m.repo_task("/code/app-2"), Some(id), "{folder}");
+        }
     }
 }
