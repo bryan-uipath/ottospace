@@ -836,8 +836,8 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
   tasks folder. A cancelled draft leaves nothing.
 - An agent ottospace starts for a task reads its brief with `ottospace ctl '{"cmd":"task_brief"}'`:
   it has a pass of its own, in a file whose path its environment holds (`OTTOSPACE_TASK_PASS_FILE`;
-  the file is 0600, in a 0700 folder beside the control socket), which `ottospace ctl` and the SDK
-  read and send with each request. `env` shows the path, never the pass. The pass and its file die
+  the file is 0600, in a 0700 folder beside the control socket), which `ottospace ctl` reads and
+  sends with each request. `env` shows the path, never the pass. The pass and its file die
   with the agent's process; a new start has a new one. ottospace never writes it to the state or a
   log, and a pass printed anyway reads `[hidden]` in every reply.
 - A terminal opened in a task's tab has `OTTOSPACE_TASK`, not the pass; an agent there reads the brief with
@@ -2478,8 +2478,6 @@ away and back, or a resize.
 `ottospace skill` prints every request with an example, and what the state fields mean. Fields are
 in `Request` in [`crates/ottospace/src/control.rs`](../crates/ottospace/src/control.rs). Unknown commands and
 fields are refused.
-
-A typed TypeScript client for this socket is in [`sdk/`](../sdk/README.md) (early).
 
 The `alias` above is for a source build. An installed `ottospace` is on your `PATH` already.
 

@@ -555,18 +555,16 @@ Design note: `docs/ai/attention/plan.md`.
   -D unused -D unreachable_pub` on the seven pure crates, for Linux and again with `--target
   aarch64-apple-darwin` (no link, no Apple SDK; there `ottospace-worker` too), and for `x86_64-pc-windows-msvc` (no link; there `ottospace-worker` too, not its window, whose GPUI build needs Windows' tools) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
-  `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
-  the SDK's type check and request-fixture tests (`sdk/`, Node).
+  `cargo machete --with-metadata` (an unused dependency fails), and `cargo test` of the pure crates.
 - What `check` does not prove: that `ottospace-mac` and the shell compile (their build scripts run
   `swift build` against Apple's frameworks; GPUI's run `cc` and `bindgen` over the SDK), their
-  clippy and unit tests, `cargo e2e`, the SDK against an instance, `cargo e2e-apps`. Those run in
+  clippy and unit tests, `cargo e2e`, `cargo e2e-apps`. Those run in
   `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
   that asks.
 - `macos.yml`, one build: clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
   its unit tests and `tests/loopback.rs`: macOS only, so on `main`, not on a pull request), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
-  up to three tries, a test that passes on a retry is listed as flaky), the SDK's tests against a
-  private instance, then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
+  up to three tries, a test that passes on a retry is listed as flaky), then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests.
 - On `main`, `ci.yml` calls it on every push (a newer push cancels the older run, so a burst of
@@ -659,8 +657,8 @@ Design note: `docs/ai/attention/plan.md`.
   `rust-version = "1.100"` checks rustc, at build only; `[resolver] incompatible-rust-versions =
   "allow"`, so it caps no update: run `cargo update` on the latest stable).
   Every cargo build, test, clippy and run in a workflow passes `--locked` (`cargo --locked e2e-apps` for an alias), so CI
-  fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
-  github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
+  fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo and
+  github-actions, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
 - `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
   named as `main-latest`'s: the zip, the DMG, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
@@ -779,13 +777,6 @@ ottospace ctl '{"cmd":"ax_tree"}'   # the focused app pane's accessibility tree,
 
 `crates/ottospace/skill/guide.md` is the agent-facing guide (`ottospace skill` prints it). When
 you add or change a request, update the guide; a unit test parses every example in it.
-
-`sdk/` is the TypeScript client for the socket: one method per `Request`, and the reply typed.
-When you add or change a request, add or change its method in `sdk/src/client.ts` and its call in
-`sdk/test/requests.test.ts`, then run `UPDATE_FIXTURE=1 npm test` in `sdk/` and commit
-`sdk/test/requests.jsonl`: a unit test parses that file with `Request` and fails on a request with
-no method. When the state gains or loses a key, change `sdk/src/types.ts` and `sdk/src/parse.ts`:
-the SDK's tests compare the typed state with a real reply. Design: `docs/ai/sdk.md`.
 
 Agents use the same socket to inspect and drive ottospace. Keep `Request` a closed set, and
 keep the socket same-user only: `type` sends keys to a terminal, which is as strong as a shell.
