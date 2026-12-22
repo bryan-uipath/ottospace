@@ -947,6 +947,10 @@ enum Mark {
     ViewerMarked(PaneId),
     /// A viewer's caret (`editor`): a test run's `caret_rect`.
     ViewerCaret(PaneId),
+    /// Where it is drawn this frame, and its trail's span (`editor`): a test run's
+    /// `drawn_caret_rect` and `trail_rect`.
+    ViewerDrawn(PaneId),
+    ViewerTrail(PaneId),
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
@@ -1202,6 +1206,8 @@ struct Workspace {
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
     picture_frames: u64,
+    /// Frames the editor's glides and eased scrolls asked for (`viewer::Motion`).
+    editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
@@ -2288,6 +2294,7 @@ impl Workspace {
             web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
+            editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
@@ -2976,6 +2983,8 @@ impl Workspace {
                             Mark::Close(pane.id),
                             Mark::ViewerMarked(pane.id),
                             Mark::ViewerCaret(pane.id),
+                            Mark::ViewerDrawn(pane.id),
+                            Mark::ViewerTrail(pane.id),
                             Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)
@@ -6256,6 +6265,8 @@ impl Workspace {
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
+                // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
+                "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.

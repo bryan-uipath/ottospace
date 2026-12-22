@@ -2,7 +2,7 @@
 
 Merged from three brainstorms (`brainstorm-fable.md`, `brainstorm-opus.md`, `brainstorm-astra.md`).
 Owner's ask, 2026-12-20: grow the read-only viewer into a lightweight editor; vim-inspired but
-insert by default, vim (Normal by default) opt-in; Onivim-style smooth scroll and cursor glide;
+insert by default, vim (Normal by default) opt-in; smooth scroll and cursor glide;
 selections and motions very visible; changes selectable and commented; GitHub PR comments inline,
 read and posted, with back-and-forth navigation.
 
@@ -59,8 +59,8 @@ read and posted, with back-and-forth navigation.
   `Tree::edit` + a budgeted reparse off the main thread, one at a time; a result for an older
   text is kept and the edits since moved into it.
 - **Animation is the shell's**, over a model that already moved: cursor glides on motions, snaps
-  on typing; scroll eases; retargets from where it is painted; long jumps cover a page, not the
-  distance. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
+  on typing; scroll eases; a new target bends the motion from where it is painted, at its speed;
+  long jumps cover the whole distance on the same spring. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
   (`Model::clip`), the light computed by the shell (`clip_lights`).
   Reduce Motion: at once; `counts.editor_frames` zero at rest.
 - **Visible ranges**: strong visual-mode fill with anchor and head marked; linewise fills the
@@ -92,8 +92,8 @@ read and posted, with back-and-forth navigation.
 | 2 | `feat(viewer)`: cursor and selection, read-only: click, drag, shift-arrows, ⌘C, ⌘A | state `cursor`/`selection`; shot |
 | 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
 | 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
-| 5 | `feat(editor)`: glide, smooth scroll, flashes | recording; `editor_frames` at rest and Reduce Motion |
-| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts | keys `as: user`; mode in state; shot |
+| 5 | `feat(editor)`: glide, smooth scroll, sideways follow (flashes move to 7, with the operators that make them) | recording; `editor_frames` at rest and Reduce Motion |
+| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts; the caret's shape by mode (owner): Normal a block, Insert a bar, operator-pending an underline, the change of shape animated | keys `as: user`; mode in state; shot |
 | 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
 | 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |
@@ -109,5 +109,6 @@ Neovim backend, a separate review inbox.
 
 ## Unmeasured
 
-Glide timings (55–160 ms), per-key cost through `Model::update`, `String`/line-array cost on
+Glide feel: PR 5 chose one damped spring (the owner's ask): caret and view ω 50, trail ω 26 rad/s,
+ζ 0.72 (under 4% overshoot), a new target changing only the target; tunable (`developer.editor_*`). Per-key cost through `Model::update`, `String`/line-array cost on
 large files. PRs 3–5 measure them.

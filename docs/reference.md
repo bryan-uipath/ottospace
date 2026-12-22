@@ -1348,8 +1348,12 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Caret** (`editor` flag, code and text, not markdown drawn or a diff): a click places it, a
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
-  copies, Esc clears. The view follows it. The state has `cursor` and `selection` (byte offsets),
-  never the text.
+  copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
+  it; lines are not wrapped). The caret glides to where a move or a click puts it and a key's scroll
+  eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
+  shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
+  are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The
+  state has `cursor` and `selection` (byte offsets), never the text.
 - **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
   file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end; ⌃W the word before), ⌘V
   pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
@@ -1796,6 +1800,10 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `hide_dock` | The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, so it never shows. Your own Dock settings are kept in `dock.json` and put back at quit, or at the next start after a crash. Restarts the Dock at start and quit. Read at start | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.display_sync` | Sync the main window to display refresh. Set to `false` to try lower typing latency. Frames may tear or skip. Applies at once | `true` |
+| `developer.editor_spring` | The editor's caret glide and scroll, up and down and sideways: their spring's stiffness, 5 to 200 (higher: quicker). Applies from the next move | `50` |
+| `developer.editor_trail_spring` | The caret trail's tail: its spring's stiffness, 5 to 200 (lower: a longer trail). Applies from the next move | `26` |
+| `developer.editor_damping` | The editor's springs' damping, 0.3 to 1 (1: no bounce; lower: more). Applies from the next move | `0.72` |
+| `developer.editor_trail_opacity` | The caret trail's opacity at the caret, 0 to 1 (0: no trail). Applies from the next move | `0.38` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
 | `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture | `true` |
 | `windows` | Rules for windows ottospace must leave alone. Each rule selects windows by `app` (the app's name or bundle id), `title`, `identifier` (the app's own name for the window, its `AXIdentifier`: Zoom's main meeting window is `zm.meeting.window.main`; a window without one has empty text: `""` or `*` matches it) and `subrole`; every field given must match, `*` stands for any text, and case does not matter. `"do": "ignore"`: the window never becomes a pane, when its app is hosted or when it opens later, and is never moved. `"do": "manage"` undoes a built-in rule. A new window of a hosted app: `"do": "split"` puts it in a pane of its own even if it is a pop-up (a dialog, a small window; a sheet stays on its window); `"do": "float"` keeps it a free window over its app's pane, as a pop-up, and it never becomes a pane. Without either, a new window floats and is offered in its app's pane ([App panes](#app-panes)): none splits by itself. Your rules come first, but a `split` or `float` rule never moves a window a built-in rule leaves alone (Zoom's share toolbar): only `manage` does. Name an app by its bundle id to be sure. A window is judged once, when it is first seen, on the title it has then; a changed rule applies to windows seen after it | Built in: only standard windows are ever put in a pane, and Zoom's sharing controls, annotation layer and pop-ups are ignored |

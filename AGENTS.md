@@ -345,7 +345,10 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn, `editor` flag): where a viewer's
-    caret bar and its lines are drawn. Null outside a test run.
+    caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
+    `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
+    within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
+    Motion). Null outside a test run.
   - State fields `viewers[n].plus_rect` (`editor` and `diff_comments`: the gutter's + on the caret's
     line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
     (drawn). Null outside a test run.
@@ -540,6 +543,7 @@ Design note: `docs/ai/attention/plan.md`.
   dot's commit pulse; `counts.repo_pulses` counts the pulses (none under Reduce Motion);
   `counts.overlay_frames` for a side overlay's slide out of its rail and back (`overlays.rs`);
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
+  `counts.editor_frames` for the editor's caret glide and eased scrolls (`viewer.rs`, `glide`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
   works); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at

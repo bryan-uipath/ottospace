@@ -91,6 +91,14 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   (`Action::ViewerText`) after `ViewerRead`, and pointer events as `ViewerPoint { line, column }`
   (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
   (`Effect::ViewerScroll`). ⌘C is the user's (`clip::Verb::Copied`).
+- **Motion** (`editor`, row 5): the model moves at once; the shell eases what is drawn
+  (`viewer::Motion`, `glide`, one damped spring in closed form, ζ 0.72: a retarget keeps its place
+  and speed, a move lands past its place by under 4% of it, never drawn past the file's ends): the caret glides from where
+  it is painted (an edit or a drag snaps),
+  `ViewerScroll` eases the list's offset (an edit's follow snaps; the wheel takes over mid-way),
+  and the text scrolls sideways to keep the caret `glide::MARGIN` from either edge. The core is
+  told where an eased scroll ends, never where it is on the way. Reduce Motion or `editor` off: at
+  once. `counts.editor_frames`: none at rest.
   State: `cursor` (head) and `selection` (`[anchor, head]`, only when not empty), byte offsets.
 - **Editing** (`editor`, row 3): `model/editing.rs` keeps a `Doc` per file, by its real path
   (`ViewerText`'s `file`, the shell's `canonicalize`: a link and its target are one), shared by

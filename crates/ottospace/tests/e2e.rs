@@ -26416,6 +26416,395 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     });
 }
 
+/// The editor's motion (`editor`): a key moves the caret and the view at once in the model; the
+/// caret glides and the view eases there (`counts.editor_frames`), none once at rest, and none at
+/// all under Reduce Motion. `caret_rect` is where it lands. A long line's end scrolls the text
+/// sideways to the caret, and its start back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
+    let dir = support::temp(&format!("ottospace-e2e-viewer-glide-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let long = format!("let made_up = \"{}\";", "tide ".repeat(120));
+    let text: String = ["// made-up".to_string(), long.clone()]
+        .into_iter()
+        .chain((2..200).map(|n| format!("let x{n} = {n};")))
+        .map(|line| line + "\n")
+        .collect();
+    std::fs::write(&file, &text).unwrap();
+    for calm in [false, true] {
+        let mut env = vec![("OTTOSPACE_FEATURES", "editor")];
+        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
+        let otto = Otto::launch_with(if calm { "viewer-glide-calm" } else { "viewer-glide" }, &env);
+        otto.call(json!({"cmd": "split"}));
+        otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+        viewer_read(&otto, 2, 200);
+        let drawn = otto.wait_for("the caret drawn", |o| {
+            let drawn = o.drawn();
+            drawn["viewers"]["2"]["caret_rect"].is_array().then_some(drawn)
+        });
+        let lines = rect(&drawn["viewers"]["2"]["lines_rect"]);
+        let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0);
+        // At rest: two looks 300 ms apart count the same frames.
+        let rest = |o: &Otto| {
+            o.wait_for("the motion at rest", |o| {
+                let before = frames(o);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                (frames(o) == before).then_some(before)
+            })
+        };
+        let start = rest(&otto);
+        // ↓ and ⌘→ on the long line: the model's place at once; the caret lands inside the lines.
+        let reply = otto.user_key("down cmd-right");
+        assert_eq!(view(&reply, 2)["cursor"], 11 + long.len(), "calm {calm}");
+        let landed = rect(&reply["viewers"]["2"]["caret_rect"]);
+        assert!(landed[0] > lines[0] && landed[0] < lines[0] + lines[2], "{landed:?} in {lines:?}, calm {calm}");
+        let moved = rest(&otto);
+        match calm {
+            false => assert!(moved > start, "no frame glided: {start} -> {moved}"),
+            true => assert_eq!(moved, 0, "frames under Reduce Motion"),
+        }
+        // Its start: the text back, the caret at the left edge of the lines.
+        let reply = otto.user_key("cmd-left");
+        let landed = rect(&reply["viewers"]["2"]["caret_rect"]);
+        assert!(landed[0] < lines[0] + 120., "{landed:?}, calm {calm}");
+        // ⌘↓: the model's view at its end at once, its frames then easing there.
+        let reply = otto.user_key("cmd-down");
+        let v = view(&reply, 2);
+        assert_eq!((&v["cursor"], &v["top"]), (&json!(text.len()), &v["most"]), "calm {calm}");
+        let end = rest(&otto);
+        match calm {
+            false => assert!(end > moved, "the jump eased no frame"),
+            true => assert_eq!(end, 0, "frames under Reduce Motion"),
+        }
+    }
+}
+
+/// A viewer (pane 2) on `file`, `lines` long, with the editor's caret (`editor`), drawn; and where
+/// its lines are drawn.
+fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64; 4]) {
+    editor_viewer_with(name, file, lines, if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] })
+}
+
+/// `editor_viewer` with more of the instance's environment (`OTTOSPACE_HOME`).
+fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]) -> (Otto, [f64; 4]) {
+    let env = [&[("OTTOSPACE_FEATURES", "editor")], more].concat();
+    let otto = Otto::launch_with(name, &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, lines);
+    let drawn = otto.wait_for("the caret drawn", |o| {
+        let drawn = o.drawn();
+        drawn["viewers"]["2"]["caret_rect"].is_array().then_some(drawn)
+    });
+    let lines = rect(&drawn["viewers"]["2"]["lines_rect"]);
+    (otto, lines)
+}
+
+fn editor_frames(o: &Otto) -> u64 {
+    o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0)
+}
+
+/// The editor's frames once its motion is at rest: two looks 300 ms apart count the same.
+fn editor_rest(o: &Otto) -> u64 {
+    o.wait_for("the motion at rest", |o| {
+        let before = editor_frames(o);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        (editor_frames(o) == before).then_some(before)
+    })
+}
+
+/// `r` wholly within `within`, a point's rounding allowed.
+fn rect_inside(r: [f64; 4], within: [f64; 4]) -> bool {
+    r[0] >= within[0] - 1.
+        && r[1] >= within[1] - 1.
+        && r[0] + r[2] <= within[0] + within[2] + 1.
+        && r[1] + r[3] <= within[1] + within[3] + 1.
+}
+
+/// At rest, the caret drawn and where it lands are one, wholly within the lines; no trail.
+fn caret_shows(o: &Otto, what: &str) -> Value {
+    editor_rest(o);
+    let drawn = o.drawn();
+    let v = &drawn["viewers"]["2"];
+    let lines = rect(&v["lines_rect"]);
+    let (landed, shown) = (rect(&v["caret_rect"]), rect(&v["drawn_caret_rect"]));
+    assert!(rect_inside(landed, lines), "{what}: lands at {landed:?}, out of {lines:?}");
+    assert_eq!(landed, shown, "{what}: drawn where it lands");
+    assert_eq!(v["trail_rect"], Value::Null, "{what}: a trail at rest");
+    drawn
+}
+
+/// `n` lines, each named by its number, `START` first and `END` last; a newline after the last or not.
+fn numbered(n: usize, newline: bool) -> String {
+    let mut text: String = (0..n)
+        .map(|k| match k {
+            0 => "// START\n".to_string(),
+            k if k + 1 == n => "// END".to_string(),
+            k => format!("fn section_{:04}() {{ let made_up = {k}; }}\n", k / 100 * 100),
+        })
+        .collect();
+    if newline {
+        text.push('\n');
+    }
+    text
+}
+
+/// Both ends of a long file (`editor`): ⌘↓ and ⌘↑ put the caret there at once, each eases a
+/// comparable number of frames (neither looks instant), the caret is drawn within the lines every
+/// frame on the way, and lands there whole. With and without a newline at the end.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn both_file_ends_land_visible() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-ends-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for newline in [false, true] {
+        let file = dir.join(format!("ends-{newline}.rs"));
+        let text = numbered(6000, newline);
+        std::fs::write(&file, &text).unwrap();
+        let (otto, lines) = editor_viewer("editor-ends", &file, line_count(&file), false);
+        let mut eased = vec![];
+        for (key, cursor) in [("cmd-down", text.len()), ("cmd-up", 0)] {
+            let start = editor_rest(&otto);
+            let reply = otto.user_key(key);
+            assert_eq!(view(&reply, 2)["cursor"], cursor, "{key}: the model's place at once");
+            // On its way: drawn within the lines each frame looked at.
+            for _ in 0..8 {
+                let drawn = otto.drawn();
+                let shown = rect(&drawn["viewers"]["2"]["drawn_caret_rect"]);
+                assert!(rect_inside(shown, lines), "{key}: drawn at {shown:?}, out of {lines:?}");
+            }
+            let state = caret_shows(&otto, key);
+            let v = view(&state, 2);
+            let top = if key == "cmd-up" { json!(0) } else { v["most"].clone() };
+            assert_eq!(v["top"], top, "{key}");
+            eased.push(editor_rest(&otto) - start);
+        }
+        let (down, up) = (eased[0], eased[1]);
+        assert!(down > 3 && up > 3, "both jumps move: {down} and {up} frames");
+        assert!(down.max(up) <= 3 * down.min(up), "comparable: {down} and {up} frames");
+    }
+}
+
+/// A long last line, no newline (`editor`): ⌘↓ shows its end, the view scrolled down and across;
+/// ⌘← its start, ⌘→ its end again, the caret whole each time.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn long_eof_reveals_both_axes() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-long-eof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
+    std::fs::write(&file, &text).unwrap();
+    let (otto, _) = editor_viewer("editor-long-eof", &file, 6000, false);
+    for (key, cursor) in [("cmd-down", text.len()), ("cmd-left", text.len() - 796), ("cmd-right", text.len())] {
+        assert_eq!(view(&otto.user_key(key), 2)["cursor"], cursor, "{key}");
+        caret_shows(&otto, key);
+    }
+}
+
+/// Scrolled sideways away from the caret at a long line's end, ⌘↓ again (`editor`): the caret's
+/// place is unchanged, but the view follows it back into sight.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn same_goal_restores_follow() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-same-goal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
+    std::fs::write(&file, &text).unwrap();
+    let (otto, lines) = editor_viewer("editor-same-goal", &file, 6000, false);
+    otto.user_key("cmd-down");
+    caret_shows(&otto, "cmd-down");
+    let middle = [lines[0] + lines[2] / 2., lines[1] + lines[3] / 2.];
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": middle[0], "y": middle[1], "dx": 4000, "dy": 0, "precise": true, "as": "user"}));
+    editor_rest(&otto);
+    let away = rect(&otto.drawn()["viewers"]["2"]["caret_rect"]);
+    assert!(!rect_inside(away, lines), "the wheel took the caret out of sight: {away:?}");
+    assert_eq!(view(&otto.user_key("cmd-down"), 2)["cursor"], text.len());
+    caret_shows(&otto, "cmd-down again");
+}
+
+/// ⌘↓ and ⌘↑ in quick turns (`editor`): each reply has the latest place, the motion never
+/// queues, and the last lands whole.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn rapid_file_end_reversals() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-reversals-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ends.rs");
+    let text = numbered(6000, false);
+    std::fs::write(&file, &text).unwrap();
+    let (otto, _) = editor_viewer("editor-reversals", &file, 6000, false);
+    for n in 0..11 {
+        let (key, cursor) = if n % 2 == 0 { ("cmd-down", text.len()) } else { ("cmd-up", 0) };
+        assert_eq!(view(&otto.user_key(key), 2)["cursor"], cursor, "turn {n}");
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let state = caret_shows(&otto, "the last ⌘↓");
+    assert_eq!(view(&state, 2)["cursor"], text.len());
+    let v = view(&state, 2);
+    assert_eq!(v["top"], v["most"]);
+}
+
+/// Pages while a jump plays (`editor`): ⌘↑ from the end, then two pages down before it lands:
+/// the view two pages from the start, the caret with it at its column, and no later return.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn page_down_retargets_jump() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-page-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ends.rs");
+    std::fs::write(&file, numbered(6000, false)).unwrap();
+    let (otto, _) = editor_viewer("editor-page", &file, 6000, false);
+    otto.user_key("cmd-down");
+    editor_rest(&otto);
+    otto.user_key("cmd-up");
+    std::thread::sleep(std::time::Duration::from_millis(35));
+    otto.user_key("pagedown pagedown");
+    let state = caret_shows(&otto, "two pages down");
+    let v = view(&state, 2);
+    let page = v["page"].as_u64().unwrap();
+    assert_eq!(v["top"], 2 * page, "two pages from the start");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(view(&otto.call(json!({"cmd": "state"})), 2)["top"], 2 * page, "no later return");
+}
+
+/// A file shorter than its view (`editor`): the caret moves and glides, the view never scrolls.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn tiny_file_moves_without_scroll() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-tiny-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("tiny.rs");
+    std::fs::write(&file, "let a = 1;\nlet made_up = 22;\nok").unwrap();
+    let (otto, _) = editor_viewer("editor-tiny", &file, 3, false);
+    let mut at = rect(&caret_shows(&otto, "opened")["viewers"]["2"]["caret_rect"]);
+    for key in ["cmd-down", "cmd-up", "down", "alt-right"] {
+        let start = editor_rest(&otto);
+        otto.user_key(key);
+        let drawn = caret_shows(&otto, key);
+        let (v, now) = (view(&drawn, 2), rect(&drawn["viewers"]["2"]["caret_rect"]));
+        assert_eq!((v["top"].as_u64(), v["most"].as_u64()), (Some(0), Some(0)), "{key}");
+        assert_ne!(now, at, "{key}: the caret moved");
+        assert!(editor_rest(&otto) > start, "{key}: it glided");
+        at = now;
+    }
+}
+
+/// ⇧⌘↓ from line 3 (`editor`): the selection from where it was to the end; copied, the file's
+/// rest; the caret whole at the end.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn selection_survives_far_jump() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-select-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ends.rs");
+    let text = numbered(6000, true);
+    std::fs::write(&file, &text).unwrap();
+    let (otto, _) = editor_viewer("editor-select", &file, 6000, false);
+    otto.user_key("down down right right right right");
+    let from = text.match_indices('\n').nth(1).unwrap().0 + 1 + 4;
+    assert_eq!(view(&otto.user_key("shift-cmd-down"), 2)["selection"], json!([from, text.len()]));
+    caret_shows(&otto, "shift-cmd-down");
+    assert_eq!(otto.user_key("cmd-c")["copied"], text[from..]);
+}
+
+/// Typing while a jump plays (`editor`): the letter lands at the end at once, the colours on show
+/// stay the grammar's; ⌘Z takes it back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn typing_interrupts_jump_with_colour() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-type-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ends.rs");
+    let text = format!("{}\n// END\n", numbered(5999, false));
+    std::fs::write(&file, &text).unwrap();
+    let (otto, _) = editor_viewer("editor-type", &file, 6000, false);
+    let coloured = |o: &Otto| {
+        let drawn = o.drawn();
+        let styled = drawn["viewers"]["2"]["styled"].as_array().cloned().unwrap_or_default();
+        styled.iter().any(|span| span["token"] == "keyword")
+    };
+    otto.user_key("cmd-down");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    otto.user_key("up x");
+    let typed = otto.wait_for("typed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (view(&state, 2)["dirty"] == true).then_some(state)
+    });
+    assert_eq!(view(&typed, 2)["cursor"], text.len() - "// END\n".len() + 1, "typed where the caret is");
+    caret_shows(&otto, "typed");
+    assert!(coloured(&otto), "the grammar's colours on show after typing");
+    assert_eq!(view(&otto.user_key("cmd-z"), 2)["dirty"], Value::Null);
+    assert!(coloured(&otto), "the grammar's colours on show after ⌘Z");
+}
+
+/// Under Reduce Motion (`editor`): jumps, pages, a long line's ends and a selection each land at
+/// once: drawn where they land in the reply itself, no trail, no frame of motion.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn reduce_motion_has_no_editor_frames() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-calm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let text = format!("{}{}END_OF_FILE", numbered(5999, true), "tide ".repeat(157));
+    std::fs::write(&file, &text).unwrap();
+    let (otto, lines) = editor_viewer("editor-calm", &file, 6000, true);
+    for key in ["cmd-down", "cmd-left", "cmd-right", "cmd-up", "pagedown", "pageup", "alt-right", "shift-cmd-down"] {
+        let reply = otto.user_key(key);
+        let v = &reply["viewers"]["2"];
+        let (landed, shown) = (rect(&v["caret_rect"]), rect(&v["drawn_caret_rect"]));
+        assert_eq!(landed, shown, "{key}: drawn where it lands at once");
+        assert!(rect_inside(shown, lines), "{key}: {shown:?} out of {lines:?}");
+        assert_eq!(v["trail_rect"], Value::Null, "{key}: a trail");
+        assert_eq!(editor_frames(&otto), 0, "{key}: frames under Reduce Motion");
+    }
+    assert_eq!(editor_rest(&otto), 0);
+}
+
+/// Slow springs in `developer` (`editor`): ⌘↓ still moves 600 ms on, where the defaults have landed
+/// by 400, then lands where the model put it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn tuned_springs_reach_the_glide() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-springs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    std::fs::write(&file, numbered(3000, true)).unwrap();
+    let slow = json!({"editor_spring": 5, "editor_trail_spring": 5});
+    let settings = json!({"restore_layout": false, "developer": slow});
+    std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    let (otto, _) = editor_viewer_with("editor-springs", &file, 3000, &[("OTTOSPACE_HOME", dir.to_str().unwrap())]);
+    otto.user_key("cmd-down");
+    std::thread::sleep(Duration::from_millis(600));
+    let at = editor_frames(&otto);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(editor_frames(&otto) > at, "still moving 600 to 900 ms on");
+    caret_shows(&otto, "landed");
+}
+
+/// The caret at a long line's end, then its pane narrowed by a split (`editor`): the view follows
+/// it sideways again, the caret whole in the narrower lines.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn resize_refollows_long_line() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-resize-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    let text = format!("// made-up\nlet made_up = \"{}\";\nok\n", "tide ".repeat(100));
+    std::fs::write(&file, &text).unwrap();
+    let (otto, wide) = editor_viewer("editor-resize", &file, 3, false);
+    otto.user_key("down cmd-right");
+    caret_shows(&otto, "at the long line's end");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    let drawn = caret_shows(&otto, "narrowed");
+    let narrow = rect(&drawn["viewers"]["2"]["lines_rect"]);
+    assert!(narrow[2] < wide[2] - 100., "narrowed: {wide:?} to {narrow:?}");
+}
+
 /// One file in two viewers (`editor`), one through a link: typed in one, the other's text and dot
 /// follow at once, its caret shifted; saved from the other, both clean. Closing one of them asks
 /// nothing; the last asks.
