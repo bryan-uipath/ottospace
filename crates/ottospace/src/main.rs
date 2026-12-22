@@ -699,6 +699,8 @@ impl AssetSource for Assets {
 
 /// What an agent needs to drive ottospace. Compiled in, so the guide matches the binary.
 const SKILL_GUIDE: &str = include_str!("../skill/guide.md");
+/// Every socket request and the state's fields: for `ottospace ctl`, not for an agent with the MCP tools.
+const SOCKET_GUIDE: &str = include_str!("../skill/socket.md");
 const SKILL_STUB: &str = include_str!("../skill/SKILL.md");
 
 /// The return key's name (e.g. "F18") once it is registered. Unset: there is no return key.
@@ -13119,10 +13121,15 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "sessions") {
         sessions(args.get(2));
     }
-    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it.
+    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it, `--socket`
+    // the control socket's reference.
     if args.get(1).is_some_and(|a| a == "skill") {
-        let stub = args.get(2).is_some_and(|a| a == "--stub");
-        print!("{}", if stub { SKILL_STUB } else { SKILL_GUIDE });
+        let text = match args.get(2).map(String::as_str) {
+            Some("--stub") => SKILL_STUB,
+            Some("--socket") => SOCKET_GUIDE,
+            _ => SKILL_GUIDE,
+        };
+        print!("{text}");
         return;
     }
     // Hidden: the made-up full-screen program a timed run types into (`typing`).
@@ -13380,12 +13387,13 @@ mod tests {
         assert!(parsed.is_ok(), "{who} a request the app refuses: {json}: {:?}", parsed.err());
     }
 
-    /// Every `ottospace ctl '<json>'` line in the agent guide must be a request the app accepts,
-    /// so the guide cannot drift from the socket protocol.
+    /// Every `ottospace ctl '<json>'` line in the socket's reference and the agent guide must be a
+    /// request the app accepts, so neither can drift from the socket protocol.
     #[test]
-    fn every_request_in_the_agent_guide_parses() {
-        let examples: Vec<&str> = SKILL_GUIDE
-            .lines()
+    fn every_request_in_the_guides_parses() {
+        let examples: Vec<&str> = [SOCKET_GUIDE, SKILL_GUIDE]
+            .into_iter()
+            .flat_map(str::lines)
             .filter_map(|line| line.trim().strip_prefix("ottospace ctl '"))
             .filter_map(|rest| rest.split_once('\'').map(|(json, _)| json))
             .collect();
@@ -13395,11 +13403,11 @@ mod tests {
         }
     }
 
-    /// Every request the app accepts must have an example in the guide. But `capture_start`,
+    /// Every request the app accepts must have an example in the socket's reference. But `capture_start`,
     /// `repo_add` and `sneak_app_tree`: they answer only in a test run, and an agent must not learn
     /// them (see `AGENTS.md`).
     #[test]
-    fn the_agent_guide_covers_every_request() {
+    fn the_socket_reference_covers_every_request() {
         const TESTS_ONLY: [&str; 36] = [
             "desktop_fixture",
             "capture_start",
@@ -13439,14 +13447,12 @@ mod tests {
             "ask_bar",
         ];
         // As a word: `pane_record_start` is not `record_start`.
-        let word = |name: &str| {
-            SKILL_GUIDE
-                .match_indices(name)
-                .any(|(at, _)| !SKILL_GUIDE[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        let word = |text: &str, name: &str| {
+            text.match_indices(name).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
         };
-        assert!(TESTS_ONLY.iter().all(|name| !word(name)));
+        assert!(TESTS_ONLY.iter().all(|name| !word(SOCKET_GUIDE, name) && !word(SKILL_GUIDE, name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
-            assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
+            assert!(SOCKET_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the reference has no example of `{name}`");
         }
     }
 

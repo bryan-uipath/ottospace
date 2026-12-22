@@ -246,7 +246,8 @@ ottospace ctl '{"cmd":"split","axis":"down"}'
 ottospace ctl '{"cmd":"type","pane":3,"text":"cargo test; echo done-7f3a-$?\r"}'
 ottospace ctl '{"cmd":"wait","pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":600000}'
 ottospace ctl '{"cmd":"capture","pane":3,"history":true}'
-ottospace skill                                                    # the full guide for agents
+ottospace skill                                                    # the guide for agents
+ottospace skill --socket                                           # every request and state field
 ```
 
 A shell started by ottospace has `$OTTOSPACE_PANE` and `$OTTOSPACE_TAB`: the tab it started in.

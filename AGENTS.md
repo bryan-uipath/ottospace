@@ -210,7 +210,7 @@ Design note: `docs/ai/attention/plan.md`.
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
-  They are documented here and on `Request` in `control.rs`, never in `skill/guide.md`: an agent
+  They are documented here and on `Request` in `control.rs`, never in `skill/guide.md` or `skill/socket.md`: an agent
   must not learn them.
   - `mouse` (`down`, `move`, `up`, `wheel`, `exit`, `enter`) and `drag` hand events to the window's
     own AppKit handlers, never posted. `wheel` takes `dx`, `dy`: lines, or with `precise` points,
@@ -793,8 +793,11 @@ ottospace ctl '{"cmd":"wait","pane":1,"pattern":"^done$"}'  # replies when a lin
 ottospace ctl '{"cmd":"ax_tree"}'   # the focused app pane's accessibility tree, not the state
 ```
 
-`crates/ottospace/skill/guide.md` is the agent-facing guide (`ottospace skill` prints it). When
-you add or change a request, update the guide; a unit test parses every example in it.
+Two guides, a unit test parsing every example in each:
+- `crates/ottospace/skill/guide.md` is the agent's (`ottospace skill`, the MCP `guide` tool), written in MCP
+  calls (`app_read {"pane":4}`). When you add or change a tool, update it: every tool has a call there.
+- `crates/ottospace/skill/socket.md` is the socket's reference (`ottospace skill --socket`): every request
+  and state field. When you add or change a request, update it.
 
 Agents use the same socket to inspect and drive ottospace. Keep `Request` a closed set, and
 keep the socket same-user only: `type` sends keys to a terminal, which is as strong as a shell.
