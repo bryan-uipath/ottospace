@@ -148,6 +148,7 @@ mod mcp;
 mod menus;
 mod model_files;
 mod models_read;
+mod motion;
 mod new_task;
 mod notices;
 mod overlays;
@@ -1530,10 +1531,8 @@ struct Workspace {
     city_drag: Option<city::CityDrag>,
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
-    /// A city's camera easing to the model's: its place, the view it eases from, since when, over how long.
-    city_ease: Cell<
-        Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant, std::time::Duration)>,
-    >,
+    /// A city's camera easing to the model's.
+    city_ease: RefCell<Option<city::Ease>>,
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
     city_glides: Cell<usize>,
@@ -2449,7 +2448,7 @@ impl Workspace {
             city_painter: city::Painter::new(),
             city_drag: None,
             middle_held: false,
-            city_ease: Cell::new(None),
+            city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),

@@ -350,7 +350,7 @@ impl Workspace {
     fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
         self.city_step(at, CameraStep::Frame(view), window, cx);
         if !crate::dial::calm() {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            self.city_ease_from(at, from);
         }
     }
 }

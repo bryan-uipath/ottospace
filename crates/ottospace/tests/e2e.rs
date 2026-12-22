@@ -28252,6 +28252,51 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
 }
 
+/// A report made just after a city showed names its animation, with its times, in its brief; and
+/// never the folder it is of. Its key's moment counts, not Save's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn bug_the_brief_names_the_animations_just_before_its_key() {
+    let (_repo, home) = bug_setup("motion");
+    let app = home.parent().unwrap().join(format!("ottospace-e2e-secretplan-{}", std::process::id()));
+    let app = support::temp(app.file_name().unwrap().to_str().unwrap());
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("main.rs"), "x".repeat(900)).unwrap();
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let settings = home.join("settings.json");
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["repos"] = json!([app]);
+    std::fs::write(&settings, set.to_string()).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("bug-motion", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    // It rises, or on a slow GPU fades in: either is over once the trace says so.
+    let ended = |o: &Otto| {
+        let trace = o.call(json!({"cmd": "trace"}))["trace"].as_str()?.to_string();
+        let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let ended = moments.filter(|m| m["ev"] == "motion" && m["phase"] == "end").last()?;
+        ended["anim"].as_str().map(str::to_string)
+    };
+    let anim = otto.wait_for("its city's animation over", ended);
+    otto.user_key("cmd-ctrl-b");
+    let state = bug_report(&otto);
+    let size = state["bug"]["report"]["size"].clone();
+    let point = |x: f64, y: f64| (size[0].as_f64().unwrap() * x, size[1].as_f64().unwrap() * y);
+    otto.user_drag(point(0.3, 0.3), point(0.6, 0.6));
+    otto.user_key("j u m p s enter");
+    let later = at(rect(&otto.call(json!({"cmd": "state"}))["bug"]["controls"]["bug:later"]), 0.5, 0.5);
+    otto.user_click(later);
+    let brief = otto.wait_for("the brief", |_| {
+        let dir = std::fs::read_dir(home.join("materials")).ok()?.flatten().next()?.path();
+        std::fs::read_to_string(dir.join("brief.md")).ok()
+    });
+    let line = |phase: &str| brief.lines().any(|l| l.starts_with("| -") && l.contains(&format!("s {anim} {phase}")));
+    assert!(line("start") && line("end"), "{anim}: {brief}");
+    assert!(!brief.contains("secretplan"), "a folder in the brief: {brief}");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_start() {

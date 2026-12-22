@@ -2042,7 +2042,7 @@ pub enum Action {
     /// picture of its own window, to file it as a task in a new worktree of its repository. The
     /// shell took the picture first (`picture`: there is one). `size`: the window's, in points;
     /// `controls` and `panes`: what the shell drew where, in points. `word`: letters and digits
-    /// the shell made up for its folder and fence. Only the user starts one, and only while
+    /// the shell made up for its folder and fence. `motion`: the animations just before. Only the user starts one, and only while
     /// `developer.ottospace_repo` is a checkout.
     BugStart {
         word: String,
@@ -2050,6 +2050,7 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        motion: Vec<crate::motion::Moment>,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -11089,8 +11090,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture } => {
-                self.bug_start(word, size, (controls, panes), picture, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion } => {
+                self.bug_start(word, size, (controls, panes), picture, motion, effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -17778,6 +17779,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                motion: Vec::new(),
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
