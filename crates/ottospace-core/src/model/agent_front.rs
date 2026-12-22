@@ -159,7 +159,7 @@ mod tests {
         let saved = vec![crate::agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.")];
         let dir = Some("/made/up/agents".to_string());
         m.update(Action::SetSavedAgents { saved, dir }.sent_by(Origin::System));
-        m.update(Action::AgentOpen { name: "@bob".into() }.sent_by(Origin::User));
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: false }.sent_by(Origin::User));
         let pane = m.focused.unwrap();
         (m, pane)
     }

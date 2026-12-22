@@ -1928,9 +1928,17 @@ impl Workspace {
                 let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
                 let time = time.map(ottospace_core::transcript::call_time);
                 let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
-                let row = match gist {
-                    Some(gist) => {
-                        let repo = self.repo_of(subject);
+                // A save to the agent's memory: what and where, its note's words when open.
+                let repo = self.repo_of(subject);
+                let memory = (tool == ottospace_core::memory::TOOL)
+                    .then(|| {
+                        let name = ottospace_core::chat_page::repo_name(repo.as_deref());
+                        ottospace_core::memory::row(detail.text(), name)
+                    })
+                    .flatten();
+                let row = match (memory, gist) {
+                    (Some((line, words)), _) => self.row(subject, key, id, mark, line, &words, time, cx),
+                    (None, Some(gist)) => {
                         let line = gist.line(repo.as_deref());
                         let words = match gist.kind {
                             gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
@@ -1996,7 +2004,7 @@ impl Workspace {
                         });
                         self.gist_row(subject, key, id, mark, head, body, time, cx)
                     }
-                    None => {
+                    (None, None) => {
                         let line = ottospace_core::chat_page::tool_line(tool, label);
                         self.row(subject, key, id, mark, line, detail.text(), time, cx)
                     }
@@ -4087,6 +4095,14 @@ impl Workspace {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
+                    }
+                    // A test run's: a memory row's act, never its words or where.
+                    if let Entry::Tool { tool, detail, .. } = &item.entry
+                        && test_run
+                        && tool == ottospace_core::memory::TOOL
+                        && let Some((line, _)) = ottospace_core::memory::row(detail.text(), None)
+                    {
+                        entry["memory"] = line.split(' ').next().unwrap_or_default().to_lowercase().into();
                     }
                     if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
                         entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });

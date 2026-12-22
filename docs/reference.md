@@ -805,7 +805,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
   note a page it read planted must not command later tasks). A routine's run, a remote worker's job and a
   dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
-  seconds and a save past 32 KB is refused. A memory file is never read as an agent.
+  seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
+  quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`), its
+  note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A

@@ -3208,7 +3208,10 @@ const MAKERS: &[Make] = &[
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
     },
-    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
+    |g| Action::AgentOpen {
+        name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into(),
+        memory: g.rng.coin(),
+    },
     |g| Action::AgentFold {
         name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),

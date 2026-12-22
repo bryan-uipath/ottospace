@@ -3257,9 +3257,11 @@ pub enum Action {
     /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
-    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
     AgentOpen {
         name: String,
+        memory: bool,
     },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
@@ -9188,7 +9190,7 @@ impl Model {
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
-            Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
             Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
@@ -17533,7 +17535,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
-            Action::AgentOpen { name: text() },
+            Action::AgentOpen { name: text(), memory: false },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },

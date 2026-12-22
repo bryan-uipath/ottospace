@@ -33293,6 +33293,75 @@ fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
     assert_eq!(keys(&otto), true, "the keyboard stays");
 }
 
+/// An agent's `agent_memory` calls in its transcript: each a quiet row of its own, a save's and a
+/// forget's, never their words in the state. Its Agents row's Memory opens its memory's file.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_memory_saves_are_quiet_rows_and_its_memory_opens_from_agents() {
+    let call = |id: &str, input: Value| {
+        let tool = "mcp__ottospace_task__agent_memory";
+        let content = json!([{"type": "tool_use", "id": id, "name": tool, "input": input}]);
+        json!({"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130007", "parent_tool_use_id": null,
+            "message": {"content": content}})
+        .to_string()
+    };
+    let result = |id: &str| {
+        let content =
+            json!([{"type": "tool_result", "tool_use_id": id, "is_error": false, "content": "made-up reply"}]);
+        json!({"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130007", "message": {"content": content}})
+            .to_string()
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let turn = [
+        call("toolu_a", json!({"note": "made-up note-7f3a", "key": "terse", "scope": "repo"})),
+        result("toolu_a"),
+        call("toolu_b", json!({"key": "terse"})),
+        result("toolu_b"),
+        done.to_string(),
+    ]
+    .join("\n");
+    let (root, _, env) = native_setup("memory-row", &[("turn1.jsonl", turn)], &[]);
+    let agents = root.join("home/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("bob.md"), "---\nrunner: claude\n---\nMade-up Bob.\n").unwrap();
+    let otto = launch_env("memory-row", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app @bob"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // A row each, the save's and the forget's, never folded into a group: drawn as rows.
+    let transcript = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    let acts = |t: &Value| -> Vec<Value> {
+        let entries = t["entries"].as_array().cloned().unwrap_or_default();
+        entries.into_iter().filter(|e| e["kind"] == "tool").map(|e| e["memory"].clone()).collect()
+    };
+    let shown = otto.wait_for("the memory rows", |o| Some(transcript(o)).filter(|t| acts(t).len() == 2));
+    assert_eq!(acts(&shown), [json!("remembered"), json!("forgot")], "{shown}");
+    assert!(shown["groups"].as_array().is_none_or(|g| g.is_empty()), "{shown}");
+    let rows = otto.controls().into_iter().filter(|(id, _)| id.starts_with("chat-row:1:")).count();
+    assert_eq!(rows, 2, "drawn as rows");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the note's words in the state");
+    // Bob's Memory, hovered and clicked as the user's: his memory's file, its source.
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    let last = std::cell::Cell::new(None);
+    let word = otto.wait_for("Memory at rest", |o| {
+        let now = o.control_opt("agent-memory:@bob")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    assert!(
+        otto.control_opt("agent-memory:dispatcher").is_none() && otto.control_opt("agent-memory:briefer").is_none()
+    );
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": word[0], "y": word[1], "as": "user"}));
+    otto.user_click(word);
+    let file = json!({"type": "file", "path": agents.join("bob.memory.md").to_str().unwrap()});
+    otto.wait_for("Bob's memory", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == file).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {

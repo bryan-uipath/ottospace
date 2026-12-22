@@ -1004,6 +1004,11 @@ fn icon(tool: &str, gist: Option<&Gist>, edits: bool) -> Icon {
     }
 }
 
+/// A repository's name from its path: `/code/app` → `app`.
+pub fn repo_name(repo: Option<&str>) -> Option<&str> {
+    repo.and_then(|path| path.trim_end_matches('/').rsplit('/').next()).filter(|name| !name.is_empty())
+}
+
 fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
     let Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } = &item.entry else {
         return None;
@@ -1021,9 +1026,19 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         }
         None => (clean(&tool_line(tool, label)), None, false),
     };
+    // A save to the agent's memory: what and where, its note's words when open.
+    let memory =
+        (tool == crate::memory::TOOL).then(|| crate::memory::row(detail.text(), repo_name(look.repo))).flatten();
+    let (words, code, mono) = match &memory {
+        Some((line, _)) => (line.clone(), None, false),
+        None => (words, code, mono),
+    };
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
-    let input = open.then(|| command.clone().unwrap_or_else(|| clean(detail.text())));
+    let input = match memory {
+        Some((_, words)) => open.then(|| clean(&words)),
+        None => open.then(|| command.clone().unwrap_or_else(|| clean(detail.text()))),
+    };
     let output = output.as_ref().filter(|_| open && command.is_some()).map(|output| {
         let printed = transcript::details(output.text());
         transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
@@ -2787,6 +2802,35 @@ mod tests {
         assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn a_memory_save_is_its_own_quiet_row_its_words_shown_open() {
+        let mut t = Transcript::default();
+        let note = json!({"note": "tests run with --locked", "key": "tests", "scope": "repo"});
+        let events = [
+            start("a", "Bash", json!({"command": "ls"}), None),
+            end("a", false),
+            start("m", crate::memory::TOOL, note, None),
+            end("m", false),
+            start("b", "Bash", json!({"command": "pwd"}), None),
+            end("b", false),
+        ];
+        for event in events {
+            t.fold(event, 1);
+        }
+        // Never folded into a run of calls: a row of its own, the repository's name, no words.
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["call", "call", "call"]);
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(
+            (saved.words.as_str(), saved.code.as_deref(), saved.input.as_deref()),
+            ("Remembered · r", None, None)
+        );
+        // Opened: the note's words.
+        let view = super::view(&t, &look(&|_| false, &|_| true));
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(saved.input.as_deref(), Some("tests run with --locked"));
     }
 
     #[test]
