@@ -65,7 +65,7 @@ impl Model {
 
     /// `task` may film `pane` now: its own workspace's terminal, or web page at See or more.
     fn recordable(&self, pane: PaneId, task: TaskId) -> Result<(), String> {
-        self.pane_access(pane, Caller::Task(task))?;
+        self.pane_reads(pane, Caller::Task(task))?;
         match self.pane(pane).map(|p| &p.kind) {
             Some(Kind::Terminal) => Ok(()),
             Some(Kind::Web { .. }) => {

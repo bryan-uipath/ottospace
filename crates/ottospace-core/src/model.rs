@@ -20148,6 +20148,74 @@ mod tests {
         assert_eq!((m.keyboard_web(), m.active), (None, active));
     }
 
+    /// The robot on a terminal: See by default, See and act in one the agent opened (for that task
+    /// alone), and the user's pick over both, for every client, with a pass or none.
+    #[test]
+    fn the_users_level_on_a_terminal_says_what_agents_do_there() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let task = add_task(&mut m, "fix login", State::Running);
+        let agent = Caller::Task(task);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let users = m.focused.expect("the user's terminal");
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&own, _) = m.agent.terminals.first_key_value().expect("opened");
+        // (reads, types) for `caller`.
+        let may = |m: &Model, pane, caller| (m.pane_reads(pane, caller).is_ok(), m.pane_types(pane, caller).is_ok());
+        assert_eq!((m.agent.level(users), m.agent.level(own)), (Level::See, Level::Act));
+        assert_eq!((may(&m, users, agent), may(&m, own, agent)), ((true, false), (true, true)));
+        assert_eq!(may(&m, users, Caller::Anyone), (true, true), "no pick, no pass: as ever");
+        // The key and the tab go by the terminals they reach.
+        assert!(m.key_access(agent).is_ok() && m.key_types(agent).is_err() && m.tab_closes(None, agent).is_err());
+        // Nor a × by its sneak label; any other control, yes.
+        let tab = m.tabs[m.active].id;
+        for id in [format!("close:{users}"), format!("pane-tab-close:{users}"), format!("tab-close:{tab}")] {
+            assert!(m.control_access(&id, agent).is_err() && m.control_access(&id, Caller::Anyone).is_ok(), "{id}");
+        }
+        assert!(
+            m.control_access(&format!("close:{own}"), agent).is_ok() && m.control_access("status:apps", agent).is_ok()
+        );
+        // Only the user picks, and the pick is every client's.
+        let set = |pane, level| Action::AgentLevel { pane: Some(pane), level };
+        assert!(m.refusal(&set(users, Level::Act), Origin::Socket).is_some());
+        m.update(set(users, Level::Act).sent_by(Origin::User));
+        assert_eq!((may(&m, users, agent), m.terminal_type_access(users, agent)), ((true, true), Ok(task)));
+        assert!(m.key_types(agent).is_ok() && m.tab_closes(None, agent).is_ok());
+        for pane in [users, own] {
+            m.update(set(pane, Level::See).sent_by(Origin::User));
+            assert_eq!((may(&m, pane, agent), may(&m, pane, Caller::Anyone)), ((true, false), (true, false)));
+            m.update(set(pane, Level::Off).sent_by(Origin::User));
+            assert_eq!((may(&m, pane, agent), may(&m, pane, Caller::Anyone)), ((false, false), (false, false)));
+            assert!(m.pane_record_check(pane, task).is_err());
+        }
+        // A terminal is no app: its text is `capture`'s, at any level.
+        m.update(set(users, Level::Act).sent_by(Origin::User));
+        let read = m.app_access(users, agent, crate::agent_mode::AppUse::Read, 0);
+        assert!(read.is_err_and(|why| why.contains("not an app")));
+        // `agent_mode` is the app panes' default, never a terminal's.
+        m.agent.default = Level::Off;
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        assert_eq!(m.focused.map(|pane| m.agent.level(pane)), Some(Level::See));
+    }
+
+    /// Another task's agent at a terminal it did not open reads it alone, in the workspace they share.
+    #[test]
+    fn a_terminal_one_task_opened_is_at_see_for_another() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&own, _) = m.agent.terminals.first_key_value().expect("opened");
+        m.agent.terminals.insert(own, other);
+        assert!(m.pane_reads(own, Caller::Task(task)).is_ok() && m.pane_types(own, Caller::Task(task)).is_err());
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let pane = view.tabs.iter().flat_map(|tab| &tab.panes).find(|pane| pane.id == own).expect("listed");
+        assert_eq!(pane.grant.map(|grant| grant.level), Some(Level::See));
+    }
+
     /// A task's agent's `terminal_open`: in its own workspace, the keyboard where it was, at most
     /// `TERMINALS_MOST`; `terminal_type` reaches those alone, never the user's terminal beside them.
     #[test]
@@ -20786,7 +20854,10 @@ mod tests {
         let act = Grant { level: Level::Act };
         // Its conversation's pane too.
         let talk = (2, Kind::Conversation { subject: Subject::Task(task) }, None);
-        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None), talk]);
+        assert_eq!(
+            panes,
+            [(slack, app(1), Some(act)), (shell, Kind::Terminal, Some(Grant { level: Level::See })), talk]
+        );
         assert!(view.elsewhere.is_empty(), "no other workspace yet");
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));

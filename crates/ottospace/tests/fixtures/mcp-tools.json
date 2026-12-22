@@ -699,7 +699,7 @@
     },
     {
       "name": "terminal_type",
-      "description": "Type into a terminal you opened with terminal_open, as the user's shell. End a command with a newline.",
+      "description": "Type into a terminal you opened with terminal_open, or one at See and act, as the user's shell. End a command with a newline.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -4604,7 +4604,12 @@ fn check(m: &Model) -> Result<(), String> {
         // Every app pane is at the user's pick, else the default, for every task; never above its profile's cap.
         for (pane, grant) in &m.agent.panes {
             let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
-            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default).min(cap);
+            let default = match m.pane(*pane).map(|pane| &pane.kind) {
+                Some(Kind::Terminal) if m.agent.terminals.contains_key(pane) => crate::agent_mode::Level::Act,
+                Some(Kind::Terminal) => crate::agent_mode::Level::See,
+                _ => m.agent.default,
+            };
+            let want = m.agent.chosen.get(pane).copied().unwrap_or(default).min(cap);
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");

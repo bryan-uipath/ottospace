@@ -292,7 +292,7 @@ impl Binding {
             B::GoBack => "Back / forward through workspaces visited",
             B::CaptureKey => "Capture, from any app",
             B::Transcribe => "Transcribe the pane / stop",
-            B::AgentMenu => "What the task may do in the app pane",
+            B::AgentMenu => "What tasks may do in the app, page or terminal",
             B::Copy => "Copy",
             B::Paste => "Paste",
             B::VisualMode => "Select text with keys",

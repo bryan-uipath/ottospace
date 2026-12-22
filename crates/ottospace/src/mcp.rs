@@ -251,7 +251,7 @@ const TOOLS: [Tool; 47] = [
     },
     Tool {
         name: "terminal_type",
-        about: "Type into a terminal you opened with terminal_open, as the user's shell. End a command with a newline.",
+        about: "Type into a terminal you opened with terminal_open, or one at See and act, as the user's shell. End a command with a newline.",
         cmd: Some("terminal_type"),
         args: &[PANE, ("text", "string", "max 4000 chars", true)],
     },

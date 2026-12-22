@@ -257,8 +257,10 @@ fn restored_panes(mark: &TabRecord, saved: &TabRecord, link: &[(u32, u32)], live
     let once = |pairs: &[(u32, PaneId)], (id, pane): (u32, PaneId)| {
         pairs.iter().filter(|(other, now)| *other == id || *now == pane).count() == 1
     };
+    // A terminal is its own again, by its link: nothing else fills its pane.
+    let shell = |pane: &PaneRecord| !link.is_empty() && pane.kind == RecordKind::Terminal;
     (pairs.iter().copied())
-        .filter(|(id, _)| recorded(*id).is_some_and(alone))
+        .filter(|(id, _)| recorded(*id).is_some_and(|pane| shell(pane) || alone(pane)))
         .filter(|pair| once(&pairs, *pair))
         .collect()
 }
@@ -1963,6 +1965,45 @@ mod tests {
             let kept: Vec<bool> = record.panes.iter().map(|pane| pane.extra.contains_key(KEY)).collect();
             assert_eq!(kept, [false, false, slack], "swapped {swapped}, older {older}");
         }
+    }
+
+    /// A terminal's level the user picked comes back with it over a restart; one not picked is not kept.
+    #[test]
+    fn a_terminals_kept_level_comes_back() {
+        use crate::agent_mode::{KEY, Level};
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let private = m.focused.unwrap_or_default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::AgentLevel { pane: Some(private), level: Level::Off });
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let kept = file.tabs.iter().flat_map(|saved| &saved.tab.panes).filter(|pane| pane.extra.contains_key(KEY));
+        assert_eq!(kept.count(), 1);
+        let (r, _) = restored(&m, file, &[], false);
+        let mut levels: Vec<Level> = r.agent.panes.values().map(|grant| grant.level).collect();
+        levels.sort();
+        assert_eq!(levels, [Level::Off, Level::See]);
+    }
+
+    /// A terminal's level picked after a restart is its tab mark's too.
+    #[test]
+    fn a_tab_marks_terminal_keeps_a_level_picked_after_a_restart() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        for _ in 0..2 {
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        }
+        m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid: "m1".into(), cwds: Vec::new() });
+        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
+        let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
+        let mut fresh = Model::default();
+        fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
+        fresh.update(restore(file).sent_by(Origin::System));
+        let second = fresh.tab_leaves()[0][1];
+        fresh.update(Action::AgentLevel { pane: Some(second), level: Level::Off });
+        let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
+        let kept: Vec<Option<Level>> = record.panes.iter().map(|pane| pane.kept_level()).collect();
+        assert_eq!(kept, [None, Some(Level::Off)]);
     }
 
     /// Over a restart only a level the user picked is kept, and read back it is the pane's again

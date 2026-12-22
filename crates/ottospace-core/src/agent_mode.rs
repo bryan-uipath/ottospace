@@ -15,9 +15,17 @@ pub const USERS_ALONE: &str = "only the user lets a task see an app";
 /// Why a client's record of an app's use is refused.
 pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
-pub const FOCUS_APP: &str = "focus an app pane to set what its task may do there";
+pub const FOCUS_APP: &str = "focus an app, web or terminal pane to set what tasks may do there";
 /// What See and act grants on an app's window.
 pub const ACT_APP: &str = "A task may also press its controls and set its text fields";
+/// What See and act grants on a terminal.
+pub const ACT_TERMINAL: &str = "Tasks of this workspace may also type into it and close it";
+/// See and act by default, on a terminal an agent opened: that agent's alone.
+pub const ACT_OPENER: &str = "Only the agent that opened it may type into it and close it";
+/// The same in the robot's menu, where a pick widens it.
+pub const ACT_OPENER_MENU: &str = "Now only for the agent that opened it; choose it for every task here";
+/// Why a terminal takes no typing: the user's terminal, or one the user set to See.
+pub const TERMINAL_SEE_ONLY: &str = "type into a terminal you opened (terminal_open), or ask the user to run it there";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
     "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
@@ -75,9 +83,10 @@ impl Level {
     }
 }
 
-/// A pane agent mode grants: an app's window, or a web page (`Kind::Web`).
+/// A pane agent mode grants: an app's window, a web page (`Kind::Web`), or a terminal.
 pub fn grantable(kind: &crate::model::Kind) -> bool {
-    matches!(kind, crate::model::Kind::App { .. } | crate::model::Kind::Web { .. })
+    use crate::model::Kind;
+    matches!(kind, Kind::App { .. } | Kind::Web { .. } | Kind::Terminal)
 }
 
 /// What a task did, or asked to do, in an app pane.
@@ -374,8 +383,8 @@ pub struct AgentMode {
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
-    /// The terminals a task's agent opened (`terminal_open`), by the task: the only ones it types into
-    /// with `terminal_type`.
+    /// The terminals a task's agent opened (`terminal_open`), by the task: at See and act for it
+    /// unless the user picked a level.
     #[serde(skip)]
     pub terminals: BTreeMap<PaneId, TaskId>,
     /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so

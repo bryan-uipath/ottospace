@@ -10,8 +10,8 @@ those tools, see "No MCP?" at the end.
 
 ## Rules
 
-- **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app or web
-  pane's grant, and other workspaces' app and web panes under `elsewhere`.
+- **Start with `workspace`.** Pane ids come from it: your task's tabs and panes, each app, web or
+  terminal pane's grant, and other workspaces' app and web panes under `elsewhere`.
 - **Take the user to a pane.** When asked, use `workspace` and, for web pages, `app_read`
   to find matches. Call `pane_focus` with one to eight distinct pane IDs. The user picks the
   destination. The reply is the one-based choice, their own words or a decline. Do not send
@@ -44,6 +44,9 @@ those tools, see "No MCP?" at the end.
   unless they changed it), for every task, in any workspace; the user may turn one pane down with
   the robot in its header. Refused because it is Off: ask the user (the robot, or ⌘⌃V on that pane);
   never ask for See and act.
+- **A terminal has a level too**, on the same robot: See by default in your own workspace (`capture`,
+  `wait`), See and act in one you opened, the user's pick over both. Below See and act you type into
+  none and close none: open your own.
 - **A terminal's text is the user's.** It may show secrets. `capture` one only when your task needs
   it, and do not quote or store the rest.
 - **Look through ottospace, not around it.** To see what the user works on, use `workspace`,
@@ -99,8 +102,8 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
   line, which starts with the prompt, then does not match.
 - `terminal_open` opens a terminal beside your conversation, for a command the user should watch (a
   server, a long run); your own shell does the rest. It starts in the folder your task works in: the
-  reply's `cwd`. Run only what the user's task needs. `terminal_type` types into those terminals alone,
-  never one of the user's; the newline runs the command, and `\u0003` is ⌃C. At most five are open.
+  reply's `cwd`. Run only what the user's task needs. `terminal_type` types into those
+  terminals, and into one of the user's only if its `grant` is `act`; the newline runs the command, and `\u0003` is ⌃C. At most five are open.
 - `pane_snapshot` is a PNG; `pane_record_start` films to an mp4 until the stop, the cap or the user's
   ■. Copy either elsewhere to keep it.
 - `open_file` shows the user a file in a pane beside your conversation, the keyboard left where it
