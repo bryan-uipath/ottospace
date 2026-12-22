@@ -19,6 +19,7 @@ use ottospace_core::marks::Field;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
+use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::{SECTIONS, SPLITS, Workspace, control};
@@ -225,7 +226,13 @@ impl Workspace {
 
     /// The `sneak` request: the mode is on when it replies, with the labels of a frame painted
     /// after the request came. It never replies with the controls of an earlier frame.
-    pub(crate) fn serve_sneak(&mut self, reply: Sender<String>, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn serve_sneak(
+        &mut self,
+        reply: Sender<String>,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         // The request before this one (a split, a section) may not be painted yet: draw.
         let seen = self.controls.frame();
         cx.notify();
@@ -252,7 +259,7 @@ impl Workspace {
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
                     // In a test run, once the labels are drawn too.
-                    Some(_) => this.answer(reply, window, cx),
+                    Some(_) => this.answer(reply, caller, window, cx),
                     None => {
                         let why = refused.unwrap_or(
                             "sneak mode starts from normal, list or talk mode: leave the app or close the box",

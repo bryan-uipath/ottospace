@@ -1319,7 +1319,7 @@ struct Workspace {
     drawn_seq: u64,
     settles: bool,
     /// Replies waiting for that frame: (since when, where the reply goes).
-    settling: Vec<(Instant, Sender<String>)>,
+    settling: Vec<(Instant, Sender<String>, Caller)>,
     /// Time building the pinned or overlay sidebar this frame.
     sidebar_build: Cell<(Option<Section>, u64)>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
@@ -3919,12 +3919,15 @@ impl Workspace {
 
     /// Replies with the state. In a test run, not before a frame has drawn every action so far,
     /// so the bounds in the reply are of the new layout, never the one before it.
-    fn answer(&mut self, reply: Sender<String>, window: &Window, cx: &mut Context<Self>) {
+    /// `caller`: a task's agent's is without the text of terminals not its own (`withhold`).
+    fn answer(&mut self, reply: Sender<String>, caller: Caller, window: &Window, cx: &mut Context<Self>) {
         if self.settles && (self.drawn_seq < self.seq || self.toast.moves() || self.notice_changed()) {
-            self.settling.push((Instant::now(), reply));
+            self.settling.push((Instant::now(), reply, caller));
             cx.notify();
         } else {
-            let _ = reply.send(self.snapshot(window, cx));
+            let mut state = self.state(window, cx);
+            self.withhold(&mut state, caller);
+            let _ = reply.send(state.to_string());
         }
     }
 
@@ -3937,10 +3940,11 @@ impl Workspace {
         let drawn = self.drawn_seq >= self.seq && !self.toast.moves() && !self.notice_changed();
         let (due, waiting) = std::mem::take(&mut self.settling)
             .into_iter()
-            .partition(|(since, _)| drawn || now || since.elapsed() >= SETTLE_LIMIT);
+            .partition(|(since, ..)| drawn || now || since.elapsed() >= SETTLE_LIMIT);
         self.settling = waiting;
-        for (since, reply) in due {
+        for (since, reply, caller) in due {
             let mut state = self.state(window, cx);
+            self.withhold(&mut state, caller);
             if !drawn {
                 state["stale"] = serde_json::json!(true);
                 let fields = serde_json::json!({ "what": "settle", "seq": self.seq, "drawn": self.drawn_seq });
@@ -3948,6 +3952,27 @@ impl Workspace {
             }
             state["frame"]["waited_ms"] = serde_json::json!(since.elapsed().as_millis() as u64);
             let _ = reply.send(state.to_string());
+        }
+    }
+
+    /// Takes from a task's agent's `state` what `capture` refuses it: the text of terminals outside its
+    /// workspace, and of other conversations' terminal views. Each says `withheld`.
+    fn withhold(&self, state: &mut serde_json::Value, caller: Caller) {
+        if caller == Caller::Anyone {
+            return;
+        }
+        let blank = |terminal: &mut serde_json::Value| {
+            terminal["lines"] = serde_json::json!([]);
+            terminal["selection"] = serde_json::Value::Null;
+            terminal["styled"] = serde_json::Value::Null;
+            terminal["withheld"] = serde_json::json!(true);
+        };
+        for id in self.terminals.keys().filter(|id| self.model.pane_access(**id, caller).is_err()) {
+            state["terminals"].get_mut(id.to_string()).map(blank);
+        }
+        let own = |subject: &ottospace_core::talk::Subject| matches!(caller, Caller::Task(task) if subject.task() == Some(task));
+        for subject in self.drawer.agents.keys().filter(|subject| !own(subject)) {
+            state["drawer"]["agents"].get_mut(talk::key(subject)).map(blank);
         }
     }
 
@@ -3962,14 +3987,15 @@ impl Workspace {
                 let _ = reply.send(control::error(why));
                 continue;
             }
+            let caller = self.caller(pass.as_ref());
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
             if let Request::Key { keys, by, repeat } = &request {
                 let parsed: Result<Vec<Keystroke>, _> = keys.split_whitespace().map(Keystroke::parse).collect();
                 match parsed {
-                    Ok(keystrokes) if *repeat => self.hold(keystrokes, sender(by), reply, window, cx),
-                    Ok(keystrokes) => self.press(keystrokes, sender(by), reply, window, cx),
+                    Ok(keystrokes) if *repeat => self.hold(keystrokes, sender(by), caller, reply, window, cx),
+                    Ok(keystrokes) => self.press(keystrokes, sender(by), caller, reply, window, cx),
                     Err(err) => drop(reply.send(control::error(&err.to_string()))),
                 }
                 continue;
@@ -4059,7 +4085,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.inject(events, origin, reply, window, cx);
+                self.inject(events, origin, caller, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -4094,18 +4120,29 @@ impl Workspace {
                     }
                 }
                 Request::Type { pane, text } => {
-                    match pane.or(self.model.focused).and_then(|id| self.terminals.get(&id)) {
-                        Some(terminal) => terminal.write(text.into_bytes()),
+                    let id = pane.or(self.model.focused);
+                    match id.and_then(|id| Some((id, self.terminals.get(&id)?))) {
+                        Some((id, terminal)) => match self.model.pane_access(id, caller) {
+                            Ok(()) => terminal.write(text.into_bytes()),
+                            Err(why) => failure = Some(why),
+                        },
                         None => failure = Some("no terminal pane to type into".into()),
                     }
                     None
                 }
-                Request::Close { pane } => Some(Action::Close { pane }),
+                Request::Close { pane } => {
+                    let id = pane.or(self.model.focused).filter(|id| self.model.pane(*id).is_some());
+                    failure = id.and_then(|id| self.model.pane_access(id, caller).err());
+                    failure.is_none().then_some(Action::Close { pane })
+                }
                 Request::Focus { pane } => Some(Action::Focus { pane }),
                 Request::FocusDir { dir } => Some(Action::FocusDir { dir }),
                 Request::FocusCycle { delta } => Some(Action::FocusCycle { delta }),
                 Request::Resize { dir } => Some(Action::Resize { dir }),
-                Request::Swap { dir } => Some(Action::SwapDir { dir }),
+                Request::Swap { dir } => {
+                    failure = self.model.key_access(caller).err();
+                    failure.is_none().then_some(Action::SwapDir { dir })
+                }
                 Request::MovePane { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
                     failure = Some(format!("no pane {pane}"));
                     None
@@ -4114,7 +4151,13 @@ impl Workspace {
                     failure = Some(format!("no tab at place {tab} on the tab bar"));
                     None
                 }
-                Request::MovePane { pane, tab } => Some(Action::MovePane { pane, tab }),
+                // Its own pane into its own tab: another's brought in would be its to read and type into.
+                Request::MovePane { pane, tab } => {
+                    let from =
+                        pane.map_or_else(|| self.model.key_access(caller), |id| self.model.pane_access(id, caller));
+                    failure = from.and_then(|()| self.model.tab_access(Some(tab), caller)).err();
+                    failure.is_none().then_some(Action::MovePane { pane, tab })
+                }
                 Request::Equalize => Some(Action::Equalize),
                 Request::DropPane { source, target, .. } if source == target => {
                     failure = Some("a pane cannot be dropped on itself".into());
@@ -4126,7 +4169,11 @@ impl Workspace {
                     failure = Some(format!("no pane {source} or no pane {target}"));
                     None
                 }
-                Request::DropPane { source, target, zone } => Some(Action::DropPane { source, target, zone }),
+                Request::DropPane { source, target, zone } => {
+                    let access = |pane| self.model.pane_access(pane, caller);
+                    failure = access(source).and_then(|()| access(target)).err();
+                    failure.is_none().then_some(Action::DropPane { source, target, zone })
+                }
                 Request::Fit { pane } => {
                     failure = self.model.fit_refusal(pane);
                     failure.is_none().then_some(Action::Fit { pane })
@@ -4174,7 +4221,10 @@ impl Workspace {
                 Request::SelectSpace { index } => Some(Action::SpaceSelect { index }),
                 Request::HideSpace { index } => Some(Action::SpaceHide { index }),
                 Request::OpenSpace { space } => Some(Action::SpaceOpen { space }),
-                Request::CloseTab { index } => Some(Action::CloseTab { index }),
+                Request::CloseTab { index } => {
+                    failure = self.model.tab_access(index, caller).err();
+                    failure.is_none().then_some(Action::CloseTab { index })
+                }
                 Request::PickerQuery { query } => Some(Action::PickerQuery { query }),
                 Request::PickerMove { delta } => Some(Action::PickerMove { delta }),
                 Request::PickerChoose { .. } if self.model.picker.is_none() => {
@@ -4920,7 +4970,7 @@ impl Workspace {
                     None
                 }
                 Request::Sneak => {
-                    self.serve_sneak(reply, window, cx);
+                    self.serve_sneak(reply, caller, window, cx);
                     continue;
                 }
                 Request::SneakAppTree { window: frame, crop, content, tree } => {
@@ -5370,7 +5420,7 @@ impl Workspace {
             }
             match failure {
                 Some(message) => drop(reply.send(control::error(&message))),
-                None => self.answer(reply, window, cx),
+                None => self.answer(reply, caller, window, cx),
             }
         }
     }
@@ -5638,6 +5688,12 @@ impl Workspace {
         .detach();
     }
 
+    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or a task's agent's while the
+    /// user is in a pane not its own.
+    fn client_key_refusal(&self, key: &Keystroke, caller: Caller) -> Option<String> {
+        self.key_refusal(key).map(str::to_string).or_else(|| self.model.key_access(caller).err())
+    }
+
     /// Why a client's key is not pressed: under the user's labels it types a label or leaves,
     /// and nothing else (its ⌘ shortcut would end the mode, and the user's next letter reach a
     /// terminal); under the quit question it answers (↵, Q, Esc), and nothing else.
@@ -5693,6 +5749,7 @@ impl Workspace {
         &self,
         keystrokes: Vec<Keystroke>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5707,7 +5764,7 @@ impl Workspace {
             for keystroke in keystrokes {
                 let was = labelled(cx);
                 if client {
-                    refused = this.read_with(cx, |this, _| this.key_refusal(&keystroke)).unwrap_or(None);
+                    refused = this.read_with(cx, |this, _| this.client_key_refusal(&keystroke, caller)).unwrap_or(None);
                 }
                 if refused.is_some() {
                     break;
@@ -5733,8 +5790,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.swap_origin(before.unwrap_or(Origin::User));
                 match refused {
-                    Some(why) => drop(reply.send(control::error(why))),
-                    None => this.answer(reply, window, cx),
+                    Some(why) => drop(reply.send(control::error(&why))),
+                    None => this.answer(reply, caller, window, cx),
                 }
             });
         });
@@ -5749,6 +5806,7 @@ impl Workspace {
         &self,
         keystrokes: Vec<Keystroke>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5762,7 +5820,7 @@ impl Workspace {
             for key in keystrokes {
                 let was = this.read_with(cx, |this, _| this.model.sneak.is_some()).unwrap_or(false);
                 if origin == Origin::Socket {
-                    refused = this.read_with(cx, |this, _| this.key_refusal(&key).map(String::from)).unwrap_or(None);
+                    refused = this.read_with(cx, |this, _| this.client_key_refusal(&key, caller)).unwrap_or(None);
                 }
                 // A frame first, as between a press and its repeat: the keys go to what it drew.
                 if refused.is_some() || cx.update(|window, cx| window.draw(cx).clear()).is_err() {
@@ -5790,7 +5848,7 @@ impl Workspace {
             let _ = this.update(cx, |this, _| drop(this.swap_origin(before.unwrap_or(Origin::User))));
             match refused {
                 Some(why) => drop(reply.send(control::error(&why))),
-                None => drop(this.update_in(cx, |this, window, cx| this.answer(reply, window, cx))),
+                None => drop(this.update_in(cx, |this, window, cx| this.answer(reply, caller, window, cx))),
             }
         })
         .detach();
@@ -5826,7 +5884,7 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
+                this.inject(vec![up], Origin::Socket, Caller::Anyone, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -5840,6 +5898,7 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5875,7 +5934,7 @@ impl Workspace {
                 this.swap_origin(before.unwrap_or(Origin::User));
             });
             match made {
-                true => drop(this.update_in(cx, |this, window, cx| this.answer(reply, window, cx))),
+                true => drop(this.update_in(cx, |this, window, cx| this.answer(reply, caller, window, cx))),
                 false => drop(reply.send(control::error("the pointer event could not be made"))),
             }
         })

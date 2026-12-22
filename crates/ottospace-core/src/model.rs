@@ -20737,6 +20737,16 @@ mod tests {
         let theirs = m.pane_access(elsewhere, Caller::Task(task));
         assert!(theirs.is_err_and(|why| why.contains("not in task")), "a pane of another workspace");
         assert_eq!(m.pane_access(elsewhere, Caller::Anyone), Ok(()));
+        // Its keys and `close_tab`: the user is in the other workspace's pane and tab.
+        assert_eq!(m.focused, Some(mail));
+        assert!(m.key_access(Caller::Task(task)).is_err() && m.key_access(Caller::Unknown).is_err());
+        assert_eq!(m.key_access(Caller::Anyone), Ok(()));
+        assert!(m.tab_access(None, Caller::Task(task)).is_err_and(|why| why.contains("not in task")));
+        assert_eq!((m.tab_access(None, Caller::Anyone), m.tab_access(Some(0), Caller::Task(task))), (Ok(()), Ok(())));
+        // Nor while something over it has the keys: ⌘W would still close it.
+        m.update(Action::ToggleKeys);
+        assert!(m.key_access(Caller::Task(task)).is_err());
+        m.update(Action::ToggleKeys);
         assert_eq!(m.pane_access(shell, Caller::Unknown), Err(STALE_PASS.into()));
         // `open_file`: a task's agent's goes to its workspace, beside its own panes alone.
         assert_eq!(m.file_owner(Caller::Task(task), Some(shell)), Ok(Some(task)));
