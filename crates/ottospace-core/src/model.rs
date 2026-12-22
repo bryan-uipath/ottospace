@@ -1595,13 +1595,19 @@ pub enum Action {
         by: Box<crate::settings::Provider>,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
-    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    /// The user's Connect…, New… or ⋯ (Delete): it asks to confirm; `None`: Cancel.
     HostAsk {
-        host: Option<crate::hosts::HostId>,
+        ask: Option<crate::hosts::Ask>,
     },
-    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
-    HostConnect {
-        host: crate::hosts::HostId,
+    /// The user's yes to the confirm on show: `ottospace-worker` installed over SSH, paired and
+    /// started; a machine made; or one deleted.
+    HostDo {
+        ask: crate::hosts::Ask,
+    },
+    /// How a making or a deletion ended. The shell's alone.
+    HostDone {
+        ask: crate::hosts::Ask,
+        result: Result<(), String>,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
     HostStepped {
@@ -4363,7 +4369,8 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4670,6 +4677,8 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            // A command begun ends, the flag on or off.
+            Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4684,7 +4693,7 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5413,6 +5422,16 @@ pub enum Effect {
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
+    },
+    /// The user's Create: the provider's `create` run (`Action::HostDone`).
+    HostCreate {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
+    HostDelete {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
     },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
@@ -11731,7 +11750,8 @@ impl Model {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -11921,7 +11941,9 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
-            self.hosts = Default::default();
+            // A making or a deletion goes on: its end is still told.
+            let was = std::mem::take(&mut self.hosts);
+            (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -12002,6 +12024,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its machine is being deleted: no task starts there.
+            Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
             // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
             // the same job, which the worker's journal runs once.
@@ -17380,7 +17404,8 @@ mod tests {
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
-        Action::HostConnect { .. },
+        Action::HostDo { .. },
+        Action::HostDone { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -18078,8 +18103,9 @@ mod tests {
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
-            Action::HostAsk { host: None },
-            Action::HostConnect { host: host.clone() },
+            Action::HostAsk { ask: None },
+            Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
@@ -18871,13 +18897,14 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29432,13 +29459,14 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }

@@ -36,6 +36,7 @@ use ottospace_core::edit::{self, Edit};
 use ottospace_core::features::Feature;
 use ottospace_core::fill;
 use ottospace_core::hosted::{self as hosting, Click};
+use ottospace_core::hosts::Ask;
 use ottospace_core::key_use::{Binding, Line};
 use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
@@ -3163,6 +3164,10 @@ impl Workspace {
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
                 Effect::HostsRead { provider, by } => self.workers.hosts.list(provider.clone(), by.clone()),
+                Effect::HostCreate { provider, by } => {
+                    self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
+                }
+                Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
