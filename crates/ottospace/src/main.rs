@@ -1175,8 +1175,8 @@ fn keymap() -> Vec<KeyBinding> {
 /// What a socket call files once its tags are read.
 enum Filing {
     /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs. `by`:
-    /// the task whose agent sent it.
-    Line { open: bool, body: Option<String>, by: Option<TaskId> },
+    /// the task whose agent sent it. `suggest`: its `machine`, checked once read, a chip on it.
+    Line { open: bool, body: Option<String>, by: Option<TaskId>, suggest: Option<String> },
     /// `task_add`: its `agent` and `skills` are checked against the names read.
     Task { title: String, priority: u8, state: State, tab: Option<u32>, assign: Assign },
 }
@@ -1571,7 +1571,7 @@ struct Workspace {
     filing: Vec<(u64, Filing, Sender<String>)>,
     /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
     /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
-    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>)>,
+    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>, Option<u64>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -3024,7 +3024,7 @@ impl Workspace {
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
-                Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
+                Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3449,16 +3449,18 @@ impl Workspace {
                 }
                 continue;
             }
-            if let Some(at) = self.ask_filing.iter().position(|(number, _)| *number == call) {
-                let (_, ask) = self.ask_filing.remove(at);
+            if let Some(at) = self.ask_filing.iter().position(|(number, ..)| *number == call) {
+                let (_, ask, route) = self.ask_filing.remove(at);
                 let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
                 let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
-                let before = self.model.tasks.list.len();
                 self.dispatch(filed, Origin::System, window, cx);
                 // The new task, for the ask it came from: its preamble names it.
-                let new = self.model.tasks.list.get(before).map(|task| task.id);
-                if let (Some(ask), Some(task)) = (ask, new) {
+                if let (Some(ask), Some(task)) = (ask, self.model.line_filed()) {
                     self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
+                }
+                // On the worker the user sent it to.
+                if let Some(route) = route {
+                    self.dispatch(Action::AskRouted { route }, Origin::System, window, cx);
                 }
                 cx.notify();
                 continue;
@@ -3471,8 +3473,21 @@ impl Workspace {
             // has none: only the user links a tab to a task.
             let mut opened = None;
             let refused = match filing {
-                Filing::Line { open, body, by } => {
+                Filing::Line { open, body, by, suggest } => {
+                    // A machine is only suggested: no client routes a task (plan rule 7). Checked
+                    // with the names just read, as the line is filed.
+                    let suggest = match suggest.map(|name| self.model.suggest_check(&line, &name, &known)) {
+                        Some(Err(why)) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                        checked => checked.and_then(Result::ok),
+                    };
                     self.dispatch(Action::TaskFromLine { line, known, open, body, by }, Origin::Socket, window, cx);
+                    // Where its agent would have it run: a chip the user picks, never a move.
+                    if let (Some(machine), Some(task)) = (suggest, self.model.line_filed()) {
+                        self.dispatch(Action::TaskSuggest { task, machine }, Origin::Socket, window, cx);
+                    }
                     opened = open.then(|| {
                         self.model.tasks.list.get(before).is_some_and(|t| self.model.tab_task() == Some(t.id))
                     });
@@ -3532,14 +3547,14 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>) {
+    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>, route: Option<u64>) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
         self.calls += 1;
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
-        self.ask_filing.push((self.calls, ask));
+        self.ask_filing.push((self.calls, ask, route));
     }
 
     /// The tasks as they are kept on disk.
@@ -4243,7 +4258,7 @@ impl Workspace {
                     failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
                     None
                 }
-                Request::TaskNew { line, open, body } => {
+                Request::TaskNew { line, open, body, machine } => {
                     // An agent's pass marks the task its agent's words; a dead one files nothing.
                     let by = match self.caller(pass.as_ref()) {
                         Caller::Anyone => None,
@@ -4254,7 +4269,7 @@ impl Workspace {
                         }
                     };
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-                    self.file_when_read(Filing::Line { open, body, by }, line, reply);
+                    self.file_when_read(Filing::Line { open, body, by, suggest: machine }, line, reply);
                     continue;
                 }
                 Request::TaskEvidence { id, path, kind, summary, subject, role, text } => {

@@ -31965,6 +31965,40 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     assert!(total > 0 && free <= total, "{disk}");
 }
 
+/// An agent's `machine` on `task_new` is only a suggestion (plan rule 7): the task stays here, a
+/// chip in its drawer; a client's click on it moves nothing, the user's does, and its Start then
+/// runs it on that worker. A machine that is not there, or a task with no folder it shares, is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agents_machine_is_a_chip_the_user_picks_and_then_it_runs_there() {
+    let rig =
+        Rig::new("machines-suggest", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
+    let otto = rig.otto();
+    let refused = |line: &str, machine: &str| {
+        let reply = otto.raw(&json!({"cmd": "task_new", "line": line, "machine": machine}).to_string());
+        reply["error"].as_str().map(str::to_string).unwrap_or_else(|| panic!("{reply}"))
+    };
+    assert!(refused("say hi >app", "nope").contains("no machine named nope"));
+    assert!(refused("say hi", "atlas").contains("needs a repository"));
+    assert!(rig.tasks().is_empty(), "nothing filed");
+    otto.call(json!({"cmd": "task_new", "line": "say hi >app", "machine": "atlas"}));
+    let task = rig.tasks()[0].clone();
+    assert!(task["suggested"].is_u64() && task["machine"].is_null(), "{task}");
+    // Its drawer, the user's click on its row: the chip. A client's click moves nothing.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
+    otto.talk_back();
+    let chip = otto.wait_for("the chip", |o| o.control_opt("talk:talk-machine"));
+    otto.click(at(chip, 0.5, 0.5), 1);
+    assert!(rig.tasks()[0]["machine"].is_null(), "a client routes nothing");
+    otto.user_click(at(chip, 0.5, 0.5));
+    let task = rig.tasks()[0].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
+    // Started: on the worker.
+    otto.user_start();
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+}
+
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
 /// it survives a quit, and *Run here* is offered, as the worker cannot have it. Run here, it never
 /// reaches the worker; the other goes out once the worker connects, and then Run here is not

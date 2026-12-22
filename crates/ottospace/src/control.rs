@@ -406,13 +406,17 @@ pub enum Request {
     /// Files a task from one line, as the new-task box does: `#project`, `>repo` (a listed
     /// repository), `@agent`, `/path`, `$skill`, `p1`..`p9`; the rest is the title. The reply is
     /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start"). `body`:
-    /// lines its agent is asked after the title, as typed under it; no tags read.
+    /// lines its agent is asked after the title, as typed under it; no tags read. `machine`: a paired
+    /// worker's name (`workers` flag), online and sharing its repository: suggested, a chip the user
+    /// picks before ↵, never where it runs by itself; else refused, saying why.
     TaskNew {
         line: String,
         #[serde(default)]
         open: bool,
         #[serde(default)]
         body: Option<String>,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
     /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line

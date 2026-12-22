@@ -4,7 +4,7 @@
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
 //! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
-//! in the inbox (no agent started, no focus taken), `task_handoff`, its own task's checkpoint,
+//! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
 //! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
 //! user asked for: no `type` to a terminal, no keys
 //! to ottospace, nothing that closes.
@@ -309,6 +309,7 @@ const TOOLS: [Tool; 45] = [
         args: &[
             ("line", "string", "title and tags, max 500 chars", true),
             ("body", "string", "details for its agent", false),
+            ("machine", "string", "a `machines` name to suggest; the user picks where it runs", false),
         ],
     },
     Tool {
@@ -804,6 +805,30 @@ mod tests {
         let first = json!({ "cmd": "task_new", "line": line, "body": "it flickers on resize", "pass": PASS });
         assert_eq!(sent.len(), 2, "none for `open`: {sent:?}");
         assert_eq!(sent[0], first);
+    }
+
+    /// `task_new`'s `machine` goes with the line, as the socket's suggestion; its refusal (a
+    /// worker offline, or one without the repository) is the error.
+    #[test]
+    fn task_new_passes_a_machine_as_a_suggestion() {
+        let (_dir, socket, lines) = fake("task-new-machine", |request| match request["machine"].as_str() {
+            Some("zeus") => json!({ "ok": false, "error": "zeus is offline: suggest it once it is online" }),
+            _ => json!({ "ok": true, "task": { "id": 9, "title": "build it", "state": "captured" } }),
+        });
+        let replies = talk(
+            &socket,
+            Some(PASS),
+            &[
+                tool(1, "task_new", json!({ "line": "build it >app", "machine": "atlas" })),
+                tool(2, "task_new", json!({ "line": "build it >app", "machine": "zeus" })),
+            ],
+        );
+        assert_eq!(of(&replies, 1)["result"]["isError"], false);
+        assert_eq!(of(&replies, 2)["result"]["isError"], true);
+        let mut sent: Vec<Value> = lines.try_iter().collect();
+        sent.sort_by_key(|line| line["machine"].as_str().map(str::to_string));
+        let want = json!({ "cmd": "task_new", "line": "build it >app", "machine": "atlas", "pass": PASS });
+        assert_eq!(sent[0], want);
     }
 
     /// `task_rename` sends the id and name with the pass; its reply is `ok`, not the state.

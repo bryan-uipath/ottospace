@@ -927,6 +927,10 @@
           "body": {
             "type": "string",
             "description": "details for its agent"
+          },
+          "machine": {
+            "type": "string",
+            "description": "a `machines` name to suggest; the user picks where it runs"
           }
         },
         "required": [
