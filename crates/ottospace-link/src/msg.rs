@@ -188,7 +188,7 @@ pub enum Rejection {
 }
 
 /// The worker's reading of itself. Percentages; `disk`: free and total bytes of its shared
-/// folders' volume with the least free (`(0, 0)`, also absent: not read).
+/// folders' volume with the least free (`(0, 0)`, also absent: not read; before: its home's).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vitals {
     pub cpu: u8,

@@ -2110,7 +2110,7 @@ it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't
 two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
-offline, and under it its CPU, memory and free disk (its shared folders' volume with the least free) while up;
+offline, and under it its CPU, memory and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
 row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
 tells it, if connected).

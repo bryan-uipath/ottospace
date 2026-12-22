@@ -31618,14 +31618,13 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // Its run dials with its pinned key and says hello: online.
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    // Its load comes every few seconds, its disk too (no folder shared: its own); a click on its
-    // row shows its tasks (none), the user's alone.
+    // Its load comes every few seconds, but no disk: no folder shared. A click on its row shows
+    // its tasks (none), the user's alone.
     let row = otto.wait_for("its load", |o| {
         let w = o.drawn()["machines"]["workers"][0].clone();
         (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
     });
-    let (free, total) = (row["disk"]["free"].as_u64().unwrap_or(0), row["disk"]["total"].as_u64().unwrap_or(0));
-    assert!(total > 0 && free <= total, "its disk: {}", row["disk"]);
+    assert_eq!(row["disk"], Value::Null, "{row}");
     assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
     otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");
@@ -31858,9 +31857,13 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 1).then_some(c)
     });
     assert_eq!(chat["native"], true, "{chat}");
-    // Its row in Machines lists it while it is not done.
+    // Its row in Machines lists it while it is not done, and its shared folder's free disk.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);
+    let disk = otto
+        .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
+    let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
+    assert!(total > 0 && free <= total, "{disk}");
 }
 
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
