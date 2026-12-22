@@ -266,7 +266,7 @@ pub fn output(content: &Value) -> Text {
 
 /// A path as its row shows it, relative to `repo`, only if neither form holds a secret; the short
 /// one is read by its names too: `src/Feature2/…/main.rs` alone reads as a token.
-fn path_line(path: &str, repo: Option<&str>) -> String {
+pub(crate) fn path_line(path: &str, repo: Option<&str>) -> String {
     let (full, short) = (one_line(path), one_line(&shown_path(path, repo)));
     match (hide(&full), hide(&short)) {
         (hidden, _) if hidden != full => hidden,

@@ -505,11 +505,12 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let diff = cursor.edits.then(|| ottospace_core::diff::claude(tool, &block["input"])).flatten();
         let gist = cursor.edits.then(|| ottospace_core::gist::claude(tool, &block["input"])).flatten();
         let label = station::tool_label(tool);
-        // A memory save's input whole: its row reads its note and scope from it (`memory::row`).
-        let memory = (label == ottospace_core::memory::TOOL).then(|| block["input"].to_string());
+        // A memory save's or a `web_open`'s input whole: its row reads it (`memory::row`, `reopen::opened`).
+        let whole = [ottospace_core::memory::TOOL, ottospace_core::model::reopen::WEB_OPEN].contains(&label.as_str());
+        let whole = whole.then(|| block["input"].to_string());
         let detail = cursor
             .words
-            .then(|| memory.as_deref().or_else(|| ottospace_core::glance::call_detail(tool, &block["input"])))
+            .then(|| whole.as_deref().or_else(|| ottospace_core::glance::call_detail(tool, &block["input"])))
             .flatten();
         let cut = |detail| ottospace_core::transcript::cut(detail, ottospace_core::glance::MAX_DETAIL);
         let detail = detail.map(|detail| ottospace_core::transcript::Text::new(cut(detail)));
@@ -864,7 +865,9 @@ mod tests {
             { "type": "tool_use", "id": "l", "name": "Bash", "input": { "command": long } },
             { "type": "tool_use", "id": "t", "name": "TodoWrite", "input": { "todos": [] } },
             { "type": "tool_use", "id": "m", "name": "mcp__ottospace_task__agent_memory",
-              "input": { "key": "k", "note": "n", "scope": "repo" } }]);
+              "input": { "key": "k", "note": "n", "scope": "repo" } },
+            { "type": "tool_use", "id": "w", "name": "mcp__ottospace_task__web_open",
+              "input": { "url": "https://example.com/a" } }]);
         let record = serde_json::json!({ "type": "assistant", "message": { "id": "m", "content": blocks } });
         let read = |mut cursor: Cursor| {
             let mut events = Vec::new();
@@ -875,7 +878,7 @@ mod tests {
             });
             details.collect::<Vec<_>>()
         };
-        assert_eq!(read(Cursor::with_edits()), [None, None, None, None, None]);
+        assert_eq!(read(Cursor::with_edits()), [None, None, None, None, None, None]);
         let seen = read(Cursor::with_words());
         assert_eq!(
             (seen[0].as_deref(), seen[1].as_deref(), &seen[3]),
@@ -886,6 +889,7 @@ mod tests {
         let memory =
             seen[4].as_deref().map(|d| ottospace_core::memory::row(d, ottospace_core::transcript::Call::Done, None));
         assert_eq!(memory.flatten().map(|row| row.0).as_deref(), Some("Remembered · this repository"));
+        assert_eq!(seen[5].as_deref(), Some(r#"{"url":"https://example.com/a"}"#), "a page opened, to open again");
     }
 
     #[test]

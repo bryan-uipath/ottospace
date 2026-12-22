@@ -1774,6 +1774,16 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| {
+        use crate::model::reopen::Opened;
+        let opened = if g.rng.coin() {
+            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string() }
+        } else {
+            let url = g.rng.pick(&["https://example.com/a", "http://example.com", "javascript:x"]).to_string();
+            Opened::Web { url, profile: g.rng.coin().then(|| "work".into()) }
+        };
+        Action::Reopen { opened, page: g.rng.coin() }
+    },
     |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -3780,6 +3790,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::Reopen { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -7542,7 +7553,10 @@ impl Run {
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
         let opens = |action: Option<&Action>| {
-            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+            matches!(
+                action,
+                Some(Action::LinkOpen { .. } | Action::Reopen { .. } | Action::PrOpen { browser: false, .. })
+            )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
@@ -9842,6 +9856,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("then", "crate::later::Then"),
+        ("opened", "crate::model::reopen::Opened"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),

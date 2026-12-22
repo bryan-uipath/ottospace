@@ -1868,6 +1868,9 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
+        if let Some(row) = ottospace_core::chat_page::opened_row(&self.model, item, self.repo_of(subject).as_deref()) {
+            return self.opened_call(subject, key, id, row, cx);
+        }
         // An agent's message, sent or received: neither a call nor the user's words.
         if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
             return self.message(subject, key, message);
@@ -3179,6 +3182,70 @@ impl Workspace {
                 }
             }))
             .into_any_element()
+    }
+
+    /// A call that opened a pane: what it opened, and `Reopen` once closed. The user's click goes to it.
+    fn opened_call(
+        &self,
+        subject: &Subject,
+        key: &str,
+        id: u64,
+        row: ottospace_core::chat_page::OpenedRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (who, control) = (subject.clone(), format!("chat-row:{key}:{id}"));
+        let said = if row.said == "Reopen" { theme::TEXT } else { theme::MUTED };
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .text_xs()
+            .cursor_pointer()
+            .child(self.controls.mark(control))
+            .child(div().flex_none().mr_1().text_color(rgb(theme::MUTED)).child("◫"))
+            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
+            .child(div().flex_none().ml_auto().text_color(rgb(said)).child(row.said))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if !crate::chat_select::dragged(e) {
+                    this.reopen_row(&who, id, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Row `id`'s pane, focused or opened again, as the user's click. False: its call opened none.
+    pub(crate) fn reopen_row(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
+        use ottospace_core::model::reopen::{Opened, opened};
+        let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
+        let Some(opened) = item.and_then(opened) else { return false };
+        let mut page = false;
+        if let Opened::File { path } = &opened {
+            page = self.draws_as_page(path);
+            // Gone since, and no pane left on it: said, not an empty viewer.
+            if self.model.opened_pane(&opened).is_none()
+                && let Some(why) = crate::viewer::open_refusal(path)
+            {
+                self.error = Some(why.into());
+                cx.notify();
+                return true;
+            }
+        }
+        self.dispatch(Action::Reopen { opened, page }, self.input, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
+    pub(crate) fn draws_as_page(&self, path: &str) -> bool {
+        ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)
+            && self.web.running()
+            && ottospace_core::model::web::address(path).is_some()
+            && crate::collect::read_plain(std::path::Path::new(path), crate::web::MAX_PAGE).is_some()
     }
 
     /// The user's `act` on task `id`'s summary row.

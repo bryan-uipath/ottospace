@@ -446,6 +446,8 @@ impl Workspace {
                 && key == self::key(subject)
             {
                 match kind {
+                    // A call that opened a pane: that pane, as its click.
+                    "chat-row" if self.reopen_row(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {

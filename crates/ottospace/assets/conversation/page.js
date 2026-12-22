@@ -201,6 +201,19 @@
     return r;
   }
 
+  // A call that opened a pane: what it opened, and at the right `Reopen` once closed; a click goes to it.
+  function opened(c) {
+    const r = el("div", "call proof" + (c.sub ? " sub" : ""));
+    r.dataset.row = c.id;
+    ctl(r, "chat-row:" + key + ":" + c.id);
+    r.appendChild(el("span", "plead", "◫"));
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words", c.opened.label));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur" + (c.opened.said === "Reopen" ? " reopen" : ""), c.opened.said));
+    return r;
+  }
+
   // A proof row's lead becomes its picture once the app sent it.
   function pictured(root) {
     for (const s of root.querySelectorAll(".plead[data-proof]")) {
@@ -213,6 +226,7 @@
 
   function call(c) {
     if (c.proof) return proof(c);
+    if (c.opened) return opened(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);

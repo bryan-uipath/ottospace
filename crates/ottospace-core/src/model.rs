@@ -1375,6 +1375,12 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
+    /// The user's click on the row of a call that opened a pane (`reopen::opened`): that pane focused,
+    /// else opened again. `page`: the shell's word that a file draws as a web page.
+    Reopen {
+        opened: reopen::Opened,
+        page: bool,
+    },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
     SetHeads {
@@ -4149,6 +4155,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::Reopen { .. }
             | Action::WebOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
@@ -4996,6 +5003,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::Reopen { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -6211,6 +6219,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod reopen;
 mod space_history;
 pub mod spaces;
 pub mod stacks;
@@ -7929,6 +7938,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::Reopen { .. } => Some(reopen::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
             | Action::WebProfile { .. }
@@ -9311,6 +9321,7 @@ impl Model {
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::Reopen { opened, page } => self.reopen(opened, page, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -17005,6 +17016,7 @@ mod tests {
         Action::PageReload { .. },
         Action::WebAt { .. },
         Action::LinkOpen { .. },
+        Action::Reopen { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
@@ -17643,6 +17655,7 @@ mod tests {
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::Reopen { opened: reopen::Opened::File { path: "/w/a.md".into() }, page: false },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -18974,6 +18987,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::Reopen { .. } => Some(reopen::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }
@@ -29529,6 +29543,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::Reopen { .. } => Some(reopen::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }
