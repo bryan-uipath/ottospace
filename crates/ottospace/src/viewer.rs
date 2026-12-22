@@ -193,6 +193,8 @@ struct Motion {
 #[derive(Clone, Debug)]
 struct Said {
     inset: Inset,
+    /// Its words' left and width: drawn as measured, so they wrap to its rows.
+    at: [f32; 2],
     lines: SharedString,
     words: SharedString,
 }
@@ -204,6 +206,18 @@ impl Motion {
             Some(_) => self.top.get().to(),
             None => -f32::from(handle.offset().y),
         }
+    }
+
+    /// The row at the top of the view, or where it eases to.
+    fn top_row(&self, handle: &ScrollHandle) -> u32 {
+        (self.top_to(handle) / LINE).round().max(0.) as u32
+    }
+
+    /// The list at `to` at once.
+    fn jump(&self, handle: &ScrollHandle, to: f32) {
+        handle.set_offset(point(px(0.), -px(to)));
+        self.top.set(snapped(to));
+        self.set.set(None);
     }
 
     fn moving(&self, now: u64) -> bool {
@@ -247,8 +261,12 @@ impl FileView {
         for said in was.iter().filter(|said| !kept(said.inset.id)) {
             let half = opening.iter().position(|(id, _)| *id == said.inset.id).map(|n| opening.remove(n));
             let covered = half.map_or(0., |(_, glide)| glide.at(at));
-            if shows(before, said.inset.after) {
-                closing.push((said.clone(), glide(said.inset.rows as f32 * LINE - covered)));
+            // From as much of it as the view shows, wherever it starts.
+            let Some([first, last]) = before.span(said.inset.id) else { continue };
+            let (from, to) = (first as f32 * LINE - top, (last + 1) as f32 * LINE - top - covered);
+            let tall = to.min(height) - from.max(0.);
+            if tall > 0. {
+                closing.push((said.clone(), glide(tall)));
             }
         }
     }
@@ -787,20 +805,20 @@ impl Workspace {
                 continue;
             }
             // Its comments' openings, at this width: the line at the top stays where it is.
-            let said = measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window);
+            let mut said = measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window);
+            // Under a line now gone, none: as the core has it, or the two would never agree.
+            said.retain(|said| said.inset.after < core.rows());
             let insets: Vec<Inset> = said.iter().map(|said| said.inset).collect();
             let was = view.said.replace(said);
-            if Insets::new(insets.clone()) != core.insets {
-                let (now, row) = (Insets::new(insets.clone()), core.insets.row(core.top));
+            let now = Insets::new(insets.clone(), core.rows());
+            if now != core.insets {
                 if let Some(was) = was.filter(|_| !crate::dial::calm()) {
                     view.ease_insets(&was, &core.insets, &now, height);
                 }
-                let by = now.shown(row) as f32 - core.insets.shown(row) as f32;
+                let (offset, top) = (view.motion.top_to(&handle), view.motion.top_row(&handle));
+                let by = core.insets.moved(top, &now) as f32 - top as f32;
                 if by != 0. {
-                    let to = (view.motion.top_to(&handle) + by * LINE).max(0.);
-                    handle.set_offset(point(px(0.), -px(to)));
-                    view.motion.top.set(snapped(to));
-                    view.motion.set.set(None);
+                    view.motion.jump(&handle, (offset + by * LINE).max(0.));
                 }
                 view.told = None;
                 actions.push(Action::ViewerInsets { pane: id, insets });
@@ -809,17 +827,14 @@ impl Workspace {
             }
             if view.place {
                 view.place = false;
-                let to = (core.top as f32 * LINE).min(max);
-                handle.set_offset(point(px(0.), -px(to)));
-                view.motion.top.set(snapped(to));
-                view.motion.set.set(None);
+                view.motion.jump(&handle, (core.top as f32 * LINE).min(max));
                 view.told = None;
                 cx.notify();
             }
             let (most, page) = ((max / LINE).ceil() as u32, (height / LINE).floor() as u32);
             // At the end is at `most`, though the last step is less than a line. Easing: where it ends.
             let offset = view.motion.top_to(&handle);
-            let top = if offset >= max - 1. && max > 0. { most } else { (offset / LINE).round().max(0.) as u32 };
+            let top = if offset >= max - 1. && max > 0. { most } else { view.motion.top_row(&handle) };
             let now = [top.min(most), most, page];
             if view.told != Some(now) {
                 view.told = Some(now);
@@ -1345,7 +1360,6 @@ impl Workspace {
                 let plus = caret.is_some();
                 let motion = view.map(|view| view.motion.clone()).unwrap_or_default();
                 let left = motion.shown_left.get();
-                let digits = rows.max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
                 let marked = marked.map(|at| at.first.saturating_sub(1) as usize..at.last as usize);
@@ -1378,7 +1392,7 @@ impl Workspace {
                             styled.borrow_mut().clear();
                         }
                         let all = rows + spare + insets.rows();
-                        with_more(range, all, insets.more(), |shown| {
+                        with_more(range, all, [insets.spare(), insets.more()], |shown| {
                             let at = match insets.insets.at(shown as u32) {
                                 Shown::Line(row) => row as usize,
                                 Shown::Inset { index, slice } => return insets.slice(index, slice),
@@ -1477,7 +1491,7 @@ impl Workspace {
                                 .child(
                                     div()
                                         .flex_none()
-                                        .w(px(digits as f32 * 7. + 8.))
+                                        .w(px(file_numbers(rows)))
                                         .text_right()
                                         .text_color(rgb(theme::MUTED))
                                         .child(SharedString::from((at + 1).to_string())),
@@ -1669,7 +1683,8 @@ impl Workspace {
     fn row_notes(&self, id: PaneId) -> RowNotes {
         let picked = self.model.viewer(id).and_then(|view| view.selected());
         let noted = self.model.viewer_comments(id).iter().filter(|c| !c.outdated).map(|c| c.rows).collect();
-        let body = self.viewers.get(&id).map(|view| &view.body);
+        let noted: Vec<_> = noted;
+        let body = self.viewers.get(&id).map(|view| &view.body).filter(|_| !noted.is_empty());
         let edge = body.and_then(|body| gutter(&self.model, id, body)).map_or(0., |gutter| gutter.edge);
         RowNotes { picked, noted: Rc::new(noted), edge }
     }
@@ -1686,12 +1701,16 @@ impl Workspace {
         let said = view.said.as_deref().unwrap_or_default();
         let each = (0..).map_while(|index| insets.get(index)).map(|inset| {
             let known = said.iter().find(|said| said.inset.id == inset.id);
-            let none = || Said { inset: *inset, lines: "".into(), words: "".into() };
+            let none = || Said { inset: *inset, at: [0.; 2], lines: "".into(), words: "".into() };
             (Said { inset: *inset, ..known.cloned().unwrap_or_else(none) }, covered(inset.id))
         });
         let closing = m.closing.borrow().iter().map(|(said, glide)| (said.clone(), glide.at(now).max(0.))).collect();
+        let (each, closing): (Vec<_>, Vec<_>) = (each.collect(), closing);
+        if each.is_empty() && closing.is_empty() {
+            return Rc::default();
+        }
         let gutter = gutter(&self.model, id, &view.body).unwrap_or_default();
-        Rc::new(InsetsDrawn { each: each.collect(), insets, gutter, closing })
+        Rc::new(InsetsDrawn { each, insets, gutter, closing })
     }
 
     /// The comment foot shows: a comment typed, or a selection or a comment where its keys work
@@ -1847,10 +1866,7 @@ impl Workspace {
         } else {
             return None;
         };
-        let rows = picked.and_then(|rows| self.rows_lines(id, rows)).map(|[first, last]| match first == last {
-            true => format!("{first}"),
-            false => format!("{first}–{last}"),
-        });
+        let rows = picked.and_then(|rows| self.rows_lines(id, rows)).map(lines_label);
         Some(
             div()
                 .absolute()
@@ -2149,7 +2165,7 @@ pub(crate) fn tray_button(
 }
 
 /// Blank rows after a viewer's last, while the comment foot is over them: it covers no line.
-const FOOT_ROWS: usize = 3;
+const FOOT_ROWS: usize = ottospace_core::viewer::FOOT_ROWS as usize;
 const END_ROWS: usize = 2;
 
 /// A viewer's rows' comment marks: the selection, tinted; beside a comment's lines, a bracket down
@@ -2187,6 +2203,8 @@ impl RowNotes {
 const BRACKET: f32 = 6.;
 /// The room for who wrote an inset's words, before them.
 const WHO: f32 = 34.;
+/// Words with less room than this take that of who wrote them.
+const NARROW: f32 = 120.;
 /// An inset's words, in the interface's font.
 const WORDS_FONT: &str = ".SystemUIFont";
 /// A row's padding at each side; an inset has none: its floor runs to the pane's edges.
@@ -2206,7 +2224,7 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
         Body::Lines(lines, ..) => {
             let rows = model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
             let plus = if model.viewer(id)?.caret.is_some() { 24. } else { 0. };
-            let end = plus + rows.max(1).to_string().len() as f32 * 7. + 8.;
+            let end = plus + file_numbers(rows);
             Some(Gutter { edge: end + 2., text: end + 12. })
         }
         Body::Diff(patch, _) => {
@@ -2220,11 +2238,16 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
 /// Viewer `id`'s comments as insets in a view `width` wide: each its words wrapped, and half a row
 /// above and below. One outdated has no lines to open under.
 fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, window: &Window) -> Vec<Said> {
-    let Some(gutter) = gutter(model, id, body) else { return Vec::new() };
-    let room = px((width - SIDE * 2. - gutter.text - WHO).max(80.));
+    let comments: Vec<_> = model.viewer_comments(id).into_iter().filter(|c| !c.outdated).collect();
+    let gutter = if comments.is_empty() { None } else { gutter(model, id, body) };
+    let Some(gutter) = gutter else { return Vec::new() };
+    // After who wrote them; in a narrow pane, from the bracket on.
+    let wide = SIDE + gutter.text + WHO;
+    let left = if width - SIDE - wide >= NARROW { wide } else { SIDE + gutter.edge + BRACKET + 4. };
+    let room = (width - SIDE - left).max(LINE);
     let size = window.rem_size() * 0.75;
-    let comments = model.viewer_comments(id).into_iter().filter(|c| !c.outdated);
     comments
+        .into_iter()
         .map(|c| {
             let run = gpui::TextRun {
                 len: c.text.len(),
@@ -2235,16 +2258,23 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
                 strikethrough: None,
             };
             let text = SharedString::from(c.text.clone());
-            let lines = window.text_system().shape_text(text, size, &[run], Some(room), None).unwrap_or_default();
+            let lines = window.text_system().shape_text(text, size, &[run], Some(px(room)), None).unwrap_or_default();
             let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
-            let numbers = body_lines(body, c.rows).map(|[first, last]| match first == last {
-                true => first.to_string(),
-                false => format!("{first}–{last}"),
-            });
+            let numbers = body_lines(body, c.rows).map(lines_label);
             let inset = Inset { id: c.id, after: c.rows[1], rows: rows.max(1) as u32 + 1 };
-            Said { inset, lines: numbers.unwrap_or_default().into(), words: c.text.clone().into() }
+            Said { inset, at: [left, room], lines: numbers.unwrap_or_default().into(), words: c.text.clone().into() }
         })
         .collect()
+}
+
+/// `12` or `12–14`.
+fn lines_label([first, last]: [u32; 2]) -> String {
+    if first == last { first.to_string() } else { format!("{first}–{last}") }
+}
+
+/// How wide a file of `rows` lines draws its numbers.
+fn file_numbers(rows: usize) -> f32 {
+    rows.max(1).to_string().len() as f32 * 7. + 8.
 }
 
 /// The file's first and last line `rows` of a view are, from 1: a diff's by its numbers (the new
@@ -2260,23 +2290,30 @@ fn body_lines(body: &Body, [first, last]: [u32; 2]) -> Option<[u32; 2]> {
     Some([(first..=last).find_map(line)?, (first..=last).rev().find_map(line)?])
 }
 
-/// The rows of `range`, of `all`, each made by `one`, and `more` past its end drawn from its last:
-/// a list draws only the rows laid out in sight, and one drawn higher than that shows too.
+/// The rows of `range`, of `all`, each made by `one`; `before` it drawn from its first row and
+/// `after` it from its last: a list draws only the rows laid out in sight, and one drawn lower or
+/// higher than that shows too.
 fn with_more(
     range: std::ops::Range<usize>,
     all: usize,
-    more: usize,
+    [before, after]: [usize; 2],
     mut one: impl FnMut(usize) -> gpui::Div,
 ) -> Vec<gpui::Div> {
-    let end = range.end;
+    let std::ops::Range { start, end } = range;
     // Each in a row that stays: a list places its own items, whatever offset they ask for.
     let still = || div().w_full().h(px(LINE)).relative();
+    let mut out = |rows: std::ops::Range<usize>, from: usize| -> Vec<_> {
+        let top = |at: usize| px((at as f32 - from as f32) * LINE);
+        rows.map(|at| still().absolute().top(top(at)).child(one(at))).collect()
+    };
+    let above = out(start.saturating_sub(before)..start, start);
+    let below = out(end..all.min(end + after), end.saturating_sub(1));
     let mut rows: Vec<_> = range.map(|at| still().child(one(at))).collect();
-    let past =
-        (end..all.min(end + more)).map(|at| still().absolute().top(px((at - end + 1) as f32 * LINE)).child(one(at)));
-    let past: Vec<_> = past.collect();
-    if let Some(last) = rows.pop() {
-        rows.push(last.children(past));
+    if let Some(first) = rows.first_mut() {
+        first.extend(above.into_iter().map(IntoElement::into_any_element));
+    }
+    if let Some(last) = rows.last_mut() {
+        last.extend(below.into_iter().map(IntoElement::into_any_element));
     }
     rows
 }
@@ -2380,20 +2417,22 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
                 .text_color(rgb(theme::PRIMARY))
                 .child(said.lines.clone()),
         )
+        .when(said.at[0] >= SIDE + text + WHO, |inset| {
+            inset.child(
+                div()
+                    .absolute()
+                    .left(px(SIDE + text))
+                    .top(px(half))
+                    .text_color(rgb(theme::MUTED))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("You"),
+            )
+        })
         .child(
             div()
                 .absolute()
-                .left(px(SIDE + text))
-                .top(px(half))
-                .text_color(rgb(theme::MUTED))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("You"),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(SIDE + text + WHO))
-                .right(px(SIDE))
+                .left(px(said.at[0]))
+                .w(px(said.at[1]))
                 .top(px(half))
                 .text_color(rgb(theme::TEXT))
                 .child(said.words.clone()),
@@ -2438,7 +2477,7 @@ fn diff_rows(
     // A cut patch ends with a row that says so.
     let count = patch.rows.len() + usize::from(patch.cut) + spare + insets.rows();
     uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
-        with_more(range, count, insets.more(), |shown| {
+        with_more(range, count, [insets.spare(), insets.more()], |shown| {
             let at = match insets.insets.at(shown as u32) {
                 Shown::Line(row) => row as usize,
                 Shown::Inset { index, slice } => return insets.slice(index, slice),

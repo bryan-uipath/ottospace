@@ -1,20 +1,20 @@
 # Insets on their spring, for `--record`: one opens under its line, all close (the tray's ×), Undo
 # turns them back mid-way, and the view scrolls by keys while one opens. Made-up code.
 {"cmd":"split"}
-{"cmd":"open_file","path":"{ROOT}/code/tally.rs"}
+{"cmd":"open_file","path":"{ROOT}/code/moons.rs"}
 {"until":"state.viewers.2.most","exists":true}
 {"settle":300}
 {"cmd":"key","keys":"down down","as":"user"}
 {"settle":400}
 {"click":{"rect":"viewers.2.plus_rect"}}
-{"keys_typed":"Does the order matter to anyone?"}
+{"keys_typed":"Is a String kinder to callers?"}
 {"record":"start"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":500}
 {"cmd":"key","keys":"down down down down shift-down shift-down cmd-shift-right","as":"user"}
 {"settle":400}
 {"click":{"rect":"viewers.2.plus_rect"}}
-{"keys_typed":"Words that differ only by punctuation are counted apart here: strip it first, or say in the doc comment that callers must, since the made-up importer passes whole sentences."}
+{"keys_typed":"A moon that takes exactly the days asked is left out: say so in the doc comment, or take it in, since the made-up almanac asks for whole months and expects the last one too."}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":600}
 {"click":{"rect":"viewers.2.tray.discard"}}

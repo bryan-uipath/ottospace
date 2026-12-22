@@ -460,8 +460,17 @@ impl Model {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
                 let (was, page) = (view.top, view.page);
-                let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
-                let top = last.map_or(top, |last| top.min(view.insets.shown(last as u32).max(view.top)));
+                let most = view.most.unwrap_or(lines);
+                let top = match (motion, count) {
+                    // `50G`: the file's line, wherever it shows.
+                    (vim::Motion::Top | vim::Motion::Bottom, Some(n)) => {
+                        view.insets.shown(n.saturating_sub(1)).min(most)
+                    }
+                    _ => vim::moved(motion, count, view.top, most, view.page),
+                };
+                // The last row the text and its insets take.
+                let end = |last: usize| (last as u32).saturating_add(view.insets.rows());
+                let top = last.map_or(top, |last| top.min(end(last).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
@@ -470,16 +479,22 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
-                    // By rows on show; in an inset, the line it opens under.
-                    let at = view.insets.shown(doc.buffer.line_of(caret.head) as u32) as i64 + top as i64 - was as i64;
-                    let last = (top + page.max(1) - 1).min(view.insets.shown(doc.buffer.lines() as u32 - 1));
-                    let line = view.insets.row(at.clamp(top.min(last) as i64, last as i64) as u32) as usize;
+                    // By rows on show; in an inset, the nearest line on show the way it goes.
+                    let end = doc.buffer.lines() as u32 - 1;
+                    let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
+                    let was_at = view.insets.shown(doc.buffer.line_of(caret.head) as u32);
+                    let at = was_at as i64 + top as i64 - was as i64;
+                    let at = at.clamp(rows[0] as i64, rows[1] as i64) as u32;
+                    let near = view.insets.line_near(at, rows, end, top >= was);
+                    // Only an inset's words show: the caret waits at the line over them.
+                    let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {
                         view.caret = Some(caret.paged(&doc.buffer, line));
                     }
                     // Paged onto the last line: the room under it on show too.
-                    let end = doc.buffer.lines() as u32 - 1;
-                    if let Some(top) = view.follow_to_end(line as u32, end) {
+                    if near.is_some()
+                        && let Some(top) = view.follow_to_end(line as u32, end)
+                    {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }
@@ -492,21 +507,31 @@ impl Model {
     }
 
     /// The shell drew viewer `pane`: where it is, and how far it goes.
-    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32) {
-        if let Some(view) = self.viewers.get_mut(&pane) {
-            (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+        // A comment just kept, its inset laid out: its words on show, the view moving as little as
+        // it can; one taller than the view, from its line.
+        let Some([first, last]) = view.reveal.and_then(|id| view.insets.span(id)) else { return };
+        if last >= most.saturating_add(page) {
+            return;
+        }
+        view.reveal = None;
+        let to = (last + 1).saturating_sub(view.clear()).min(first - 1).min(most);
+        if to > view.top {
+            view.top = to;
+            effects.push(Effect::ViewerScroll { pane, top: to });
         }
     }
 
-    /// What opens between viewer `pane`'s lines now, as the shell measured it: the line at the top
-    /// stays there.
+    /// What opens between viewer `pane`'s lines now, as the shell measured it: what is at the
+    /// top stays there.
     pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        // Every row counted at most a file's worth: a sum never wraps.
-        let insets = Insets::new(insets.into_iter().filter(|inset| inset.after < view.rows()).collect());
-        let (was, row) = (view.insets.rows(), view.insets.row(view.top));
+        let insets = Insets::new(insets, view.rows());
+        let was = view.insets.rows();
         view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
-        view.top = insets.shown(row);
+        view.top = view.insets.moved(view.top, &insets);
         view.top = view.most.map_or(view.top, |most| view.top.min(most));
         view.insets = insets;
     }

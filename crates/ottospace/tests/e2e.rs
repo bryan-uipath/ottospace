@@ -26588,6 +26588,33 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
 }
 
+/// A comment under a line since deleted (no edit moves one yet) opens no inset, and the view still
+/// tells where it is; the line back, so is the inset.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-end-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let (otto, _) = editor_viewer("insets-end", &file, 60, true);
+    otto.user_key("cmd-down");
+    otto.user_click(centre(&otto.drawn()["viewers"]["2"]["plus_rect"]));
+    otto.user_key("e n d enter");
+    let inset = |o: &Otto| view(&o.drawn(), 2)["insets"].is_array();
+    otto.wait_for("the inset", |o| inset(o).then_some(()));
+    otto.user_key("backspace");
+    otto.wait_for("no inset past the end", |o| (!inset(o)).then_some(()));
+    // Told once the view agrees with the model: its last top is one line less, the inset's rows gone.
+    otto.user_key("cmd-up");
+    let before = otto.wait_for("the top", |o| view(&o.drawn(), 2)["most"].as_u64());
+    otto.user_key("down enter enter enter");
+    otto.wait_for("three lines more to scroll", |o| {
+        (view(&o.drawn(), 2)["most"].as_u64() == Some(before + 3)).then_some(())
+    });
+    otto.wait_for("the inset back", |o| inset(o).then_some(()));
+}
+
 /// An inset opens and closes on a spring: frames while it moves, none at rest, the caret under it
 /// landing on its line's row.
 #[test]

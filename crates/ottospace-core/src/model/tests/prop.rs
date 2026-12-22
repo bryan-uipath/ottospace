@@ -6595,11 +6595,18 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = buffer.line_of(after.1) as u32;
+            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            // Or an inset's words fill the view.
+            let end = view.top.saturating_add(view.page.max(1) - 1);
+            let inset = |at: u32| match view.insets.at(at) {
+                crate::insets::Shown::Inset { index, .. } => view.insets.get(index).map(|inset| inset.after),
+                _ => None,
+            };
+            let filled = inset(view.top).is_some() && inset(view.top) == inset(end);
             let pinned = view.most.is_some_and(|most| view.top >= most);
             ensure!(
-                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned,
-                "{action:?}: the caret's line {line} off show, top {} page {} most {:?}",
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned || filled,
+                "{action:?}: the caret's row {line} off show, top {} page {} most {:?}",
                 view.top,
                 view.page,
                 view.most

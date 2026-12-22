@@ -217,6 +217,33 @@ mod tests {
         }
     }
 
+    /// A comment taller than the view: pages go through its words and out both ends, one page a key.
+    #[test]
+    fn pages_go_through_an_inset_taller_than_the_view() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(100);
+        text(&mut m, id, &long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 81, page: 20 }.sent_by(Origin::System));
+        let insets = vec![crate::insets::Inset { id: 1, after: 10, rows: 60 }];
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        keys(&mut m, &["down"; 10]);
+        for (key, step) in [("pagedown", 20), ("ctrl-d", 10)] {
+            let mut top = m.viewer(id).unwrap().top;
+            while top < 71 {
+                keys(&mut m, &[key]);
+                assert_eq!(m.viewer(id).unwrap().top, top + step, "{key}");
+                top += step;
+            }
+            let caret = m.viewer(id).unwrap().caret.as_ref().unwrap().head;
+            assert!(m.viewer_buffer(id).unwrap().line_of(caret) > 10, "{key}: past it");
+            while top > 0 {
+                keys(&mut m, &["pageup"]);
+                assert_eq!(m.viewer(id).unwrap().top, top.saturating_sub(20));
+                top = top.saturating_sub(20);
+            }
+        }
+    }
+
     /// Every key that moves the caret or the view ends with the caret's line on show: a page down
     /// takes the caret a page too (its column kept), the file's ends land whole.
     #[test]
