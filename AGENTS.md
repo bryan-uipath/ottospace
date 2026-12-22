@@ -320,8 +320,8 @@ Design note: `docs/ai/attention/plan.md`.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
-  - State field `drawer.native.chats[k].transcript.entries[n].memory`: an `agent_memory` call's row,
-    `remembered` or `forgot`; never its note, key or section. Absent outside a test run.
+  - State field `drawer.native.chats[k].transcript.entries[n].memory`: an `agent_memory` call's row once
+    done, `remembered` or `forgot`; never its note, key or section. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.entries[n].proof`: a `task_evidence` call's piece
     (`n`), where it is on the brief (`place`, null before a check) and its item's id (`row`, its
     control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
