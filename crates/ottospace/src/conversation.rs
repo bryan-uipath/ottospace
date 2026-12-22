@@ -3112,8 +3112,10 @@ impl Workspace {
                     .child(
                         div()
                             .flex()
-                            .gap_2()
-                            .child(muted(row.who).flex_1().min_w_0())
+                            // Too narrow for both: the status goes under the name, never cut.
+                            .flex_wrap()
+                            .gap_x_2()
+                            .child(muted(row.who).flex_1().min_w(px(80.)))
                             .children(row.status.map(|status| muted(status.into()).flex_none())),
                     )
                     .children(row.reply.map(muted))
