@@ -52,6 +52,7 @@ pub mod filed;
 pub mod fill;
 pub mod fly;
 pub mod focus;
+pub mod front;
 #[cfg(test)]
 mod fuzz;
 pub mod gist;
@@ -73,6 +74,7 @@ pub mod list;
 pub mod listen;
 pub mod lod;
 pub mod marks;
+pub mod memory;
 pub mod model;
 pub mod new_window;
 pub mod notice;

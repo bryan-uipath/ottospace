@@ -67,6 +67,9 @@ pub enum Item {
     CopyLink,
     /// The shown conversation's agent on another model: the runner's listed model at this place.
     Model(u8),
+    /// The shown task's agent at another effort: 0 none (its own), else the level at this place
+    /// less one (`Model::talk_efforts`).
+    Effort(u8),
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
@@ -95,6 +98,8 @@ pub enum Item {
     /// The conversation's model menu: the task is handed, at the user's next message, to the one
     /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
+    /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
+    Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
@@ -156,6 +161,7 @@ impl Item {
             Item::OpenLink => "open_link",
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
+            Item::Effort(_) => "effort",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
@@ -172,6 +178,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
+            Item::Front(_) => "front",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
         }
@@ -205,6 +212,7 @@ impl Item {
             Item::OpenLink => "Open link",
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
+            Item::Effort(_) => "Effort",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
@@ -221,6 +229,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
+            Item::Front(_) => "Front",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
         }
@@ -247,6 +256,8 @@ pub enum MenuOf {
     Link(Target, Option<crate::model::PaneId>),
     /// A conversation's model, at the drawer's foot: open only while that conversation shows.
     Model(crate::talk::Subject),
+    /// A task conversation's effort, beside its model: open only while that conversation shows.
+    Effort(crate::talk::Subject),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -265,6 +276,8 @@ pub enum MenuOf {
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
     Back,
+    /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
+    Front(crate::model::PaneId, crate::front::Field),
 }
 
 impl From<ListRow> for MenuOf {
@@ -388,13 +401,21 @@ impl Model {
                     .chain((agents..all).map(Item::Persona))
                     .collect();
             }
+            MenuOf::Front(pane, field) => {
+                let count = self.front_choices(*pane, *field).len().min(u8::MAX.into());
+                return (0..count as u8).map(Item::Front).collect();
+            }
+            MenuOf::Effort(subject) => {
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
+                let count = if levels == 0 { 0 } else { levels + 1 };
+                return (0..count as u8).map(Item::Effort).collect();
+            }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
-                    &[Item::CookieImport]
-                }
+                Some(Kind::Web { .. }) => &[Item::CookieImport],
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page's also opened in the browser.
@@ -453,6 +474,17 @@ impl Model {
                     _ => short,
                 }
             }
+            // A level, the task's pick checked; first its own with no pick: `Default · high`.
+            Item::Effort(at) => {
+                let MenuOf::Effort(subject) = &menu.row else { return String::new() };
+                let (picked, own) = self.talk_effort_picks(subject);
+                let level = usize::from(at).checked_sub(1).and_then(|at| self.talk_efforts(subject).get(at).cloned());
+                let check = if level == picked { "✓ " } else { "" };
+                match level {
+                    Some(level) => format!("{check}{level}"),
+                    None => format!("{check}Default · {}", own.as_deref().unwrap_or("the CLI's")),
+                }
+            }
             // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
             Item::Base(at) => {
                 let Some(choice) = self.changes_choices().into_iter().nth(usize::from(at)) else {
@@ -488,6 +520,10 @@ impl Model {
                 format!("{check}{title}{place}")
             }
             // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::Front(at) => {
+                let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
+                self.front_label(*pane, *field, at)
+            }
             Item::AgentColour(colour) => {
                 let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
@@ -533,12 +569,13 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
+            MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
@@ -629,6 +666,13 @@ impl Model {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
             }
+            (MenuOf::Effort(subject), Item::Effort(at)) => {
+                let effort = match usize::from(*at).checked_sub(1) {
+                    Some(at) => Some(self.talk_efforts(subject).get(at)?.clone()),
+                    None => None,
+                };
+                return Some(Action::TalkEffort { effort });
+            }
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
                 return Some(Action::ChangesBase { base });
@@ -697,6 +741,8 @@ impl Model {
             }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Its frontmatter set as the menu closes (`front_pick`).
+            (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
             (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
@@ -736,6 +782,11 @@ impl Model {
         {
             return self.agent_colour(key, *colour, effects);
         }
+        if let Some(RowMenu { row: MenuOf::Front(pane, field), selected, items, .. }) = &menu
+            && let Some(Item::Front(at)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.front_pick(*pane, *field, *at, effects);
+        }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
@@ -773,7 +824,7 @@ impl Model {
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. }) => self.chat_act(action, effects),
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
             Action::SpaceHistory { steps } => {

@@ -423,6 +423,8 @@ pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
     pub(crate) agent: Option<String>,
+    /// The effort's picker's level: `None`, the agent's own.
+    pub(crate) effort: Option<String>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -1424,6 +1426,12 @@ pub enum Action {
         id: TaskId,
         given: Box<crate::handoff::Given>,
         at: u64,
+    },
+    /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
+    /// `text`, its file as written. Only a client's, with the task's pass.
+    AgentMemory {
+        id: TaskId,
+        text: String,
     },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
@@ -2455,6 +2463,8 @@ pub enum Action {
         claude: Option<Vec<String>>,
         codex: Option<Vec<String>>,
         default: Option<String>,
+        /// `default_effort`: the default agent's effort level.
+        effort: Option<String>,
         /// `conversation_view`: how a Claude Code conversation shows by default.
         shows: crate::transcript::View,
     },
@@ -2467,7 +2477,7 @@ pub enum Action {
     /// the last kept. `asked`: its `ReadModels`'; an older one's is dropped. Only the shell's.
     ModelsRead {
         asked: u64,
-        models: Vec<(RunnerId, Vec<String>)>,
+        models: Vec<(RunnerId, Vec<agents::Found>)>,
     },
     /// What a conversation's native agent said, in order, read at `at` (ms since 1970). Only
     /// the shell's runner sends it (`Origin::System`).
@@ -2790,6 +2800,16 @@ pub enum Action {
     TalkModel {
         model: String,
     },
+    /// The user's act on the shown composer's `@` dropdown (`mention.rs`). Only the user's.
+    TalkMention {
+        act: mention::Mention,
+    },
+    /// The shown task's agent at `effort` (none: its saved agent's, else the worker's), one its
+    /// runner and model take (`talk_efforts`). Idle, its agent goes on with its session at it now;
+    /// mid-turn, from its next start. Only the user's.
+    TalkEffort {
+        effort: Option<String>,
+    },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
     TalkView {
@@ -3045,7 +3065,7 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// ⌥Space: the Ask panel opens (`ask`). Only the user's.
+    /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
     /// Esc or a click outside: it closes. Only the user's.
     AskBarClose,
@@ -3145,6 +3165,11 @@ pub enum Action {
         saved: Vec<agents::Saved>,
         /// The folder they are read from, where an agent's draft writes one (`AgentDraft`).
         dir: Option<String>,
+    },
+    /// The agents' memories as last read (`<name>.memory.md` in the agents folder): each agent's
+    /// name and its file's text. The shell's alone; never in the state.
+    SetAgentMemories {
+        memories: Vec<(String, String)>,
     },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
@@ -3438,7 +3463,7 @@ pub enum Action {
         id: String,
         at: u64,
     },
-    /// ⌘⌘ (`ask`), say anything: Ask opens and listens hands-free; again, it stops and its words
+    /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
     /// are asked. `id` and `at` are the shell's. Only the user's.
     SayToggle {
         id: String,
@@ -4112,6 +4137,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -4327,6 +4353,7 @@ impl Action {
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
             | Action::SetZone { .. }
@@ -4360,6 +4387,8 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
+            | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -4563,18 +4592,6 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
-            Action::AskBarOpen
-            | Action::AskBarClose
-            | Action::AskBarSubmit { .. }
-            | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm
-            | Action::AskBarKey { .. }
-            | Action::AskBarAnswer { .. }
-            | Action::AskTaskAnswer { .. }
-            | Action::AskPreFold { .. }
-            | Action::AskUndo { .. }
-            | Action::AskTaskFiled { .. }
-            | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4599,16 +4616,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::CookieImportOpen { .. }
-            | Action::CookieImportListed { .. }
-            | Action::CookieImportSource { .. }
-            | Action::CookieImportTick { .. }
-            | Action::CookieImportTickShown
-            | Action::CookieImportGo
-            | Action::CookieImportRows { .. }
-            | Action::CookieImportWritten { .. }
-            | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4672,6 +4679,18 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo
+            | Action::AskBarOpen
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
+            | Action::AskBarRouted { .. }
+            | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
+            | Action::SayToggle { .. }
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
@@ -4679,7 +4698,17 @@ impl Action {
             | Action::Brief { .. }
             | Action::PaneTabNew
             | Action::PaneTabStep { .. }
-            | Action::PaneTabAt { .. } => None,
+            | Action::PaneTabAt { .. }
+            | Action::CookieImportOpen { .. }
+            | Action::CookieImportListed { .. }
+            | Action::CookieImportSource { .. }
+            | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
+            | Action::CookieImportGo
+            | Action::CookieImportRows { .. }
+            | Action::CookieImportWritten { .. }
+            | Action::CookieImportFailed { .. }
+            | Action::CookieImportClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4926,6 +4955,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::AgentMemory { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5053,6 +5083,8 @@ impl Action {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
+            | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -5091,6 +5123,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
+            | Action::SetAgentMemories { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
@@ -5546,6 +5579,12 @@ pub enum Effect {
         path: String,
         text: String,
     },
+    /// Set `sets` in the frontmatter of agent file `path` and write it, the rest as it was
+    /// (`front::apply`): a pick of the bar over it, with no editable text to change.
+    AgentFront {
+        path: String,
+        sets: Vec<(crate::front::Field, Option<String>)>,
+    },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
@@ -5760,7 +5799,7 @@ pub enum Effect {
         app: String,
         front: bool,
     },
-    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`), with what the
+    /// The user's words from Ask that no local match knew: the dispatcher's, with what the
     /// user looked at. The shell writes the router's input (`Model::remote_say_input`, its passes
     /// hidden); its answer comes back as `AskBarRouted { id }`.
     AskDispatch {
@@ -6120,6 +6159,7 @@ pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
 mod agent;
+pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
@@ -6139,6 +6179,8 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+mod memory;
+pub mod mention;
 mod names;
 pub mod offers;
 pub mod overlay;
@@ -6194,7 +6236,7 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
-    /// The Ask panel while open (`ask`). Not in the state yet.
+    /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
     /// Asks sent to the dispatcher so far: the next one's id.
@@ -6316,6 +6358,15 @@ pub struct Model {
     known_place: Option<String>,
     #[serde(skip)]
     menu: Menu,
+    /// The conversation composer's `@` dropdown, as `menu` is the new-task box's.
+    #[serde(skip)]
+    mention: Menu,
+    /// The conversation whose last message tagged several agents: its composer says so once.
+    #[serde(skip)]
+    several: Option<crate::talk::Subject>,
+    /// The conversation `mention` was done in.
+    #[serde(skip)]
+    mention_of: Option<crate::talk::Subject>,
     /// The rows a path's dropdown last showed fresh, by where its word starts and its folder:
     /// they stay on show while the next folder is read, so the list never blinks empty.
     #[serde(skip)]
@@ -6683,7 +6734,7 @@ pub struct Model {
     models_named: crate::settings::AgentModels,
     /// What each runner's CLI said it offers (`ModelsRead`).
     #[serde(skip)]
-    models_found: std::collections::BTreeMap<RunnerId, Vec<String>>,
+    models_found: std::collections::BTreeMap<RunnerId, Vec<agents::Found>>,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -6697,6 +6748,10 @@ pub struct Model {
     /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
     #[serde(skip)]
     pub(crate) agents_dir: Option<String>,
+    /// Each agent's memory as last read or saved (`crate::memory`), by its name. Never in the
+    /// state: its words are the agent's and the user's.
+    #[serde(skip)]
+    pub(crate) agent_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -6707,6 +6762,9 @@ pub struct Model {
     account_switch: std::collections::BTreeMap<RunnerId, String>,
     #[serde(skip)]
     default_agent: Option<String>,
+    /// The default agent's effort level (`default_effort`).
+    #[serde(skip)]
+    default_effort: Option<String>,
     /// The conversations drawn natively, with their transcripts and drafts (`chat`).
     #[serde(skip)]
     chats: Vec<chat::Chat>,
@@ -6979,6 +7037,9 @@ impl Default for Model {
             known_typing: None,
             known_place: None,
             menu: Menu::default(),
+            mention: Menu::default(),
+            several: None,
+            mention_of: None,
             path_shown: None,
             compose_folder: None,
             compose_refs: Vec::new(),
@@ -7111,10 +7172,12 @@ impl Default for Model {
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
+            agent_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
             default_agent: None,
+            default_effort: None,
             chats: Vec::new(),
             queue_next: 1,
             runs: 0,
@@ -7360,6 +7423,7 @@ impl Model {
             _ if origin == Origin::User => None,
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+            Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -7669,11 +7733,25 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_), .. } => Some(chat::USERS_ALONE),
+            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_), .. } => {
+                Some(chat::USERS_ALONE)
+            }
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
-                if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_))) =>
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_))
+                }) =>
             {
                 Some(chat::USERS_ALONE)
+            }
+            // The bar over an agent's file rewrites it: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Front(..), .. } => Some(agent_front::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Front(..))) =>
+            {
+                Some(agent_front::USERS_ALONE)
             }
             // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
@@ -7984,6 +8062,8 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
+            | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
@@ -8549,6 +8629,8 @@ impl Model {
             Action::RecheckModels { .. } => Action::RecheckModels { told: user },
             action => action,
         };
+        // A refused move of the user's is no move: it ends no mode (seed 1136).
+        let user = user && self.refusal(&action, origin).is_none();
         let mut effects = Vec::new();
         // An edit is for the field that has the keyboard now. With none (a mark waits for a
         // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
@@ -9207,6 +9289,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
+            Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -9430,13 +9513,16 @@ impl Model {
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
                 self.marks.forget_tab(tab.id);
+                // The tab on show stays; it may have moved one place left. Back before the closed
+                // tab's panes go, which ask what it shows (seed 196).
+                if !was_on_show {
+                    self.active -= usize::from(index < self.active);
+                    self.unpark_active();
+                }
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
                 }
                 if !was_on_show {
-                    // The tab on show stays; it may have moved one place left.
-                    self.active -= usize::from(index < self.active);
-                    self.unpark_active();
                     return;
                 }
                 // Its right neighbour in its space takes its place, else the left one; its space
@@ -10994,10 +11080,11 @@ impl Model {
                     self.act(Action::Enter { pane }, effects);
                 }
             }
-            Action::SetAgents { claude, codex, default, shows } => {
+            Action::SetAgents { claude, codex, default, effort, shows } => {
                 self.models_named = crate::settings::AgentModels { claude, codex };
                 self.models_again();
                 self.default_agent = default;
+                self.default_effort = effort.filter(|level| agents::is_effort(level));
                 self.conversation_view = shows;
             }
             Action::RecheckModels { told } => {
@@ -11015,8 +11102,6 @@ impl Model {
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
-            | Action::TalkSend
-            | Action::TalkSendNow
             | Action::QueueRemove { .. }
             | Action::QueueEdit { .. }
             | Action::QueueSendAll
@@ -11027,12 +11112,17 @@ impl Model {
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
+            | Action::TalkMention { .. }
+            | Action::TalkEffort { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
+            action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
+            action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -11417,6 +11507,7 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
+            Action::SetAgentMemories { memories } => self.agent_memories = memories,
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
@@ -11663,13 +11754,6 @@ impl Model {
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
         }
-        if !self.features.on(Feature::CookieImport) {
-            self.cookie_import_off(effects);
-        }
-        if !self.features.on(Feature::Ask) {
-            self.ask_bar = None;
-            self.ask_off();
-        }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
             self.set_sidebar(None);
@@ -11742,7 +11826,7 @@ impl Model {
             Subject::Session { runner, id } => {
                 let session = self.facts(runner, id).flatten().filter(|s| !self.in_use(s));
                 let session = session.filter(|_| !self.tasks.adopted(runner, id))?;
-                Some((resume(runner, id, self.picked_model(subject))?, Some(self.resume_dir(session)?)))
+                Some((resume(runner, id, self.picked_model(subject), None)?, Some(self.resume_dir(session)?)))
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
@@ -11773,7 +11857,10 @@ impl Model {
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.dir().cloned(),
                         };
-                        resume(&link.runner, &link.id, self.picked_model(subject)).map(|r| (r, cwd))
+                        // Its effort, on the runner it was tagged for.
+                        let (runner, effort) = self.task_effort(task);
+                        let effort = effort.filter(|_| runner == RunnerId::named(&link.runner));
+                        resume(&link.runner, &link.id, self.picked_model(subject), effort).map(|r| (r, cwd))
                     }
                     None => {
                         let default = self.default_agent();
@@ -11796,6 +11883,9 @@ impl Model {
                         // Continued from another runner: its checkpoint after the task's own words.
                         let handoff = task.handoff.as_ref().filter(|_| self.continuing.contains(id));
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
+                        // Its agent's own notes, fenced in its first message: data, never its
+                        // instructions (a note an injected page made must not command later tasks).
+                        let body = joined(body, self.memory_given(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -11809,10 +11899,11 @@ impl Model {
                         let persona = task.persona.as_deref();
                         let persona =
                             persona.and_then(|name| agents::instructions(name, &self.models, &self.saved_agents));
+                        let effort = self.task_effort(task).1;
                         let launch = launch.map(|launch| {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
-                            agents::Launch { skills, body, images, bypass, instructions, ..launch }
+                            agents::Launch { skills, body, images, bypass, instructions, effort, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
@@ -11843,17 +11934,17 @@ impl Model {
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
-    fn resume_start(runner: &str, id: &str, model: Option<String>) -> Option<agents::Start> {
+    fn resume_start(runner: &str, id: &str, model: Option<String>, effort: Option<String>) -> Option<agents::Start> {
         let runner = RunnerId::named(runner).filter(|_| agents::is_uuid(id))?;
         let takes = runner.spec().attach.take_over_when_idle == Support::Yes;
-        takes.then(|| agents::Start::Resume { runner, session: id.into(), model })
+        takes.then(|| agents::Start::Resume { runner, session: id.into(), model, effort })
     }
 
     /// A session's conversation not listed (the Tasks section is closed) nor read yet: a resume
     /// reads it first (`ReadSession`), then goes on with it if it can.
     fn session_unread(&self, subject: &Subject) -> bool {
         let Subject::Session { runner, id } = subject else { return false };
-        let can = Self::resume_start(runner, id, None).is_some() && !self.tasks.adopted(runner, id);
+        let can = Self::resume_start(runner, id, None, None).is_some() && !self.tasks.adopted(runner, id);
         can && self.facts(runner, id).is_none()
     }
 
@@ -12068,6 +12159,23 @@ impl Model {
     /// Where the saved agents are read, if known: the Agents section's + writes there.
     pub fn agents_dir(&self) -> Option<&str> {
         self.agents_dir.as_deref()
+    }
+
+    /// The effort task `task`'s agent starts and goes on at (`agents::effort`), and its runner: its
+    /// own pick, its saved agent's (also its persona's, after a model pick rewrote its `@agent`),
+    /// the worker's.
+    pub fn task_effort(&self, task: &Task) -> (Option<RunnerId>, Option<String>) {
+        self.effort_at(task, task.effort.as_deref())
+    }
+
+    /// As `task_effort`, with `picked` for its own pick.
+    pub(crate) fn effort_at(&self, task: &Task, picked: Option<&str>) -> (Option<RunnerId>, Option<String>) {
+        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
+        let persona = task.persona.as_deref().and_then(|persona| self.agent(persona).effort);
+        let picked = picked.or(persona.as_deref());
+        let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
+        let level = agents::effort(name, picked, default, effort, &self.models, &self.saved_agents);
+        (self.agent(name).runner, level)
     }
 
     pub(crate) fn default_agent(&self) -> &str {
@@ -12355,8 +12463,9 @@ impl Model {
         let was =
             std::mem::replace(&mut self.models, agents::Models::with(Some(&self.models_named), &self.models_found));
         // An open model menu's rows are places in the list: another list would pick another model.
-        let model_menu =
-            self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_)));
+        let model_menu = self.row_menu.as_ref().is_some_and(|menu| {
+            matches!(menu.row, crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_))
+        });
         if was != self.models && model_menu {
             self.row_menu = None;
         }
@@ -12367,7 +12476,7 @@ impl Model {
     }
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
-    fn models_read(&mut self, models: Vec<(RunnerId, Vec<String>)>, effects: &mut Vec<Effect>) {
+    fn models_read(&mut self, models: Vec<(RunnerId, Vec<agents::Found>)>, effects: &mut Vec<Effect>) {
         let mut said = Vec::new();
         for (runner, ids) in models {
             let ids = agents::found(ids);
@@ -12500,10 +12609,11 @@ impl Model {
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
     fn with_picks(&self, draft: &mut Draft) {
-        let Picked { project, repo, agent, .. } = &self.compose_picked;
+        let Picked { project, repo, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
+        draft.effort = draft.effort.take().or_else(|| effort.clone());
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -12788,7 +12898,7 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '@' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
         // Only a name its picker lists.
@@ -12821,6 +12931,7 @@ impl Model {
                     (self.known.paths, self.known_line) = (Vec::new(), None);
                 }
             }
+            ('!', _) => self.compose_picked.effort = name,
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -12841,10 +12952,29 @@ impl Model {
             let word = word.trim_end_matches(compose::clause_end);
             word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
         };
+        // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
+        let level = |word: &str| {
+            let name = word.strip_prefix('@')?.trim_end_matches(compose::clause_end);
+            let (agent, level) = agents::split(name);
+            // Only an agent's tag: `@jane@max` of no agent named `jane` is the user's text.
+            let known = compose::agent(&self.known.names, agent).is_some();
+            (known && compose::spelled(&self.known.names.agents, name).is_none()).then_some(level?.len() + 1)
+        };
         // Only the title's tags: the body is text.
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
         let head = compose::read_body_start(line, listed, pointed, &self.known).unwrap_or(line.len());
+        if mark == '!' {
+            for word in compose::spaced(line).into_iter().filter(|word| word.start < head) {
+                let Some(cut) = level(&line[word.clone()]) else { continue };
+                let tail = line[word.clone()].len() - line[word.clone()].trim_end_matches(compose::clause_end).len();
+                let end = word.end - tail;
+                text.push_str(&line[at..end - cut]);
+                at = end;
+            }
+            text.push_str(&line[at..]);
+            return Some(text);
+        }
         let tags = compose::spaced(line).into_iter().filter(|word| word.start < head && tag(&line[word.clone()]));
         for word in tags {
             text.push_str(&line[at..word.start]);
@@ -13300,8 +13430,8 @@ impl Model {
                 task.images = images;
             }
         }
-        let Draft { agent, paths, resolved, skills, refs, .. } = draft;
-        self.assign(id, Assign { agent, paths, resolved, skills });
+        let Draft { agent, effort, paths, resolved, skills, refs, .. } = draft;
+        self.assign(id, Assign { agent, effort, paths, resolved, skills });
         let pointed = refs.iter().filter_map(|name| self.pointed(name, known.is_none())).collect();
         self.tasks.point(id, pointed);
         if made_up {
@@ -13336,6 +13466,7 @@ impl Model {
             return self.talk_to(at_work, false, effects);
         }
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
+            self.routine_refile(id, &routine);
             return self.talk_to(Subject::Task(id), true, effects);
         }
         let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
@@ -13506,9 +13637,19 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.assign(id, Assign { agent: routine.agent(), ..Assign::default() });
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, ..Assign::default() });
         self.routines.filed.push(id);
         id
+    }
+
+    /// An unstarted run started again: its agent and level as its routine says now (its file may
+    /// have changed since).
+    fn routine_refile(&mut self, id: TaskId, routine: &crate::routines::Routine) {
+        let Some(task) = self.tasks.get(id) else { return };
+        let (paths, resolved, skills) = (task.paths.clone(), task.resolved.clone(), task.skills.clone());
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, paths, resolved, skills });
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -13532,10 +13673,13 @@ impl Model {
                 continue;
             }
             // A run whose start failed is started again, never filed twice.
+            let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
             let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
-                Some(id) => id,
+                Some(id) => {
+                    self.routine_refile(id, &routine);
+                    id
+                }
                 None => {
-                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
                     let Some(dir) = self.routines.run_dir(&routine) else { continue };
                     self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
                 }
@@ -13561,7 +13705,7 @@ impl Model {
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
-            && task.agent == routine.agent()
+            && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -13598,6 +13742,30 @@ impl Model {
     /// Its row offers ■ then, ▶ otherwise.
     pub fn routine_stoppable(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| self.run_at_work(task.id))
+    }
+
+    /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
+    /// worker (claude-opus-5-6)`. None named: the worker as set now.
+    pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
+        let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
+        let name = tag.as_deref().unwrap_or(default);
+        let (models, saved, worker) = (&self.models, &self.saved_agents, self.default_effort.as_deref());
+        let effort = agents::effort(name, picked.as_deref(), default, worker, models, saved);
+        let agent = tag.unwrap_or_else(|| format!("the worker ({default})"));
+        effort.map_or_else(|| format!("agent {agent}"), |level| format!("agent {agent} · effort {level}"))
+    }
+
+    /// The agent tag and level `routine`'s run is filed with: a saved agent by its whole name
+    /// (`ana@high`), else its `agent:`'s or model's tag; the first of its levels (`efforts`) its
+    /// model takes. None: the worker, at its agent's own or `default_effort`.
+    fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
+        let whole = routine.agent.clone().filter(|name| self.is_saved(name));
+        let agent = whole.clone().or_else(|| routine.agent());
+        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
+        let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
+        let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
+        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
+        (agent, effort)
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -15607,8 +15775,8 @@ impl Model {
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
-        let default = settings.default_agent.clone();
-        self.act(Action::SetAgents { claude, codex, default, shows }, effects);
+        let (default, effort) = (settings.default_agent.clone(), settings.default_effort.clone());
+        self.act(Action::SetAgents { claude, codex, default, effort, shows }, effects);
         (self.agent_commands, self.account_switch) = agent_commands(&settings);
         let (notify, links_only) = (settings.calendar_notify.unwrap_or(true), settings.calendar_notify_for);
         let links_only = links_only == Some(crate::settings::NotifyFor::Links);
@@ -15688,7 +15856,7 @@ impl Model {
 
     /// The task working in `path` that is not done, the one started last (else filed last): its row's badge.
     pub fn repo_task(&self, path: &str) -> Option<TaskId> {
-        let there = self.tasks.list.iter().filter(|task| task.undone() && self.task_worktree(task.id) == Some(path));
+        let there = self.tasks.list.iter().filter(|task| task.undone() && self.task_checkout(task) == Some(path));
         there.max_by_key(|task| (task.started_at, task.created, task.id)).map(|task| task.id)
     }
 
@@ -15775,11 +15943,7 @@ impl Model {
         let paths: Vec<&str> =
             std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|w| w.path.as_str())).collect();
         let busy = |task: &&Task| !task.dismissed && matches!(task.state, State::Running | State::NeedsYou);
-        self.tasks
-            .list
-            .iter()
-            .filter(busy)
-            .any(|task| self.task_worktree(task.id).is_some_and(|dir| paths.contains(&dir)))
+        self.tasks.list.iter().filter(busy).any(|task| self.task_checkout(task).is_some_and(|dir| paths.contains(&dir)))
     }
 
     /// Whether `repo`'s rows are drawn folded under its name: the user folded them, and no task
@@ -15861,7 +16025,7 @@ impl Model {
 
     /// The checkouts live tasks work in (`task_worktree`), each once.
     pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
-        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_worktree(t.id)).collect()
+        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -16707,6 +16871,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::AgentMemory { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -16950,6 +17115,7 @@ mod tests {
         Action::HistoryOpen { .. },
         Action::HistoryUsage { .. },
         Action::SetSavedAgents { .. },
+        Action::SetAgentMemories { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
@@ -17074,6 +17240,8 @@ mod tests {
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
+        Action::TalkMention { .. },
+        Action::TalkEffort { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
         Action::TalkResume { .. },
@@ -17344,6 +17512,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::AgentMemory { id: 1, text: String::new() },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -17555,7 +17724,13 @@ mod tests {
             Action::RowMenuChoose { index: None },
             Action::RowMenuClose,
             Action::WorkbookUndo,
-            Action::SetAgents { claude: Some(Vec::new()), codex: Some(Vec::new()), default: None, shows: View::Native },
+            Action::SetAgents {
+                claude: Some(Vec::new()),
+                codex: Some(Vec::new()),
+                default: None,
+                effort: None,
+                shows: View::Native,
+            },
             Action::RecheckModels { told: false },
             Action::ModelsRead { asked: 0, models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
             Action::TaskTalk { id: 1 },
@@ -17618,6 +17793,7 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
+            Action::SetAgentMemories { memories: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineRuns { name: "ci".into() },
@@ -17743,6 +17919,8 @@ mod tests {
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
+            Action::TalkMention { act: mention::Mention::Close },
+            Action::TalkEffort { effort: Some("high".into()) },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
             Action::TalkResume { on: true },
@@ -17881,6 +18059,8 @@ mod tests {
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
+                | Action::TalkMention { .. }
+                | Action::TalkEffort { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
                 | Action::TalkResume { .. }
@@ -18681,6 +18861,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -23614,6 +23795,7 @@ mod tests {
             claude: Some(Vec::new()),
             codex: Some(Vec::new()),
             default: Some("ana".into()),
+            effort: None,
             shows: View::Native,
         });
         assert_eq!(m.compose_plan().map(|plan| plan.starts), Some(false));
@@ -23643,7 +23825,7 @@ mod tests {
         let choices = |m: &Model| m.compose_choices().expect("pickers");
         let c = choices(&m);
         assert_eq!((c.project, c.place, c.agent.as_str(), c.default), (None, None, "claude", true));
-        assert_eq!(m.compose_pickers(), ['#', '>', '@', '~']);
+        assert_eq!(m.compose_pickers(), ['#', '>', '@', '!', '~']);
         // A typed tag fills its picker, and the picker's list opens on it.
         keys(&mut m, "fix zoom >app #canvas ");
         let c = choices(&m);
@@ -23697,6 +23879,46 @@ mod tests {
         assert_eq!(m.compose_choices(), None);
     }
 
+    /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker
+    /// beside the agent's, which takes a typed level out of the line. The task keeps it; its agent
+    /// starts at it.
+    #[test]
+    fn a_tags_effort_or_the_pickers_starts_the_task_at_it() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom @claude-opus-5-5@high");
+        let c = m.compose_choices().expect("pickers");
+        assert_eq!((c.agent.as_str(), c.effort.as_deref()), ("claude-opus-5-5", Some("high effort")));
+        // The picker's level replaces the typed one.
+        m.update(Action::ComposePicker { mark: Some('!') });
+        let rows: Vec<String> = m.picker_menu().expect("open").rows.into_iter().map(|row| row.name).collect();
+        assert_eq!(rows, ["default effort", "low", "medium", "high", "xhigh", "max"]);
+        m.update(Action::ComposePick { mark: '!', name: Some("low".into()) });
+        assert_eq!(line(&m), "fix zoom @claude-opus-5-5");
+        m.update(Action::ComposePick { mark: '!', name: Some("ultra".into()) });
+        let effects = m.update(Action::ComposeEnter);
+        let Some(Effect::StartAgent { start: agents::Start::New(launch), .. }) = effects.first() else {
+            panic!("{effects:?}")
+        };
+        assert_eq!((launch.model.as_deref(), launch.effort.as_deref()), (Some("claude-opus-5-5"), Some("low")));
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.agent.as_deref(), task.effort.as_deref()), (Some("claude-opus-5-5"), Some("low")));
+        // A runner and its effort alone; a level no runner takes stays in the title.
+        let draft = m.draft("try @codex@xhigh @claude@turbo2");
+        assert_eq!((draft.agent.as_deref(), draft.effort.as_deref()), (Some("codex"), Some("xhigh")));
+        assert_eq!(draft.title, "try @claude@turbo2");
+        // A pick strips a level only from an agent's tag: `@jane@max` is the user's text.
+        let mut m = composing();
+        keys(&mut m, "ask @jane@max @claude@high");
+        m.update(Action::ComposePick { mark: '!', name: Some("low".into()) });
+        assert_eq!(line(&m), "ask @jane@max @claude");
+        // A saved agent named with a level's `@` is that agent, its name whole.
+        let names = compose::Names { agents: vec!["claude".into(), "ana@high".into()], skills: vec![] };
+        let names = Some(names);
+        m.update(Action::SetKnown { line: String::new(), typing: None, names, paths: vec![], entries: vec![] });
+        let draft = m.draft("ask @ana@high");
+        assert_eq!((draft.agent.as_deref(), draft.effort.as_deref()), (Some("ana@high"), None));
+    }
+
     /// Keys only: Tab steps through the pickers' lists and back to the line, ↓ moves, ↵ takes, and
     /// the one line says what ↵ will take. ⇧Tab goes back.
     #[test]
@@ -23715,9 +23937,11 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
-        // To the agent's: ⇧Tab from the line goes to the last, the clock's, then the agent's.
+        // To the agent's: ⇧Tab from the line goes to the last, the clock's, the effort's, then the agent's.
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('~'));
+        m.update(Action::ComposePickerStep { delta: -1 });
+        assert_eq!(open(&m), Some('!'));
         m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(open(&m), Some('@'));
         let said = "↵ takes claude · ⌥↵ makes it the default · Esc closes the list";
@@ -23892,6 +24116,7 @@ mod tests {
             claude: Some(Vec::new()),
             codex: Some(Vec::new()),
             default: saved,
+            effort: None,
             shows: View::Native,
         });
         assert_eq!(m.compose_status().as_deref(), Some("↵ file; nothing starts · Esc"));
@@ -24596,7 +24821,12 @@ mod tests {
 
     /// `claude --resume <id>` (or Codex's) for `subject`, in `cwd`.
     fn resumed(subject: Subject, runner: &str, id: &str, cwd: &str) -> Effect {
-        let start = agents::Start::Resume { runner: RunnerId::named(runner).unwrap(), session: id.into(), model: None };
+        let start = agents::Start::Resume {
+            runner: RunnerId::named(runner).unwrap(),
+            session: id.into(),
+            model: None,
+            effort: None,
+        };
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
 
@@ -25179,7 +25409,13 @@ mod tests {
         use crate::transcript::{Event, Text};
         let mut m = conversations();
         m.update(Action::SetFeatures { features: Features::all() });
-        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Terminal });
+        m.update(Action::SetAgents {
+            claude: Some(vec![]),
+            codex: Some(vec![]),
+            default: None,
+            effort: None,
+            shows: View::Terminal,
+        });
         let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
@@ -25233,7 +25469,13 @@ mod tests {
         assert!(m.kept_transcript(&astray).is_some());
         assert_eq!(faces(&m, &astray), None, "never another's");
         // Native: its own transcript, none read from its file.
-        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Native });
+        m.update(Action::SetAgents {
+            claude: Some(vec![]),
+            codex: Some(vec![]),
+            default: None,
+            effort: None,
+            shows: View::Native,
+        });
         assert_eq!(m.talks_kept_read(), []);
     }
 
@@ -26714,6 +26956,7 @@ mod tests {
                 images: Vec::new(),
                 bypass: false,
                 instructions: None,
+                effort: None,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -26767,7 +27010,8 @@ mod tests {
         assert_eq!(m.followed_sessions(), [("claude".to_string(), UUID.to_string())]);
         // Its terminal gone, a click goes on with that session: nothing of the task is sent again.
         system(&mut m, Action::AgentExited { task: Subject::Task(2) });
-        let resume = agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into(), model: None };
+        let resume =
+            agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into(), model: None, effort: None };
         let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: false };
         assert_eq!(started(&mut m, Action::TaskTalk { id: 2 }), [read]);
         let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past: Vec::new() };
@@ -26797,6 +27041,7 @@ mod tests {
             images: Vec::new(),
             bypass: false,
             instructions: Some("Be Ana.".into()),
+            effort: None,
         });
         assert_eq!(started(&mut m, Action::TaskTalk { id: 3 }), [asked(3, told, None)]);
         system(&mut m, Action::AgentExited { task: Subject::Task(3) });
@@ -26805,6 +27050,7 @@ mod tests {
             claude: Some(Vec::new()),
             codex: Some(Vec::new()),
             default: Some("codex".into()),
+            effort: None,
             shows: View::Native,
         };
         system(&mut m, codex);
@@ -27111,6 +27357,7 @@ mod tests {
             images: Vec::new(),
             bypass: false,
             instructions: None,
+            effort: None,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {
@@ -29091,6 +29338,7 @@ mod tests {
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
+                    Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

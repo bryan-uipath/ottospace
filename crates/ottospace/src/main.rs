@@ -720,17 +720,14 @@ fn listen_double_cmd() -> Option<String> {
     None
 }
 
-/// The return keys that work, as the status bar and ⌘/ name them: `⌘⌘ or F18`. None: none.
-/// With `ask` on, ⌘⌘ says anything instead (`say_keys`).
-fn return_keys(ask: bool) -> Option<String> {
-    let double = (DOUBLE_CMD.load(Relaxed) && !ask).then_some("⌘⌘");
-    let keys: Vec<&str> = double.into_iter().chain(RETURN_KEY.get().map(String::as_str)).collect();
-    (!keys.is_empty()).then(|| keys.join(" or "))
+/// The return key that works, as the status bar and ⌘/ name it: `F18`. None: none.
+fn return_keys() -> Option<String> {
+    RETURN_KEY.get().cloned()
 }
 
-/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for and `ask` is on.
-fn say_keys(ask: bool) -> Option<String> {
-    (ask && DOUBLE_CMD.load(Relaxed)).then(|| "⌘⌘".into())
+/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for.
+fn say_keys() -> Option<String> {
+    DOUBLE_CMD.load(Relaxed).then(|| "⌘⌘".into())
 }
 
 /// The window while it fills its display, in Accessibility's coordinates.
@@ -1325,7 +1322,7 @@ struct Workspace {
     /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
     origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
-    /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
+    /// Where ⌘⌘ has got to, and the double taps heard (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
     /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
@@ -2546,8 +2543,8 @@ impl Workspace {
         };
         // Chromium for web panes starts with the app (`web::Pages::start`); a page's paint draws
         // the workspace again.
-        // With the cookie import on, session cookies outlive a quit (an imported sign-in's often are).
-        this.web.start(this.model.features.on(ottospace_core::features::Feature::CookieImport));
+        // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
+        this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
@@ -3271,6 +3268,14 @@ impl Workspace {
                     let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
                     let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
                 }
+                Effect::AgentFront { path, sets } => {
+                    if let Err(why) = editing::agent_front(path, sets) {
+                        self.error = Some(format!("{path}: {why}"));
+                        // The core took the pick as written: what the folder says wins back.
+                        let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+                        agents.push(Action::SetSavedAgents { saved: tags::saved_agents(), dir });
+                    }
+                }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
@@ -3378,9 +3383,10 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
-        if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+        if let Some((saved, memories)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
             let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
             self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
+            self.dispatch(Action::SetAgentMemories { memories }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -3576,23 +3582,14 @@ impl Workspace {
         }
     }
 
-    /// The user's modifier changes: a double ⌘ says anything (`ask`), else returns, as the return
-    /// key. Saying never brings ottospace forward.
+    /// The user's modifier changes: a double ⌘ says anything (Ask), from any app or ottospace's
+    /// own window. Saying never brings ottospace forward.
     fn modifier_changes(&mut self, changes: Vec<double_cmd::Flags>, window: &Window, cx: &mut Context<Self>) {
         let taps = self.cmd_taps.run(changes);
-        // In ottospace's own window ⌘⌘ only says: returning there does nothing.
-        if !self.on(Feature::Ask) && window.is_window_active() {
-            return;
-        }
         for _ in 0..taps {
             self.double_cmds += 1;
-            if self.on(Feature::Ask) {
-                self.key_used(Binding::SayAnything);
-                self.dictate_say(now_ms(), window, cx);
-            } else {
-                self.key_used(Binding::ReturnKey);
-                self.return_to_ottospace(window, cx);
-            }
+            self.key_used(Binding::SayAnything);
+            self.dictate_say(now_ms(), window, cx);
         }
     }
 
@@ -4242,7 +4239,11 @@ impl Workspace {
                     None
                 }
                 Request::TaskAdd { title, priority, state, tab, agent, paths, skills } => {
-                    let assign = Assign { agent, paths, skills, resolved: Vec::new() };
+                    // `claude@high`: the agent and its effort.
+                    let split = agent.as_deref().map(ottospace_core::agents::split);
+                    let (agent, effort) =
+                        split.map(|(name, level)| (name.to_string(), level.map(String::from))).unzip();
+                    let assign = Assign { agent, effort: effort.flatten(), paths, skills, resolved: Vec::new() };
                     if assign.agent.is_none() && assign.skills.is_empty() {
                         // No name to check: nothing to read.
                         self.dispatch(
@@ -4551,6 +4552,28 @@ impl Workspace {
                         Some(h) => serde_json::json!({ "ok": true, "handoff": h.seen() }).to_string(),
                         None => control::error(&format!("task {id}: no handoff saved")),
                     });
+                    continue;
+                }
+                Request::AgentMemory { note, key, scope } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("agent_memory requires a live task pass"));
+                        continue;
+                    };
+                    // Checked, then applied to the file as it reads now: the reply says if it landed.
+                    let save = ottospace_core::memory::Scope::read(scope.as_deref())
+                        .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
+                        .map_err(String::from)
+                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
+                    let (text, save) = match save {
+                        Ok(saved) => saved,
+                        Err(why) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                    };
+                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
+                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
+                    let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
                     continue;
                 }
                 Request::Handoff { id } => {
@@ -5354,6 +5377,7 @@ impl Workspace {
                 claude: named.claude,
                 codex: named.codex,
                 default: live.default_agent.clone(),
+                effort: live.default_effort.clone(),
                 shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
             };
             self.dispatch(agents, Origin::System, window, cx);
@@ -6077,6 +6101,8 @@ impl Workspace {
                 "city_fade_frames": self.city_fade_frames(),
                 // Frames a city's first picture rising painted: none at rest or under Reduce Motion.
                 "city_rise_frames": self.city_rise_frames(),
+                // Rises started: one per folder a place shows, none under Reduce Motion.
+                "city_rises": self.city_rises(),
                 // Frames an agent's icon in the code city asked for as it glided: none at rest or under Reduce Motion.
                 "city_agent_frames": self.city_agent_frames(),
                 // Frames a busy agent's pulse in the code city asked for: none once its calls end, none under Reduce Motion.
@@ -6122,7 +6148,7 @@ impl Workspace {
                 // How often GPUI's own handlers were kicked to draw again (`stall`): after a change
                 // of the displays, or frames that stopped.
                 "redraws": self.redraws,
-                // ⌘⌘ double taps that returned (`modifier_flags`).
+                // ⌘⌘ double taps heard (`modifier_flags`).
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
@@ -6166,6 +6192,7 @@ impl Workspace {
                     "picker:#",
                     "picker:>",
                     "picker:@",
+                    "picker:!",
                     "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
@@ -11304,7 +11331,7 @@ Open the conversation (⌘⇧R)"
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = theme::accent(self.model.mode());
         // Name the return key only if it works: a wrong hint strands the user in the app.
-        let app_hint = match return_keys(self.on(Feature::Ask)) {
+        let app_hint = match return_keys() {
             Some(keys) => format!("{keys} returns"),
             None => "click to return".to_string(),
         };
@@ -13308,4 +13335,23 @@ mod tests {
         let drawn: Vec<Section> = SECTIONS.iter().map(|(section, ..)| *section).collect();
         assert_eq!(drawn, ottospace_core::model::zones::SECTIONS);
     }
+}
+
+/// Applies `op` to agent `agent`'s memory file as it reads now, the user's edits kept, and writes
+/// it whole in its place (a link: the file it points to). The text written.
+fn memory_write(path: &Path, agent: &str, op: &ottospace_core::memory::Op) -> Result<String, String> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let most = ottospace_core::memory::FILE_MAX as u64 * 2;
+    let text = match path.exists() {
+        true => collect::read_plain(&path, most)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("over 64 KB or not UTF-8: trim it")?,
+        false => String::new(),
+    };
+    let text = ottospace_core::memory::apply(&text, agent, op)?;
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
+        return Err("no folder".into());
+    };
+    config::write_private(dir, name, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text)
 }

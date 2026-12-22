@@ -41,6 +41,7 @@ import {
   taskDecisionReply,
   taskNewReply,
   taskHandoffReply,
+  agentMemoryReply,
   sessionSearchReply,
   handoffReply,
   evidenceAttachReply,
@@ -129,6 +130,7 @@ import type {
   TaskBriefReply,
   TaskDecisionReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   HandoffReply,
   SessionSearchReply,
   TaskId,
@@ -487,6 +489,11 @@ export class Client {
   }): Promise<TaskHandoffReply> {
     return taskHandoffReply(await this.send({ cmd: "task_handoff", ...args }));
   }
+  /** Saves a note to the caller's task's agent's memory (its pass): `scope` general or repo; a
+   * `key` replaces that note, a key with no `note` forgets it. */
+  async agentMemory(args: { key: string; note?: string; scope?: "general" | "repo" }): Promise<AgentMemoryReply> {
+    return agentMemoryReply(await this.send({ cmd: "agent_memory", ...args }));
+  }
   /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
   async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
     return handoffReply(await this.send({ cmd: "handoff", ...args }));
@@ -621,7 +628,7 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
-   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks it;
    * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
    */
   askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {
@@ -949,7 +956,7 @@ export class Client {
   }
   /**
    * For tests (`OTTOSPACE_E2E`): modifier changes as ⌘⌘'s listener would see them in another app;
-   * a double tap of ⌘ returns as the return key (`counts.double_cmds`). Rejects outside a test run.
+   * a double tap of ⌘ says anything (Ask; `counts.double_cmds`). Rejects outside a test run.
    */
   modifierFlags(args: {
     changes: { at: number; cmd: boolean; others?: boolean; input_at?: number | null }[];

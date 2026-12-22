@@ -1959,7 +1959,7 @@ mod cef_pages {
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
         /// its profile then in the folder it names (`OTTOSPACE_HOME`). `persist`: every profile keeps
-        /// its session cookies over a quit (`cookie_import`: an imported sign-in's are often session ones).
+        /// its session cookies over a quit (`web_session_cookies`: an imported sign-in's are often session ones).
         pub(crate) fn start(&mut self, persist: bool) {
             if let Pages::Idle = self {
                 PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
@@ -1999,12 +1999,10 @@ mod cef_pages {
                 external_message_pump: 1,
                 ..Default::default()
             };
-            // The default profile's folder named, as CEF asks for its session cookies to persist:
-            // where it already is (`<home>/web/Default`).
-            if persist {
-                settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
-                settings.persist_session_cookies = 1;
-            }
+            // The default profile's folder named (`<home>/web/Default`), so its cookies stay on disk;
+            // session ones too only with `web_session_cookies`.
+            settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
+            settings.persist_session_cookies = persist.into();
             let args = Args::new();
             let started = initialize(
                 Some(args.as_main_args()),

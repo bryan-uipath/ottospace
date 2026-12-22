@@ -1,8 +1,8 @@
-//! Ask's card as the conversation page's slip (the web build, `ask` flag): the page's document in
+//! Ask's card as the conversation page's slip (the web build): the page's document in
 //! its slip mode (`drawSlip`), drawn in Ask's float panel over any app, or in the window in a test
 //! run. It draws the core's `Model::ask_slip`; its Send, Drop and × are the user's clicks, checked
 //! again by the core (`AskBarAnswer`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
-//! never has them. Kept warm while Ask is on; until it painted the card since Ask opened, the native
+//! never has them. Kept warm while Chromium runs; until it painted the card since Ask opened, the native
 //! card draws it.
 
 use ottospace_core::chat_page::SlipAct;
@@ -18,21 +18,16 @@ const PAGE_WIDTH: f32 = 520.;
 const PAGE_HEIGHT: f32 = 640.;
 
 impl Workspace {
-    /// The slip is the page's to draw: Ask on, Chromium running.
-    fn ask_page_on(&self) -> bool {
-        self.chat_page_on() && self.model.features.on(ottospace_core::features::Feature::Ask)
-    }
-
-    /// The page warm with Ask on, painting while Ask is open; told what changed.
+    /// The page warm, painting while Ask is open; told what changed.
     pub(crate) fn ask_page_sync(&mut self) {
         let size = Some((PAGE_WIDTH as i32, PAGE_HEIGHT as i32));
-        self.web.chat_sync(ChatHost::Ask, self.ask_page_on(), self.model.ask_bar().is_some(), size);
+        self.web.chat_sync(ChatHost::Ask, self.chat_page_on(), self.model.ask_bar().is_some(), size);
         self.ask_page_push();
     }
 
     /// The page told what the card shows now, at once; nothing while it has not loaded.
     fn ask_page_push(&self) {
-        if !self.ask_page_on() {
+        if !self.chat_page_on() {
             return;
         }
         let slip = self.model.ask_slip();
@@ -91,7 +86,7 @@ impl Workspace {
 
     /// The page painted the card since Ask opened, and said where: it shows in place of the native one.
     pub(crate) fn ask_page_shown(&self) -> bool {
-        self.ask_page_on()
+        self.chat_page_on()
             && self.model.ask_bar().is_some()
             && self.web.chat_open(ChatHost::Ask)
             && self.page_shown(ChatHost::Ask)
@@ -120,7 +115,7 @@ impl Workspace {
     /// The page laid out unseen under the native card, until it painted: Chromium paints at its size,
     /// so the swap is its picture, never a stretched one.
     pub(crate) fn ask_page_unseen(&self) -> Option<AnyElement> {
-        let open = self.ask_page_on() && self.model.ask_bar().is_some() && self.ask.page.borrow().ready;
+        let open = self.chat_page_on() && self.model.ask_bar().is_some() && self.ask.page.borrow().ready;
         let page = self.web.chat_body(ChatHost::Ask, false).filter(|_| open && !self.ask_page_shown())?;
         Some(div().absolute().top_0().left_0().w(px(PAGE_WIDTH)).h(px(PAGE_HEIGHT)).child(page).into_any_element())
     }

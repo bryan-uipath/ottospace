@@ -551,7 +551,7 @@ pub fn structured(
 pub struct ModelsAsk {
     pub argv: Argv,
     pub lines: Vec<String>,
-    pub read: fn(&str) -> Option<Vec<String>>,
+    pub read: fn(&str) -> Option<Vec<ottospace_core::agents::Found>>,
 }
 
 /// `ModelsAsk` for `runner`.
