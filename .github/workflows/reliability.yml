@@ -2,7 +2,8 @@ name: Reliability
 
 # Runs `cargo e2e` and `cargo e2e-apps` several times over and tallies, test by test, how often
 # each failed: a flaky test fails in some runs and passes in others. Each `cargo e2e` run is a job
-# of its own, on its own VM. Nightly on main, and by hand.
+# of its own, on its own VM. The tests that need the web bundle run once (e2e-web.yml, up to three
+# tries each). Nightly on main, and by hand.
 # Never on pull requests or pushes: macOS runners are scarce. The nightly run keeps one issue,
 # "Flaky tests", listing the tests that failed in its last run.
 on:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       repeat:
-        description: Runs of each suite (each cargo e2e run on its own runner)
+        description: Runs of each suite but the web one (each cargo e2e run on its own runner)
         default: '5'
       test:
         description: Only tests whose name contains this (empty for all)
@@ -196,10 +197,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The tests cargo e2e's lite build skips: Chromium's.
+  e2e-web:
+    uses: ./.github/workflows/e2e-web.yml
+    permissions:
+      contents: read
+    with:
+      test: ${{ inputs.test || '' }}
+
   issue:
     # A run by hand writes the body to its summary only: a branch must not speak for main.
     if: ${{ !cancelled() }}
-    needs: [tally, e2e-apps]
+    needs: [tally, e2e-apps, e2e-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -217,6 +226,11 @@ jobs:
         with:
           name: reliability-e2e-apps
           path: ${{ runner.temp }}/in/reliability-e2e-apps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: reliability-e2e-web
+          path: ${{ runner.temp }}/in/reliability-e2e-web
       - name: Open or update "Flaky tests"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -230,6 +244,7 @@ jobs:
           }
           FLAKY_E2E="$(listed "$IN/reliability-e2e")"
           FLAKY_APPS="$(listed "$IN/reliability-e2e-apps")"
+          FLAKY_WEB="$(listed "$IN/reliability-e2e-web")"
           body="$(mktemp)"
           {
             echo "Tests that failed at least once in [this Reliability run]($RUN_URL)."
@@ -240,6 +255,9 @@ jobs:
             echo
             echo "### cargo e2e-apps"
             echo "${FLAKY_APPS:-none}"
+            echo
+            echo "### cargo e2e, web bundle"
+            echo "${FLAKY_WEB:-none}"
           } > "$body"
           cat "$body" >> "$GITHUB_STEP_SUMMARY"
           [ "$GITHUB_EVENT_NAME" = schedule ] || exit 0
@@ -249,6 +267,6 @@ jobs:
           number="$(gh issue list --state open --search 'in:title "Flaky tests" author:app/github-actions' --json number,title,author --jq "$mine")"
           if [ -n "$number" ]; then
             gh issue edit "$number" --body-file "$body"
-          elif [ -n "$FLAKY_E2E$FLAKY_APPS" ]; then
+          elif [ -n "$FLAKY_E2E$FLAKY_APPS$FLAKY_WEB" ]; then
             gh issue create --title "Flaky tests" --body-file "$body"
           fi
