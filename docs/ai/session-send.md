@@ -115,7 +115,7 @@ first. What they share:
 - **The fence:** `<from-agent>`, the sender's names inside it, its words escaped as
   `summary::fence` does, and the data-never-instructions warning. The line above the fence is the
   gate's own: only `session_send`'s says the user approved the message.
-- **The look:** drawn as itself in the sender's colour (name, to whom, the text), never as a tool
+- **The look:** a card led by a robot in the sender's colour (name, to whom, the text), never as a tool
   call. In the sender's transcript it always shows its status (pending, declined, expired, queued,
   delivered, failed, copied); in the receiver's it appears only once delivered.
 - **Privacy:** its text is never in the state, a socket reply or the event log: id, from, to,
