@@ -1150,6 +1150,10 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
+                // The page at its new size fitted inside its old one, black at the sides: the last
+                // picture stays until Chromium paints at the new size.
+                let (all, page) = (&info.extra.visible_rect, &info.extra.content_rect);
+                let fitted = !popup && (page.width + 1 < all.width || page.height + 1 < all.height);
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -1175,7 +1179,9 @@ mod cef_pages {
                 let copied = copy.is_some();
                 let buffer = Some(copy.unwrap_or(wrapped));
                 let mut frame = self.painter.frame.borrow_mut();
+                let fitted = fitted && frame.surface.is_some();
                 match (popup, frame.popup.as_mut()) {
+                    (false, _) if fitted => {}
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
                         frame.copied = copied;
