@@ -6093,7 +6093,7 @@ impl Workspace {
             // space on show (`elsewhere`); null while it is closed.
             "compose_target": self.model.compose.as_ref().and_then(|_| self.model.compose_space()).map(|of| serde_json::json!({
                 "space": of,
-                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree).
+                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree or workspace).
                 "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.

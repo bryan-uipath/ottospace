@@ -1631,8 +1631,9 @@ pub enum Action {
     },
     /// The × on the box's folder: the task's agent will not run there. The path stays in the line.
     ComposeFolderClear,
-    /// The box's choice of where the task works: a new worktree (`new`, the default), or its
-    /// checkout; `None` toggles. Only while the box offers it (`compose_worktree`). Only the user's.
+    /// The box's choice of where the task goes: a new worktree or workspace (`new`, the default), or
+    /// this checkout or workspace; `None` toggles. Only while the box offers it (`compose_where`). Only
+    /// the user's.
     ComposeWorktree {
         new: Option<bool>,
     },
@@ -6431,7 +6432,7 @@ pub struct Model {
     /// was typed by the user.
     #[serde(skip)]
     pub(crate) compose_theirs: bool,
-    /// The box's task gets a new worktree (the default; `ComposeWorktree` chooses).
+    /// The box's task gets a new worktree, else a new workspace (the default; `ComposeWorktree` chooses).
     #[serde(skip)]
     pub(crate) compose_worktree: bool,
     /// When the box opened (`now`): picks its new worktree's word pair, steady while typing.
@@ -9788,7 +9789,7 @@ impl Model {
             },
             Action::ComposeAccept { index } => self.accept(index),
             Action::ComposeFolderClear => self.compose_folder = None,
-            Action::ComposeWorktree { new } if self.composing() && self.compose_worktree().is_some() => {
+            Action::ComposeWorktree { new } if self.composing() && self.compose_where().is_some() => {
                 self.compose_worktree = new.unwrap_or(!self.compose_worktree);
             }
             Action::ComposeWorktree { .. } => {}
@@ -9864,6 +9865,8 @@ impl Model {
                 let agent = self.compose_agent.clone();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
+                // Read while the box is open: its choice goes with it.
+                let joins = self.compose_joined();
                 if let Some(id) = self.file_titled(&line, None, named, false) {
                     if routine {
                         self.routine_draft(id);
@@ -9888,8 +9891,8 @@ impl Model {
                         (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
                             self.start_in_worktree(id, new, effects)
                         }
-                        (None, Some(_)) => self.start_sharing(id, open, false, effects),
-                        (None, None) => self.start_sharing(id, open, shares, effects),
+                        (None, Some(_)) => self.start_sharing(id, open, false, joins, effects),
+                        (None, None) => self.start_sharing(id, open, shares, joins, effects),
                     }
                 }
             }
@@ -13134,13 +13137,11 @@ impl Model {
         }
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
-        // Where the box offers the worktree choice, always one or the other: it is what differs.
-        let takes = match self.compose_worktree() {
+        // Where the box offers the choice, always one or the other: it is what differs.
+        let takes = match self.compose_where() {
             Some(_) if self.compose_joined().is_none() => OWN_TOO,
-            _ if self.compose_elsewhere() => "",
-            Some(_) => BINDS_TOO,
-            None if self.compose_binds() => BINDS_TOO,
-            None => "",
+            Some(_) if !self.compose_elsewhere() => BINDS_TOO,
+            _ => "",
         };
         // ⌃G only where it edits this line: not a capture's title in the bar.
         let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
@@ -14261,19 +14262,26 @@ impl Model {
         id
     }
 
-    /// "Add and start": shows a task just filed, and the list gives up the keyboard.
+    /// "Add and start": shows a task just filed, in a workspace of its own, and the list gives up
+    /// the keyboard.
     fn start(&mut self, id: TaskId, open: bool, effects: &mut Vec<Effect>) {
-        self.start_sharing(id, open, true, effects);
+        self.start_sharing(id, open, true, None, effects);
     }
 
-    /// `start`; `shares`: a task with no folder of its own takes the workspace's (`share_place`).
-    fn start_sharing(&mut self, id: TaskId, open: bool, shares: bool, effects: &mut Vec<Effect>) {
+    /// `start`; `shares`: a task with no folder of its own takes the workspace's (`share_place`);
+    /// `joins`: the workspace it goes in (`compose_joined`), none: its own.
+    fn start_sharing(&mut self, id: TaskId, open: bool, shares: bool, joins: Option<Owner>, effects: &mut Vec<Effect>) {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
-                self.join_space(id, shares);
+                if shares {
+                    self.share_place(id);
+                }
+                if let Some(of) = joins {
+                    self.join_space(id, of);
+                }
             }
             self.talk_to(Subject::Task(id), true, effects);
         } else if open {
@@ -14286,8 +14294,8 @@ impl Model {
         self.tabs.iter().zip(self.tab_panes()).any(|(tab, panes)| tab.space == *of && !panes.is_empty())
     }
 
-    /// The workspace a task started now by the user's ↵ would be in: the box's (`box_space`), if
-    /// it is a kept workspace or a task's. Not the first "Workspace", nor a session's.
+    /// The workspace a task started now by the user's ↵ may join, and shares the folder of: the
+    /// box's (`box_space`), if it is a kept workspace or a task's. Not the first "Workspace", nor a session's.
     pub fn joins(&self) -> Option<Owner> {
         let of = &self.box_space();
         let kept = |id: &WorkbookId| self.workbooks.get(*id).is_some_and(|book| book.task.is_none());
@@ -14298,18 +14306,28 @@ impl Model {
         }
     }
 
-    /// The workspace the box's ↵ puts its task in, as `joins`; none with a new worktree chosen,
-    /// whose task gets a workspace of its own (`start_in_worktree`).
+    /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
+    /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        self.joins().filter(|_| !self.compose_worktree().is_some_and(|choice| choice.new))
+        self.joins().filter(|_| !(self.compose_worktree && self.compose_where().is_some()))
     }
 
-    /// Whether ↵ in the new-task box would start the task in a workspace that holds something
-    /// (a pane, a task): the box says so.
-    pub fn compose_binds(&self) -> bool {
-        // While ↵ would take a row of the dropdown it starts nothing: the box says that instead.
-        let starts = !self.enter_completes() && self.compose_plan().is_some_and(|plan| plan.starts);
-        starts && self.compose_joined().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
+    /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
+    /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
+    /// (nothing starts now, Home, or an empty workspace, which the task takes).
+    pub fn compose_where(&self) -> Option<&'static str> {
+        if let Some(choice) = self.compose_worktree() {
+            return Some(if choice.new { "new worktree" } else { "this checkout" });
+        }
+        let of = self.joins()?;
+        let now = self.compose_picked.when == crate::later::Clock::Now;
+        let starts = now && self.compose_plan().is_some_and(|plan| plan.starts);
+        // ⌘T's workspace holds one `Kind::Empty` pane: still empty.
+        let filled = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind != Kind::Empty);
+        let mut tabs = self.tabs.iter().zip(self.tab_panes());
+        let holds =
+            !self.members(&of).is_empty() || tabs.any(|(tab, panes)| tab.space == of && panes.iter().any(filled));
+        (starts && holds).then_some(if self.compose_worktree { "new workspace" } else { "this workspace" })
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -14368,16 +14386,13 @@ impl Model {
         }
     }
 
-    /// A task started in a workspace is in it: no space is made, no pane moves, nothing closes,
+    /// A task that joins a workspace is in it: no space is made, no pane moves, nothing closes,
     /// and its conversation is in front. A kept workspace of no task becomes the task's space,
     /// in place, and stays listed, bound to it (`Workbook::task`); a workspace that has tasks
     /// takes one more, which works in the same folder unless its line said another.
-    fn join_space(&mut self, id: TaskId, shares: bool) {
-        if shares {
-            self.share_place(id);
-        }
-        match self.joins() {
-            Some(Owner::Workbook { id: book }) => {
+    fn join_space(&mut self, id: TaskId, of: Owner) {
+        match of {
+            Owner::Workbook { id: book } => {
                 let (from, to) = (Owner::Workbook { id: book }, Owner::Task { id });
                 for tab in self.tabs.iter_mut().filter(|tab| tab.space == from) {
                     tab.space = to.clone();
@@ -14387,13 +14402,12 @@ impl Model {
                 Self::rename_space(&mut self.spaces, &from, to);
                 self.regroup();
             }
-            Some(of) => {
+            of => {
                 if let Some(space) = self.spaces.iter_mut().find(|space| space.of == of) {
                     space.joined.push(id);
                     space.front = Some(id);
                 }
             }
-            None => {}
         }
     }
 
@@ -20408,6 +20422,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         // A second task filed from its workspace joins it.
         m.update(Action::OpenCompose { text: "plan the week".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         let joined = m.tasks.list.last().map(|t| t.id).unwrap_or_default();
         assert_eq!(m.task_space(joined), task_space(task));
@@ -20562,6 +20577,7 @@ mod tests {
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         let slack = m.focused.unwrap_or_default();
         m.update(Action::OpenCompose { text: "plan the week".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         let task = m.tasks.list[0].id;
         m.update(Action::Focus { pane: slack });
@@ -20948,7 +20964,8 @@ mod tests {
         m.update(Action::SpaceSelect { index: 1 });
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "third".into() });
-        assert!(m.compose_binds());
+        assert_eq!(m.compose_where(), Some("new workspace"), "the default");
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!((m.tab_task(), m.members(&task_space(1)), m.spaces().len()), (Some(3), vec![1, 3], 3));
     }
@@ -20965,6 +20982,7 @@ mod tests {
         let before = (m.tabs[m.active].id, m.panes.clone());
         assert_eq!(row(&m), [(book.clone(), false, vec![0])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
         // The workspace is the task's space: where it was on the row, with its tab. It is
@@ -20987,7 +21005,8 @@ mod tests {
         assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (1, false));
         // A task started from it is in it too, in front: no space is made. It goes again.
         m.update(Action::OpenCompose { text: "another".into() });
-        assert!(m.compose_binds());
+        assert_eq!(m.compose_where(), Some("new workspace"), "the default");
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!((m.tab_task(), m.spaces().len(), m.members(&task_space(1))), (Some(2), 2, vec![1, 2]));
         m.update(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System));
@@ -21016,6 +21035,7 @@ mod tests {
         m.update(Action::NewTab);
         term(&mut m);
         m.update(Action::OpenCompose { text: "first >app".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         m
     }
@@ -21023,6 +21043,7 @@ mod tests {
     /// The user's ↵ on a new task in the selected workspace, which has tasks.
     fn join(m: &mut Model, line: &str) -> Vec<Effect> {
         m.update(Action::OpenCompose { text: line.into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter)
     }
 
@@ -21082,6 +21103,7 @@ mod tests {
         let mut m = workspace_of_one_task();
         let before = (m.tabs[m.active].id, m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
@@ -21246,16 +21268,14 @@ mod tests {
         keys(&mut m, "second >ap");
         // "↵ completes" wins: the line does not say it starts here yet.
         assert!(m.enter_completes());
-        assert_eq!(
-            (m.compose_binds(), m.compose_status().as_deref()),
-            (false, Some("↵ takes >app · Esc closes the list"))
-        );
+        assert_eq!((m.composing(), m.compose_status().as_deref()), (true, Some("↵ takes >app · Esc closes the list")));
         m.update(Action::ComposeEnter);
         assert_eq!((m.tasks.list.len(), m.members(&of), m.front(&of), m.composing()), (1, vec![1], Some(1), true));
         m.update(Action::ComposeTag { mark: '#' });
         assert_eq!((m.tasks.list.len(), m.members(&of), m.composing()), (1, vec![1], true));
         m.update(Action::ComposeEscape);
-        assert!(!m.enter_completes() && m.compose_binds(), "{:?}", m.compose_line());
+        assert!(!m.enter_completes(), "{:?}", m.compose_line());
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!((m.tasks.list.len(), m.members(&of), m.front(&of)), (2, vec![1, 2], Some(2)));
     }
@@ -21332,6 +21352,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         term(&mut m);
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
@@ -21373,7 +21394,7 @@ mod tests {
         assert_eq!(m.workbooks.list[0].task, None);
         // The user's ↵: bound, with nothing said, since it takes nothing.
         m.update(Action::OpenCompose { text: "mine".into() });
-        assert_eq!((m.joins(), m.compose_binds()), (Some(Owner::Workbook { id: 1 }), false));
+        assert_eq!((m.compose_joined(), m.compose_where()), (Some(Owner::Workbook { id: 1 }), None));
         m.update(Action::ComposeEnter);
         let task = m.tasks.list.last().map(|task| task.id);
         assert_eq!((m.workbooks.list[0].task, m.tab_task(), m.spaces().len()), (task, task, 2));
@@ -21907,6 +21928,7 @@ mod tests {
         let mut m = workspace_of_one_task();
         m.update(Action::OpenCompose { text: "second".into() });
         m.update(Action::ComposePick { mark: '>', name: None });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         assert_eq!(started_in(&m.update(Action::ComposeEnter), 2), Some(None));
         let effects = join(&mut m, "third");
         assert_eq!(started_in(&effects, 3).flatten().as_deref(), Some("/code/app"));
@@ -22067,6 +22089,56 @@ mod tests {
         m.update(Action::TaskDone { id: 2 });
         assert!(!m.shown_spaces().iter().any(|space| space.of == task_space(2)), "Done closes its own");
         assert_eq!((held(&m), m.space_worktree(&of)), (before, Some("/code/app")));
+    }
+
+    /// The owner, 2026-12-21: a started task gets its own workspace, with no worktree to offer too, in
+    /// the same folder; it joins only by the box's "this workspace", or an empty one.
+    #[test]
+    fn a_task_with_no_worktree_to_offer_gets_its_own_workspace_unless_this_one_is_chosen() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
+        // Empty: nothing to choose; the task takes it.
+        m.update(Action::OpenCompose { text: "first >app".into() });
+        assert_eq!((m.compose_worktree(), m.compose_where()), (None, None));
+        m.update(Action::ComposeEnter);
+        let of = task_space(1);
+        assert_eq!((m.space(), m.workbooks.list[0].task), (&of, Some(1)));
+        term(&mut m);
+        let before = (m.members(&of), m.space_tabs(&of).len());
+        m.update(Action::OpenCompose { text: "second".into() });
+        assert_eq!((m.compose_where(), m.compose_joined()), (Some("new workspace"), None));
+        assert!(m.compose_status().is_some_and(|s| s.starts_with("↵ start in its own workspace")));
+        // The choice is the user's alone.
+        m.update(Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_where(), Some("new workspace"));
+        let effects = m.update(Action::ComposeEnter);
+        assert_eq!(started_in(&effects, 2).flatten().as_deref(), Some("/code/app"), "the folder is shared");
+        assert_eq!((m.space(), m.members(&of), m.space_tabs(&of).len()), (&task_space(2), before.0, before.1));
+        // "This workspace" joins, once: the next box is back to its default.
+        m.update(Action::SpaceOpen { space: of.clone() });
+        m.update(Action::OpenCompose { text: "third".into() });
+        m.update(Action::ComposeWorktree { new: None });
+        assert_eq!((m.compose_where(), m.compose_joined()), (Some("this workspace"), Some(of.clone())));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.space(), m.members(&of)), (&of, vec![1, 3]));
+        m.update(Action::OpenCompose { text: "fourth".into() });
+        assert_eq!(m.compose_where(), Some("new workspace"));
+        // For later, on the clock or by ⌘⇧↵: in no workspace.
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(m.members(&of), [1, 3]);
+    }
+
+    /// ⌘T on Home, a line, ↵: the workspace, its one pane empty, is the task's.
+    #[test]
+    fn a_task_takes_the_empty_workspace_of_a_new_tab() {
+        let mut m = Model::default();
+        m.update(Action::NewEmptyTab);
+        assert_eq!((m.workbooks.list.len(), m.compose_placed()), (1, true));
+        keys(&mut m, "mine");
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_where()), (Some("mine"), None));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.workbooks.list[0].task, m.space(), m.spaces().len()), (Some(1), &task_space(1), 2));
     }
 
     /// A new worktree's workspace is selected, from a workspace or from Home, and takes its
@@ -23492,7 +23564,7 @@ mod tests {
         keys(&mut m, " folder");
         // ↵ will start the agent there; the path stays in the title as typed.
         assert_eq!(m.compose_plan().and_then(|plan| plan.dir).as_deref(), Some("~/notes/"));
-        let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
+        let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         // ↵ at once, before the shell read the line again: the folder is where its listing was.
         m.update(Action::ComposeSubmit { open: false });

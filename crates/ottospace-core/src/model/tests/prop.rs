@@ -6219,6 +6219,7 @@ impl Run {
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
+        let box_shared = m.box_shared_place().0;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -6321,6 +6322,11 @@ impl Run {
         let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. })
             && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
             && !m.decision_held();
+        // The panes beside Decisions' card, and it.
+        let card_panes: Vec<PaneId> = (m.tabs.iter().zip(m.tab_panes()))
+            .filter(|(tab, _)| tab.space == Owner::Decisions)
+            .flat_map(|(_, panes)| panes)
+            .collect();
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
         let books_before: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
@@ -6986,7 +6992,16 @@ impl Run {
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
         }
         // Hiding ends nothing: no agent, no pane, no tab.
-        let ends = |e: &Effect| matches!(e, Effect::StopAgent { .. } | Effect::Closed(_));
+        // But Decisions, shown by it, swaps its card's conversation for the next card's (seed 257).
+        let swapped = |pane: &Pane| {
+            matches!(pane.kind, Kind::Conversation { .. })
+                && *m.space() == Owner::Decisions
+                && card_panes.contains(&pane.id)
+        };
+        let ends = |e: &Effect| match e {
+            Effect::Closed(pane) => !swapped(pane),
+            e => matches!(e, Effect::StopAgent { .. }),
+        };
         ensure!(!hides || !effects.iter().any(ends), "{action:?} ended something: {effects:?}");
         ensure!(!hides || (m.agents.clone(), m.starting.clone()) == agents_before, "{action:?} changed an agent");
         let tabs_kept = m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() == tabs_before;
@@ -7790,7 +7805,9 @@ impl Run {
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined && !box_no_repo;
+                // So does one started in its own workspace from there.
+                let own = task.repo.is_some() && task.repo == box_shared;
+                let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
@@ -12726,23 +12743,39 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
     .unwrap();
 }
 
+/// xreview, #1350: a task in its own workspace shares the folder of the one it was started from. The
+/// rule took a shared folder for a joined workspace: the rule was wrong.
+#[test]
+fn a_task_in_its_own_workspace_shares_the_folder_it_was_started_from() {
+    let app = repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+    let mut run = Run::default();
+    for sent in [
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::System),
+        Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::OpenCompose { text: "fix".into() }.into(),
+        Action::ComposeSubmit { open: true }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    let task = &run.m.tasks.list[0];
+    assert_eq!((task.repo.as_deref(), run.m.workbooks.bound_to(task.id)), (Some("/code/app"), None));
+}
+
 /// Seed 1088: a client's tasks read again without a workspace's own task; a task that had joined
 /// it is its heir and takes its kept workspace's link, as built ("Several tasks in one
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
-    let line = |line: &str| Action::TaskFromLine {
-        line: line.into(),
-        known: Known::default(),
-        open: true,
-        body: None,
-        by: None,
-    };
     let mut run = Run::default();
     for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
-        line("first").into(),
-        line("second").into(),
+        Action::OpenCompose { text: "first".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
+        Action::OpenCompose { text: "second".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
     ] {
         run.step(sent).unwrap();
     }
@@ -15421,6 +15454,96 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
             by: Some(1),
         }
         .into(),
+    ])
+    .unwrap();
+}
+
+/// Seed 257: a workspace hidden shows Decisions, whose card moved on meanwhile: its old conversation's
+/// pane closes for the next card's. No agent ends: the rule was wrong.
+#[test]
+fn seed_257_hiding_a_workspace_over_decisions_swaps_its_cards_conversation() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: ">>yİ@z".into(),
+            known: Known {
+                names: Names {
+                    agents: vec!["Claude Code".into(), "ß".into(), "claude-opus-5-5".into()],
+                    skills: vec![],
+                },
+                paths: vec![],
+                entries: vec!["\r\n#123".into(), "/src/export".into(), "שלום@".into()],
+            },
+            open: true,
+            body: Some("p1 $deploy $$s,/p\u{1b}[31m $code-review fix".into()),
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(2) }.sent_by(Origin::User),
+        Action::DecisionsLater { task: 2, ticket: 1, until: 1 }.sent_by(Origin::User),
+        Action::TabPlace { tab: None, at: TabAt::Before(1) }.sent_by(Origin::User),
+        Action::Close { pane: None }.sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![Running { pane: 3, program: None, background: false }] }
+            .sent_by(Origin::User),
     ])
     .unwrap();
 }

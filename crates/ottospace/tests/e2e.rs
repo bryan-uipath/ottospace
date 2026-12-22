@@ -451,6 +451,7 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
         otto.user_key("cmd-n");
         let typed: Vec<String> = title.chars().map(|c| if c == ' ' { "space".into() } else { c.to_string() }).collect();
         otto.user_key(&typed.join(" "));
+        otto.user_key("cmd-alt-n");
         otto.user_key("enter");
     }
     let pill = otto.wait_for("2 tasks ▾", |o| o.control_opt("space-tasks"));
@@ -7844,9 +7845,9 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
         ("plan my week ~/notes/2026/", &json!("~/notes/2026/"))
     );
     assert_eq!(reply["compose_plan"]["dir"], "~/notes/2026/");
-    // The pane is in the workspace made for it (Home holds none): ↵ starts it there.
+    // ↵ starts it in a workspace of its own, by default.
     // Once the folder's own rows are read: until then ↵ waits for the list.
-    let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     otto.wait_for("↵ to start the agent there", |o| {
         (o.call(json!({"cmd": "state"}))["compose_status"] == said).then_some(())
     });
@@ -11303,7 +11304,8 @@ fn a_task_started_in_a_workspace_makes_it_the_tasks_in_place() {
         // The user's ↵: the box says what it will take; then the workspace is the task's, where
         // it was, with its tabs and panes, and the drawer is on the task.
         otto.user_key("cmd-n");
-        let typed = otto.user_key("m i n e");
+        otto.user_key("m i n e");
+        let typed = otto.user_key("cmd-alt-n");
         assert!(binds(&typed), "{}", typed["compose_status"]);
         let bound = otto.user_key("enter");
         let task = bound["state"]["talk"]["task"].as_u64().expect("the drawer is on the new task");
@@ -11763,7 +11765,11 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     let shown = otto.call(json!({"cmd": "select_space", "index": 0}));
     let (a, b) = (of(&shown, 0), of(&shown, 1));
     otto.user_key("cmd-n");
-    let typed = otto.user_key("o n e");
+    let own = otto.user_key("o n e");
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
+    assert_eq!((&own["compose_target"]["name"], &own["compose_status"]), (&Value::Null, &json!(said)));
+    // "This workspace": it joins A.
+    let typed = otto.user_key("cmd-alt-n");
     assert_eq!((&typed["compose_target"]["space"], &typed["compose_target"]["elsewhere"]), (&a, &json!(false)));
     // A client's switch waits behind the box; the user's click on B keeps it, still A's, and it says so.
     otto.call(json!({"cmd": "select_space", "index": 1}));
@@ -11784,6 +11790,7 @@ fn the_new_task_box_starts_its_task_where_it_was_opened_or_where_switch_brings_i
     // Again, the user goes to B; their Switch brings the box there: ↵ starts it in B.
     otto.user_key("cmd-n");
     otto.user_key("t w o");
+    otto.user_key("cmd-alt-n");
     let pinned = otto.user_key("ctrl--");
     let switch = at(rect(&pinned["compose_target"]["switch"]), 0.5, 0.5);
     let refused = otto.click(switch, 1);
@@ -22998,6 +23005,7 @@ fn agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes() {
     // The user's task in this workspace: the pane keeps See.
     otto.user_key("cmd-n");
     otto.user_key("p l a n space t h e space w e e k");
+    otto.user_key("cmd-alt-n");
     otto.user_key("enter");
     otto.wait_for("the task there", |o| {
         let state = o.call(json!({"cmd": "state"}));

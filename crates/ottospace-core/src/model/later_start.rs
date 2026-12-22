@@ -431,7 +431,7 @@ mod tests {
         tick(&mut m, 1_000);
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         m.by_user = true;
-        m.start_sharing(id, true, true, &mut Vec::new());
+        m.start_sharing(id, true, true, None, &mut Vec::new());
         assert!(m.later.arms.is_empty() && m.tasks.get(id).is_some_and(|t| t.later.is_none()));
     }
 

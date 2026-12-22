@@ -1287,8 +1287,8 @@ pub struct TaskBox {
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
     pub picks: Vec<BoxPick>,
-    /// This checkout (false) or a new worktree (true), where there is a choice.
-    pub worktree: Option<bool>,
+    /// Where the task goes, where there is a choice (`Model::compose_where`): "new worktree".
+    pub place: Option<&'static str>,
     /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
     pub chips: Vec<BoxChip>,
     /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
@@ -2644,7 +2644,7 @@ fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
             let on = task.picks.iter().any(|pick| pick.mark == mark);
             on.then_some(Ask::More(mark)).ok_or_else(|| "no such dropdown".into())
         }
-        "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
+        "worktree" if task.place.is_some() => Ok(Ask::Worktree),
         "tool" => {
             let id = value["id"].as_str().ok_or("no tool")?;
             let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
@@ -2669,7 +2669,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
-        "pick:worktree" => task.worktree.is_some(),
+        "pick:worktree" => task.place.is_some(),
         _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }
 }
@@ -3222,7 +3222,7 @@ mod tests {
         let task = TaskBox {
             native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
-            worktree: Some(false),
+            place: Some("this checkout"),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
             tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
             ..Default::default()

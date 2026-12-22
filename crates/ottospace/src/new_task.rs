@@ -309,7 +309,9 @@ impl Workspace {
         // The line's left edge is the content's: the dropdown is pushed right to sit under its tag.
         let indent = place.map_or(px(0.), |(x, field, _)| (x - field.left()).min(field.size.width - px(MENU_WIDTH)));
         let above = place.is_some_and(|(_, field, viewport)| field.bottom() + height + px(90.) > viewport);
-        let list = self.menu_list(menu, cx).left(indent.max(px(0.)));
+        // Never wider than the field; in points: under a percentage max the kept bounds were 5 pt short at first.
+        let width = place.map_or(px(MENU_WIDTH), |(_, field, _)| field.size.width.min(px(MENU_WIDTH)));
+        let list = self.menu_list(menu, cx).w(width).left(indent.max(px(0.)));
         let list = if above { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(list)
     }
@@ -331,7 +333,6 @@ impl Workspace {
         div()
             .absolute()
             .w(px(MENU_WIDTH))
-            .max_w_full()
             .py_1()
             .flex()
             .flex_col()
@@ -477,7 +478,7 @@ impl Workspace {
     /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
     /// opens upward: below there may be no room.
     pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
-        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
@@ -540,8 +541,7 @@ impl Workspace {
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
         let place = choices.place.unwrap_or_else(|| "no repository".into());
-        let worktree = self.model.compose_worktree().map(|choice| {
-            let label = if choice.new { "new worktree" } else { "this checkout" };
+        let worktree = self.model.compose_where().map(|label| {
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
                 .child(self.controls.mark("pick:worktree"))
                 .on_mouse_down(
@@ -887,7 +887,7 @@ impl Workspace {
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
                 );
-            // From Home or a session's space, or with a new worktree, ↵ makes a workspace: no name to give it yet.
+            // From Home or a session's space, or with a new worktree or workspace, ↵ makes a workspace: no name to give it yet.
             let name = if self.model.compose_joined().is_some() {
                 self.model.space_title(&of)
             } else {

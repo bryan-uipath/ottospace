@@ -1061,8 +1061,8 @@
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.worktree != null) {
-        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+      if (p.mark === ">" && t.place) {
+        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
         w.lastChild.textContent = "⇄";
         w.dataset.act = "worktree";
       }
