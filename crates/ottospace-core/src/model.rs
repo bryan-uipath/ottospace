@@ -19640,7 +19640,13 @@ mod tests {
         assert_eq!(m.app_access(site, Caller::Task(task), AppUse::Eval, 0), Err(DEVTOOLS_LOCAL.into()));
         let dev = open(&mut m, "https://localhost:5174/");
         assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
+        assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert!(
+            m.develops(dev, "https://localhost:5174").is_err(),
+            "lowered while a script ran: its result is dropped"
+        );
         assert!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0).is_err_and(|why| why.contains("is at See")));
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::Act });
         let off = ProfileRule { devtools: Some(Devtools::Off), ..Default::default() };

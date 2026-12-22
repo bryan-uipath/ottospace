@@ -98,10 +98,10 @@ impl Workspace {
 
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
+const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
+const GONE: &str = "agent mode is no longer See and act on this pane";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-/// The longest `web_eval` expression, and result (its JSON).
-const EVAL_MOST: usize = 32 * 1024;
 /// `web_wait`'s longest wait, and how often it reads the page again: as often as `app_read` may.
 const WAIT_MOST_MS: u64 = 60_000;
 
@@ -625,7 +625,7 @@ impl Workspace {
         if self.web.inspected(pane) {
             return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
         }
-        let browser = match self.web.listen(pane) {
+        let browser = match self.web.listen(pane, crate::web::Hear::Console) {
             Ok(browser) => browser,
             Err(why) => return drop(reply.send(control::error(why))),
         };
@@ -711,9 +711,9 @@ impl Workspace {
 
     /// `web_eval`, under Develop: `expression` run once in the page's main world (`Runtime.evaluate`,
     /// by value, promises awaited). Develop is checked at the model's address (`app_access`), then at
-    /// the main frame's script context's own origin, and the script is run in that context alone
-    /// (`uniqueContextId`): a document that came meanwhile has another, so it never runs there.
-    /// One DevTools session: refused while the user's DevTools inspect the page.
+    /// the main frame's script context's own origin as the script is sent, in that context alone
+    /// (`uniqueContextId`): a document that came meanwhile has another, so it never runs there. Checked
+    /// again before the result is given. One DevTools session: refused while the user's DevTools inspect the page.
     pub(crate) fn serve_web_eval(
         &mut self,
         pane: PaneId,
@@ -723,121 +723,55 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        use ottospace_core::ax_web::EVAL_MOST;
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
         let access = self.model.app_access(pane, caller, AppUse::Eval, at).and_then(|task| match expression.len() {
             0 => Err("name an expression to run".to_string()),
             n if n > EVAL_MOST => Err(format!("the expression is over {} KB", EVAL_MOST / 1024)),
-            _ => Ok(task),
+            // Enabling, then disabling, `Runtime` would cut the user's DevTools off.
+            _ if self.web.inspected(pane) => Err(INSPECTED.to_string()),
+            // Its script contexts heard, as the console's events are (`Pages::listen`).
+            _ => Ok((task, self.web.listen(pane, crate::web::Hear::Contexts)?)),
         });
-        if let Caller::Task(task) = caller {
-            let refused = access.as_ref().err().cloned();
-            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Eval, refused, at }, Origin::System, window, cx);
-        }
-        let task = match access {
-            Ok(task) => task,
-            Err(why) => return drop(reply.send(control::error(&why))),
-        };
-        // Enabling, then disabling, `Runtime` would cut the user's DevTools off.
-        if self.web.inspected(pane) {
-            return drop(reply.send(control::error("this page's DevTools is open: run it in their Console")));
-        }
-        // Its script contexts heard, as the console's events are (`Pages::listen`).
-        let browser = match self.web.listen(pane) {
-            Ok(browser) => browser,
-            Err(why) => return drop(reply.send(control::error(why))),
-        };
-        cx.spawn(async move |this, cx| {
-            let who = (task, pass.as_ref(), Level::Act);
-            let answer = async {
-                // `Runtime.enable` names each live context before it answers; off again at once, and
-                // what was heard always taken, so the next read of this page is not refused.
-                let enabled = ask(&this, cx, pane, who, "Runtime.enable", serde_json::json!({})).await;
-                let heard = this.update(cx, |this, _| {
-                    let heard = this.web.heard(browser);
-                    if !this.web.inspected(pane) {
-                        drop(this.web.devtools(pane, "Runtime.disable", serde_json::json!({})));
-                    }
-                    heard
-                });
-                enabled?;
-                let tree = ask(&this, cx, pane, who, "Page.getFrameTree", serde_json::json!({})).await?;
-                let main = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default().to_string();
-                let heard = heard.map_err(|_| "ottospace is closing".to_string())?;
-                let context =
-                    heard.iter().rev().filter(|(method, _)| method == "Runtime.executionContextCreated").find_map(
-                        |(_, event)| {
-                            let context = &event["context"];
-                            let aux = &context["auxData"];
-                            let default = aux["isDefault"].as_bool() == Some(true)
-                                && aux["frameId"].as_str() == Some(main.as_str());
-                            default.then(|| {
-                                (
-                                    context["uniqueId"].as_str().map(str::to_string),
-                                    context["origin"].as_str().map(str::to_string),
-                                )
-                            })
-                        },
-                    );
-                let Some((Some(unique), Some(origin))) = context else {
-                    return Err("the page has no script context yet: try again once it loads".to_string());
-                };
-                // Develop at that document's own origin, the flag still on.
-                let develops = this
-                    .update(cx, |this, _| {
-                        let profile = this.model.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
-                        let devtools = this.model.profile_rule(&profile).1;
-                        match this.model.features.on(ottospace_core::features::Feature::WebDevtools) {
-                            false => Err(ottospace_core::features::Feature::WebDevtools.off().to_string()),
-                            true => ottospace_core::ax_web::develops(&origin, devtools).map_err(str::to_string),
-                        }
-                    })
-                    .map_err(|_| "ottospace is closing".to_string());
-                develops??;
-                let params = serde_json::json!({
-                    "expression": expression, "uniqueContextId": unique, "returnByValue": true,
-                    "awaitPromise": true, "userGesture": false, "silent": true,
-                    "timeout": WEB_WAIT.as_millis() as u64,
-                    // Top-level `await`, as the console takes it.
-                    "replMode": true,
-                });
-                // That context gone (another document): no answer, never a run elsewhere.
-                let ran = ask(&this, cx, pane, who, "Runtime.evaluate", params)
-                    .await
-                    .map_err(|_| "the page changed before the script ran, or it gave no result by value".to_string())?;
-                let captured = match &ran["exceptionDetails"] {
-                    serde_json::Value::Null => {
-                        let result = &ran["result"];
-                        let mut captured = serde_json::json!({ "type": result["type"] });
-                        let value = match &result["unserializableValue"] {
-                            serde_json::Value::Null => result.get("value").cloned(),
-                            other => Some(other.clone()),
-                        };
-                        if let Some(value) = value {
-                            if value.to_string().len() > EVAL_MOST {
-                                return Err(format!("its result is over {} KB: return less", EVAL_MOST / 1024));
-                            }
-                            captured["value"] = value;
-                        }
-                        captured
-                    }
-                    thrown => {
-                        let text = thrown["exception"]["description"].as_str().or(thrown["text"].as_str());
-                        let text: String = text.unwrap_or("it threw").chars().take(2000).collect();
-                        serde_json::json!({ "threw": text })
-                    }
-                };
-                Ok::<_, String>(captured)
-            };
-            let answer = match answer.await {
-                Err(why) => control::error(&why),
-                Ok(mut captured) => {
-                    captured["untrusted"] = true.into();
-                    captured["warning"] = ottospace_core::capture::WARNING.into();
-                    serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured }).to_string()
+        let (task, browser) = match access {
+            Ok(access) => access,
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    let refused = Some(why.clone());
+                    let used = Action::AppUsed { task, pane, what: AppUse::Eval, refused, at };
+                    self.dispatch(used, Origin::System, window, cx);
                 }
-            };
-            let _ = reply.send(answer);
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
+            let answer = this.update_in(cx, |this, window, cx| {
+                // Its record, once known whether it ran: a script that never did is a refusal.
+                let refused = ran.as_ref().err().cloned();
+                this.dispatch(
+                    Action::AppUsed { task, pane, what: AppUse::Eval, refused, at },
+                    Origin::System,
+                    window,
+                    cx,
+                );
+                // Still granted, to the same task, at the document that ran it: else its result goes nowhere.
+                let captured = ran.and_then(|(origin, captured)| {
+                    let still = this.still_answers(pane, (task, pass.as_ref()));
+                    this.model.develops(pane, &origin).and(still.then_some(()).ok_or(GONE.to_string()))?;
+                    captured
+                });
+                match captured {
+                    Err(why) => control::error(&why),
+                    Ok(mut captured) => {
+                        captured["untrusted"] = true.into();
+                        captured["warning"] = ottospace_core::capture::WARNING.into();
+                        serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured }).to_string()
+                    }
+                }
+            });
+            let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
         })
         .detach();
     }
@@ -1279,7 +1213,7 @@ impl Workspace {
                 data: String,
             }
             use base64::Engine;
-            let json = answer.recv_timeout(WEB_WAIT).ok().flatten().ok_or("the page did not answer")?;
+            let json = answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok).ok_or("the page did not answer")?;
             let shot: Shot = serde_json::from_slice(&json).map_err(|_| "the picture could not be read")?;
             let png = base64::engine::general_purpose::STANDARD
                 .decode(shot.data)
@@ -1398,6 +1332,89 @@ fn evict_looks(folder: &std::path::Path, latest: u32) {
     }
 }
 
+/// A task's script run once in its page: the origin of the document it ran in, and its result (or
+/// why it has none, though it may have run). Err: it never ran.
+async fn web_eval(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    (pane, browser): (PaneId, i32),
+    (task, pass): (TaskId, Option<&Pass>),
+    expression: String,
+) -> Result<(String, Result<serde_json::Value, String>), String> {
+    use ottospace_core::ax_web::{EVAL_MOST, eval_failed, eval_over, evaled};
+    let who = (task, pass, Level::Act);
+    let closing = |_| "ottospace is closing".to_string();
+    // `Runtime.enable` names each live context before it answers; off again at once, and
+    // what was heard always taken, so the next read of this page is not refused.
+    let enabled = ask(this, cx, pane, who, "Runtime.enable", serde_json::json!({})).await;
+    let heard = this.update(cx, |this, _| {
+        let heard = this.web.heard(browser);
+        if !this.web.inspected(pane) {
+            drop(this.web.devtools(pane, "Runtime.disable", serde_json::json!({})));
+        }
+        heard
+    });
+    enabled?;
+    let tree = ask(this, cx, pane, who, "Page.getFrameTree", serde_json::json!({})).await?;
+    let main = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default();
+    let heard = heard.map_err(closing)?;
+    // The main frame's own world, the newest.
+    let context = heard.iter().rev().map(|(_, event)| &event["context"]).find(|context| {
+        context["auxData"]["isDefault"] == true && context["auxData"]["frameId"].as_str() == Some(main)
+    });
+    let named = context.and_then(|context| Some((context["uniqueId"].as_str()?, context["origin"].as_str()?)));
+    let Some((unique, origin)) = named else {
+        return Err("the page has no script context yet: try again once it loads".to_string());
+    };
+    let params = serde_json::json!({
+        "expression": expression, "uniqueContextId": unique, "returnByValue": true,
+        "awaitPromise": true, "userGesture": false, "silent": true,
+        "timeout": WEB_WAIT.as_millis() as u64,
+        // Top-level `await`, as the console takes it.
+        "replMode": true,
+    });
+    // Checked and sent in one turn: nothing changes between.
+    let answer = this
+        .update(cx, |this, _| {
+            if !this.still_answers(pane, (task, pass)) {
+                return Err(GONE.to_string());
+            }
+            this.model.develops(pane, origin)?;
+            if this.web.inspected(pane) {
+                return Err(INSPECTED.to_string());
+            }
+            this.web.scripted(pane, true);
+            let asked = this.web.devtools(pane, "Runtime.evaluate", params);
+            asked.ok_or_else(|| "no page open in this pane: it opens once on show".to_string())
+        })
+        .map_err(closing)??;
+    let answer = cx.background_executor().spawn(async move { answer.recv_timeout(WEB_WAIT) }).await;
+    let result = match answer {
+        Ok(Ok(json)) => {
+            // Its last word may have been a navigation, on its way now.
+            let _ = this.update(cx, |this, _| this.web.scripted(pane, false));
+            match json.len() {
+                // Far over, however it is escaped: not read on this thread.
+                n if n > 8 * EVAL_MOST => Err(eval_over()),
+                _ => match serde_json::from_slice(&json) {
+                    Ok(ran) => evaled(&ran),
+                    Err(_) => Err("the script ran, but its result could not be read".to_string()),
+                },
+            }
+        }
+        failed => {
+            let error = failed.ok().and_then(Result::err);
+            let error = error.and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok());
+            let error = error.as_ref().map(|error| error["message"].as_str().unwrap_or_default());
+            match eval_failed(error) {
+                (false, why) => return Err(why.to_string()),
+                (true, why) => Err(why.to_string()),
+            }
+        }
+    };
+    Ok((origin.to_string(), result))
+}
+
 /// One DevTools method on pane `pane`'s page for `task`: sent only while the pane is still granted
 /// to it at `level` or more; its result.
 async fn ask(
@@ -1421,7 +1438,7 @@ async fn ask(
         .map_err(|_| "ottospace is closing".to_string())??;
     let json = cx
         .background_executor()
-        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().flatten() })
+        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) })
         .await
         .ok_or_else(|| format!("{PAGE_FAILED} {method}"))?;
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
@@ -1586,7 +1603,7 @@ async fn web_act(
                     .spawn(async move { answer.recv_timeout(WEB_WAIT) })
                     .await
                     .ok()
-                    .flatten()
+                    .and_then(Result::ok)
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
         }

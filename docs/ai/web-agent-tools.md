@@ -55,7 +55,7 @@ acts (`agent-mode.md`, "Web panes: See").
 | `web_wait` | See | Until a node shows (`query`: its name's part; `root`: a `ref`), or with `gone` none does; the page's tree read every 500 ms, as `app_read`'s; at most 60 s. Its reply is `app_read`'s of that node. With `quiet` (See and act, as `web_network`): until no request (`requests`: an address part) has been in flight for `quiet_ms` (500), as Playwright's `networkidle`; a WebSocket, EventSource or request in flight 5 s after the wait first saw it (a long poll) never counts; WebRTC is unseen (4c). |
 | `web_open` | profile not `off` | A web pane in the task's own workspace: on show, a split beside its conversation, as `open_file`'s (the owner's call), the keyboard where it was; else, or if it would take the keyboard (no one's keys anywhere), in a tab behind, its page loaded unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
-| `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, its result dropped if the document changed meanwhile. One shot: a recorder is run again after each load. |
+| `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, never another document's; its result dropped if the grant or Develop changed meanwhile. One shot: a recorder is run again after each load. |
 
 Develop is See and act plus the profile's `devtools` for the page's address. It is checked again
 at each call, so a page that leaves loopback loses it.
@@ -94,6 +94,9 @@ sends requests as the signed-in user. So it is never implied by act.
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
   loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
   `file:`, only the file the pane shows reloads.
+- A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
+  checked, even just after the user's ↻. What it leaves in the page (a timer) is the page's own: it
+  navigates unchecked only within 2 s of the user's address or ‹ › ↻ there, before their page loads.
 - Rebinding (4b): while a task holds a page, `Network` is on and each response to a page that is
   held (never one the user went to, nor a pane's first page but a task's `web_open`'s: a restored
   one, a link the user opened) has its `remoteIPAddress` checked at the reach (`ax_web::came_from`), the

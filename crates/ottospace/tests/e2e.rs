@@ -17234,6 +17234,81 @@ fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
     // Over 32 KB: refused, return less.
     let big = eval("'x'.repeat(40000)");
     assert!(big["error"].as_str().unwrap_or_default().contains("over 32 KB"), "{big}");
+    // A thrown string: itself, not "Uncaught".
+    let thrown = eval("throw 'made-up expired'");
+    assert_eq!(thrown["captured"]["threw"], "made-up expired", "{thrown}");
+    // A page with more errors than Chromium keeps (1,000, sent again at each read) still runs one.
+    eval("for (let i = 0; i < 1200; i++) console.error('made-up ' + i)");
+    let noisy = eval("1 + 1");
+    assert_eq!(noisy["captured"]["value"], 2, "{noisy}");
+    // No result in time: it may have run, never said not to have.
+    let late = eval("await new Promise(done => setTimeout(done, 7000))");
+    assert!(late["error"].as_str().unwrap_or_default().contains("may have run"), "{late}");
+    // Off while it runs: its result goes nowhere.
+    let robot = otto.control(&format!("agent:{page}"));
+    let dropped = std::thread::scope(|scope| {
+        let ran = scope.spawn(|| eval("await new Promise(done => setTimeout(done, 3000)), 'made-up secret'"));
+        std::thread::sleep(Duration::from_millis(1200));
+        otto.user_click(at(robot, 0.5, 0.5));
+        otto.user_click(at(otto.control("agent-item:0"), 0.5, 0.5));
+        ran.join().unwrap()
+    });
+    assert!(dropped["error"].as_str().unwrap_or_default().contains("no longer See and act"), "{dropped}");
+    assert!(!dropped.to_string().contains("made-up secret"), "{dropped}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle: a script a task runs just after the user's ↻ navigates as the task, never as
+/// the user: a step past its reach (local, the default) is stopped (`web::Pages::scripted`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let (port, seen) = page_server_seen("<h1>made-up reload page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval-reach", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval-reach", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = |o: &Otto| {
+        std::thread::sleep(Duration::from_millis(1100));
+        o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up reload"}).to_string())
+    };
+    let first = otto.wait_for("the page", |o| Some(read(o)).filter(|r| r["ok"] == true));
+    assert!(first["captured"]["stopped"].is_null(), "{first}");
+    // ↻ has no control of its own: found along the header, by the load it makes.
+    let loads = || seen.lock().unwrap().iter().filter(|path| *path == "/").count();
+    let robot = otto.control(&format!("agent:{page}"));
+    let left = otto.bounds(&[page])[0][0];
+    let before = loads();
+    let found = (1..20).any(|step| {
+        otto.user_click([left + f64::from(step) * 6., robot[1] + robot[3] / 2.]);
+        std::thread::sleep(Duration::from_millis(250));
+        loads() > before
+    });
+    assert!(found, "no ↻ in the header");
+    // Loaded, and well within the 2 s a navigation is the user's.
+    let ran = otto.raw(
+        &json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": "location = 'http://10.255.255.1/made-up'; 1"})
+            .to_string(),
+    );
+    assert_eq!(ran["captured"]["value"], 1, "{ran}");
+    let stopped = otto.wait_for("the script's step stopped", |o| {
+        Some(read(o)).filter(|r| r["captured"]["stopped"].as_str().is_some())
+    });
+    assert_eq!(stopped["captured"]["url"], url, "the page stays: {stopped}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
