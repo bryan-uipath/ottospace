@@ -1072,9 +1072,12 @@ impl Model {
             // Only an app ottospace knows: installed, running or with a window. Else the words are
             // the dispatcher's ("open the PR Sam sent").
             Intent::Open { app, region } => {
+                // Running ones by their bundle's name: `/Applications/Slack.app` is `Slack`.
                 let (installed, running) = &self.installed;
-                let listed = (installed.iter().map(|i| &i.name)).chain(running).find(|n| n.eq_ignore_ascii_case(&app));
-                let shown = window_of(windows, &app).map(|w| w.name.clone()).or_else(|| listed.cloned())?;
+                let bundle = |path: &String| std::path::Path::new(path).file_stem()?.to_str().map(str::to_string);
+                let names = (installed.iter().map(|i| i.name.clone())).chain(running.iter().filter_map(bundle));
+                let listed = names.into_iter().find(|n| n.eq_ignore_ascii_case(&app));
+                let shown = window_of(windows, &app).map(|w| w.name.clone()).or(listed)?;
                 Some((Action::AppOpen { app, region }, format!("Opened {shown}")))
             }
             Intent::Place { app, region } => {
@@ -1952,6 +1955,10 @@ mod tests {
         assert_eq!(submit(&mut m, "open notes"), [Effect::OpenApp { app: "notes".into(), front: true }]);
         // Said by the app's own name, not the words typed.
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Notes"));
+        // Running with no window here: known by its bundle's name.
+        m.installed.1.push("/Applications/Linear.app".into());
+        assert_eq!(submit(&mut m, "open linear"), [Effect::OpenApp { app: "linear".into(), front: true }]);
+        assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Linear"));
     }
 
     #[test]

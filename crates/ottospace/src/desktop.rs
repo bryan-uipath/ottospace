@@ -115,21 +115,17 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens an app for the core, by its name or bundle id, behind the window in front (`open -g`),
-    /// never in a test run. A name with a `/` or a leading `-` is no app's: never a path or a flag.
+    /// Opens an app for the core, by its name or bundle id: in front if `front` (the user asked),
+    /// else behind the window in front (`open -g`); never in a test run. A name with a `/` or a leading `-` is no app's: never a path or a flag.
     pub(crate) fn open_desktop_app(&mut self, app: String, front: bool, cx: &mut Context<Self>) {
         if std::env::var_os("OTTOSPACE_E2E").is_some() || app.contains('/') || app.starts_with('-') {
             return;
         }
-        // By name (`Slack`, `iTerm.app`), else as a bundle id (`com.tinyspeck.slackmacgap`). An
-        // agent's behind the front window (`-g`); the user's own ask in front.
-        let behind = if front { None } else { Some("-g") };
+        // By name (`Slack`, `iTerm.app`), else as a bundle id (`com.tinyspeck.slackmacgap`).
+        let flags: &[&str] = if front { &[] } else { &["-g"] };
         cx.background_executor()
             .spawn(async move {
-                let open = |by: &str| {
-                    let args = behind.into_iter().chain([by, app.as_str()]);
-                    std::process::Command::new("/usr/bin/open").args(args).status()
-                };
+                let open = |by: &str| std::process::Command::new("/usr/bin/open").args(flags).args([by, &app]).status();
                 if !open("-a").is_ok_and(|s| s.success()) && !open("-b").is_ok_and(|s| s.success()) {
                     crate::event_log::event("app_open_failed", serde_json::json!({ "by": "-a -b" }));
                 }
