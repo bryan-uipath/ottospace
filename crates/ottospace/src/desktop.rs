@@ -1,5 +1,5 @@
 //! Desktop tools: the desktop's windows, read for the core every two
-//! seconds while the flag is on; the `windows` and `displays` requests; and placing, tiling,
+//! seconds; the `windows` and `displays` requests; and placing, tiling,
 //! undoing and opening apps for agents. A test run reads and moves none (`desktop_fixture` stands
 //! for them), but an app-window run (`OTTOSPACE_HOST_ONLY`) its canary's. Design:
 //! `docs/ai/desktop-tools.md`.

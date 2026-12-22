@@ -14767,7 +14767,6 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
             "remote",
             "agents",
             "later",
-            "desktop_tools",
             "awake",
             "cookie_import",
             "history",
