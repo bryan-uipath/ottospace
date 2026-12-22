@@ -63,6 +63,10 @@ impl Workspace {
             let windows = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.desktop.busy = false;
+                // Read mid-move, a frame is neither where it was nor where it goes: read again after.
+                if this.desktop.moving {
+                    return;
+                }
                 let changed = this.model.desktop().windows() != windows.as_slice();
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
@@ -149,7 +153,9 @@ impl Workspace {
             Ok(action) => action,
             Err(why) => return control::error(why),
         };
-        self.read_front_now(window, cx);
+        // An undo asks where each window is now: the last read may have caught it on its way there.
+        let settled = matches!(action, Action::LayoutUndo) && !self.desktop.moving;
+        self.read_now(settled, window, cx);
         if let Some(why) = self.model.refusal(&action, Origin::Socket) {
             return control::error(why);
         }
@@ -165,8 +171,8 @@ impl Workspace {
     }
 
     /// Reads the desktop again, here, if the window the user is in changed since the last read (up
-    /// to two seconds old): an agent never moves the window the user just went to.
-    fn read_front_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// to two seconds old), or if `always`: an agent never moves the window the user just went to.
+    fn read_now(&mut self, always: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
         let (skip, titled) = self.desktop_skip_titled();
         let front = ottospace_mac::on_screen::front_window(&skip).filter(|id| {
@@ -174,7 +180,7 @@ impl Workspace {
             only.is_none_or(|only| pid == Some(only))
         });
         let known = self.model.desktop().windows().iter().find(|w| w.front).map(|w| w.id);
-        if front == known {
+        if front == known && !always {
             return;
         }
         let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
