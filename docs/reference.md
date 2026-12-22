@@ -1344,7 +1344,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
-  it; lines are not wrapped). The caret glides to where a move or a click puts it and a key's scroll
+  it; lines are not wrapped). Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  the top or bottom edge says which way, and the next key brings it back. The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
   are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The

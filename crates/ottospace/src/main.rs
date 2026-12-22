@@ -953,6 +953,8 @@ enum Mark {
     /// `drawn_caret_rect` and `trail_rect`.
     ViewerDrawn(PaneId),
     ViewerTrail(PaneId),
+    /// The glow at the edge past which a viewer's caret was scrolled: a test run's `caret_glow_rect`.
+    ViewerGlow(PaneId),
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
@@ -2990,6 +2992,7 @@ impl Workspace {
                             Mark::ViewerCaret(pane.id),
                             Mark::ViewerDrawn(pane.id),
                             Mark::ViewerTrail(pane.id),
+                            Mark::ViewerGlow(pane.id),
                             Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)

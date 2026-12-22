@@ -44,6 +44,8 @@ use crate::viewer_picture::{self, Picture};
 pub const LINE: f32 = 18.;
 /// The caret bar's width, in points.
 const CARET_W: f32 = 2.;
+/// How wide the glow is that says which way a caret scrolled out of sight is.
+const GLOW_W: f32 = 36.;
 /// The most characters of a line drawn; the file keeps the rest.
 pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
@@ -1578,6 +1580,7 @@ impl Workspace {
                 let mut noted = noted.borrow_mut();
                 noted.remove(&crate::Mark::ViewerDrawn(id));
                 noted.remove(&crate::Mark::ViewerTrail(id));
+                noted.remove(&crate::Mark::ViewerGlow(id));
             }
             if let (true, Some(origin)) = (caret, m.origin.get()) {
                 let [width, height] = m.area.get();
@@ -1607,6 +1610,27 @@ impl Workspace {
                     }
                     window.paint_quad(gpui::fill(drawn, rgb(theme::PRIMARY)));
                 });
+                // Scrolled out of sight: a faint glow at the edge it is past, over its column.
+                let [x, y] = m.head();
+                let away = glide::away(y + shift, height, LINE);
+                if away != 0. {
+                    let edge = if away < 0. { -px(1.) } else { px(height - 1.) };
+                    let x = x.clamp(GLOW_W / 2., (width - GLOW_W / 2.).max(GLOW_W / 2.));
+                    let glow = Bounds::new(origin + point(px(x - GLOW_W / 2.), edge), gpui::size(px(GLOW_W), px(2.)));
+                    let shade = |opacity: f32, blur: f32, spread: f32| gpui::BoxShadow {
+                        color: gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(opacity * away.abs()),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(blur),
+                        spread_radius: px(spread),
+                    };
+                    let round = gpui::Corners::all(px(1.));
+                    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                        window.paint_shadows(glow, round, &[shade(0.45, 14., 4.), shade(0.5, 3., 0.)]);
+                    });
+                    if let Some(noted) = &noted {
+                        noted.borrow_mut().insert(crate::Mark::ViewerGlow(id), glow);
+                    }
+                }
                 // Where it lands: its ride's end, over the view as it will rest; once its row shows.
                 let landed = bar(m.ride.get().to());
                 if m.head.get() {
@@ -1926,6 +1950,7 @@ impl Workspace {
                     shape["caret_rect"] = serde_json::json!(at(crate::Mark::ViewerCaret(id)));
                     shape["drawn_caret_rect"] = serde_json::json!(at(crate::Mark::ViewerDrawn(id)));
                     shape["trail_rect"] = serde_json::json!(at(crate::Mark::ViewerTrail(id)));
+                    shape["caret_glow_rect"] = serde_json::json!(at(crate::Mark::ViewerGlow(id)));
                     shape["lines_rect"] = serde_json::json!(crate::rect(view.handle().bounds()));
                     // The gutter's +, and the conflict foot's Keep mine, Take theirs, Show diff.
                     shape["plus_rect"] = serde_json::json!(at(crate::Mark::ViewerPlus(id)));
