@@ -7,6 +7,8 @@ use serde::Serialize;
 use super::{Effect, Kind, Model, PaneId, web};
 use crate::ax_web::same_address;
 use crate::layout::Axis;
+use crate::talk::Subject;
+use crate::tasks::{State, TaskId};
 use crate::transcript::{Call, Entry, Item, clean, cut};
 
 pub(crate) const USERS_ALONE: &str = "only the user goes where a call's row leads";
@@ -33,6 +35,8 @@ const SPECIAL: &[Special] = &[
     Special { tool: crate::memory::TOOL, keeps: Keeps::Input, go: None },
     Special { tool: "ottospace_task/open_file", keeps: Keeps::Input, go: Some(file) },
     Special { tool: "ottospace_task/web_open", keeps: Keeps::Input, go: Some(page) },
+    Special { tool: "ottospace_task/task_new", keeps: Keeps::Reply, go: Some(task) },
+    Special { tool: "ottospace_task/settings_propose", keeps: Keeps::Input, go: Some(setting) },
 ];
 
 pub fn special(tool: &str) -> Option<&'static Special> {
@@ -44,6 +48,10 @@ pub fn special(tool: &str) -> Option<&'static Special> {
 pub enum Go {
     /// The pane it opened: focused while it is there, else opened again.
     Pane(Opened),
+    /// The task it filed: its conversation.
+    Task(TaskId),
+    /// The setting it proposed, as JSON text: its card in Decisions, while it waits.
+    Setting { key: String, value: String },
 }
 
 /// What a call opened. `page`: the shell's word that the file draws as a web page.
@@ -91,6 +99,30 @@ fn page(input: &str) -> Option<Go> {
     Some(Go::Pane(Opened::Web { url, profile: json["profile"].as_str().and_then(web::profile_name) }))
 }
 
+/// `task_new`: the task its reply says it filed.
+fn task(reply: &str) -> Option<Go> {
+    let json: serde_json::Value = serde_json::from_str(reply).ok()?;
+    Some(Go::Task(json["task"]["id"].as_u64()?.try_into().ok()?))
+}
+
+/// `settings_propose`: a key an agent may propose, and its value.
+fn setting(input: &str) -> Option<Go> {
+    let json: serde_json::Value = serde_json::from_str(input).ok()?;
+    let key = json["key"].as_str().filter(|key| crate::setting_ask::PROPOSABLE.contains(key))?;
+    Some(Go::Setting { key: key.into(), value: json.get("value")?.to_string() })
+}
+
+/// A task's state as its row says it.
+fn stands(state: State) -> &'static str {
+    match state {
+        State::Captured | State::Triaged => "not started",
+        State::Running => "running",
+        State::NeedsYou | State::Review => "needs you",
+        State::Stale | State::Parked => "waiting",
+        State::Done | State::Cleaned => "done",
+    }
+}
+
 impl Opened {
     /// Its words, cleaned, credential-shaped parts hidden: a path relative to `repo`, an address.
     fn label(&self, repo: Option<&str>) -> String {
@@ -111,6 +143,18 @@ impl Model {
                 let said = if there { "open" } else { "Reopen" };
                 Link { mark: "◫", label: format!("Opened {}", opened.label(repo)), said, lit: !there }
             }
+            // One deleted since leads nowhere: an ordinary call.
+            Go::Task(id) => {
+                let task = self.tasks.get(id)?;
+                let name = clean(task.shown_name(self.briefing.names));
+                let label = format!("Filed “{}”", cut(&name, crate::gist::MAX_LINE));
+                Link { mark: "○", label, said: stands(task.state), lit: false }
+            }
+            Go::Setting { key, value } => {
+                let waits = self.setting_asks.waits(&key, &value);
+                let said = if waits { "Review" } else { "settled" };
+                Link { mark: "◇", label: format!("Proposed {key}"), said, lit: waits }
+            }
         })
     }
 
@@ -118,6 +162,10 @@ impl Model {
     pub(super) fn call_go(&mut self, go: Go, effects: &mut Vec<Effect>) {
         match go {
             Go::Pane(opened) => self.reopen(opened, effects),
+            Go::Task(id) if self.tasks.get(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
+            // Settled since: nothing to review, and Decisions would show another card.
+            Go::Setting { key, value } if self.setting_asks.waits(&key, &value) => self.open_decisions(effects),
+            Go::Task(_) | Go::Setting { .. } => {}
         }
     }
 
@@ -163,6 +211,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::{Action, Origin};
+    use crate::transcript::Text;
 
     fn file(path: &str) -> Opened {
         Opened::File { path: path.into(), page: false }
@@ -176,7 +225,7 @@ mod tests {
     fn a_call_says_what_it_opened() {
         let of = |tool: &str, input: &str| {
             let go = special(&format!("ottospace_task/{tool}")).and_then(|special| special.go?(input));
-            go.map(|Go::Pane(opened)| opened)
+            go.and_then(|go| if let Go::Pane(opened) = go { Some(opened) } else { None })
         };
         assert_eq!(of("open_file", r#"{"path":"/w/app/a.html","tab":true}"#), Some(file("/w/app/a.html")));
         assert_eq!(of("open_file", "/w/app/a.html"), Some(file("/w/app/a.html")), "Claude Code's: the path alone");
@@ -241,5 +290,64 @@ mod tests {
         };
         assert_eq!(at("https://example.com/login"), Some(pane), "a redirect");
         assert_eq!(at("https://example.com/other"), None, "the user went on");
+    }
+
+    fn call(tool: &str, input: &str, reply: &str) -> Item {
+        let mut t = crate::transcript::Transcript::default();
+        let (tool, id) = (format!("ottospace_task/{tool}"), "a".to_string());
+        t.fold(
+            crate::transcript::Event::ToolStart {
+                id: id.clone(),
+                parent: None,
+                station: crate::activity::Station::Mcp,
+                label: tool.clone(),
+                tool,
+                detail: Text::new(input),
+                diff: None,
+                gist: None,
+            },
+            1,
+        );
+        t.fold(crate::transcript::Event::ToolEnd { id, failed: false, output: Some(Text::new(reply)) }, 2);
+        t.items().next().cloned().expect("the call")
+    }
+
+    #[test]
+    fn a_task_filed_says_how_it_stands_and_a_click_opens_it() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "fix zoom".into(),
+            priority: 3,
+            state: State::Running,
+            tab: None,
+            assign: Default::default(),
+        });
+        let id = m.tasks.list[0].id;
+        let filed = call("task_new", r#"{"line":"fix zoom"}"#, &format!(r#"{{"ok":true,"task":{{"id":{id}}}}}"#));
+        let link = m.call_link(&filed, None).expect("a row");
+        assert_eq!((link.label.as_str(), link.said), ("Filed “fix zoom”", "running"));
+        let go = go(&filed).expect("the task");
+        m.update(Action::CallGo { go: go.clone() }.sent_by(Origin::Socket));
+        assert!(m.talk.is_none(), "a client's opens nothing");
+        m.update(Action::CallGo { go });
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(id)));
+        let gone = call("task_new", "{}", r#"{"ok":true,"task":{"id":99}}"#);
+        assert_eq!(m.call_link(&gone, None), None, "deleted: an ordinary call");
+    }
+
+    #[test]
+    fn a_setting_proposed_is_reviewed_only_while_it_waits() {
+        let mut m = Model::default();
+        let proposed = call("settings_propose", r#"{"key":"opacity","value":0.8,"why":"w"}"#, r#"{"ok":true}"#);
+        let said = |m: &Model| m.call_link(&proposed, None).map(|link| (link.label, link.said));
+        let go = Action::CallGo { go: go(&proposed).expect("the setting") };
+        assert_eq!(said(&m), Some(("Proposed opacity".into(), "settled")));
+        m.update(go.clone());
+        assert!(!m.panes.iter().any(|pane| pane.kind == Kind::Decision), "nothing waits");
+        let (key, value) = ("opacity".to_string(), "0.8".to_string());
+        m.update(Action::SettingPropose { key, value, why: "w".into(), current: None, now: 1 }.sent_by(Origin::Socket));
+        assert_eq!(said(&m), Some(("Proposed opacity".into(), "Review")));
+        m.update(go);
+        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Decision), "its card");
     }
 }

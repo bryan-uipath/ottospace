@@ -566,7 +566,7 @@ impl Model {
 
     /// ⌘J, what needs the person next: a tab of Decisions on show, its card the queue's first.
     /// Open already: shown. Nothing waits: the next task, `TaskGo { id: None }` (owner, 2026-11-19).
-    fn open_decisions(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn open_decisions(&mut self, effects: &mut Vec<Effect>) {
         if let Some(run) = &self.decisions {
             let pane = run.pane;
             return self.focus(pane, effects);
