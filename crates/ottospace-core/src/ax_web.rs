@@ -717,14 +717,11 @@ pub struct NetRow {
     pub body: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub body_cut: bool,
-    /// The document that sent it, by Chromium's loader id, while `body` is kept (`Net::committed`).
-    #[serde(skip)]
-    loader: String,
 }
 
 impl NetRow {
     fn forget(&mut self) {
-        (self.body, self.body_cut, self.loader) = (None, false, String::new());
+        self.body_cut |= self.body.take().is_some();
     }
 }
 
@@ -738,8 +735,9 @@ pub struct Net {
     heard: u64,
     /// Bodies are kept, from a document its profile's `devtools` lets a task develop; none: never.
     develop: Option<Devtools>,
-    /// The last document asked for, by loader id.
-    document: String,
+    /// The page's documents by frame, each its loader id, since it last went to another; none: it has
+    /// not since bodies are kept, so every request is its own.
+    live: Option<HashMap<String, String>>,
 }
 
 /// The most of one request's body kept, of a page's bodies together (the oldest go first), and of a
@@ -772,40 +770,49 @@ impl Net {
     /// Whether bodies are kept from now, and where (`Model::web_bodies`). Any change forgets those kept.
     pub fn develop(&mut self, devtools: Option<Devtools>) {
         if self.develop != devtools {
-            self.develop = devtools;
+            (self.develop, self.live) = (devtools, None);
             self.rows.iter_mut().for_each(|(_, _, row, _)| row.forget());
         }
     }
 
-    /// The page went to another document (never a `pushState`): the bodies of those before are
-    /// forgotten. The new one's own first requests may have been heard already: kept.
-    pub fn committed(&mut self) {
-        for (_, _, row, _) in &mut self.rows {
-            if row.loader != self.document {
-                row.forget();
+    /// Whether bodies are kept: then `navigated` is to hear each `Page.frameNavigated`.
+    pub fn developed(&self) -> bool {
+        self.develop.is_some()
+    }
+
+    /// A `Page.frameNavigated`: a frame's document committed, an error page or one Back restored too,
+    /// never a `pushState`. The page's own: the bodies of the one before are forgotten, and one it
+    /// sends as it goes (a beacon) is no longer kept.
+    pub fn navigated(&mut self, params: &serde_json::Value) {
+        let frame = &params["frame"];
+        let text = |key: &str| frame[key].as_str().unwrap_or_default().to_string();
+        let document = (text("id"), text("loaderId"));
+        if frame["parentId"].is_string() {
+            if let Some(live) = &mut self.live {
+                live.insert(document.0, document.1);
             }
+            return;
         }
+        self.live = Some([document].into());
+        self.rows.iter_mut().for_each(|(_, _, row, _)| row.forget());
     }
 
     /// What request `params` sent, on its row, the last one.
     fn keep_body(&mut self, params: &serde_json::Value) {
-        let (request, loader) = (&params["request"], params["loaderId"].as_str().unwrap_or_default());
-        // A navigation's form was the page before's, whose address this event does not say.
-        let navigation = params["type"].as_str() == Some("Document");
-        if navigation {
-            self.document = loader.to_string();
-        }
+        let request = &params["request"];
         let from = params["documentURL"].as_str().unwrap_or_default();
-        let kept = !navigation && self.develop.is_some_and(|devtools| develops(from, devtools).is_ok());
+        // A navigation's form was the page before's, whose address this event does not say.
+        let kept = params["type"].as_str() != Some("Document")
+            && self.develop.is_some_and(|devtools| develops(from, devtools).is_ok())
+            && self.live.as_ref().is_none_or(|live| live.values().any(|of| params["loaderId"].as_str() == Some(of)));
         let Some((_, _, row, _)) = self.rows.last_mut().filter(|_| kept) else { return };
         let Some(sent) = request["postData"].as_str() else {
             // Over `NET_BODY_SENT`, or a file's.
             row.body_cut = request["hasPostData"].as_bool() == Some(true);
-            row.loader = loader.to_string();
             return;
         };
-        let end = sent.floor_char_boundary(NET_BODY);
-        (row.body, row.body_cut, row.loader) = (Some(sent[..end].to_string()), end < sent.len(), loader.to_string());
+        let body = crate::transcript::cut(sent, NET_BODY).to_string();
+        (row.body_cut, row.body) = (body.len() < sent.len(), Some(body));
         self.cap_bodies(NET_BODIES);
     }
 
@@ -837,7 +844,6 @@ impl Net {
                 ms: None,
                 body: None,
                 body_cut: false,
-                loader: String::new(),
             };
             // Full: the oldest ended row goes, one in flight only if none has ended (`Quiet` counts them).
             if net.rows.len() >= NET_KEPT {
@@ -1666,17 +1672,27 @@ mod tests {
         net.develop(None);
         net.develop(Some(Devtools::Local));
         assert_eq!(body(&net, "a"), None, "a grant taken away and given back");
-        // A form that navigates: the page before's, never kept; the page's bodies go as the next commits,
-        // not the next one's own, heard first.
+        // A form that navigates: the page before's, never kept.
         net.heard(send, &posted("b", DEV, "L1", json!("old")));
         let mut form = posted("form", DEV, "L2", json!("made-up"));
         form["type"] = json!("Document");
         net.heard(send, &form);
         assert!(body(&net, "b").is_some() && body(&net, "form").is_none());
+        // A frame within the page forgets nothing; the page's next document (an error page too) does.
+        let went = |frame: &str, parent: Option<&str>, loader: &str| json!({"frame": {"id": frame, "parentId": parent, "loaderId": loader}});
+        net.navigated(&went("inner", Some("top"), "L1a"));
+        assert!(body(&net, "b").is_some());
+        net.navigated(&went("top", None, "L2"));
+        let row = net.list(Some("example/b"), None).0.remove(0);
+        assert_eq!((row.body, row.body_cut), (None, true), "it had one");
+        // The last page's beacon, or its redirect, heard late: not kept. The page's own and its frames' are.
+        net.heard(send, &posted("beacon", DEV, "L1", json!("late")));
+        net.navigated(&went("inner", Some("top"), "L2a"));
         net.heard(send, &posted("c", DEV, "L2", json!("new")));
-        net.committed();
-        assert_eq!((body(&net, "b"), body(&net, "c").as_deref()), (None, Some("new")));
-        assert_eq!(net.list(None, None).1, 6, "their rows stay");
+        net.heard(send, &posted("d", DEV, "L2a", json!("inner")));
+        assert_eq!(body(&net, "beacon"), None);
+        assert_eq!((body(&net, "c").as_deref(), body(&net, "d").as_deref()), (Some("new"), Some("inner")));
+        assert_eq!(net.list(None, None).1, 8, "their rows stay");
     }
 
     #[test]

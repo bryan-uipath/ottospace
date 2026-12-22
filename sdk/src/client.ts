@@ -774,7 +774,7 @@ export class Client {
   /**
    * At See and act on a web pane (`web_devtools` flag): the requests its page made while a task
    * held it, the last `limit` (default 50, at most 200) whose address has `pattern`, oldest first.
-   * No headers or bodies; addresses without their query.
+   * No headers; what each sent (`body`, at most 8 KB; `body_cut`) only under Develop; addresses without their query.
    */
   async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
     return webNetworkReply(await this.send({ cmd: "web_network", ...args }));

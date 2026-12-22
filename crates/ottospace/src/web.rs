@@ -419,6 +419,7 @@ fn public_host(host: url::Host<&str>) -> bool {
 /// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
 
+#[cfg_attr(not(feature = "web"), allow(dead_code))] // Read by Chromium's pages alone.
 /// A web pane's page for `Pages::records`: its `Network` on, its requests kept, and where its bodies are.
 pub(crate) struct Recorded {
     pub pane: PaneId,
@@ -1643,6 +1644,15 @@ mod cef_pages {
                 let Some(browser) = browser else { return };
                 let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
+                if method == "Page.frameNavigated" {
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    NET.with_borrow_mut(|net| {
+                        if let Some((net, ..)) = net.get_mut(&id) {
+                            net.navigated(&params);
+                        }
+                    });
+                    return;
+                }
                 if method.starts_with("Network.") {
                     if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
                         return;
@@ -1907,25 +1917,8 @@ mod cef_pages {
         }
     }
 
-    wrap_load_handler! {
-        struct Loads { host: Host }
-
-        impl LoadHandler {
-            // The page's next document, committed (never a `pushState`): the last one's request bodies go.
-            fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition: TransitionType) {
-                let Some(browser) = browser.filter(|_| frame.is_some_and(|frame| frame.is_main() != 0)) else { return };
-                NET.with_borrow_mut(|net| {
-                    if let Some((net, ..)) = net.get_mut(&browser.identifier()) {
-                        net.committed();
-                    }
-                });
-            }
-        }
-    }
-
     wrap_client! {
         struct PageClient {
-            load_handler: LoadHandler,
             render_handler: RenderHandler,
             life_span_handler: LifeSpanHandler,
             display_handler: DisplayHandler,
@@ -1935,10 +1928,6 @@ mod cef_pages {
         }
 
         impl Client {
-            fn load_handler(&self) -> Option<LoadHandler> {
-                Some(self.load_handler.clone())
-            }
-
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -2829,6 +2818,14 @@ mod cef_pages {
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
                 let inspected = self.inspected(pane);
+                // `Page` on while bodies are kept: it says when the page goes to another document
+                // (`Net::navigated`). Asked first, before any body is heard.
+                let developed = NET.with_borrow(|net| net.get(&id).is_some_and(|(net, ..)| net.developed()));
+                match (developed, on && bodies.is_some()) {
+                    (false, true) => drop(self.devtools(pane, "Page.enable", serde_json::json!({}))),
+                    (true, false) if !inspected => drop(self.devtools(pane, "Page.disable", serde_json::json!({}))),
+                    _ => {}
+                }
                 let was = NET.with_borrow_mut(|net| {
                     let (net, open, kept) = net.get_mut(&id)?;
                     if !record {
@@ -3592,7 +3589,6 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
-            Loads::new(Host),
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some()),
             Shapes::new(painter.clone(), chat),

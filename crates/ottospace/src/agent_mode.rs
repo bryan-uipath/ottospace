@@ -700,10 +700,9 @@ impl Workspace {
             Err(why) => control::error(&why),
             Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
             Ok((task, Some(mut net))) => {
-                // Bodies only while the page on show is itself under Develop.
-                if self.model.develops_now(pane).is_err() {
-                    net.develop(None);
-                }
+                // Bodies only while the page on show is itself under Develop, by the rule as it is now
+                // (`records` hears of a change at the next frame).
+                net.develop(self.model.develops_now(pane).ok().and(self.model.web_bodies(pane)));
                 let (requests, total) = net.list(pattern.as_deref(), limit);
                 let captured = serde_json::json!({
                     "untrusted": true, "warning": ottospace_core::capture::WARNING,
