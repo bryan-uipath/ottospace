@@ -1,6 +1,6 @@
 name: Bench
 
-# Startup, memory and CPU of the app (`scripts/bench`, docs/development.md "Benchmarks"). On a
+# Startup, memory and CPU of the app (`scripts/bench`, DEVELOPMENT.md "Benchmarks"). On a
 # pull request that changes a crate and carries the label pr-bench: the base branch's tip against
 # the pull request merged into it (main's own changes since the branch point are on both sides), on
 # one runner, alternating. Red past the thresholds in scripts/bench, never a required check:

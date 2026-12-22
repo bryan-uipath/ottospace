@@ -1,7 +1,7 @@
 # ottospace reference
 
 Everything beyond the [cheat sheet](cheat-sheet.md). Front page: [README](../README.md).
-Install and update: [install.md](install.md). Working on ottospace: [development.md](development.md).
+Install and update: [install.md](install.md). Working on ottospace: [DEVELOPMENT.md](../DEVELOPMENT.md), [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ottospace is a macOS workspace that tiles terminals and real app windows in one window. It is for
 people who run several coding agents and want them, and the apps around them, in one place.

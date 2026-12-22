@@ -77,7 +77,7 @@ Shell (`ottospace`):
   desktop-window path (prerequisite 2) serves the same asks. Their web-pane path stays, and
   `ax_tree`, `app_read`'s older name, which serves web panes too (`agent_mode.rs:415`).
 - SDK, guide, `docs/reference.md` (App panes, Slots, How app windows are hosted, the inspector),
-  `cheat-sheet.md`, README, `site/` (the hosting section), `docs/development.md`, `CLAUDE.md`
+  `cheat-sheet.md`, README, `site/` (the hosting section), `DEVELOPMENT.md`, `CLAUDE.md`
   (the app-window loop, the fixtures above).
 - Tests: `e2e_apps.rs`'s hosting tests (its transcript, fill-display and desktop tools' tests
   stay); about 30 `e2e.rs` tests touch an

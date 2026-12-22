@@ -94,7 +94,8 @@ back: [the return key](docs/reference.md#the-return-key). Tap ⌘ twice to say a
 - [Reference](docs/reference.md): every key, terminals and app panes, settings, `ottospace ctl`,
   how app windows are hosted, the roadmap.
 - [Install and update](docs/install.md): `osi`, other builds, the app bundle.
-- [Development](docs/development.md): build from source, tests, crates, CI, releasing.
+- [Architecture](ARCHITECTURE.md): the functional core, the crates, the trust boundaries.
+- [Development](DEVELOPMENT.md): build from source, tests, screenshots, benchmarks, CI, releasing.
 - [Agent guide](crates/ottospace/skill/guide.md): what `ottospace skill` prints for coding
   agents. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
 - [Design notes](docs/reference.md#design-docs): the plan and the research behind it.
