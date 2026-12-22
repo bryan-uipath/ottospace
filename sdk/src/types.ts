@@ -1067,11 +1067,13 @@ export interface SessionSendReply {
   status: "pending";
   draft: number;
 }
+/** Whom `session_send` writes to: a task's agent, or a session as `session_search` names it. */
+export type SendTo = { task: TaskId } | { runner: string; session: string };
 /** A draft of the caller's: whom to, where it is, when made (ms since 1970). Never its words. */
 export interface SessionDraft {
   draft: number;
-  to: { task: TaskId };
-  status: "pending" | "declined" | "expired" | "queued" | "delivered" | "failed";
+  to: SendTo;
+  status: "pending" | "declined" | "expired" | "queued" | "delivered" | "failed" | "copied";
   at: number;
 }
 export interface SessionDraftsReply {

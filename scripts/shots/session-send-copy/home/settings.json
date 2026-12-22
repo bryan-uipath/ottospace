@@ -1,0 +1,1 @@
+{"repos": ["{ROOT}/repos/app"], "conversation_view": "native", "restore_layout": false, "sessions": true, "session_dirs": {"claude": ["{ROOT}/claude"]}, "features": {"session_send": true}}

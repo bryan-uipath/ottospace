@@ -76,6 +76,7 @@ import type {
   SessionDraft,
   SessionDraftsReply,
   SessionSearchReply,
+  SendTo,
   SessionSendReply,
   TaskHandoffReply,
   AgentMemoryReply,
@@ -1351,15 +1352,21 @@ export function sessionSendReply(value: unknown): SessionSendReply {
 }
 
 const draftStatus = oneOf(
-  ["pending", "declined", "expired", "queued", "delivered", "failed"] as const,
+  ["pending", "declined", "expired", "queued", "delivered", "failed", "copied"] as const,
   "a draft's status",
 );
+
+function sendTo(value: unknown, at: string): SendTo {
+  const o = fields(value, at);
+  if (o.task !== undefined) return { task: num(o.task, `${at}.task`) };
+  return { runner: str(o.runner, `${at}.runner`), session: str(o.session, `${at}.session`) };
+}
 
 function sessionDraft(value: unknown, at: string): SessionDraft {
   const o = fields(value, at);
   return {
     draft: num(o.draft, `${at}.draft`),
-    to: { task: num(fields(o.to, `${at}.to`).task, `${at}.to.task`) },
+    to: sendTo(o.to, `${at}.to`),
     status: draftStatus(o.status, `${at}.status`),
     at: num(o.at, `${at}.at`),
   };

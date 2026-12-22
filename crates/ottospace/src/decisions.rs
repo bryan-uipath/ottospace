@@ -327,21 +327,34 @@ impl Workspace {
     /// full as a quote in the sender's colour, and what ↵ does. Plain text: data, never followed.
     fn draft_body(&self, id: u64, place: (usize, usize), cx: &mut Context<Self>) -> AnyElement {
         let Some(draft) = self.model.message_draft(id) else { return div().into_any_element() };
-        let (from, to) = (draft.from, draft.given.to);
+        let (from, to) = (Subject::Task(draft.from), &draft.given.to);
         let way = self.model.draft_way(draft);
-        let who = |label: &'static str, id, name: String| {
-            let runner = self.model.runner_of(&Subject::Task(id)).map(|r| r.spec().display).unwrap_or_default();
+        let named = match to {
+            Subject::Task(id) => format!("task {id}"),
+            Subject::Session { .. } => "that session".into(),
+        };
+        let who = |label: &'static str, subject: &Subject, name: String| {
+            let runner = match subject {
+                Subject::Task(_) => self.model.runner_of(subject),
+                Subject::Session { runner, .. } => ottospace_core::runner::RunnerId::named(runner),
+            };
+            let runner = runner.map(|r| r.spec().display).unwrap_or_default();
+            let whose = match subject {
+                Subject::Task(id) => format!("task {id} “{name}”"),
+                Subject::Session { id, .. } if name.is_empty() => format!("session {id}"),
+                Subject::Session { .. } => format!("session “{name}”"),
+            };
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(div().w(px(36.)).flex_none().text_xs().text_color(rgb(theme::MUTED)).child(label))
-                .children(self.task_badge(id, 18.))
+                .children(subject.task().and_then(|id| self.task_badge(id, 18.)))
                 // Whole, on more lines if need be: the sender's is said to the other agent.
-                .child(div().flex_1().min_w_0().child(format!("task {id} “{name}”")))
+                .child(div().flex_1().min_w_0().child(whose))
                 .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(runner))
         };
-        let colour = theme::identity(self.model.tasks.get(from).and_then(|t| t.colour));
+        let colour = theme::identity(self.model.tasks.get(draft.from).and_then(|t| t.colour));
         // Each line its own: a blank one keeps its height.
         let lines = draft.given.text.trim().split('\n').map(|l| if l.is_empty() { " " } else { l }.to_string());
         let quote = div()
@@ -358,34 +371,39 @@ impl Workspace {
             format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
         });
         let advice = match way {
-            Ok(Way::Now) => format!("Send: task {to} is idle, it reads this as its next turn"),
-            Ok(Way::Queue) => format!("Send: task {to} is working, it will be queued"),
-            Ok(Way::Held) => format!("Send: task {to} was stopped, it waits in its queue for you to go on there"),
-            Err(why) => format!("Not now: task {to} {why}. ↵ sends nothing; Esc leaves it waiting"),
+            Ok(Way::Copy) => {
+                format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
+            }
+            Ok(Way::Now) => format!("Send: {named} is idle, it reads this as its next turn"),
+            Ok(Way::Queue) => format!("Send: {named} is working, it will be queued"),
+            Ok(Way::Held) => format!("Send: {named} was stopped, it waits in its queue for you to go on there"),
+            Err(why) => format!("Not now: {named} {why}. ↵ sends nothing; Esc leaves it waiting"),
         };
         let after = self.model.drafts_after(id);
-        let after = (after > 0).then(|| format!("{after} more for task {to} after this one"));
+        let after = (after > 0).then(|| format!("{after} more for {named} after this one"));
         let body = div()
             .children(self.changed_line())
-            .child(div().flex().flex_col().gap_1().child(who("From", from, draft.name.clone())).child(who(
+            .child(div().flex().flex_col().gap_1().child(who("From", &from, draft.name.clone())).child(who(
                 "To",
                 to,
-                self.model.row_named(&Subject::Task(to)),
+                match to {
+                    Subject::Task(_) => self.model.row_named(to),
+                    Subject::Session { .. } => draft.title.clone().unwrap_or_default(),
+                },
             )))
             .child(div().text_color(rgb(theme::MUTED)).child(format!("“{}”", draft.given.why)))
             .child(quote)
             .children(more.map(|more| div().text_xs().text_color(rgb(theme::SNEAK)).child(more)))
             .child(div().text_xs().child(advice))
             .children(after.map(|after| div().text_xs().text_color(rgb(theme::MUTED)).child(after)));
-        let keys = vec![("draft-send", "Send", "↵", "enter"), ("draft-decline", "Decline", "N", "n")];
-        self.week_panel(
-            "A message from one agent to another",
-            "Nothing is sent until you send it.",
-            body,
-            keys,
-            place,
-            cx,
-        )
+        let (first, purpose) = match way {
+            Ok(Way::Copy) => {
+                (("draft-copy", "Copy", "C", "c"), "Nothing is sent: you copy it, and paste it where it goes.")
+            }
+            _ => (("draft-send", "Send", "↵", "enter"), "Nothing is sent until you send it."),
+        };
+        let keys = vec![first, ("draft-decline", "Decline", "N", "n")];
+        self.week_panel("A message from one agent to another", purpose, body, keys, place, cx)
     }
 
     /// A card in the week's place: its frame, its `keys` as buttons (the first the primary), × and "n of m".

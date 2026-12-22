@@ -2805,6 +2805,29 @@ impl Workspace {
         effects
     }
 
+    /// Drafts `given` for task `from`'s agent (`session_send`): the reply.
+    fn session_send(
+        &mut self,
+        from: TaskId,
+        given: ottospace_core::drafts::Given,
+        dirs: Option<[String; 2]>,
+        title: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let refused = match self.model.features.on(Feature::SessionSend) {
+            false => Some(Feature::SessionSend.off().to_string()),
+            true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+        };
+        if let Some(why) = refused {
+            return control::error(&why);
+        }
+        let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, title, at: now_ms() };
+        self.dispatch(draft, Origin::Socket, window, cx);
+        let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
+        serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
+    }
+
     fn carry_out(&mut self, effects: &[Effect], window: &Window, cx: &mut Context<Self>) {
         let another_goes_live = effects.iter().any(|effect| matches!(effect, Effect::Live(_)));
         // Every window of this pass that could not be hosted, not only the last.
@@ -4636,24 +4659,52 @@ impl Workspace {
                         let _ = reply.send(control::error("session_send requires a live task pass"));
                         continue;
                     };
-                    let given = ottospace_core::drafts::Given { to: to.task, text, why };
-                    let one =
-                        |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
-                    let dirs = self.model.draft_dirs(from, given.to).filter(one);
-                    let refused = match self.model.features.on(Feature::SessionSend) {
-                        false => Some(Feature::SessionSend.off().to_string()),
-                        true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+                    use ottospace_core::talk::Subject;
+                    let to = match to {
+                        control::SendTo::Task(to) => Subject::Task(to.task),
+                        control::SendTo::Session(to) => Subject::Session { runner: to.runner, id: to.session },
                     };
-                    let message = match refused {
-                        Some(why) => control::error(&why),
-                        None => {
-                            let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
-                            self.dispatch(draft, Origin::Socket, window, cx);
-                            let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
-                            serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
-                        }
+                    let given = ottospace_core::drafts::Given { to: self.model.draft_target(from, to), text, why };
+                    let Subject::Session { runner, id } = given.to.clone() else {
+                        let one = |[a, b]: &[String; 2]| {
+                            ottospace_sessions::search::same_repository(Path::new(a), Path::new(b))
+                        };
+                        let dirs = given.to.task().and_then(|to| self.model.draft_dirs(from, to)).filter(one);
+                        let _ = reply.send(self.session_send(from, given, dirs, None, window, cx));
+                        continue;
                     };
-                    let _ = reply.send(message);
+                    let dir = self.model.tasks.get(from).and_then(|t| t.dir()).cloned();
+                    let (true, Some(dir), Some(config)) =
+                        (self.model.features.on(Feature::SessionSend), dir, config::session_dirs())
+                    else {
+                        let _ = reply.send(self.session_send(from, given, None, None, window, cx));
+                        continue;
+                    };
+                    // One at a time, off the UI thread: it lists every session of the repository.
+                    static LOOKING: AtomicBool = AtomicBool::new(false);
+                    if LOOKING.swap(true, Relaxed) {
+                        let _ = reply.send(control::error("session_send: another is being looked up; ask again"));
+                        continue;
+                    }
+                    let look = cx.background_executor().spawn(async move {
+                        let found = session_place(&dir, &config, &runner, &id);
+                        LOOKING.store(false, Relaxed);
+                        found.map(|(cwd, title)| ([dir, cwd], title))
+                    });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let (dirs, title) = look.await.unzip();
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            // Its pass may have ended meanwhile, or a task taken the session.
+                            let message = match this.caller(pass.as_ref()) {
+                                Caller::Task(now) if now == from => {
+                                    this.session_send(from, given, dirs, title.flatten(), window, cx)
+                                }
+                                _ => control::error("session_send requires a live task pass"),
+                            };
+                            let _ = reply.send(message);
+                        });
+                    })
+                    .detach();
                     continue;
                 }
                 Request::SessionDrafts => {
@@ -12929,6 +12980,22 @@ fn session_search(
         "cut": found.cut,
     })
     .to_string()
+}
+
+/// The folder and title of `runner`'s session `id`, if it is one of the repository that holds `dir`.
+fn session_place(
+    dir: &str,
+    config: &ottospace_sessions::ConfigDirs,
+    runner: &str,
+    id: &str,
+) -> Option<(String, Option<String>)> {
+    use ottospace_sessions::search;
+    let home = PathBuf::from(config::user_home());
+    let checkouts = search::dirs_of(Path::new(dir), Some(&home)).ok()?;
+    let readers = ottospace_sessions::readers(config);
+    let reader = readers.iter().find(|reader| reader.runner().name() == runner)?;
+    let (cwd, title) = search::session_in(reader.as_ref(), &checkouts, id).ok()??;
+    Some((cwd.to_str()?.to_string(), title))
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,

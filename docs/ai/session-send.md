@@ -49,7 +49,7 @@ session_drafts {}
 
 Statuses: `pending` (waiting for the person), `declined`, `expired`, `queued` (approved, in B's
 queue), `delivered` (written to B's agent), `failed` (approved, but its write failed or the person
-removed it from B's queue).
+removed it from B's queue), `copied` (the person took it with C, to paste; owner, 2026-12-21).
 
 ### 2. The card
 

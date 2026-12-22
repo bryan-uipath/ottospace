@@ -3,6 +3,7 @@
 //! rail are on the card's task. It closes itself after the last card. Only the user opens it,
 //! answers, skips, puts off or closes it. Design: `docs/ai/attention/decisions.md`.
 
+use crate::drafts::Choice;
 use serde::Serialize;
 
 use super::chat::{self, Key};
@@ -408,8 +409,9 @@ impl Model {
             ("n", WeekCard::Carry) if bare => Action::FocusCarry { keep: false, at: now },
             ("enter", WeekCard::Setting(revision)) => Action::SettingAccept { revision },
             ("n", WeekCard::Setting(revision)) if bare => Action::SettingDecline { revision },
-            ("enter", WeekCard::Draft(draft)) => Action::SessionSendDecide { draft, send: true },
-            ("n", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, send: false },
+            ("enter", WeekCard::Draft(draft)) => Action::SessionSendDecide { draft, choice: Choice::Send },
+            ("n", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, choice: Choice::Decline },
+            ("c", WeekCard::Draft(draft)) if bare => Action::SessionSendDecide { draft, choice: Choice::Copy },
             _ => return Key::Pass,
         };
         Key::Act(action)

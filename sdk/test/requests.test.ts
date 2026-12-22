@@ -113,6 +113,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.handoff({ id: 1 }),
   (c) => c.sessionSearch({ query: "login token", limit: 5 }),
   (c) => c.sessionSend({ to: { task: 7 }, text: "The loop is a retry on 401.", why: "Task 7 adds it" }),
+  (c) => c.sessionSend({ to: { runner: "claude", session: "s-1" }, text: "Fixed on main.", why: "It asked" }),
   (c) => c.sessionDrafts(),
   (c) => c.taskEvidence({ id: 1, path: "/w/app/target/after.png", kind: "screenshot", summary: "after: no flicker", subject: "chart", role: "after" }),
   (c) => c.taskEvidence({ id: 1, kind: "snippet", summary: "the 429 path", text: "if status == 429 {\n  retry();\n}", subject: "429" }),

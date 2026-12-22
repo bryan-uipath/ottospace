@@ -273,17 +273,18 @@ const TOOLS: [Tool; 44] = [
     },
     Tool {
         name: "session_send",
-        about: "Draft a message to another task's agent, same repository. The user sends or declines it; do not wait.",
+        about: "Draft a message to another task's agent or session, same repository. The user sends, copies or declines \
+            it; do not wait.",
         cmd: Some("session_send"),
         args: &[
-            ("to", "task", "whose agent, from tasks", true),
+            ("to", "whom", "a task from tasks, or a hit's runner and session from session_search", true),
             ("text", "string", "max 4000 chars", true),
             ("why", "string", "one line for the user, max 280 chars", true),
         ],
     },
     Tool {
         name: "session_drafts",
-        about: "Your drafts' statuses: pending, declined, expired, queued, delivered, failed.",
+        about: "Your drafts' statuses: pending, declined, expired, queued, delivered, failed, copied.",
         cmd: Some("session_drafts"),
         args: &[],
     },
@@ -465,7 +466,7 @@ fn tools() -> Vec<Value> {
                     "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
-                    "task" => json!({"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false}),
+                    "whom" => json!({"type":"object", "properties":{"task":{"type":"integer"}, "runner":{"type":"string"}, "session":{"type":"string"}}, "additionalProperties":false}),
                     kind => json!({"type":kind}),
                 };
                 if !about.is_empty() {
@@ -565,10 +566,11 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
-            "task" => value.as_object().is_some_and(|to| to.len() == 1 && to.get("task").is_some_and(Value::is_u64)),
+            "whom" => serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };
         if !typed {
+            let kind = if *kind == "whom" { "a task, or a runner and a session" } else { kind };
             return Err(format!("{}: {key} must be {kind}", tool.name));
         }
     }
@@ -808,23 +810,35 @@ mod tests {
         assert_eq!(listed["annotations"]["readOnlyHint"], true);
     }
 
-    /// `session_send` sends its target, words and reason with the pass; a target that is no task, or
-    /// no reason, never reaches the socket. It is no read; `session_drafts` is.
+    /// `session_send` sends its target, words and reason with the pass; a target that is neither a
+    /// task nor a session, or no reason, never reaches the socket. It is no read; `session_drafts` is.
     #[test]
     fn session_send_sends_its_draft_with_the_pass() {
         let (_dir, socket, lines) = fake("session-send", |_| json!({ "ok": true, "status": "pending", "draft": 1 }));
         let given = json!({ "to": { "task": 7 }, "text": "the cause", "why": "it helps" });
+        let session = json!({ "to": { "runner": "claude", "session": "s-1" }, "text": "x", "why": "w" });
         let calls = [
             tool(1, "session_send", given.clone()),
             tool(2, "session_send", json!({ "to": 7, "text": "x", "why": "w" })),
             tool(3, "session_send", json!({ "to": { "task": 7 }, "text": "x" })),
+            tool(4, "session_send", json!({ "to": { "runner": "claude" }, "text": "x", "why": "w" })),
+            tool(
+                5,
+                "session_send",
+                json!({ "to": { "task": 7, "runner": "claude", "session": "s" }, "text": "x", "why": "w" }),
+            ),
+            tool(6, "session_send", session.clone()),
         ];
         let replies = talk(&socket, Some(PASS), &calls);
-        let errors: Vec<&Value> = (1..=3).map(|id| &of(&replies, id)["result"]["isError"]).collect();
-        assert_eq!(errors, [&json!(false), &json!(true), &json!(true)]);
-        let mut want = given;
-        (want["cmd"], want["pass"]) = (json!("session_send"), json!(PASS));
-        assert_eq!(lines.try_iter().collect::<Vec<Value>>(), [want]);
+        let errors: Vec<bool> = (1..=6).map(|id| of(&replies, id)["result"]["isError"] == json!(true)).collect();
+        assert_eq!(errors, [false, true, true, true, true, false]);
+        let want = [given, session].map(|mut want| {
+            (want["cmd"], want["pass"]) = (json!("session_send"), json!(PASS));
+            want
+        });
+        // Calls are carried out side by side: in any order.
+        let got: Vec<Value> = lines.try_iter().collect();
+        assert!(got.len() == want.len() && want.iter().all(|line| got.contains(line)), "{got:?}");
         let read = |name: &str| {
             tools().into_iter().find(|t| t["name"] == name).map(|t| t["annotations"]["readOnlyHint"].clone())
         };
@@ -972,7 +986,7 @@ mod tests {
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),
-                        "task" => json!({ "task": 1 }),
+                        "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
                         _ => json!("^done$"),
                     };

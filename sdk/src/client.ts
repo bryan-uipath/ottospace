@@ -136,6 +136,7 @@ import type {
   HandoffReply,
   SessionDraftsReply,
   SessionSearchReply,
+  SendTo,
   SessionSendReply,
   TaskId,
   TaskPopReply,
@@ -510,10 +511,10 @@ export class Client {
     return sessionSearchReply(await this.send({ cmd: "session_search", ...args }));
   }
   /**
-   * Drafts a message to another task's agent (`session_send` flag; the caller's pass). It sends
-   * nothing: the user sends or declines it on its card.
+   * Drafts a message to another task's agent, or a session, of the same repository (`session_send`
+   * flag; the caller's pass). It sends nothing: the user sends, copies or declines it on its card.
    */
-  async sessionSend(args: { to: { task: TaskId }; text: string; why: string }): Promise<SessionSendReply> {
+  async sessionSend(args: { to: SendTo; text: string; why: string }): Promise<SessionSendReply> {
     return sessionSendReply(await this.send({ cmd: "session_send", ...args }));
   }
   /** The caller's own drafts and where each is, never their words. Read-only. */

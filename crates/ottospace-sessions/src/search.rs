@@ -274,6 +274,17 @@ pub fn dirs_of(dir: &Path, home: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     Ok(dirs.into_iter().filter(|d| d == root || (common.is_some() && crate::git::common_dir(d) == common)).collect())
 }
 
+/// The folder and title of `reader`'s session `id`, if it is one a search of `dirs` would read:
+/// `dirs_of` the asking task's folder.
+pub fn session_in(
+    reader: &dyn SessionReader,
+    dirs: &[PathBuf],
+    id: &str,
+) -> io::Result<Option<(PathBuf, Option<String>)>> {
+    let found = reader.sessions(dirs)?.into_iter().find(|s| s.id == id && own(&s.cwd, dirs));
+    Ok(found.map(|session| (session.cwd.clone(), reader.title(&session))))
+}
+
 /// One repository holds both folders: their nearest `.git` leads to one shared folder, so a
 /// worktree counts as its repository and a repository inside another does not. The same folder
 /// outside a repository is one too.
@@ -460,6 +471,19 @@ mod tests {
         assert_eq!(find(&w, "zebracorn", 1, &[]).hits.len(), 1);
         assert_eq!(find(&w, "zebracorn", 0, &[]).hits.len(), 1, "at least one");
         assert!(find(&w, "nothing-matches-this", MAX_HITS, &[]).hits.is_empty());
+    }
+
+    /// One session's place, for `session_send`: found only where a search would read it.
+    #[test]
+    fn a_session_is_placed_in_its_repository_alone() {
+        let w = world("place");
+        let of = |reader: &dyn SessionReader, id| session_in(reader, std::slice::from_ref(&w.repo), id).unwrap();
+        assert_eq!(of(&w.claude, C2).map(|(cwd, _)| cwd), Some(w.repo.join("src")));
+        assert_eq!(of(&w.codex, X1).map(|(cwd, _)| cwd), Some(w.repo.clone()));
+        for id in [C3, C4, X1, "", "../x"] {
+            assert_eq!(of(&w.claude, id), None, "{id}");
+        }
+        assert_eq!(of(&w.codex, X2), None);
     }
 
     #[test]
