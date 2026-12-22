@@ -542,6 +542,14 @@ impl Workspace {
             }
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // Its ⋯, by its task: its menu, the keys on Discuss.
+            ("routine-runmenu", _) => {
+                if let Some(id) = number {
+                    let row = ottospace_core::list::ListRow::RoutineRun(id);
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
+                }
+                None
+            }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's File or Memory tab.

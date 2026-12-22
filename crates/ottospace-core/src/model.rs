@@ -3181,6 +3181,15 @@ pub enum Action {
     RoutineRunOpen {
         task: TaskId,
     },
+    /// A new task, in a space of its own, to talk about routine run `task` (its row's ⋯, Discuss): its
+    /// agent is given the routine's file, its notes (`notes`, the shell's `$OTTO_MEMORY` path, once there)
+    /// and of the `reports` the shell found of `Model::routine_discussed`, by run, that run's and the
+    /// `routines::RUNS_SHOWN` first others'. Only the user's.
+    RoutineDiscuss {
+        task: TaskId,
+        notes: Option<String>,
+        reports: Vec<(TaskId, String)>,
+    },
     /// Show the routine `name`'s last runs under its row (`routines::RUNS_SHOWN`), or fold them away.
     RoutineRuns {
         name: String,
@@ -3898,6 +3907,7 @@ impl Action {
                 | Action::ProjectOpen { .. }
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
+                | Action::RoutineDiscuss { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -4464,6 +4474,7 @@ impl Action {
             | Action::ProjectOpen { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -5182,6 +5193,7 @@ impl Action {
             | Action::SetLaterArms { .. }
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -7656,6 +7668,7 @@ impl Model {
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -11599,6 +11612,9 @@ impl Model {
             }
             // A done run is never opened here: that would take it up again (`revive`).
             Action::RoutineRunOpen { task } => self.routine_run_open(task, effects),
+            Action::RoutineDiscuss { task, notes, reports } => {
+                self.routine_discuss(task, notes.as_deref(), &reports, effects)
+            }
             Action::PageOpen { page } => self.page_open(page, effects),
             // Written where the routines are read: none known (another ottospace has them), no box.
             // Written where the saved agents are read: none known, no box.
@@ -13812,6 +13828,41 @@ impl Model {
             (false, Some(report)) => self.report_open(task, report, effects),
             (false, None) => self.reveal_done(task, effects),
         }
+    }
+
+    /// The listed routine `task` is a run of.
+    pub(crate) fn routine_of_run(&self, task: TaskId) -> Option<&crate::routines::Routine> {
+        let run = self.tasks.get(task)?;
+        self.routines.listed.iter().find(|r| routine_of(run, &r.name))
+    }
+
+    /// The runs whose reports a talk about run `task` may be given: itself, then its routine's others,
+    /// newest first. The shell says which wrote one.
+    pub fn routine_discussed(&self, task: TaskId) -> Vec<&Task> {
+        let (Some(run), Some(routine)) = (self.tasks.get(task), self.routine_of_run(task)) else { return Vec::new() };
+        let others = self.tasks.list.iter().filter(|t| t.id != task && routine_of(t, &routine.name));
+        let mut others: Vec<&Task> = others.collect();
+        others.sort_by_key(|t| std::cmp::Reverse(t.id));
+        std::iter::once(run).chain(others).collect()
+    }
+
+    /// Discuss: a task about run `task`, no run itself, where the routine works, started in a space
+    /// of its own with the default agent.
+    fn routine_discuss(
+        &mut self,
+        task: TaskId,
+        notes: Option<&str>,
+        reports: &[(TaskId, String)],
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(routine) = self.routine_of_run(task).cloned() else { return };
+        let Some(dir) = self.routines.run_dir(&routine) else { return };
+        let id = self.file(format!("Discuss {} · run #{task}", routine.title()), 3, State::Captured);
+        self.tasks.set_folder(id, Some(dir));
+        self.tasks.set_body(id, Some(routine.discussing(task, notes, reports)));
+        // The default agent's: kept as who it was filed for, so a resume is told the same.
+        self.assign(id, Assign::default());
+        self.talk_to(Subject::Task(id), true, effects);
     }
 
     /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
@@ -17117,6 +17168,7 @@ mod tests {
         Action::ProjectOpen { .. },
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
+        Action::RoutineDiscuss { .. },
         Action::RoutineNew,
         Action::AgentDraft { .. },
         Action::RoutineReport { .. },
@@ -17793,6 +17845,7 @@ mod tests {
             Action::SetAgentMemories { memories: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
+            Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
             Action::SetRoutineNotes { notes: Vec::new() },
@@ -18665,6 +18718,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
+                    | Action::RoutineDiscuss { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }
@@ -29154,6 +29208,7 @@ mod tests {
                     Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
+                    | Action::RoutineDiscuss { .. }
                     | Action::RoutineNew
                     | Action::RoutineReport { .. }
                     | Action::PageOpen { .. }

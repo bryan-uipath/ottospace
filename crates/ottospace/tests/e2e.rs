@@ -32687,6 +32687,80 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_run_discussed_starts_a_task_told_its_files() {
+    // Two done runs of a made-up routine, each with a report. The newest one's ⋯, Discuss: a task in
+    // a workspace of its own, the stand-in `claude` told where the routine's files are.
+    let root = support::temp(&format!("ottospace-e2e-routines-run-discuss-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routines-run-discuss", &settings.to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    for id in 1..=2 {
+        let task =
+            json!({"id": id, "title": "made-up-ci", "state": "done", "routine": "made-up-ci", "report": "markdown"});
+        std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
+        let run = home.join(format!("runs/{id}-0"));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("report.md"), "Made-up report.\n").unwrap();
+    }
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routines-run-discuss", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let play = steady("routine-run:0");
+    otto.user_click([play[0] - 80.0, play[1] + play[3] / 2.0]);
+    let [x, y] = at(steady("routine-runrow:2"), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y}));
+    otto.user_click(at(steady("routine-runmenu:2"), 0.5, 0.5));
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!(menu["items"].as_array().map(Vec::len), Some(1), "{menu}");
+    assert_eq!(menu["items"][0]["label"], "Discuss", "{menu}");
+    otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
+    let stdin = otto.wait_for("its agent asked", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Discuss made-up-ci"))
+    });
+    for said in [
+        "Discuss made-up-ci · run #2",
+        "routines/made-up-ci.md",
+        "runs/2-0/report.md",
+        "runs/1-0/report.md",
+        "between runs: none yet",
+    ] {
+        assert!(stdin.contains(said), "{said}: {stdin}");
+    }
+    assert!(!stdin.contains("Made-up instructions."), "the routine itself is not asked: {stdin}");
+    let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    let task = list.as_array().unwrap().iter().find(|t| t["id"] == 3).cloned().unwrap_or_default();
+    assert!(task["title"].as_str().is_some_and(|t| t.starts_with("Discuss")) && task["routine"].is_null(), "{list}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_none() {
     // A made-up routine, run by the agents crate's stand-in `claude`, whose first turn asks to run
     // a command: the run asks by default, so it needs the user.

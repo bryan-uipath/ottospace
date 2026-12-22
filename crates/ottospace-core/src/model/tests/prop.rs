@@ -404,6 +404,7 @@ impl Gen<'_> {
                 self.m.space().clone()
             }),
             6 if self.rng.coin() => MenuOf::Back,
+            2 if self.rng.coin() => ListRow::RoutineRun(self.task()).into(),
             2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
@@ -3203,6 +3204,14 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
+    |g| {
+        let task = g.task();
+        Action::RoutineDiscuss {
+            task,
+            notes: Some("/m/notes.md".into()),
+            reports: vec![(task, "/runs/report.md".into())],
+        }
+    },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let name = format!("routine-{}", g.rng.below(4));
@@ -3717,6 +3726,7 @@ fn selects_tab(action: &Action) -> bool {
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
