@@ -259,7 +259,7 @@ pub enum MenuOf {
     Snooze(crate::tasks::TaskId),
     /// A task row's Snooze: for a time, while its row is listed.
     RowSnooze(crate::tasks::TaskId),
-    /// The status bar's ☕ (`awake` flag).
+    /// The status bar's ☕.
     Awake,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
@@ -533,13 +533,12 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
+            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
-            MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {

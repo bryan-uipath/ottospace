@@ -4548,10 +4548,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
-            // The settings' pick is kept while the flag is off; the hold is none then (`judge_awake`).
-            Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
-                None
-            }
+            Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::AskBarOpen
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }

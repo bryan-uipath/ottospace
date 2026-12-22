@@ -236,11 +236,11 @@ pub struct Settings {
     /// user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
-    /// Stay awake (`awake` flag): `auto` (default) or `off`. Written when the user picks in the ☕
+    /// Stay awake: `auto` (default) or `off`. Written when the user picks in the ☕
     /// menu; a timed On is not kept.
     #[serde(default)]
     pub awake: Option<crate::awake::Saved>,
-    /// Stay awake's Keep screen unlocked (default on).
+    /// Stay awake's Keep screen unlocked (default off: only sleep is stopped, the screen free to lock).
     #[serde(default)]
     pub awake_unlocked: Option<bool>,
     /// The Curtain's first-use note (it is not a lock) was shown. Written when it is.
@@ -1882,7 +1882,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

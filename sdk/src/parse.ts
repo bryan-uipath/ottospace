@@ -1659,7 +1659,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
     usage: orNull(statusUsage)(o.usage, `${at}.usage`),
-    awake: orNull(statusAwake)(o.awake, `${at}.awake`),
+    awake: statusAwake(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
 }
