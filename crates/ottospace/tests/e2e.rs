@@ -18219,6 +18219,79 @@ fn the_page_model_menu_switches_from_the_next_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The model menu's click in a conversation gone on with after a restart: the page's rows take it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_model_menu_switches_after_a_restart() {
+    let Some(bin) = web_bin() else { return };
+    let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
+    let (root, record, mut env) = native_setup("page-model-again", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    env.push(("OTTOSPACE_FEATURES".into(), String::new()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let read = |file: &str| std::fs::read_to_string(record.join(file)).unwrap_or_default();
+    let mut otto = launch_web(&bin, "page-model-again-1", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the reply", |o| (chat(o)["replies"].as_array()?.len() == 1).then_some(()));
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+
+    let otto = launch_web(&bin, "page-model-again-2", &env);
+    otto.wait_for("the resume", |o| {
+        (read("starts").lines().count() == 2 && chat(o)["transcript"]["live"] == true).then_some(())
+    });
+    if otto.call(json!({"cmd": "state"}))["state"]["talk"]["open"] != true {
+        otto.user_key("cmd-shift-r");
+    }
+    let chip = otto.wait_for("the page's model chip", |o| o.control_opt("talk:talk-model"));
+    otto.user_click(at(chip, 0.5, 0.5));
+    let row = otto.wait_for("the menu's rows", |o| o.control_opt("row-menu:4"));
+    otto.user_click(at(row, 0.5, 0.5));
+    otto.wait_for("haiku asked", |_| read("stdin").contains("claude-haiku-5-5").then_some(()));
+    otto.wait_for("the CLI's answer", |o| (chat(o)["transcript"]["model"] == "claude-haiku-5-5").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A proof row on show (`chat-proof`) leaves the page's other controls theirs: the model menu's
+/// rows take the user's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_model_menu_switches_under_a_proof_row() {
+    let Some(bin) = web_bin() else { return };
+    let tool = "mcp__ottospace_task__task_evidence";
+    let session = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let input = json!({"kind": "snippet", "text": "made up", "summary": "made-up words"});
+    let call = json!({"type": "assistant", "session_id": session, "parent_tool_use_id": null,
+        "message": {"content": [{"type": "tool_use", "id": "toolu_a", "name": tool, "input": input}]}});
+    let result = json!({"type": "user", "session_id": session,
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "made-up reply"}]}});
+    let turn = format!("{call}\n{result}\n{}", said("Done."));
+    let (otto, root, record) = web_chat("page-model-proof", &bin, &[("turn1.jsonl", turn)], "", &[]);
+    otto.call(
+        json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "text": "made up", "summary": "made-up words"}),
+    );
+    otto.wait_for("the proof row", |o| {
+        let entries =
+            o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        entries.as_array()?.iter().any(|e| e["proof"].is_object()).then_some(())
+    });
+    otto.wait_for("the proof row's place", |o| {
+        o.controls().iter().any(|(id, _)| id.starts_with("chat-proof:1:")).then_some(())
+    });
+    otto.user_click(at(otto.control("talk:talk-model"), 0.5, 0.5));
+    let row = otto.wait_for("the menu's rows", |o| o.control_opt("row-menu:4"));
+    otto.user_click(at(row, 0.5, 0.5));
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("haiku asked", |_| stdin().contains("claude-haiku-5-5").then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
 /// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
 /// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.

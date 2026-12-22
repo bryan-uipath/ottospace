@@ -2464,17 +2464,24 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 match kind {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
-                    "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    // A `task_evidence` call's row is its proof (`proof`).
+                    "chat-row" | "chat-proof" => calls().any(|(c, _)| c == n).then_some(()),
                     _ => None,
                 }
             };
-            let mut out = Vec::new();
+            let (mut out, mut unknown) = (Vec::new(), None);
             for rect in rects {
                 let name = rect[0].as_str().ok_or("no control id")?;
                 let at: Vec<Value> = (1..5).map(|i| rect[i].clone()).collect();
                 let at = rect_of(&Value::Array(at))?;
-                known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
-                out.push((name.to_string(), at));
+                // One not on show is left out alone: the rest keep their places (the model menu's rows).
+                match known(name) {
+                    Some(()) => out.push((name.to_string(), at)),
+                    None => unknown = Some(name),
+                }
+            }
+            if let Some(name) = unknown.filter(|_| out.is_empty()) {
+                return Err(format!("not a control on show: {name}"));
             }
             Ok(Ask::Controls(out))
         }
@@ -3301,10 +3308,18 @@ mod tests {
         let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
         let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
         assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
+        // One not on show is left out; the others stay.
+        let proof = format!("chat-proof:1:{}", ids[4]);
+        for unknown in ["talk:talk-start".into(), format!("chat-group:2:{}", ids[1]), format!("chat-row:1:{}", ids[2])]
+        {
+            let m = json!({"t": "controls", "key": "1", "rects": [rect(unknown.clone()), rect(proof.clone())]});
+            assert_eq!(
+                ask(&m.to_string(), &view, "1"),
+                Ok(Ask::Controls(vec![(proof.clone(), [1., 2., 30., 4.])])),
+                "{unknown}"
+            );
+        }
         for wrong in [
-            json!({"t": "controls", "key": "1", "rects": [rect("talk:talk-start".into())]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
         ] {

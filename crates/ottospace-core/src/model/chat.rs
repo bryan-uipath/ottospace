@@ -717,12 +717,17 @@ impl Model {
         }
     }
 
-    /// The model's chip: what it runs on, and a pick waiting for the turn's end: `opus-5.5 → haiku-5.5`.
+    /// The model's chip: a task's agent, what it runs on, and a pick waiting (a model for the turn's
+    /// end, a handover for the next message): `worker · opus-5.5 → haiku-5.5`.
     pub fn model_chip(&self, subject: &Subject, on: &str) -> String {
-        let next = self.chat(subject).and_then(|chat| chat.model_next.as_deref());
-        match next.map(|id| crate::sessions::short_model(id).unwrap_or_else(|| id.to_string())) {
+        let id = subject.task();
+        let who = id.and_then(|id| self.talk_agents(subject).into_iter().find(|to| self.handover_own(id, &to.key)));
+        let on = who.map_or_else(|| on.to_string(), |who| format!("{} · {on}", who.name));
+        let model = self.chat(subject).and_then(|chat| chat.model_next.as_deref());
+        let model = model.map(|id| crate::sessions::short_model(id).unwrap_or_else(|| id.to_string()));
+        match model.or_else(|| Some(self.handing(id?)?.to.name.clone())) {
             Some(next) => format!("{on} → {next}"),
-            None => on.to_string(),
+            None => on,
         }
     }
 
@@ -3568,6 +3573,7 @@ pub(in crate::model) mod tests {
         assert!(m.update(Action::RowMenuChoose { index: Some(bob) }).is_empty());
         let items = menu(&mut m);
         assert_eq!(m.menu_label(items[bob]), "bob · next message");
+        assert_eq!(m.model_chip(&two, "opus-5.5"), "worker · opus-5.5 → bob");
         // The next message (⌘↵ as ↵): held; its agent is asked for a handoff first.
         typed(&mut m, "fix the made-up tests");
         let asked = m.update(Action::TalkSendNow);
@@ -4212,7 +4218,7 @@ pub(in crate::model) mod tests {
         let end = Event::TurnFinished { outcome: Outcome::Completed };
         turn(&mut m);
         m.update(Action::TalkModel { model: haiku.clone() });
-        assert_eq!(m.model_chip(&one, "opus-5.5"), "opus-5.5 → haiku-5.5");
+        assert_eq!(m.model_chip(&one, "opus-5.5"), "worker · opus-5.5 → haiku-5.5");
         assert_eq!(m.update(Action::TalkModel { model: opus.clone() }), []);
         assert_eq!((m.chat(&one).and_then(|chat| chat.model_next.clone()), tag(&m)), (None, before.clone()));
         assert_eq!(events(&mut m, &one, vec![end.clone()]), [], "taken back");
