@@ -1966,8 +1966,13 @@ ottospace says of a run and then the file's body, started in its conversation as
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
 `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A saved
-agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`). A run asks
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
+the worker: `default_agent` as it is at the run, one place to change them all. A saved
+agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
+Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
+claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
+saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
+(claude-opus-5-6) · effort high`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed

@@ -32052,6 +32052,67 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The owner: routines map "to the 'worker' persona by default", one place to change. A routine
+/// that names no agent runs the worker at its `default_effort`; one with `agent:` and `effort:` its
+/// own.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routine_runs_the_worker_at_its_effort_unless_it_names_its_own() {
+    let root = support::temp(&format!("ottospace-e2e-routine-effort-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native",
+        "default_agent": "claude-opus-5-6", "default_effort": "high"});
+    let home = user_folder("routine-effort", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cron = "trigger:\n  cron: \"0 7 * * *\"\n";
+    std::fs::write(dir.join("a-worker.md"), format!("---\n{cron}---\n\nMade-up check.\n")).unwrap();
+    let own = format!("---\nagent: claude-opus-5-5\neffort: low\n{cron}---\n\nMade-up check.\n");
+    std::fs::write(dir.join("b-own.md"), own).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-effort", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    // Each run's model and effort, as its agent was started.
+    let started = |model: &'static str, effort: &'static str| {
+        let argv = record.join("argv");
+        move |_: &Otto| {
+            let argv = std::fs::read_to_string(&argv).ok()?;
+            let args: Vec<&str> = argv.lines().collect();
+            let has = |flag: &str, value: &str| args.windows(2).any(|w| w == [flag, value]);
+            (has("--model", model) && has("--effort", effort)).then_some(())
+        }
+    };
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    otto.wait_for("the worker at its effort", started("claude-opus-5-6", "high"));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    if otto.control_opt("routine-run:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    otto.user_click(at(steady("routine-run:1"), 0.5, 0.5));
+    otto.wait_for("its own agent and effort", started("claude-opus-5-5", "low"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
