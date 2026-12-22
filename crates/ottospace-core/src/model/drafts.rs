@@ -83,7 +83,9 @@ impl Model {
         match action {
             Action::SessionSendDraft { from, given, dirs, at } => {
                 if let Some(dirs) = dirs.filter(|dirs| self.draft_refusal(from, &given, Some(dirs)).is_none()) {
-                    self.drafts.add(from, self.row_named(&Subject::Task(from)), dirs, *given, at);
+                    // As the card shows it whole: one short line, each character one that shows.
+                    let name = crate::capture::plain(&self.row_named(&Subject::Task(from)), crate::tasks::NAME_MOST);
+                    self.drafts.add(from, name, dirs, *given, at);
                 }
             }
             // Only the draft on show, and only while it waits.
@@ -278,6 +280,16 @@ mod tests {
         m.update(Action::TaskSetState { id: a, state: State::Done });
         assert_eq!(status(&m, 2), Some(Status::Expired));
         assert!(m.decisions.is_none(), "its card is gone");
+    }
+
+    /// The sender's name is an agent's words: nothing hidden in it reaches the message.
+    #[test]
+    fn a_senders_name_is_one_line_of_what_shows() {
+        let (mut m, a, b) = two();
+        m.tasks.list[0].title = format!("fix\u{202e} it {}", "x".repeat(200));
+        draft(&mut m, a, b, "x");
+        let name = &m.drafts.get(1).unwrap().name;
+        assert!(name.starts_with("fix it xxx") && name.chars().count() <= crate::tasks::NAME_MOST + 1, "{name}");
     }
 
     #[test]
