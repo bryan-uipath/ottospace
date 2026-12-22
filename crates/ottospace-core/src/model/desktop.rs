@@ -139,8 +139,14 @@ struct Pending {
 
 impl Default for Desktop {
     fn default() -> Self {
-        let (windows, grants, listed) = (Vec::new(), BTreeMap::new(), Vec::new());
-        Desktop { windows, grants, arrange: true, undo: Vec::new(), pending: Vec::new(), listed }
+        Desktop {
+            windows: Vec::new(),
+            grants: BTreeMap::new(),
+            arrange: true,
+            undo: Vec::new(),
+            pending: Vec::new(),
+            listed: Vec::new(),
+        }
     }
 }
 
@@ -347,13 +353,16 @@ impl Model {
                 self.desktop.windows = windows;
                 self.place_pending(effects);
             }
+            // Its level already: nothing written.
+            Action::DesktopGrant { app, level } if self.desktop_level(&app) == level => {}
             Action::DesktopGrant { app, level } => {
                 if level == Level::Off {
                     self.desktop.grants.remove(&app);
                 } else {
-                    self.desktop.grants.insert(app, level);
+                    self.desktop.grants.insert(app.clone(), level);
                 }
-                effects.push(Effect::SaveDesktopGrants { grants: self.desktop.grants.clone() });
+                // This app alone, into the file as it is now: a grant edited by hand since stays.
+                effects.push(Effect::SaveDesktopGrant { app, level });
             }
             // The user's unsized rect is a step that does nothing (`desktop_refusal`).
             Action::WindowPlace { window, display, region } if sized(region) => {
@@ -465,8 +474,15 @@ impl Model {
                 apps.push((app.clone(), app.clone()));
             }
         }
+        // Two apps of one name: each says its id, `Notes (com.example.notes)`.
+        let names: Vec<String> = apps.iter().map(|(_, name)| name.to_lowercase()).collect();
+        for (app, name) in &mut apps {
+            if names.iter().filter(|n| **n == name.to_lowercase()).count() > 1 {
+                *name = format!("{name} ({app})");
+            }
+        }
         apps.sort_by_key(|(app, name)| (name.to_lowercase(), app.clone()));
-        apps.truncate(u8::MAX.into());
+        apps.truncate(u16::MAX.into());
         apps
     }
 
@@ -576,11 +592,13 @@ mod tests {
         // Slack: its levels, then See.
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
-        assert_eq!(labels(&m), ["✓ Off", "See", "Act"]);
+        assert_eq!(labels(&m), ["✓ Off", "See"], "no Act: no desktop act exists yet");
         assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
-        let grants = BTreeMap::from([("com.example.slack".to_string(), Level::See)]);
-        assert!(effects.contains(&Effect::SaveDesktopGrants { grants }), "{effects:?}");
+        assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::See }));
+        // Its level again: nothing written.
+        let again = Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See };
+        assert!(m.update(again.sent_by(Origin::User)).is_empty());
         assert_eq!(m.desktop_level("com.example.slack"), Level::See);
         // Read back from the settings: an Off one is none; a granted app not running is listed.
         let text = r#"{"desktop_grants": {"com.example.notes": "act", "com.example.zoom": "off"}}"#;
@@ -589,6 +607,12 @@ mod tests {
         assert_eq!(m.desktop_level("com.example.notes"), Level::Act);
         let names: Vec<String> = m.desktop_apps().into_iter().map(|(_, name)| name).collect();
         assert_eq!(names, ["Asana", "com.example.notes", "Slack", "Zoom"]);
+        // Two apps of one name say their ids.
+        let mut windows = vec![window(1, "Slack", 0., false), window(4, "Slack", 0., false)];
+        windows[1].app = "com.other.slack".into();
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        let names: Vec<String> = m.desktop_apps().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names, ["com.example.notes", "Slack (com.example.slack)", "Slack (com.other.slack)"]);
     }
 
     #[test]

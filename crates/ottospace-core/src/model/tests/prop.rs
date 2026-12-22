@@ -8848,7 +8848,7 @@ impl Run {
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
                 // Only the user's level from the apps' menu.
-                Effect::SaveDesktopGrants { .. } => ensure!(
+                Effect::SaveDesktopGrant { .. } => ensure!(
                     user && matches!(action, Action::RowMenuChoose { .. } | Action::DesktopGrant { .. }),
                     "{origin:?}'s {action:?} wrote desktop_grants"
                 ),

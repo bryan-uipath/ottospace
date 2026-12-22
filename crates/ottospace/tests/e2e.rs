@@ -21530,7 +21530,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
     let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
     otto.user_click(item(&otto, 1));
-    assert_eq!(labels(&otto), ["✓ Off", "See", "Act"]);
+    assert_eq!(labels(&otto), ["✓ Off", "See"]);
     otto.user_click(item(&otto, 1));
     otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
     let listed = otto.call(json!({"cmd": "windows"}));

@@ -9,6 +9,7 @@
 //! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…); another row gets one by naming its
 //! items in `row_items`.
 
+use crate::agent_mode::Level;
 use serde::Serialize;
 
 use crate::layout::Rect;
@@ -101,7 +102,7 @@ pub enum Item {
     Priority(u8),
     /// An app of the status bar's apps, at this place of `Model::desktop_apps`:
     /// its levels' menu.
-    DesktopApp(u8),
+    DesktopApp(u16),
     /// A level of an app's menu: what it grants agents on the desktop.
     Grant(crate::agent_mode::Level),
 }
@@ -231,9 +232,7 @@ impl Item {
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
-            Item::Grant(crate::agent_mode::Level::Off) => "Off",
-            Item::Grant(crate::agent_mode::Level::See) => "See",
-            Item::Grant(crate::agent_mode::Level::Act) => "Act",
+            Item::Grant(level) => level.word(),
         }
     }
 }
@@ -388,8 +387,9 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
-            MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u8).map(Item::DesktopApp).collect(),
-            MenuOf::DesktopApp(_) => return crate::agent_mode::Level::ALL.map(Item::Grant).to_vec(),
+            MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
+            // No desktop act exists yet (stage 3): Act is not offered.
+            MenuOf::DesktopApp(_) => return vec![Item::Grant(Level::Off), Item::Grant(Level::See)],
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
@@ -499,7 +499,7 @@ impl Model {
                 .desktop
                 .listed
                 .get(usize::from(at))
-                .map(|(app, name)| format!("{name} · {}", Item::Grant(self.desktop_level(app)).label()))
+                .map(|(app, name)| format!("{name} · {}", self.desktop_level(app).word()))
                 .unwrap_or_default(),
             // The app's own checked: `✓ See`.
             Item::Grant(level) => {
@@ -681,7 +681,7 @@ impl Model {
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             // The app's levels, in the same place, the keys on them if they were here.
             (MenuOf::DesktopApps, Item::DesktopApp(at)) => {
-                let (app, _) = self.desktop.listed.get(usize::from(*at))?.clone();
+                let app = self.desktop.listed.get(usize::from(*at))?.0.clone();
                 let keys = menu.selected.is_some();
                 return Some(Action::RowMenu { row: MenuOf::DesktopApp(app), dots: menu.dots, keys });
             }

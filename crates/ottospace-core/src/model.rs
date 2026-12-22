@@ -5351,9 +5351,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// The apps' grants to keep in the settings (`desktop_grants`): the user changed one.
-    SaveDesktopGrants {
-        grants: std::collections::BTreeMap<String, crate::agent_mode::Level>,
+    /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
+    SaveDesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
     },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {

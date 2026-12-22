@@ -1209,6 +1209,21 @@ pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<Stri
     with_value(text, "workers", &serde_json::Value::Object(keys))
 }
 
+/// `text` with `desktop_grants.<app>` set to `level`, Off removing it: the other apps, and every
+/// other key, as they are now. e.g. `{"desktop_grants": {"a": "see"}}` and `b` See → both.
+pub fn with_desktop_grant(text: &str, app: &str, level: crate::agent_mode::Level) -> Result<String, String> {
+    let mut grants = match object(text)?.remove("desktop_grants") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(grants)) => grants,
+        Some(_) => return Err("`desktop_grants` is not an object: { \"com.example.notes\": \"see\" }".into()),
+    };
+    match level {
+        crate::agent_mode::Level::Off => drop(grants.remove(app)),
+        level => drop(grants.insert(app.to_string(), serde_json::json!(level))),
+    }
+    with_value(text, "desktop_grants", &serde_json::Value::Object(grants))
+}
+
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
 /// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
@@ -1910,6 +1925,12 @@ mod tests {
             "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
+        // A grant writes its app alone, into the file as it is: one removed by hand stays removed.
+        let set = with_desktop_grant(r#"{"desktop_grants": {"a": "act"}}"#, "b", crate::agent_mode::Level::See);
+        assert_eq!(value_of(&set.unwrap(), "desktop_grants").as_deref(), Some(r#"{"a":"act","b":"see"}"#));
+        let off = with_desktop_grant(r#"{"desktop_grants": {"a": "see"}}"#, "a", crate::agent_mode::Level::Off);
+        assert_eq!(value_of(&off.unwrap(), "desktop_grants").as_deref(), Some("{}"));
+        assert!(with_desktop_grant(r#"{"desktop_grants": 1}"#, "a", crate::agent_mode::Level::See).is_err());
         // Machines' networks write the interfaces alone: a port set by hand stays.
         let set = with_workers_interfaces(r#"{"workers": {"port": 9000, "interfaces": []}}"#, &["en0".into()]).unwrap();
         let workers = Settings::read(&set).0.workers.unwrap_or_default();
