@@ -2485,7 +2485,10 @@ replaces the last, is kept in the task's file over a restart, and is read back w
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
 row, Handoff, its runner, age and count, and your click opens its parts; its Continue with Codex (or Claude Code)
 ends the task's agent and starts the other runner on it, a new session told the checkpoint, fenced and labelled
-another agent's), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
+another agent's; the model menu under the conversation lists the worker and your saved agents
+first, each in its colour, then every runner's models, each named with its runner (`codex · gpt-6-astra`): another runner's
+model or an agent waits for your next message, when the task's agent is asked to save a handoff, then ends, and the one
+picked starts from it, then gets your message; its own agent's row takes the pick back), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's

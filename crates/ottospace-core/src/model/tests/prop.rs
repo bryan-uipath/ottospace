@@ -1781,7 +1781,14 @@ const MAKERS: &[Make] = &[
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
     |g| Action::HandoffFold { id: g.task() },
-    |g| Action::HandoffContinue { id: g.task() },
+    |g| {
+        let agent = match g.rng.below(3) {
+            0 => None,
+            1 => Some(crate::model::personas::WORKER.to_string()),
+            _ => Some(g.name(&["@bob", "@made-up", "dispatcher"])),
+        };
+        Action::HandoffContinue { id: g.task(), agent }
+    },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.
@@ -5289,7 +5296,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Awake => m.features.on(Feature::Awake),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
-                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_switch(subject)
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
@@ -6005,6 +6012,7 @@ impl Run {
         let continuing = m.continuing.clone();
         let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
+        let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
@@ -8252,8 +8260,11 @@ impl Run {
                     };
                     let done = origin == Origin::System
                         && matches!(&action, Action::RoutineVerdict { task: t, text, .. } if Subject::Task(*t) == *task || (normal(text) && cleared(*t)));
+                    // Or a handover the user picked and asked for, its handoff saved.
+                    let handed =
+                        handing_before.iter().any(|h| Some(h.task) == task.task() && h.armed && h.asked.is_some());
                     ensure!(
-                        (user || done) && m.agent_runs(task),
+                        (user || done || handed) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"
                     );
                 }
@@ -14645,7 +14656,7 @@ fn a_continue_of_a_running_agent_starts_the_next_runner_once_it_exits() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskHandoff { id: 1, given: Box::new(given), at: 1 }.sent_by(Origin::Socket),
-        Action::HandoffContinue { id: 1 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 1, agent: None }.sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -14673,7 +14684,7 @@ fn seed_162_a_continue_while_its_agent_ends_switches_nothing() {
             at: 1,
         }
         .sent_by(Origin::User),
-        Action::HandoffContinue { id: 2 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 2, agent: None }.sent_by(Origin::User),
     ])
     .unwrap();
 }

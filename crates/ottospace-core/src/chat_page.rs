@@ -744,6 +744,10 @@ pub struct MenuRow {
     pub name: String,
     pub on: bool,
     pub next: bool,
+    /// An agent to hand the task to (`Item::Persona`): its colour (`#rrggbb`); none for a model.
+    pub colour: Option<String>,
+    /// A handover (`Item::Persona`): `next` waits for the user's next message, not the turn's end.
+    pub handover: bool,
 }
 
 /// `subject`'s model menu as the page draws it, while open.
@@ -754,10 +758,27 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
     }
     let chat = m.chat(subject)?;
     let models = m.talk_models(subject);
-    let rows = models.iter().take(items.len()).map(|id| MenuRow {
-        name: crate::sessions::short_model(id).unwrap_or_else(|| id.clone()),
-        on: m.talk_on(subject, id),
-        next: chat.model_next.as_ref() == Some(id),
+    let agents = m.talk_agents(subject);
+    let runner = m.runner_of(subject);
+    let rows = items.iter().filter_map(|item| match item {
+        crate::row_menu::Item::Model(n) => models.get(usize::from(*n)).map(|id| MenuRow {
+            name: m.model_label(runner, id),
+            on: m.talk_on(subject, id),
+            next: chat.model_next.as_ref() == Some(id),
+            colour: None,
+            handover: false,
+        }),
+        crate::row_menu::Item::Persona(n) => agents.get(usize::from(*n)).map(|to| {
+            let id = subject.task();
+            MenuRow {
+                name: to.name.clone(),
+                on: id.is_some_and(|id| m.handover_own(id, &to.key)),
+                next: id.and_then(|id| m.handing(id)).is_some_and(|handing| handing.to.key == to.key),
+                colour: to.colour.map(|colour| format!("#{:06x}", crate::theme::identity(Some(colour)))),
+                handover: true,
+            }
+        }),
+        _ => None,
     });
     let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
     Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
@@ -3831,7 +3852,7 @@ mod tests {
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
-        let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false };
+        let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
         shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
