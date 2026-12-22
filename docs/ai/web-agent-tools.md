@@ -95,8 +95,10 @@ sends requests as the signed-in user. So it is never implied by act.
   loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
   `file:`, only the file the pane shows reloads.
 - A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
-  checked, even just after the user's ↻. What it leaves in the page (a timer) is the page's own: it
-  navigates unchecked only within 2 s of the user's address or ‹ › ↻ there, before their page loads.
+  checked, even just after the user's ↻. Until the next document, a click there is no longer the
+  user's word (the script may have changed what it does): a link past the reach is stopped, and the
+  user types its address instead. Left: a script's timer navigates unchecked within 2 s of the
+  user's address or ‹ › ↻ there, before their page loads.
 - Rebinding (4b): while a task holds a page, `Network` is on and each response to a page that is
   held (never one the user went to, nor a pane's first page but a task's `web_open`'s: a restored
   one, a link the user opened) has its `remoteIPAddress` checked at the reach (`ax_web::came_from`), the

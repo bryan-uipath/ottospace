@@ -117,6 +117,8 @@ thread_local! {
     static OPENING: std::cell::RefCell<std::collections::HashSet<TaskId>> = Default::default();
     /// The panes a `web_wait` reads now: one at a time each.
     static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
+    /// The panes a `web_eval` runs in now: one at a time each.
+    static RUNNING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
 }
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
@@ -731,6 +733,9 @@ impl Workspace {
             n if n > EVAL_MOST => Err(format!("the expression is over {} KB", EVAL_MOST / 1024)),
             // Enabling, then disabling, `Runtime` would cut the user's DevTools off.
             _ if self.web.inspected(pane) => Err(INSPECTED.to_string()),
+            _ if RUNNING.with_borrow(|running| running.contains(&pane)) => {
+                Err("a script still runs in this page: wait for its result".to_string())
+            }
             // Its script contexts heard, as the console's events are (`Pages::listen`).
             _ => Ok((task, self.web.listen(pane, crate::web::Hear::Contexts)?)),
         });
@@ -745,8 +750,10 @@ impl Workspace {
                 return drop(reply.send(control::error(&why)));
             }
         };
+        RUNNING.with_borrow_mut(|running| running.insert(pane));
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
+            RUNNING.with_borrow_mut(|running| running.remove(&pane));
             let answer = this.update_in(cx, |this, window, cx| {
                 // Its record, once known whether it ran: a script that never did is a refusal.
                 let refused = ran.as_ref().err().cloned();
@@ -1389,19 +1396,15 @@ async fn web_eval(
         })
         .map_err(closing)??;
     let answer = cx.background_executor().spawn(async move { answer.recv_timeout(WEB_WAIT) }).await;
+    // Its last word may have been a navigation, on its way now, whatever it answered.
+    let _ = this.update(cx, |this, _| this.web.scripted(pane, false));
     let result = match answer {
-        Ok(Ok(json)) => {
-            // Its last word may have been a navigation, on its way now.
-            let _ = this.update(cx, |this, _| this.web.scripted(pane, false));
-            match json.len() {
-                // Far over, however it is escaped: not read on this thread.
-                n if n > 8 * EVAL_MOST => Err(eval_over()),
-                _ => match serde_json::from_slice(&json) {
-                    Ok(ran) => evaled(&ran),
-                    Err(_) => Err("the script ran, but its result could not be read".to_string()),
-                },
-            }
-        }
+        // Far over, however it is escaped: not read on this thread.
+        Ok(Ok(json)) if json.len() > 8 * EVAL_MOST => Err(eval_over()),
+        Ok(Ok(json)) => match serde_json::from_slice(&json) {
+            Ok(ran) => evaled(&ran),
+            Err(_) => Err("the script ran, but its result could not be read".to_string()),
+        },
         failed => {
             let error = failed.ok().and_then(Result::err);
             let error = error.and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok());

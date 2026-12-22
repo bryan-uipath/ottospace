@@ -1089,7 +1089,7 @@ ottospace ctl '{"cmd":"web_eval","pane":4,"expression":"await fetch(\"/api/me\")
 
 `web_eval` replies `{"ok":true,"pane":4,"task":7,"captured":{"untrusted":true,"warning":"..","type":"number","value":200}}`:
 the expression's result by value (`await` allowed, at most 5 s), as JSON, at most 32 KB (a DOM node
-or a function has none: return what you need from it). Thrown, `captured.threw` says what. The
+or a function has none: return what you need from it). Thrown, `captured.threw` says what (a plain object only `Object`: throw an Error). The
 expression is at most 32 KB. It runs in the page's main world, as the page's own script, signed in
 as the profile is: a click on a credential or a purchase follows the same rules as acting. It runs
 only in the document whose address was checked: one that loaded meanwhile refuses it (the error says

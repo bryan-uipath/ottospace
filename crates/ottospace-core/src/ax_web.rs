@@ -363,7 +363,7 @@ pub const EVAL_MOST: usize = 32 * 1024;
 pub fn evaled(ran: &serde_json::Value) -> Result<serde_json::Value, String> {
     let thrown = &ran["exceptionDetails"];
     if !thrown.is_null() {
-        // An Error says itself in its description; a thrown string, number or object is a value.
+        // An Error says itself in its description; a thrown string or number is a value; a plain object is only `Object`.
         let exception = &thrown["exception"];
         let said = match (exception["description"].as_str(), &exception["value"]) {
             (Some(text), _) => text.to_string(),
@@ -1393,7 +1393,7 @@ mod tests {
         let threw = |exception| evaled(&json!({"exceptionDetails": {"text": "Uncaught", "exception": exception}}));
         assert_eq!(threw(json!({"description": "Error: made-up"})), Ok(json!({"threw": "Error: made-up"})));
         assert_eq!(threw(json!({"type": "string", "value": "expired"})), Ok(json!({"threw": "expired"})));
-        assert_eq!(threw(json!({"type": "object", "value": {"code": 401}})), Ok(json!({"threw": "{\"code\":401}"})));
+        assert_eq!(threw(json!({"type": "number", "value": 401})), Ok(json!({"threw": "401"})));
         assert_eq!(threw(json!({"type": "undefined"})), Ok(json!({"threw": "Uncaught"})));
     }
 

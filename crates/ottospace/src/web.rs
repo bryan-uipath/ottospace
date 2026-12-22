@@ -523,6 +523,9 @@ mod cef_pages {
         ui_at: Option<std::time::Instant>,
         user_at: Option<std::time::Instant>,
         task_at: Option<std::time::Instant>,
+        /// A task ran script in the document on show (`Pages::scripted`), until the next one commits: what
+        /// a click there does may be the script's, so a click makes no navigation the user's.
+        scripted: bool,
         /// The main frame's navigation under way is the user's: its redirects are too.
         users: bool,
         /// Checked already (a task's `web_go`, a looked-up name): let through once.
@@ -592,7 +595,7 @@ mod cef_pages {
             let ago = |at: Option<std::time::Instant>| at.map(|at| now - at);
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
             // A frame within the page is never the user's: they navigate the page, not its frames.
-            let users = main && users_hop(redirect, self.users, gesture, lately);
+            let users = main && users_hop(redirect, self.users, gesture && !self.scripted, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
             if main && self.left.is_some() && url == "about:blank" {
                 return 0;
@@ -1890,8 +1893,22 @@ mod cef_pages {
         }
     }
 
+    wrap_load_handler! {
+        struct Loads { painter: Painter }
+
+        impl LoadHandler {
+            // The main frame's next document, committed (never a `pushState`): no task's script in it.
+            fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition: TransitionType) {
+                if frame.is_some_and(|frame| frame.is_main() != 0) {
+                    self.painter.frame.borrow_mut().guard.scripted = false;
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
+            load_handler: LoadHandler,
             render_handler: RenderHandler,
             life_span_handler: LifeSpanHandler,
             display_handler: DisplayHandler,
@@ -1901,6 +1918,10 @@ mod cef_pages {
         }
 
         impl Client {
+            fn load_handler(&self) -> Option<LoadHandler> {
+                Some(self.load_handler.clone())
+            }
+
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -2750,7 +2771,9 @@ mod cef_pages {
             let Some(page) = pages.get(&pane) else { return };
             let guard = &mut page.frame.borrow_mut().guard;
             guard.task_at = Some(std::time::Instant::now());
-            guard.users &= !sent;
+            if sent {
+                (guard.users, guard.scripted) = (false, true);
+            }
         }
 
         /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
@@ -3549,6 +3572,7 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let mut client = PageClient::new(
+            Loads::new(painter.clone()),
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some()),
             Shapes::new(painter.clone(), chat),
