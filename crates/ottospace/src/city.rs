@@ -759,6 +759,33 @@ enum Hold {
     At([u32; 7]),
 }
 
+/// A place's first city's rise: forward only, so it plays once a folder.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rise {
+    /// Its first frame asked for, not made: a slow layout or a glide's hold uses up none of it.
+    Waits,
+    Since(Instant),
+    /// Played, or a frame of it was too slow or failed (then its city fades in).
+    Over,
+}
+
+impl Rise {
+    /// The next frame's, `ready` once a frame of it can show; and how far through, in thousandths.
+    /// Over at once with its city already `standing` (it would fall to rise), or `calm`.
+    fn next(self, ready: bool, standing: bool, calm: bool, now: Instant) -> (Rise, u16) {
+        let since = match self {
+            _ if calm => return (Rise::Over, 1000),
+            Rise::Waits if standing => return (Rise::Over, 1000),
+            Rise::Waits if !ready => return (Rise::Waits, 0),
+            Rise::Waits => now,
+            Rise::Since(since) => since,
+            Rise::Over => return (Rise::Over, 1000),
+        };
+        let share = now.duration_since(since).as_secs_f32() / RISE.as_secs_f32();
+        if share < 1. { (Rise::Since(since), (share * 100.) as u16 * 10) } else { (Rise::Over, 1000) }
+    }
+}
+
 /// One empty place's city, as the last frame drew it.
 #[derive(Default)]
 struct Place {
@@ -810,9 +837,8 @@ struct Place {
     first_ms: Option<u64>,
     waited: bool,
     fade: Option<Instant>,
-    /// Since when its first city rises; whether a frame of it was too slow (then it fades).
-    rise: Option<Instant>,
-    rise_off: bool,
+    /// Its first city's rise: none before its folder is read.
+    rise: Option<Rise>,
     /// The folder its first show (timed, faded, risen) is of: another starts it again.
     of: Option<String>,
     /// Its lattice shown for a failed picture: kept until a picture paints, never a blank place
@@ -1034,6 +1060,8 @@ pub struct Drawn {
     fade_frames: u64,
     /// Frames a first city's rise painted: none at rest, none under Reduce Motion.
     rise_frames: u64,
+    /// Rises started: one per folder a place shows, none under Reduce Motion.
+    rises: u64,
     /// Frames a needs-you radar's ping asked for: none while it rests, none under Reduce Motion.
     radar_frames: u64,
     /// When a resting radar's next ping wakes the window: one timer at a time.
@@ -1876,7 +1904,7 @@ impl Workspace {
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
                 // Not a frame of a rise turned off (too slow, or failed): its lattice waits instead.
-                if key.rise == 1000 || !place.rise_off {
+                if key.rise == 1000 || place.rise != Some(Rise::Over) {
                     place.newest = Some(key.clone());
                 }
             }
@@ -1913,7 +1941,7 @@ impl Workspace {
                 // A frame of a rise failed: no rise, its standing picture is tried instead.
                 Err(_) if key.rise < 1000 => {
                     if let Some(place) = drawn.places.get_mut(&floor) {
-                        (place.rise, place.rise_off, place.newest) = (None, true, None);
+                        (place.rise, place.newest) = (Some(Rise::Over), None);
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
@@ -2301,21 +2329,25 @@ impl Workspace {
                 // picture, timed, risen or faded, again.
                 // Once, at the switch: also after a grid alone (no first picture yet).
                 if let Some(key) = key.as_ref().filter(|key| place.of.as_ref() != Some(&key.dir)) {
-                    (place.first_ms, place.fade, place.rise, place.rise_off, place.waited) =
-                        (None, None, None, false, false);
+                    (place.first_ms, place.fade, place.rise, place.waited) = (None, None, None, false);
                     (place.since, place.of) = (Some(Instant::now()), Some(key.dir.clone()));
                 }
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
-                let first = place.waited && place.first_ms.is_none() && !place.rise_off;
-                if read && key.is_some() && first && place.rise.is_none() && !crate::dial::calm() {
-                    place.rise = Some(Instant::now());
+                let first = place.waited && place.first_ms.is_none() && place.rise.is_none();
+                if read && key.is_some() && first && !crate::dial::calm() {
+                    place.rise = Some(Rise::Waits);
                 }
-                let share = place.rise.map(|at| at.elapsed().as_secs_f32() / RISE.as_secs_f32());
-                match (share, key.as_mut()) {
-                    (Some(share), Some(key)) if share < 1. => key.rise = ((share * 100.) as u16) * 10,
-                    _ => place.rise = None,
+                let ready = (held.places.get(&floor).and_then(|place| held.picture(place)))
+                    .is_some_and(|made| made.key.rise < 1000);
+                let place = held.places.entry(floor).or_default();
+                if let (Some(rise), Some(key)) = (place.rise, key.as_mut()) {
+                    let standing = place.first_ms.is_some();
+                    let (next, share) = rise.next(ready, standing, crate::dial::calm(), Instant::now());
+                    (place.rise, key.rise) = (Some(next), share);
+                    held.rises += u64::from(rise == Rise::Waits && matches!(next, Rise::Since(_)));
                 }
+                let place = held.places.entry(floor).or_default();
                 place.asked = key.clone();
                 // Each picture asked for once: not made, not on its way, not failed. A camera
                 // that moved on leaves the picture of where it was to be skipped (`latest_each`).
@@ -2510,18 +2542,20 @@ impl Workspace {
 
     /// Where a city pane's glide starts: the city as it would stand across its whole workspace.
     fn city_glide_from(&self, floor: Floor, at: At, pane: ottospace_core::PaneId) -> Option<View> {
-        let (_, b, _) = self.city_camera(floor, at)?;
+        let to = self.model.city_view(at);
+        // Its camera at rest, not where the glide holds it: from there the start changed each
+        // frame, and a picture made for one was never the next's.
+        let (camera, b, _) = self.city_camera_of(floor, &to)?;
         let tab = self.model.tab_of(pane);
         let cells = (self.model.panes.iter())
             .filter(|p| self.model.tab_of(p.id) == tab)
             .filter_map(|p| self.cells.get(&p.id).map(|cell| cell.get()))
             .filter(|cell| cell.size.width > px(1.));
         let all = cells.reduce(|a, b| a.union(&b))?;
-        let to = self.model.city_view(at);
         // As near as the whole workspace was wider: the city filled it.
         let near = (f32::from(b.size.width) / f32::from(all.size.width)).clamp(0.3, 1.);
-        let here = self.city_ground(floor, at, b.center())?;
-        let there = self.city_ground(floor, at, all.center())?;
+        let here = ground(&camera, b, b.center())?;
+        let there = ground(&camera, b, all.center())?;
         // Its middle drawn where the workspace's was: the ground moved by what lies between, nearer.
         let pan = [to.pan[0] + (here[0] - there[0]) * near, to.pan[1] + (here[1] - there[1]) * near];
         Some(View { zoom: to.zoom * near, pan, ..to }.clamped())
@@ -2542,19 +2576,23 @@ impl Workspace {
 
     /// The camera a place's picture shows, and where it is: for the ground under the pointer.
     fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
+        self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
+    }
+
+    /// `city_camera`, seen from `view`.
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
         let b = place.bounds;
         let aspect = f32::from(b.size.width) / f32::from(b.size.height);
-        Some((fit.camera(&self.eased_view(at, self.model.city_view(at)), aspect), b, fit.target))
+        Some((fit.camera(view, aspect), b, fit.target))
     }
 
     /// The point of the plan under `p` (window points), as the camera now sees it.
     fn city_ground(&self, floor: Floor, at: At, p: Point<Pixels>) -> Option<[f32; 2]> {
         let (camera, b, _) = self.city_camera(floor, at)?;
-        let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
-        camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+        ground(&camera, b, p)
     }
 
     pub(crate) fn city_visit(
@@ -3032,6 +3070,11 @@ impl Workspace {
         self.city_drawn.borrow().rise_frames
     }
 
+    /// Rises started: for the counts of a test run.
+    pub(crate) fn city_rises(&self) -> u64 {
+        self.city_drawn.borrow().rises
+    }
+
     /// Frames an agent's icon gliding asked for: for the counts of a test run.
     pub(crate) fn city_agent_frames(&self) -> u64 {
         self.city_drawn.borrow().agent_frames
@@ -3439,6 +3482,12 @@ fn head_room(floor: Bounds<Pixels>, hints: Bounds<Pixels>) -> Pixels {
     if hints.size.width > px(0.) && tall { below.top() - floor.top() } else { px(0.) }
 }
 
+/// The point of the plan under `p` (window points), as `camera` sees it over `b`.
+fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 2]> {
+    let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
+    camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+}
+
 /// A live picture is on its layer as soon as made, before GPUI's next frame: `paint` draws over
 /// it with the camera this frame asked for, which the layer shows at the same refresh. Put back
 /// after: the picture may be another place's too, and its hit tests are its own camera's.
@@ -3513,7 +3562,7 @@ fn paint(
         if let Some(place) = drawn.places.get_mut(&floor) {
             place.waited = true;
             if slow {
-                (place.rise, place.rise_off, place.newest) = (None, true, None);
+                (place.rise, place.newest) = (Some(Rise::Over), None);
                 window.refresh();
             }
         }
@@ -4783,6 +4832,26 @@ fn beacon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rise waits at its start for its first frame, plays once over `RISE`, and never again:
+    /// not though its city has yet to show.
+    #[test]
+    fn a_rise_starts_at_its_first_frame_and_plays_once() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let next = |rise: Rise, ready, at| rise.next(ready, false, false, at);
+        let over = (Rise::Over, 1000);
+        assert_eq!(next(Rise::Waits, false, t), (Rise::Waits, 0));
+        assert_eq!(next(Rise::Waits, false, t + RISE * 3), (Rise::Waits, 0), "a slow layout uses up none of it");
+        let (rise, share) = next(Rise::Waits, true, t);
+        assert_eq!((rise, share), (Rise::Since(t), 0));
+        assert_eq!(next(rise, false, t + ms(200)), (rise, 500), "started, it waits for nothing");
+        assert_eq!(next(rise, true, t + RISE), over);
+        assert_eq!(next(Rise::Over, true, t + RISE * 2), over);
+        assert_eq!(next(Rise::Over, false, t + RISE * 2), over);
+        assert_eq!(Rise::Waits.next(true, true, false, t), over, "a city standing never falls to rise");
+        assert_eq!(rise.next(true, true, false, t + ms(200)), (rise, 500), "its own frames shown do not end it");
+        assert_eq!(rise.next(true, true, true, t + ms(200)), over, "Reduce Motion turned on");
+    }
 
     /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays
     /// change, the wait from 5 s again; never while none failed.

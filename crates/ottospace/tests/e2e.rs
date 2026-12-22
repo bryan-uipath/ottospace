@@ -27536,8 +27536,9 @@ fn a_conversation_pane_lets_its_tabs_city_show() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A new task's city pane glides in once its picture paints (`counts.city_glides`); none under
-/// Reduce Motion, none for a city pane the user opens.
+/// A new task's city pane glides in once its picture paints (`counts.city_glides`), its buildings
+/// having risen once (`counts.city_rises`; in a small window they rose again and again); none
+/// under Reduce Motion, none for a city pane the user opens.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
@@ -27554,10 +27555,11 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
     for calm in [false, true] {
         let name = if calm { "city-glide-calm" } else { "city-glide" };
         let home = user_folder(name, &json!({"repos": [app], "restore_layout": false}).to_string());
-        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap())];
+        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WINDOW", "1100x740")];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(name, &env);
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+        let rises = |o: &Otto| state(o)["counts"]["city_rises"].as_u64().unwrap();
         let glides = |o: &Otto| state(o)["counts"]["city_glides"].as_u64().unwrap();
         otto.call(json!({"cmd": "task_new", "line": "Fix the login loop >app"}));
         otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
@@ -27573,9 +27575,12 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
         });
         if calm {
             std::thread::sleep(Duration::from_millis(500));
-            assert_eq!(glides(&otto), 0, "none under Reduce Motion");
+            assert_eq!((glides(&otto), rises(&otto)), (0, 0), "none under Reduce Motion");
         } else {
             otto.wait_for("its glide", |o| (glides(o) == 1).then_some(()));
+            // None where a standing picture came first.
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(rises(&otto) <= 1, "never again: {}", rises(&otto));
         }
         // A city pane the user opens (Code City) does not glide.
         otto.call(json!({"cmd": "close", "pane": pane}));
