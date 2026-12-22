@@ -498,6 +498,11 @@ impl Workspace {
         if self.model.pairing.is_none() {
             self.workers.details = false;
         }
+        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
+            self.workers.removing = None;
+        }
         self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
@@ -855,25 +860,26 @@ impl Workspace {
     /// step (`scripts/shots/machines-pairing`).
     fn play_pairing(&mut self, window: &Window, cx: &mut Context<Self>) {
         let open = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let Some(to) = std::env::var("OTTOSPACE_PAIRING").ok().filter(|_| open && !self.workers.played) else {
-            return;
-        };
-        if std::env::var_os("OTTOSPACE_E2E").is_none() {
+        if !open || self.workers.played || std::env::var_os("OTTOSPACE_E2E").is_none() {
             return;
         }
+        let Ok(to) = std::env::var("OTTOSPACE_PAIRING") else { return };
         self.workers.played = true;
         let peer = core_workers::Peer {
             name: "atlas".into(),
             os: Os::Windows,
             arch: "x86_64".into(),
-            policy: vec![
-                "folder app: C:\\work\\app (read and write)".into(),
-                "folder docs: C:\\work\\docs (read only)".into(),
-                "Let the Mac approve shell commands. They run as you, with your account's access.".into(),
-                "apps: none".into(),
-                "network: on".into(),
-                "offline limit: 30 min".into(),
-            ],
+            policy: {
+                use ottospace_worker_core::policy::{Folder, Policy};
+                let folder = |alias: &str, write| Folder {
+                    alias: alias.into(),
+                    path: format!("C:\\work\\{alias}"),
+                    write,
+                    bypass: false,
+                };
+                let folders = vec![folder("app", true), folder("docs", false)];
+                Policy { folders, offline_limit: 30 * 60_000, ..Policy::default() }.lines()
+            },
         };
         let mut steps = vec![PairStep::Waiting { closes: now_ms() + WINDOW_MS }];
         match to.as_str() {
@@ -894,6 +900,7 @@ impl Workspace {
         if self.input != Origin::User {
             return;
         }
+        cx.notify();
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
@@ -1011,6 +1018,13 @@ impl Workspace {
 
     /// The code field's keys (the user's alone, while the Machines section has the keyboard):
     /// Crockford characters, ⌫, ↵ to pair, Esc to cancel, ⌘V its pasted text. True: taken.
+    /// The pairing dialog has the keyboard: Machines shows in list mode (not a pane's keys), no
+    /// key reference over it. Drawn only then (sneak mode labels it; its keys are sneak's).
+    pub(crate) fn pairing_has_keys(&self) -> bool {
+        let m = &self.model;
+        m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
+    }
+
     pub(crate) fn pair_code_key(
         &mut self,
         key: &str,
@@ -1019,10 +1033,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
-        // The keyboard is the section's (list mode), not a pane's: a terminal's keys stay its own.
-        if self.model.pairing.is_none() || self.input != Origin::User || !shown || self.model.list.is_none() {
+        let sneak = self.model.sneak.is_some();
+        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
             return false;
+        }
+        // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).
+        if matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. })) {
+            return key == "escape" || key == "enter";
         }
         // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
         // clicked, never a key's.
@@ -1049,8 +1066,8 @@ impl Workspace {
             "backspace" => drop(self.workers.code.pop()),
             _ => {
                 let typed = ch.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric());
-                // 21 characters and a check one, at most: what is past it is a mistake anyway.
-                for c in typed.take(26usize.saturating_sub(self.workers.code.len())) {
+                // The code's 21 at most (the boxes show no more): what is past it is a mistake anyway.
+                for c in typed.take(ottospace_link::code::LEN.saturating_sub(self.workers.code.len())) {
                     self.workers.code.push(c.to_ascii_uppercase());
                 }
             }

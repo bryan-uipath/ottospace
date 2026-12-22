@@ -31047,8 +31047,16 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     assert_eq!(otto.drawn()["machines"]["pairing"], "code");
     otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["pairing"], Value::Null, "esc: closed");
+    // The keyboard gone to a pane, the section pinned open: no dialog over it (the code would be
+    // typed there); Pairing… brings it back.
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
     otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
     assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    otto.user_key("cmd-ctrl-e");
+    assert_eq!(otto.drawn()["state"]["sidebar"], "machines", "pinned");
+    assert_eq!(otto.control_opt("machines:continue"), None, "no dialog without the keys");
+    otto.user_click(at(otto.control("machines:resume"), 0.5, 0.5));
+    assert!(otto.control_opt("machines:continue").is_some(), "back");
     let addr = format!("127.0.0.1:{port}");
     let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
     let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);

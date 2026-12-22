@@ -3,19 +3,17 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
-use ottospace_core::{Action, Origin, Section, progress, theme};
+use ottospace_core::{Action, Origin, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
 
+use ottospace_link::code::{GROUP as CODE_GROUP, LEN as CODE_LEN};
+
 fn ghost_label(text: &'static str) -> ui::Button {
     ui::Button::Ghost(ui::Face::Label(text.into()))
 }
-
-/// The code's length, and its groups as typed and shown (`ottospace-link`'s `PairingCode`).
-const CODE_LEN: usize = 21;
-const CODE_GROUP: usize = 7;
 
 /// Connect, Compare, Done: the pairing's steps, `at` lit.
 fn pair_steps(at: usize) -> gpui::Div {
@@ -133,6 +131,12 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Pairing…, under way while the dialog lost the keys (a pane took them): back to it.
+    fn pairing_resume(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let resume = ui::Button::Ghost(ui::Face::Label("Pairing… show it".into()));
+        self.machines_button("machines:resume", resume, Action::FocusList, cx)
+    }
+
     /// A button of the pairing dialog, its `keys` as caps: its click is the user's act.
     fn pair_action(
         &self,
@@ -203,29 +207,43 @@ impl Workspace {
             .id("machines:allows")
             .child(self.controls.mark("machines:allows"))
             .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_1))
             .text_size(px(theme::TEXT_XS))
             .text_color(rgb(theme::MUTED))
-            .child(format!("{} Everything else it allows", if open { "▾" } else { "▸" }))
+            .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
+            .child("Everything else it allows")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.workers.details = !this.workers.details;
                 cx.notify();
             }));
         let folded = peer.policy.iter().filter(|l| folds(l)).map(|l| line(l, theme::MUTED).pl_4());
+        // Its own scroll: however many folders it shares, the digits and Pair stay in the window.
+        let grants = div()
+            .id("machines:grants")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_1))
+            .children(kept.map(|l| line(l, theme::TEXT)))
+            .child(toggle)
+            .children(open.then_some(folded).into_iter().flatten());
         div()
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_1))
             .child(ui::dialog::summary(format!("If you allow, {} lets this Mac:", peer.name)))
-            .children(kept.map(|l| line(l, theme::TEXT)))
-            .child(toggle)
-            .children(open.then_some(folded).into_iter().flatten())
+            .child(grants)
     }
 
     /// The pairing, centred over the window while Machines shows: Connect (the address, the code),
     /// Compare (the digits, what it allows, Pair once the worker allowed), Done; or why not.
     pub(crate) fn render_pairing_dialog(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let pairing = self.model.pairing.as_ref()?;
-        if self.model.sidebar() != Some(Section::Machines) {
+        // Only while it has the keys: never over a terminal that takes the code typed.
+        if !self.pairing_has_keys() {
             return None;
         }
         let ghost = |text: &str| ui::Button::Ghost(ui::Face::Label(SharedString::from(text.to_string())));
@@ -254,12 +272,7 @@ impl Workspace {
                     ui::State::Rest,
                 )
                 .child(self.controls.mark("machines:continue"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.input == Origin::User {
-                        this.pair_code_enter(window, cx);
-                        cx.notify();
-                    }
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.pair_code_enter(window, cx)))
                 .into_any_element();
                 let body = col().child(self.reach_line("machines:copy-pair", &reach, cx)).child(
                     div()
@@ -346,11 +359,17 @@ impl Workspace {
             }
         };
         let (step, title, purpose, body, left, status, buttons) = parts;
-        let close = ui::dialog::close("machines:dismiss", ui::State::Rest)
-            .child(self.controls.mark("machines:dismiss"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                drop(this.dispatch(Action::MachinesPairCancel, this.input, window, cx))
-            }));
+        // Pair pressed, both are saving the key: no ×, a cancel then would leave it paired.
+        let saving = matches!(pairing, Pairing::Confirmed { .. });
+        let close = match saving {
+            true => div().into_any_element(),
+            false => ui::dialog::close("machines:dismiss", ui::State::Rest)
+                .child(self.controls.mark("machines:dismiss"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    drop(this.dispatch(Action::MachinesPairCancel, this.input, window, cx))
+                }))
+                .into_any_element(),
+        };
         let body = col().children(step.map(pair_steps)).child(body);
         let panel = ui::dialog::frame(
             ui::dialog::FORM,
@@ -546,7 +565,7 @@ impl Workspace {
                             .child("Pair a Windows PC or Mac: its tasks run there, in folders it shares."),
                     )
                     .children(pair.map(|b| div().flex().child(b)))
-                    .children(self.model.pairing.is_some().then(|| hint("Pairing…")));
+                    .children(self.model.pairing.is_some().then(|| self.pairing_resume(cx)));
                 children.push(ui::well(card).into_any_element());
             }
             false => {
