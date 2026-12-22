@@ -31063,9 +31063,18 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
     assert_eq!(otto.drawn()["machines"]["typed"], 0);
     otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
-    // Continue ↵: a client's click sends nothing; the user's enter does.
+    // Continue ↵: a client's click sends nothing, nor its sneak (a label, or the key it shows); the
+    // user's enter does.
+    let before = otto.drawn()["machines"].clone();
     otto.click(at(otto.control("machines:continue"), 0.5, 0.5), 1);
-    assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    assert_eq!(otto.drawn()["machines"], before, "a client's click");
+    let reply = otto.call(json!({"cmd": "sneak"}));
+    let keys = match sneak_labels(&reply).get("machines:continue") {
+        Some(label) => letters(label),
+        None => sneak_keys(&reply).get("machines:continue").expect("continue in sneak").clone(),
+    };
+    otto.call(json!({"cmd": "key", "keys": keys}));
+    assert_eq!(otto.drawn()["machines"], before, "a client's sneak enters no code");
     let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert!(
         !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
@@ -31107,6 +31116,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // Remove, behind ⋯ (Keep backs out): the worker is told and forgets this Mac; the list is
     // empty, the port closed.
     assert_eq!(otto.control_opt("machine-remove:0"), None, "behind ⋯");
+    sneak_to(&otto, "machine-more:0");
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "a client's sneak opens no Remove");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
     assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");

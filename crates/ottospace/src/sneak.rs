@@ -393,6 +393,8 @@ impl Workspace {
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
             }
+            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
+            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
             ("machine-more" | "machine-keep", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 self.workers.removing = worker.filter(|_| kind == "machine-more");

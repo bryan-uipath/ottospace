@@ -890,6 +890,10 @@ impl Workspace {
 
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The user's alone, whoever calls (a click, ↵, a socket's sneak).
+        if self.input != Origin::User {
+            return;
+        }
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
