@@ -31339,7 +31339,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Machines section (`workers` flag): a tool at the left rail's foot, its three headings; off,
+/// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
 /// neither its cell nor the section.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31349,7 +31349,7 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert!(cell[0] < 56. && cell[1] > tasks[1], "at the left rail's foot: {cell:?}");
     otto.user_click(at(cell, 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "machines");
-    for heading in ["machines:workers", "machines:remote", "machines:networks"] {
+    for heading in ["machines:workers", "machines:networks"] {
         assert!(otto.control_opt(heading).is_some(), "{heading} drawn");
     }
     otto.user_click(at(otto.control("rail:machines"), 0.5, 0.5));
@@ -31458,8 +31458,21 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     };
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["listening"], false, "nothing paired or pairing: closed");
+    // The dialog: esc closes it; Pair a worker… opens it again.
     otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
     assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert_eq!(otto.drawn()["machines"]["pairing"], Value::Null, "esc: closed");
+    // The keyboard gone to a pane, the section pinned open: no dialog over it (the code would be
+    // typed there); Pairing… brings it back.
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    otto.user_key("cmd-ctrl-e");
+    assert_eq!(otto.drawn()["state"]["sidebar"], "machines", "pinned");
+    assert_eq!(otto.control_opt("machines:continue"), None, "no dialog without the keys");
+    otto.user_click(at(otto.control("machines:resume"), 0.5, 0.5));
+    assert!(otto.control_opt("machines:continue").is_some(), "back");
     let addr = format!("127.0.0.1:{port}");
     let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
     let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
@@ -31474,6 +31487,18 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
     assert_eq!(otto.drawn()["machines"]["typed"], 0);
     otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
+    // Continue ↵: a client's click sends nothing, nor its sneak (a label, or the key it shows); the
+    // user's enter does.
+    let before = otto.drawn()["machines"].clone();
+    otto.click(at(otto.control("machines:continue"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"], before, "a client's click");
+    let reply = otto.call(json!({"cmd": "sneak"}));
+    let keys = match sneak_labels(&reply).get("machines:continue") {
+        Some(label) => letters(label),
+        None => sneak_keys(&reply).get("machines:continue").expect("continue in sneak").clone(),
+    };
+    otto.call(json!({"cmd": "key", "keys": keys}));
+    assert_eq!(otto.drawn()["machines"], before, "a client's sneak enters no code");
     let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert!(
         !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
@@ -31512,7 +31537,15 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     assert_eq!(otto.drawn()["machines"]["workers"][0]["lease_left"], Value::Null);
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("back", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
+    // Remove, behind ⋯ (Keep backs out): the worker is told and forgets this Mac; the list is
+    // empty, the port closed.
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "behind ⋯");
+    sneak_to(&otto, "machine-more:0");
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "a client's sneak opens no Remove");
+    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
+    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {
         let m = o.drawn()["machines"].clone();

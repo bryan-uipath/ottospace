@@ -4673,6 +4673,7 @@ dependencies = [
  "ottospace-remote",
  "ottospace-routines",
  "ottospace-sessions",
+ "ottospace-worker-core",
  "pollster 1.0.3",
  "psl",
  "pulldown-cmark",
