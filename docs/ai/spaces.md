@@ -188,9 +188,9 @@ tab never saved with ⌘⇧S is gone), and a tab closed with ⌘⇧W.
   panes, terminals stay; hosted windows stay parked as for any tab not on show. Its row in Tasks
   (`TaskTalk`), `TaskGo`, its Workspaces row (`WorkbookOpen`) or `SpaceOpen` bring it back where
   it was. Selecting one of its tabs (`SelectTab`, a pane focused, a mark) shows it too.
-- **New task** (⌘N, ↵ in the box): started in a kept workspace or a task's space, the task is
-  in that workspace (below, "A task started in a workspace", "Several tasks in one
-  workspace"). Else (from Home or a session's) its space is made at the row's end
+- **New task** (⌘N, ↵ in the box): with `this checkout` or `this workspace` picked, or in an empty
+  kept workspace, the task is in that workspace (below, "A task started in a workspace", "Several
+  tasks in one workspace"). Else its space is made at the row's end
   with one empty tab and selected.
 - **A task gone** gives its tabs to the workspace it was bound to, else to the workspace
   selected last (Home's rule, below).
@@ -313,7 +313,8 @@ command+n for a new task and specify the task - the active workspace should now 
 the task (right now - a new task/workspace gets created for the task)".
 
 - **The user's ↵ in the new-task box** (the one that adds the task and starts its agent), while
-  the selected space is a workspace of no task: that workspace is the task's space from then
+  the selected space is a workspace of no task and is empty, or `this checkout` or `this workspace`
+  is picked (since 2026-12-21; else the task gets its own): that workspace is the task's space from then
   on (`Model::bind_space`). In place on the top row, with all its tabs and panes: no pane
   moves, nothing closes, no space is made. The drawer shows the task's conversation there.
   This replaces the one-tab exception (`bind_tab`).
@@ -333,9 +334,8 @@ the task (right now - a new task/workspace gets created for the task)".
 - **Nothing else binds.** ⇧↵ (for later; no agent), a line whose agent would not start, a
   client's `task_new` (it never takes the user's workspace), a task started from the first
   space or a session's: a space of its own at the row's end.
-- **The box says so.** While ↵ would start it in a workspace that holds a pane or a task: "↵
-  starts it in this workspace" (after the plan, when there is one: "↵ will start codex in app
-  on main, in this workspace"). An empty workspace is bound with nothing said.
+- **The box says so.** From a workspace that holds a pane or a task: "↵ start in its own
+  workspace", or "in this workspace" once picked. An empty workspace is bound with nothing said.
 - `>repo` on the line is as before: the agent runs where the line says. Binding changes no folder.
 - **How it is modelled.** The smallest thing that gives the behaviour: the space changes kind
   in place (`Owner::Workbook` → `Owner::Task`), and the kept workspace records the link

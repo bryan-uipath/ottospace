@@ -14052,11 +14052,12 @@ impl Model {
         let of = self.joins()?;
         let now = self.compose_picked.when == crate::later::Clock::Now;
         let starts = now && self.compose_plan().is_some_and(|plan| plan.starts);
-        (starts && (self.space_holds(&of) || !self.members(&of).is_empty())).then_some(if self.compose_worktree {
-            "new workspace"
-        } else {
-            "this workspace"
-        })
+        // ⌘T's workspace holds one `Kind::Empty` pane: still empty.
+        let filled = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind != Kind::Empty);
+        let mut tabs = self.tabs.iter().zip(self.tab_panes());
+        let holds =
+            !self.members(&of).is_empty() || tabs.any(|(tab, panes)| tab.space == of && panes.iter().any(filled));
+        (starts && holds).then_some(if self.compose_worktree { "new workspace" } else { "this workspace" })
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -21823,6 +21824,18 @@ mod tests {
         // For later, on the clock or by ⌘⇧↵: in no workspace.
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!(m.members(&of), [1, 3]);
+    }
+
+    /// ⌘T on Home, a line, ↵: the workspace, its one pane empty, is the task's.
+    #[test]
+    fn a_task_takes_the_empty_workspace_of_a_new_tab() {
+        let mut m = Model::default();
+        m.update(Action::NewEmptyTab);
+        assert_eq!((m.workbooks.list.len(), m.compose_placed()), (1, true));
+        keys(&mut m, "mine");
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_where()), (Some("mine"), None));
+        m.update(Action::ComposeEnter);
+        assert_eq!((m.workbooks.list[0].task, m.space(), m.spaces().len()), (Some(1), &task_space(1), 2));
     }
 
     /// A new worktree's workspace is selected, from a workspace or from Home, and takes its

@@ -346,8 +346,9 @@ workspace the user selected last, selected, named for the repository; with no wo
 is made for it, named for the repository. `path` must be a `path` from
 `state.repos`; any other path is refused. It never sets a workspace's default worktree
 (`spaces[].worktree`): the user's click on a Repos row does (it selects the workspace of that
-checkout, else makes one for it). A task the user starts (their own ↵) while in a
-workspace (one they made, or a task's) is in that workspace: a workspace may hold several tasks, and
+checkout, else makes one for it). A task the user starts (their own ↵) gets its own
+workspace, unless they pick `this checkout` or `this workspace` in the box, or theirs is empty: then
+it is in the one they are in. A workspace may hold several tasks, and
 one conversation is in front (`spaces[].front`). A task you add joins none, and no request says
 which conversation is in front: `task_open` selects a task's workspace and leaves the front one.
 

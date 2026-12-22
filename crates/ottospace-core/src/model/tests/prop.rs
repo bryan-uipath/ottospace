@@ -6113,6 +6113,7 @@ impl Run {
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
+        let box_shared = m.box_shared_place().0;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -7661,7 +7662,9 @@ impl Run {
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined && !box_no_repo;
+                // So does one started in its own workspace from there.
+                let own = task.repo.is_some() && task.repo == box_shared;
+                let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
@@ -12511,6 +12514,25 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
         Action::FieldEdit { edit: Edit::Unmark }.into(),
     ])
     .unwrap();
+}
+
+/// xreview, #1350: a task in its own workspace shares the folder of the one it was started from. The
+/// rule took a shared folder for a joined workspace: the rule was wrong.
+#[test]
+fn a_task_in_its_own_workspace_shares_the_folder_it_was_started_from() {
+    let app = repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+    let mut run = Run::default();
+    for sent in [
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::System),
+        Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::OpenCompose { text: "fix".into() }.into(),
+        Action::ComposeSubmit { open: true }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    let task = &run.m.tasks.list[0];
+    assert_eq!((task.repo.as_deref(), run.m.workbooks.bound_to(task.id)), (Some("/code/app"), None));
 }
 
 /// Seed 1088: a client's tasks read again without a workspace's own task; a task that had joined

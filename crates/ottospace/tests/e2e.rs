@@ -451,6 +451,7 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
         otto.user_key("cmd-n");
         let typed: Vec<String> = title.chars().map(|c| if c == ' ' { "space".into() } else { c.to_string() }).collect();
         otto.user_key(&typed.join(" "));
+        otto.user_key("cmd-alt-n");
         otto.user_key("enter");
     }
     let pill = otto.wait_for("2 tasks ▾", |o| o.control_opt("space-tasks"));

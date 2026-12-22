@@ -1258,7 +1258,7 @@ One empty state, wherever there is nothing: a workspace's or a task's empty tab,
 tab after its last pane closed, and an empty pane (a split, ⌘T, a pane whose content went). The lattice, and over it, just above the middle, the
 rows of what fills it, each its key as caps (as the keymap has it; a held ⌘ lights them) and a
 click does what the key does: Open an app (⌘E), Terminal (⌘D), Browser (⌘B, a web page; ⌘⇧B too), File explorer (⌘O, only where the
-place has a checkout Repos lists), New task (⌘N; it starts in that workspace, or its own with a new worktree). A row shows only
+place has a checkout Repos lists), New task (⌘N; it takes an empty workspace; else it gets its own, or this one by ⌥⌘N). A row shows only
 where its key fills that place: an empty pane beside others shows Open an app, and File explorer
 with a checkout (beside a pane ⌘D splits, never fills, and ⌘N fills nothing); one alone in its tab
 (⌘T's) is that tab's empty state: all its rows, and ⌘D or ⌘⇧D puts a terminal in it. A pane smaller than 240 × 160 points shows its row without the lattice. A
