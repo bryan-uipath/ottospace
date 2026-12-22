@@ -26598,21 +26598,26 @@ fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
     let file = dir.join("lib.rs");
     std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
     let (otto, _) = editor_viewer("insets-end", &file, 60, true);
-    otto.user_key("cmd-down");
-    otto.user_click(centre(&otto.drawn()["viewers"]["2"]["plus_rect"]));
+    otto.user_key("cmd-down up");
+    let plus = otto.wait_for("the last line's +", |o| {
+        let plus = o.drawn()["viewers"]["2"]["plus_rect"].clone();
+        plus.is_array().then_some(plus)
+    });
+    otto.user_click(centre(&plus));
     otto.user_key("e n d enter");
     let inset = |o: &Otto| view(&o.drawn(), 2)["insets"].is_array();
     otto.wait_for("the inset", |o| inset(o).then_some(()));
-    otto.user_key("backspace");
+    editor_rest(&otto);
+    let most = |o: &Otto| view(&o.drawn(), 2)["most"].as_u64().unwrap_or(0);
+    let before = most(&otto);
+    // It is under the 60th line: two over it gone, 58 are left.
+    otto.user_key("up up up shift-down shift-down backspace");
     otto.wait_for("no inset past the end", |o| (!inset(o)).then_some(()));
-    // Told once the view agrees with the model: its last top is one line less, the inset's rows gone.
-    otto.user_key("cmd-up");
-    let before = otto.wait_for("the top", |o| view(&o.drawn(), 2)["most"].as_u64());
-    otto.user_key("down enter enter enter");
-    otto.wait_for("three lines more to scroll", |o| {
-        (view(&o.drawn(), 2)["most"].as_u64() == Some(before + 3)).then_some(())
-    });
+    // The view tells how far it goes only once it agrees with the model.
+    otto.wait_for("two lines and its two rows fewer", |o| (most(o) + 4 == before).then_some(()));
+    otto.user_key("cmd-up down enter enter enter");
     otto.wait_for("the inset back", |o| inset(o).then_some(()));
+    otto.wait_for("a line more to scroll", |o| (most(o) == before + 1).then_some(()));
 }
 
 /// An inset opens and closes on a spring: frames while it moves, none at rest, the caret under it
