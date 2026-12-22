@@ -21637,6 +21637,39 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Its row in its sender's conversation answers it: a client's click on Send sends nothing, the
+/// user's does, with no Decisions opened; Send and Decline then go.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_is_answered_on_its_row() {
+    const S: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let call = json!([{"type": "tool_use", "id": "m1", "name": "mcp__ottospace_task__session_send", "input": {}}]);
+    let call = json!({"type": "assistant", "session_id": S, "parent_tool_use_id": null, "message": {"content": call}});
+    let reply = json!({"ok": true, "status": "pending", "draft": 1}).to_string();
+    let reply = json!([{"type": "tool_result", "tool_use_id": "m1", "is_error": false, "content": reply}]);
+    let reply = json!({"type": "user", "session_id": S, "message": {"content": reply}});
+    let turn = format!("{call}\n{reply}\n{}", said("On it."));
+    let fixtures = [("turn1.jsonl", turn), ("turn2.jsonl", said("Noted."))];
+    let (root, record, otto, pass) = two_agents("session-send-row", &fixtures);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let sent = ask(json!({"cmd": "session_send", "to": {"task": 2}, "text": "the made-up cause", "why": "it helps"}));
+    assert_eq!(sent["draft"], 1, "{sent}");
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let send = otto.wait_for("its Send", |o| o.control_opt("chat-draft:1:1:send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"], "pending", "a client's click");
+    let state = otto.user_click(at(send, 0.5, 0.5));
+    assert_eq!(state["state"]["decisions"], Value::Null);
+    otto.wait_for("the message", |_| prompts().contains("the made-up cause").then_some(()));
+    assert_eq!(ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"], "delivered");
+    otto.wait_for("its buttons gone", |o| o.control_opt("chat-draft:1:1:decline").is_none().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Its recipient works: the user's ↵ queues it, and the turn's end writes it. A second one the user
 /// takes off the queue failed, and never reaches it.
 #[test]

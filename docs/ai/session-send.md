@@ -71,6 +71,11 @@ task's state changes for it.
 No Edit in v1: the person's edits would need their own place outside the fence, and filling B's
 composer would send A's words as the user's. Decline and ask A for another draft instead.
 
+**On its row too** (owner, 2026-12-22: "i tend to just answer the decisions inline"): while it
+waits, the call's row in A's conversation has `why`, what Send does, and Send (or Copy) and Decline
+(`chat_page::DraftAsks`). The core takes them only from the person, while A's conversation shows the
+row. The card is to go with the Decisions pane.
+
 ### 3. Delivery
 
 Only to a conversation ottospace runs:

@@ -439,6 +439,16 @@ impl Workspace {
             }
             return true;
         }
+        // A waiting draft's button, as its click: `chat-draft:<key>:<draft>:send`.
+        if kind == "chat-draft" {
+            let mut parts = name.rsplitn(3, ':');
+            let choice = parts.next().and_then(ottospace_core::drafts::Choice::named);
+            let draft = parts.next().and_then(|id| id.parse().ok());
+            if let (Some(choice), Some(draft)) = (choice, draft) {
+                self.dispatch(Action::SessionSendDecide { draft, choice }, self.input, window, cx);
+            }
+            return true;
+        }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
         if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
