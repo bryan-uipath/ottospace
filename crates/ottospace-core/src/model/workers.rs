@@ -121,6 +121,27 @@ impl Model {
                 }
             }
             Action::HostSignIn { host } => self.sign_in(host, effects),
+            Action::HostClone { host } => {
+                if self.host_clones(&host) {
+                    self.leave(effects);
+                    self.list = None;
+                    let mut dialog = crate::clone::Dialog::new(Default::default());
+                    dialog.on = Some(host);
+                    self.clone = Some(dialog);
+                }
+            }
+            Action::HostCloned { host, result } => {
+                if self.hosts.cloning.take_if(|at| *at == host).is_none() {
+                    return;
+                }
+                effects.push(match result {
+                    Ok(()) => Effect::Told { text: "Cloned there: a task for it can run on that machine".into() },
+                    Err(why) => {
+                        self.hosts.failed = Some((host, format!("Not cloned: {why}")));
+                        Effect::Failed { text: "The clone failed there: its row in Machines says why".into() }
+                    }
+                });
+            }
             Action::HostSigned { host, ask, signed } => {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
@@ -406,7 +427,10 @@ impl Model {
     pub fn host_may(&self, ask: &HostAsk) -> bool {
         let provider = |key: &str| self.workers_reach.providers.get(key);
         match ask {
-            HostAsk::Connect(id) => self.hosts.connecting.is_none() && self.host_fits(id).is_some(),
+            HostAsk::Connect(id) => {
+                let cloning = self.hosts.cloning.as_ref() == Some(id);
+                self.hosts.connecting.is_none() && !cloning && self.host_fits(id).is_some()
+            }
             HostAsk::Create(key) => {
                 let listed = self.hosts.of.get(key).is_some_and(|l| l.list.is_some());
                 provider(key).is_some_and(|p| p.create.is_some()) && listed && !self.hosts.making.contains(key)
@@ -415,7 +439,8 @@ impl Model {
                 // By its id alone: two providers may list the same machine.
                 let same = |at: &HostId| at.id == id.id;
                 let busy = self.workers.iter().any(|w| w.host.as_ref().is_some_and(same) && self.worker_in_use(w));
-                let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| same(at));
+                let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| same(at))
+                    || self.hosts.cloning.as_ref().is_some_and(same);
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
@@ -508,6 +533,28 @@ impl Model {
             && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
+    }
+
+    /// Whether a repository can be cloned on `host` now: set up, running, not being set up again or
+    /// deleted, no other clone on a machine.
+    pub fn host_clones(&self, host: &HostId) -> bool {
+        self.hosts.cloning.is_none()
+            && self.workers_reach.providers.contains_key(&host.provider)
+            && self.hosts.find(host).is_some_and(|h| h.ready)
+            && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at != host)
+            && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
+    }
+
+    /// ↵ in the clone dialog for `host`: it closes, and the machine's row says the rest.
+    pub(super) fn host_clone(&mut self, host: HostId, remote: crate::clone::Remote, effects: &mut Vec<Effect>) {
+        if self.host_clones(&host) {
+            self.clone = None;
+            self.hosts.failed = None;
+            self.hosts.cloning = Some(host.clone());
+            effects.push(Effect::HostClone { host, remote });
+        } else if let Some(dialog) = &mut self.clone {
+            dialog.said = Some("That machine cannot clone now: see its row in Machines".into());
+        }
     }
 
     /// A terminal at the sign-in on `host`: one at a time.
@@ -1422,6 +1469,44 @@ mod tests {
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
         shell(&mut m, answer(2, Some(false)));
         assert_eq!(yes(&m), None, "another machine's now");
+    }
+
+    #[test]
+    fn a_repository_is_cloned_on_a_machine_set_up_on_the_users_word() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "delete": ["vms", "{id}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
+        let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let by = Box::new(m.workers_reach.providers["lab"].clone());
+        let host =
+            crate::hosts::Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
+        user(&mut m, Action::HostsRead { provider: "lab".into() });
+        shell(&mut m, Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) });
+        let open = Action::HostClone { host: id.clone() };
+        user(&mut m, open.clone());
+        assert_eq!(m.clone, None, "not set up");
+        m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
+        m.update(open.clone().sent_by(Origin::Socket));
+        assert_eq!(m.clone, None, "only the user's");
+        user(&mut m, open.clone());
+        assert_eq!(m.clone.as_ref().and_then(|d| d.on.as_ref()), Some(&id));
+        m.clone.as_mut().unwrap().query = crate::edit::Field::new("octo/hello", 100);
+        assert_eq!(m.clone_destination(), None, "no folder of this Mac's");
+        let remote = crate::clone::Remote::new("octo", "hello").unwrap();
+        let choose = Action::CloneChoose { index: None };
+        assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote }]);
+        assert!(m.clone.is_none() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()));
+        let may = |m: &Model, ask| m.host_may(&ask);
+        assert!(!may(&m, HostAsk::Delete(id.clone())) && !may(&m, HostAsk::Connect(id.clone())), "it would end it");
+        user(&mut m, open.clone());
+        assert_eq!(m.clone, None, "one at a time");
+        let done = |result| Action::HostCloned { host: id.clone(), result };
+        assert!(matches!(shell(&mut m, done(Err("no gh".into())))[..], [Effect::Failed { .. }]));
+        assert_eq!(m.hosts.failed, Some((id.clone(), "Not cloned: no gh".into())));
+        assert!(shell(&mut m, done(Ok(()))).is_empty(), "ended once");
+        assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
     }
 
     #[test]

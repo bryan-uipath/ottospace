@@ -2167,6 +2167,11 @@ terminal at the sign-in there, which closes once you have signed in. Asked after
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 
+**Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
+it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
+and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a
+branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
+
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).

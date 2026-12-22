@@ -327,7 +327,11 @@ impl Workspace {
         let panel = self.list_panel(panel, header, "clone", rows, "Paste owner/name, or a GitHub link");
         let line = |text: String, color: u32| div().px_3().py_1().text_xs().text_color(rgb(color)).child(text);
         let job = self.model.cloning.as_ref();
+        let on = dialog.on.as_ref();
+        let name = on.and_then(|on| self.model.hosts.find(on)).map(|host| &host.name);
+        let job = job.filter(|_| on.is_none());
         let dest = match (self.model.clone_destination(), self.model.repo_dirs.clone.is_some()) {
+            _ if on.is_some() => Some(format!("Clones on {}", name.map_or("that machine", |name| name))),
             (Some(dest), _) => Some(format!("Clones into {dest}")),
             (None, false) => Some(ottospace_core::clone::NO_DIR.to_string()),
             _ => None,

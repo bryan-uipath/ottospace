@@ -32435,6 +32435,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // Signed in; `missing/…` is not on GitHub.
+    script(
+        "bin/gh",
+        r#"[ "$1" = auth ] && exit 0
+echo "$1 $2 $3" >> "$D/gh"
+case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
+exec mkdir "$4/.git"
+"#,
+    );
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
     script(
         "bin/systemctl",
@@ -32513,6 +32522,39 @@ echo $! > "$D/run"
     otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     // The terminal had taken the keyboard, and the sidebar gone with it.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    // A repository cloned there: named by the user, shared at once.
+    let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
+    otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
+    let machines = || {
+        // Asked for as it shows, it closes.
+        if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "machines" {
+            otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+        }
+    };
+    let clone = |keys: &str| {
+        machines();
+        let button = otto.wait_for("Clone a repository", |o| o.control_opt("host-clone:0"));
+        otto.user_click(at(button, 0.5, 0.5));
+        otto.user_key(keys);
+        assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
+        otto.user_key("enter");
+        assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
+    };
+    clone("m i s s i n g / x");
+    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
+    assert_eq!(why, "Not cloned: Not found on GitHub, or not yours to read: missing/x");
+    clone("o c t o / h e l l o");
+    otto.wait_for("the repository shared", |o| {
+        let machines = o.call(json!({"cmd": "machines"}));
+        (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
+    });
+    otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["failed"], Value::Null);
+    let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
+    assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
+    assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
+    machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());

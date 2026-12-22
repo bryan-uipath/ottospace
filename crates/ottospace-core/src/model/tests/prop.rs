@@ -2041,6 +2041,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
     |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostClone { host: g.host_id() },
+    |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
     |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
@@ -8008,6 +8010,11 @@ impl Run {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostClone { host, .. } => {
+                    let asked = user && matches!(action, Action::CloneChoose { .. });
+                    let there = m.hosts.cloning.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    ensure!(asked && there, "{origin:?}'s {action:?} cloned on {host:?}")
                 }
                 Effect::HostSignCheck { host, .. } => {
                     ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")

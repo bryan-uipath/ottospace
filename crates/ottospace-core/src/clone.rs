@@ -199,6 +199,8 @@ pub fn one_line(text: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dialog {
     pub provider: Provider,
+    /// The machine it clones on; `None`: this Mac.
+    pub on: Option<crate::hosts::HostId>,
     pub query: Field,
     pub selected: usize,
     pub said: Option<String>,
@@ -207,7 +209,8 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new(provider: Provider) -> Dialog {
-        Dialog { provider, query: Field::new("", crate::model::MAX_FILTER), selected: 0, said: None, make_dir: None }
+        let query = Field::new("", crate::model::MAX_FILTER);
+        Dialog { provider, on: None, query, selected: 0, said: None, make_dir: None }
     }
 
     /// Its rows: the repository the line names, if it names one.
