@@ -2764,6 +2764,8 @@ pub enum Action {
     /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
     /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
     SettingPropose {
+        /// Whose agent proposes it: its conversation asks the user.
+        task: TaskId,
         key: String,
         value: String,
         why: String,
@@ -18257,7 +18259,14 @@ mod tests {
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
-            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingPropose {
+                task: 1,
+                key: "opacity".into(),
+                value: "0.8".into(),
+                why: text(),
+                current: None,
+                now: 0,
+            },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
             Action::SessionSendDraft {

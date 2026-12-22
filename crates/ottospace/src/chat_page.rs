@@ -960,12 +960,15 @@ impl Workspace {
             (item.id, item.rev, opened).hash(&mut hasher);
             // A message says where it is now, and its ends' names and colour as they are.
             if let Some(message) = chat_page::message_row(&self.model, subject, item) {
-                (message.who, message.colour, message.status, message.asks).hash(&mut hasher);
+                (message.who, message.colour, message.status).hash(&mut hasher);
             }
             // A call's row says how what it leads to stands.
             self.model.call_link(item, None).hash(&mut hasher);
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
+        }
+        for row in chat_page::foot_rows(&self.model, subject) {
+            (row.id, row.who, row.colour, row.asks).hash(&mut hasher);
         }
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
@@ -1083,6 +1086,14 @@ impl Workspace {
                         call.proof = proof.map(|(_, proof)| proof.clone());
                         call.link = links.iter().find(|(id, _)| *id == call.id).map(|(_, row)| row.clone());
                     }
+                }
+                // What waits for the user is at the foot alone.
+                if chat.is_none_or(|chat| chat.drilled().is_none()) {
+                    let held =
+                        |item: &&ottospace_core::transcript::Item| chat_page::held_at_foot(&self.model, subject, item);
+                    let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
+                    rows.retain(|row| !held.contains(&row_id(row)));
+                    rows.extend(chat_page::foot_rows(&self.model, subject).into_iter().map(Row::Message));
                 }
                 rows
             }
@@ -1900,8 +1911,10 @@ impl Workspace {
             }
             // Ask's card's alone (`ask_slip`): a conversation's page draws none.
             Ask::Slip { .. } => {}
-            Ask::Draft { draft, choice } => {
-                self.dispatch(Action::SessionSendDecide { draft, choice }, self.input, window, cx);
+            Ask::RowAsk { id, act } => {
+                if let Some(action) = chat_page::RowAct::action(act.name(), id) {
+                    self.dispatch(action, self.input, window, cx);
+                }
             }
             Ask::Dispatch { ask, act } => {
                 let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));

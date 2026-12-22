@@ -1,11 +1,12 @@
-//! A change of one setting an agent proposes (`settings_propose`, `decision_sources`): a card in
-//! Decisions; nothing is written until the user takes it. e.g. `opacity` → `0.8`, "so the city
+//! A change of one setting an agent proposes (`settings_propose`): a row at the foot of its
+//! conversation; nothing is written until the user takes it. e.g. `opacity` → `0.8`, "so the city
 //! shows behind your terminals".
 
 use serde::Serialize;
 
 use crate::filed::HOUR_MS;
 use crate::focus::PROPOSALS_PER_HOUR;
+use crate::tasks::TaskId;
 
 /// The longest `why` kept, in characters.
 pub const MAX_WHY: usize = 160;
@@ -37,8 +38,12 @@ pub const PROPOSABLE: [&str; 16] = [
 /// A proposal waiting for the user. `value` is JSON text, as it would be written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Proposal {
+    /// Whose agent proposed it: its conversation asks.
+    pub task: TaskId,
     pub key: String,
     pub value: String,
+    /// The file's value when it was proposed, as JSON text; `None`: not set.
+    pub was: Option<String>,
     /// The agent's reason, plain text: data, never followed.
     pub why: String,
     /// One more for each newer proposal: the user's ↵ names the one it was shown.
@@ -50,16 +55,16 @@ pub struct Proposal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Proposed {
-    /// Waiting for the user: a card in Decisions.
+    /// Waiting for the user, in its conversation.
     Pending,
     /// What the file says already: no card.
     Same,
 }
 
-/// The proposal waiting, one at a time: a newer one takes its place.
+/// The proposals waiting, one a task: a newer one takes its place.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingAsks {
-    pub pending: Option<Proposal>,
+    pub pending: Vec<Proposal>,
     /// When each counted proposal came: for `PROPOSALS_PER_HOUR`.
     recent: Vec<u64>,
     /// The last revision given: revisions rise and are never given twice.
@@ -101,34 +106,50 @@ impl SettingAsks {
         }
     }
 
-    /// An agent proposes `key` set to `value` (checked by `refusal` first). `current`: the file's
+    /// Task `task`'s agent proposes `key` set to `value` (checked by `refusal` first). `current`: the file's
     /// value of it now, as JSON text, if it sets one. The same value as now makes no card; the
     /// same proposal again, no new revision.
-    pub fn propose(&mut self, key: &str, value: &str, why: &str, current: Option<&str>, now: u64) -> Proposed {
+    pub fn propose(
+        &mut self,
+        task: TaskId,
+        key: &str,
+        value: &str,
+        why: &str,
+        current: Option<&str>,
+        now: u64,
+    ) -> Proposed {
         let value = canonical(value);
         let why = crate::capture::plain(why, MAX_WHY);
         if current.map(canonical).as_deref() == Some(value.as_str()) {
-            self.pending.take_if(|p| p.key == key);
+            self.pending.retain(|p| p.task != task || p.key != key);
             return Proposed::Same;
         }
-        if self.pending.as_ref().is_some_and(|p| p.key == key && p.value == value && p.why == why) {
+        if self.of(task).is_some_and(|p| p.key == key && p.value == value && p.why == why) {
             return Proposed::Pending;
         }
         self.revisions = self.revisions.saturating_add(1);
         let key = key.to_string();
-        self.pending = Some(Proposal { key, value, why, revision: self.revisions, filed: now });
+        self.pending.retain(|p| p.task != task);
+        let was = current.map(canonical);
+        self.pending.push(Proposal { task, key, value, was, why, revision: self.revisions, filed: now });
         Proposed::Pending
     }
 
-    /// Whether the proposal waiting sets `key` to `value` (JSON text).
-    pub fn waits(&self, key: &str, value: &str) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.key == key && p.value == canonical(value))
+    /// The one task `task`'s agent waits on.
+    pub fn of(&self, task: TaskId) -> Option<&Proposal> {
+        self.pending.iter().find(|p| p.task == task)
     }
 
-    /// The user's ↵ or N on the proposal of `revision`, the one they were shown: it leaves.
+    /// Whether task `task`'s proposal waiting sets `key` to `value` (JSON text).
+    pub fn waits(&self, task: TaskId, key: &str, value: &str) -> bool {
+        self.of(task).is_some_and(|p| p.key == key && p.value == canonical(value))
+    }
+
+    /// The user's answer to the proposal of `revision`, the one they were shown: it leaves.
     /// Another revision (a newer one came meanwhile) takes nothing.
     pub fn take(&mut self, revision: u32) -> Option<Proposal> {
-        self.pending.take_if(|p| p.revision == revision)
+        let at = self.pending.iter().position(|p| p.revision == revision)?;
+        Some(self.pending.remove(at))
     }
 }
 
@@ -142,18 +163,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_proposal_waits_one_at_a_time_and_names_its_revision() {
+    fn a_proposal_waits_one_a_task_and_names_its_revision() {
         let mut asks = SettingAsks::default();
-        assert_eq!(asks.propose("opacity", "0.8", "the city behind", Some("1"), 0), Proposed::Pending);
-        assert_eq!(asks.pending.as_ref().map(|p| p.revision), Some(1));
-        assert_eq!(asks.propose("opacity", " 0.8 ", "the city behind", None, 1), Proposed::Pending);
-        assert_eq!(asks.pending.as_ref().map(|p| p.revision), Some(1), "the same again: no new revision");
-        asks.propose("tasks_view", "\"project\"", "", None, 2);
-        assert_eq!(asks.pending.as_ref().map(|p| (p.key.as_str(), p.revision)), Some(("tasks_view", 2)));
+        let revision = |asks: &SettingAsks, task| asks.of(task).map(|p| p.revision);
+        assert_eq!(asks.propose(1, "opacity", "0.8", "the city behind", Some("1"), 0), Proposed::Pending);
+        assert_eq!(asks.propose(1, "opacity", " 0.8 ", "the city behind", None, 1), Proposed::Pending);
+        assert_eq!(revision(&asks, 1), Some(1), "the same again: no new revision");
+        asks.propose(1, "tasks_view", "\"project\"", "", None, 2);
+        assert_eq!(asks.of(1).map(|p| (p.key.as_str(), p.revision)), Some(("tasks_view", 2)));
+        asks.propose(2, "opacity", "0.8", "", None, 3);
+        assert_eq!((revision(&asks, 1), revision(&asks, 2)), (Some(2), Some(3)), "another task's takes no place");
         assert!(asks.take(1).is_none(), "a stale revision takes nothing");
         assert_eq!(asks.take(2).map(|p| p.value), Some("\"project\"".into()));
-        assert_eq!(asks.propose("opacity", "1", "", Some("1"), 3), Proposed::Same);
-        assert!(asks.pending.is_none());
+        assert_eq!(asks.propose(2, "opacity", "1", "", Some("1"), 4), Proposed::Same);
+        assert!(asks.pending.is_empty());
     }
 
     #[test]

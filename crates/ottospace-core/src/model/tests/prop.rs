@@ -746,7 +746,7 @@ impl Gen<'_> {
 
     /// The waiting setting proposal's revision most of the time, else a stray one.
     fn setting_revision(&mut self) -> u32 {
-        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+        match self.m.setting_asks.pending.first().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
             Some(revision) => revision,
             None => self.rng.pick(&[0, 1, 2, u32::MAX]),
         }
@@ -2932,7 +2932,8 @@ const MAKERS: &[Make] = &[
             ("nope", "1"),
         ]);
         let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
-        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+        let task = g.task();
+        Action::SettingPropose { task, key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
@@ -6644,8 +6645,12 @@ impl Run {
         let repos_before = matches!(action, Action::ReorderDrop).then(|| repo_set(m));
         // No answer applies to a card other than the one, at the revision, on show before it.
         let on_show_before = m.on_show();
-        // Or, for an agent's message, its row in its sender's conversation.
-        let row_before = matches!(action, Action::SessionSendDecide { draft, .. } if m.draft_row(draft).is_some());
+        // Or, for an agent's message or setting, its row in its own conversation.
+        let row_before = match action {
+            Action::SessionSendDecide { draft, .. } => m.draft_row(draft).is_some(),
+            Action::SettingAccept { revision } | Action::SettingDecline { revision } => m.setting_row_on_show(revision),
+            _ => false,
+        };
         let sort_item = |m: &Model| match &action {
             Action::SortItem { id, .. } => m.filed.get(*id).cloned(),
             _ => None,
@@ -8966,9 +8971,7 @@ impl Run {
                 // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
-                        Action::SettingAccept { revision } => {
-                            setting_before.as_ref().filter(|p| p.revision == *revision)
-                        }
+                        Action::SettingAccept { revision } => setting_before.iter().find(|p| p.revision == *revision),
                         _ => None,
                     };
                     let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
@@ -14200,7 +14203,7 @@ fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
 fn seed_844_done_that_hides_its_workspace_opens_decisions() {
     replay(&[
         restore_tasks("[{\"id\":1000000000,\"title\":\"deploy\",\"state\":\"running\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":\",👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":\"\\tمرحبا../..\",\"made\":{\"repo\":\"مرحبا/\",\"branch\":\"fix\",\"path\":\"/code/app-2\",\"asked\":\"/code/app-2\",\"root\":\"/w\",\"removed\":true},\"agent\":null,\"paths\":[\"ǅ\"],\"resolved\":[\"relative\"],\"skills\":[\"code-review\",\"\"],\"created\":200000000,\"session\":null,\"title_generated\":false,\"materials\":[\"/etc/passwd\",\"/etc/passwd\"],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"\u{7f}\\\\\\\\مرحبا\",\"session\":\"🏳\u{fe0f}\u{200d}🌈 ß\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":1,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":7,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":0}],\"context\":null,\"window\":null}],\"colour\":255},{\"id\":4294967295,\"title\":\"zoom\",\"state\":\"triaged\",\"priority\":200,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"/code/app\",\"worktree\":\"\u{202e}abc~//src/export,\u{feff}\",\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/app-2\",\"/tmp\"],\"skills\":[],\"created\":0,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"finished_at\":200000000,\"colour\":255},{\"id\":1,\"title\":\"x\",\"state\":\"stale\",\"priority\":9,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"app\",\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[\".\\\\ /src/export,@z\"],\"created\":6000,\"session\":null,\"title_generated\":false,\"materials\":[\"\\\"\"],\"refs\":[],\"started_at\":1,\"finished_at\":1,\"work\":[{\"runner\":\"codex\",\"session\":\".\u{7f}\",\"clock\":{\"ms\":0,\"last\":0,\"day\":1,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":30000}],\"context\":60000,\"window\":null}],\"colour\":3,\"tabs\":[1]}]", 0).sent_by(Origin::Socket),
-        Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
+        Action::SettingPropose { task: 1, key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDone { id: 1000000000 }.sent_by(Origin::User),
     ])
@@ -14212,7 +14215,7 @@ fn seed_844_done_that_hides_its_workspace_opens_decisions() {
 fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
     replay(&[
         restore_tasks("[{\"id\":1000000000,\"title\":\"deploy\",\"state\":\"running\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":\",👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":\"\\tمرحبا../..\",\"made\":{\"repo\":\"مرحبا/\",\"branch\":\"fix\",\"path\":\"/code/app-2\",\"asked\":\"/code/app-2\",\"root\":\"/w\",\"removed\":true},\"agent\":null,\"paths\":[\"ǅ\"],\"resolved\":[\"relative\"],\"skills\":[\"code-review\",\"\"],\"created\":200000000,\"session\":null,\"title_generated\":false,\"materials\":[\"/etc/passwd\",\"/etc/passwd\"],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"\u{7f}\\\\\\\\مرحبا\",\"session\":\"🏳\u{fe0f}\u{200d}🌈 ß\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":1,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":7,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":0}],\"context\":null,\"window\":null}],\"colour\":255},{\"id\":4294967295,\"title\":\"zoom\",\"state\":\"triaged\",\"priority\":200,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"/code/app\",\"worktree\":\"\u{202e}abc~//src/export,\u{feff}\",\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/app-2\",\"/tmp\"],\"skills\":[],\"created\":0,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"finished_at\":200000000,\"colour\":255},{\"id\":1,\"title\":\"x\",\"state\":\"stale\",\"priority\":9,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"app\",\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[\".\\\\ /src/export,@z\"],\"created\":6000,\"session\":null,\"title_generated\":false,\"materials\":[\"\\\"\"],\"refs\":[],\"started_at\":1,\"finished_at\":1,\"work\":[{\"runner\":\"codex\",\"session\":\".\u{7f}\",\"clock\":{\"ms\":0,\"last\":0,\"day\":1,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":30000}],\"context\":60000,\"window\":null}],\"colour\":3,\"tabs\":[1]}]", 0).sent_by(Origin::Socket),
-        Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
+        Action::SettingPropose { task: 1, key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
         Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
         Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
     ])
@@ -14245,6 +14248,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::SettingPropose {
+            task: 1,
             key: "tasks_view".into(),
             value: "\"project\"".into(),
             why: "$'\u{202e}abc\0".into(),

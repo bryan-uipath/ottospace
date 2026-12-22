@@ -1024,10 +1024,10 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
-    /// Proposes one setting (`decision_sources`): `{"cmd":"settings_propose","key":"opacity",
-    /// "value":0.8,"why":".."}`. It writes nothing: a card in Decisions waits for the user's ↵. The
+    /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
+    /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
-    /// Refused: a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
+    /// Refused: no live task pass (nowhere to ask), a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
     /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
     SettingsPropose {
         key: String,

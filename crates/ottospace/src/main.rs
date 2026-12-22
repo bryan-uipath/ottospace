@@ -4969,16 +4969,31 @@ impl Workspace {
                     continue;
                 }
                 Request::SettingsPropose { key, value, why } => {
+                    // Answered in the conversation that proposed it: no other has a place to ask.
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error(
+                            "settings_propose requires a live task pass: the user answers it in that task's conversation",
+                        ));
+                        continue;
+                    };
                     let (now, value) = (now_ms(), value.to_string());
                     // The file's value of `key` now: the same proposed makes no card.
                     let current =
                         ottospace_core::settings::value_of(&config::settings_text().unwrap_or_default(), &key);
-                    let refused = self.model.setting_asks.refusal(&key, &value, now);
+                    let refused = self.model.setting_refusal(task, &key, &value, now);
                     let asked = (key.clone(), value.clone());
                     // Sent all the same: a refused proposal counts against the hour.
-                    self.dispatch(Action::SettingPropose { key, value, why, current, now }, Origin::Socket, window, cx);
-                    // Pending only if the card waiting is this one: another key's says nothing of it.
-                    let pending = (self.model.setting_asks.pending.as_ref())
+                    self.dispatch(
+                        Action::SettingPropose { task, key, value, why, current, now },
+                        Origin::Socket,
+                        window,
+                        cx,
+                    );
+                    // Pending only if the one waiting is this one.
+                    let pending = self
+                        .model
+                        .setting_asks
+                        .of(task)
                         .filter(|p| refused.is_none() && (&p.key, &p.value) == (&asked.0, &asked.1));
                     let message = match (&refused, pending) {
                         (Some(why), _) => control::error(why),

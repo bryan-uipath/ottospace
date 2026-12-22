@@ -31722,42 +31722,44 @@ fn the_users_sneak_turns_an_apps_accessibility_mode_on_shows_its_icon_and_turns_
     assert_eq!(writes(&state(&otto)), (json!(1), json!(1)));
 }
 
-/// A proposed setting (`settings_propose`) writes nothing: Decisions shows it as one card; a
-/// client's ↵ writes nothing; the user's ↵ writes the value shown. Refused: a withheld key, a wrong value.
+/// A proposed setting (`settings_propose`) writes nothing: the foot of its task's conversation asks; a
+/// client's click writes nothing; the user's Set it writes the value shown. Refused: no task's agent
+/// (nowhere to ask), a withheld key, a wrong value.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_proposed_setting_is_written_only_by_the_users_enter() {
-    let home = user_folder("setting-propose", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
-    let otto = Otto::launch_with("setting-propose", &env);
-    let propose =
-        |key: &str, value: Value| json!({"cmd": "settings_propose", "key": key, "value": value, "why": "made-up"});
-    let error = |request: Value| otto.raw(&request.to_string())["error"].as_str().unwrap_or_default().to_string();
+fn a_proposed_setting_is_written_only_by_the_users_click_in_its_conversation() {
+    let (root, _, otto, pass) = two_agents("setting-propose", &[("turn1.jsonl", said("On it."))]);
+    let request =
+        |key: &str, value: Value| json!({"cmd": "settings_propose", "key": key, "value": value, "why": "made-up-why"});
+    let propose = |key: &str, value: Value| {
+        let mut line = request(key, value);
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let error = |reply: Value| reply["error"].as_str().unwrap_or_default().to_string();
+    assert!(error(otto.raw(&request("tasks_view", json!("project")).to_string())).contains("live task pass"));
     assert!(error(propose("calendar_email", json!("made-up@example.com"))).contains("user's alone"));
     assert!(error(propose("agent_mode", json!("act"))).contains("user's alone"));
     assert!(otto.call(json!({"cmd": "settings"}))["proposable"].as_array().unwrap().contains(&json!("tasks_view")));
     assert!(error(propose("tasks_view", json!("sideways"))).starts_with("tasks_view:"));
-    let file = || std::fs::read_to_string(home.join("settings.json")).unwrap();
+    let file = || std::fs::read_to_string(root.join("home/settings.json")).unwrap();
     let before = file();
-    let pending = otto.call(propose("tasks_view", json!("project")));
+    let pending = propose("tasks_view", json!("project"));
     assert_eq!(pending["status"], "pending");
-    let opened = otto.user_key("cmd-j");
-    assert_eq!(
-        opened["state"]["decisions"]["week"]["setting"], pending["revision"],
-        "{}",
-        opened["state"]["decisions"]
-    );
-    otto.call(json!({"cmd": "key", "keys": "enter"}));
-    assert_eq!(file(), before, "a client's ↵ writes nothing");
-    let applied = otto.user_key("enter");
-    assert_eq!(applied["state"]["decisions"], Value::Null, "nothing else waits");
-    let written: Value = serde_json::from_str(&file()).unwrap();
-    assert_eq!(written["tasks_view"], "project");
-    // Another key's card waiting says nothing of this one: the file has it already.
-    assert_eq!(otto.call(propose("opacity", json!(0.8)))["status"], "pending");
-    assert_eq!(otto.call(propose("tasks_view", json!("project")))["status"], "same");
+    let set = otto.wait_for("its Set it", |o| o.control_opt(&format!("chat-setting:1:{}:set", pending["revision"])));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up-why"), "its words in the state");
+    otto.click(at(set, 0.5, 0.5), 1);
+    assert_eq!(file(), before, "a client's click writes nothing");
+    otto.user_click(at(set, 0.5, 0.5));
+    otto.wait_for("it written", |_| {
+        let written: Value = serde_json::from_str(&file()).ok()?;
+        (written["tasks_view"] == "project").then_some(())
+    });
+    // Another key's waiting says nothing of this one: the file has it already.
+    assert_eq!(propose("opacity", json!(0.8))["status"], "pending");
+    assert_eq!(propose("tasks_view", json!("project"))["status"], "same");
     drop(otto);
-    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Dictation's fixture: a guess, then the words settled, as the mic would give them.
@@ -34785,11 +34787,11 @@ fn a_pane_a_call_opened_opens_again_from_its_row() {
     }
 }
 
-/// A task an agent filed (`task_new`) and a setting it proposed (`settings_propose`) are rows of their
-/// own: the user's click opens the setting's card while it waits, and the task's conversation.
+/// A task an agent filed (`task_new`) and a setting it proposed (`settings_propose`), settled, are rows
+/// of their own: the user's click opens the task's conversation.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_task_a_call_filed_and_a_setting_it_proposed_open_from_their_rows() {
+fn a_task_a_call_filed_opens_from_its_row_and_a_setting_settled_has_one() {
     let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
     for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
         let name = if bin.is_some() { "filed-web" } else { "filed" };
@@ -34828,20 +34830,8 @@ fn a_task_a_call_filed_and_a_setting_it_proposed_open_from_their_rows() {
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
         let rows = otto.wait_for("both rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 2));
-        let (task, setting) = (rows[0].0.clone(), rows[1].0.clone());
+        let task = rows[0].0.clone();
         let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-        let decisions = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["decisions"].clone();
-        // Nothing waits: its row opens nothing.
-        otto.user_click(middle(otto.control(&setting)));
-        assert_eq!(decisions(&otto), Value::Null);
-        let ask = json!({"cmd": "settings_propose", "key": "opacity", "value": 0.8, "why": "made-up"});
-        let revision = otto.call(ask)["revision"].clone();
-        otto.click(middle(otto.control(&setting)), 1);
-        assert_eq!(decisions(&otto), Value::Null, "a client's click");
-        otto.user_click(middle(otto.control(&setting)));
-        otto.wait_for("its card", |o| (decisions(o)["week"]["setting"] == revision).then_some(()));
-        otto.user_key("escape");
-        otto.wait_for("the conversation again", |o| o.control_opt(&task));
         otto.user_click(middle(otto.control(&task)));
         otto.wait_for("the task's conversation", |o| {
             (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == 2).then_some(())

@@ -1,14 +1,25 @@
-# A setting proposed by an agent (`settings_propose`): Decisions shows one card with the key, its
-# value now, the one proposed and the agent's reason. Nothing is written until the user's ↵.
+# A setting proposed by a task's agent (`settings_propose`): the foot of its conversation asks, with the
+# key's value now, the one proposed and why. Nothing is written until the user's Set it.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
 {"cmd":"split","kind":"empty"}
-{"cmd":"settings_propose","key":"tasks_view","value":"project","why":"Most of your open tasks have a #project: grouped by project they read as your week."}
-{"settle":300}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"settings_propose","pass":"{PASS}","key":"tasks_view","value":"project","why":"Most of your open tasks have a #project: grouped by project they read as your week."}
+{"settle":800}
 {"shot":"waiting"}
-{"cmd":"key","keys":"cmd-j","as":"user"}
-{"until":"state.decisions.week"}
-{"settle":300}
-{"shot":"proposal"}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions","is":null}
-{"settle":300}
-{"shot":"applied"}
+{"click":"chat-setting:1:1:set"}
+{"settle":800}
+{"shot":"set"}

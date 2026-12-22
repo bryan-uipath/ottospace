@@ -1853,7 +1853,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; its row in the sender's conversation has Send and Decline (Copy for an agent ottospace does not run), Command-J shows it too, and only you send it (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -1932,10 +1932,10 @@ none. Only you set it; agents read it with `week_focus`. An agent may propose it
 from your weekly note, say): Decisions shows it as one card after the agents' questions, exactly as
 it would be set, what changes and where it was read; ↵ sets it, E opens the editor with it ticked,
 N keeps the focus as it is (the same proposal is not shown again this week). A new week asks once:
-"Keep last week's focus?" (↵ keep, E edit, N none). An agent may also propose one setting
-(`settings_propose`): after the week's proposal, one card shows the key, its value now, the one
-proposed and the agent's reason; ↵ Apply writes it to `settings.json` (applied as a hand edit is),
-N keeps the file as it is. One waits at a time, and none across a restart. While agents'
+"Keep last week's focus?" (↵ keep, E edit, N none). A task's agent may also propose one
+setting (`settings_propose`): the foot of its conversation shows the key, its value now, the one
+proposed and the agent's reason; Set it writes it to `settings.json` (applied as a hand edit is),
+Keep as it is keeps the file. One a task waits, and none across a restart. While agents'
 proposals wait, the status bar says so beside needs you (`· 2 proposed`); ⌘J opens them. A card that changes
 while on show (a newer proposal, a filer's update, another card in its place) says so, and its next
 key only says you saw it.
@@ -2584,7 +2584,7 @@ changed since), and your click opens one beside the conversation.
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `machines` (with `workers`: this Mac, then each paired worker: its name, OS and arch, state, folders, runners, the tasks running there, CPU, memory, free disk, the lease left while disconnected; never an address, a key or its policy), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
-topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
+topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps

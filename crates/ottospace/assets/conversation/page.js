@@ -322,23 +322,23 @@
     return s;
   }
 
-  // A waiting draft's question under its words: why, what its button does, Send (or Copy) and Decline.
-  function draftAsks(a) {
+  // A waiting row's question under its words (`RowAsks`): why, what its button does, its buttons.
+  const ROW_ACTS = { send: "Send", copy: "Copy", decline: "Decline", set: "Set it", keep: "Keep as it is" };
+  function rowAsks(a) {
     const box = el("div", "amsg-q");
-    box.appendChild(el("div", null, "Why: “" + a.why + "”"));
+    if (a.why) box.appendChild(el("div", null, "Why: “" + a.why + "”"));
     box.appendChild(el("div", null, a.advice));
     const acts = el("div", "amsg-a");
-    const button = (act, cls, label) => {
-      const b = ctl(el("button", "c8-btn " + cls, label), "chat-draft:" + key + ":" + a.draft + ":" + act);
+    const button = (act, cls) => {
+      const b = ctl(el("button", "c8-btn " + cls, ROW_ACTS[act]), "chat-" + a.of + ":" + key + ":" + a.id + ":" + act);
       b.addEventListener("mousedown", e => { if (e.button === 0) e.preventDefault(); });
-      b.addEventListener("click", () => post({ t: "draft", id: a.draft, do: act }));
+      b.addEventListener("click", () => post({ t: "row-ask", of: a.of, id: a.id, do: act }));
       acts.appendChild(b);
-      return b;
     };
     // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
-    if (a.act) button(a.act, "prim", a.act === "copy" ? "Copy" : "Send");
+    if (a.act) button(a.act, "prim");
     else { const b = el("button", "c8-btn", "Send"); b.disabled = true; b.style.opacity = ".5"; acts.appendChild(b); }
-    button("decline", "deny", "Decline");
+    button(a.refuse, "deny");
     box.appendChild(acts);
     return box;
   }
@@ -346,7 +346,7 @@
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
-      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); if (r.asks) b.appendChild(draftAsks(r.asks)); d.appendChild(b); return d; }
+      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); if (r.asks) b.appendChild(rowAsks(r.asks)); d.appendChild(b); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);

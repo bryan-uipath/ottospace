@@ -50,7 +50,7 @@ pub enum Go {
     Pane(Opened),
     /// The task it filed: its conversation.
     Task(TaskId),
-    /// The setting it proposed, as JSON text: Decisions, while a proposal of that value waits.
+    /// The setting it proposed, as JSON text: nowhere, its question is at the foot (`foot_rows`).
     Setting { key: String, value: String },
 }
 
@@ -151,9 +151,10 @@ impl Model {
                 Link { mark: "○", label, said: stands(task.state), lit: false }
             }
             Go::Setting { key, value } => {
-                let waits = self.setting_asks.waits(&key, &value);
-                let said = if waits { "Review" } else { "settled" };
-                Link { mark: "◇", label: format!("Proposed {key}"), said, lit: waits }
+                // Waiting, it is not drawn here (`held_at_foot`).
+                let waits = self.setting_asks.pending.iter().any(|p| self.setting_asks.waits(p.task, &key, &value));
+                let said = if waits { "waiting for you" } else { "settled" };
+                Link { mark: "◇", label: format!("Proposed {key}"), said, lit: false }
             }
         })
     }
@@ -163,8 +164,6 @@ impl Model {
         match go {
             Go::Pane(opened) => self.reopen(opened, effects),
             Go::Task(id) if self.tasks.live(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
-            // Settled since: nothing to review, and Decisions would show another card.
-            Go::Setting { key, value } if self.setting_asks.waits(&key, &value) => self.open_decisions(effects),
             Go::Task(_) | Go::Setting { .. } => {}
         }
     }
@@ -338,20 +337,48 @@ mod tests {
         assert_eq!(m.call_link(&filed, None), None, "dismissed: an ordinary call");
     }
 
+    /// While it waits, its question is at the foot, not at its place; answered, a row says settled.
     #[test]
-    fn a_setting_proposed_is_reviewed_only_while_it_waits() {
-        let mut m = Model::default();
+    fn a_setting_proposed_waits_at_the_foot_and_is_settled_after() {
+        use crate::chat_page::{foot_rows, held_at_foot};
+        let mut m = Model::in_workspace();
+        m.update(Action::TaskAdd {
+            title: "t".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let task = m.tasks.list[0].id;
+        let of = Subject::Task(task);
+        crate::model::tests::started(&mut m, Action::TaskTalk { id: task });
         let proposed = call("settings_propose", r#"{"key":"opacity","value":0.8,"why":"w"}"#, r#"{"ok":true}"#);
         let said = |m: &Model| m.call_link(&proposed, None).map(|link| (link.label, link.said));
-        let go = Action::CallGo { go: go(&proposed).expect("the setting") };
         assert_eq!(said(&m), Some(("Proposed opacity".into(), "settled")));
-        m.update(go.clone());
-        assert!(!m.panes.iter().any(|pane| pane.kind == Kind::Decision), "nothing waits");
-        let (key, value) = ("opacity".to_string(), "0.8".to_string());
-        m.update(Action::SettingPropose { key, value, why: "w".into(), current: None, now: 1 }.sent_by(Origin::Socket));
-        assert_eq!(said(&m), Some(("Proposed opacity".into(), "Review")));
-        m.update(go);
-        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Decision), "its card");
-        assert!(m.decisions.as_ref().is_some_and(|run| !run.changed), "its first key answers it");
+        assert!(foot_rows(&m, &of).is_empty() && !held_at_foot(&m, &of, &proposed));
+        let propose = |m: &mut Model, value: &str| {
+            let (key, value, why) = ("opacity".to_string(), value.to_string(), "w".to_string());
+            let action = Action::SettingPropose { task, key, value, why, current: Some("1".into()), now: 1 };
+            m.update(action.sent_by(Origin::Socket));
+        };
+        propose(&mut m, "0.8");
+        let rows = foot_rows(&m, &of);
+        let asks = rows[0].asks.clone().expect("its question");
+        assert_eq!((rows[0].text.as_str(), asks.why.as_str(), asks.id), ("Now: 1\nProposed: 0.8", "w", 1));
+        assert!(held_at_foot(&m, &of, &proposed));
+        // Never a client's, nor a stale revision's, nor with its conversation closed.
+        assert!(m.update(Action::SettingAccept { revision: 1 }.sent_by(Origin::Socket)).is_empty());
+        propose(&mut m, "0.7");
+        m.update(Action::SettingAccept { revision: 1 });
+        m.talk.as_mut().expect("shown").open = false;
+        m.update(Action::SettingAccept { revision: 2 });
+        assert!(m.setting_asks.of(task).is_some(), "not on show: it waits still");
+        m.talk.as_mut().expect("shown").open = true;
+        let written = m.update(Action::SettingAccept { revision: 2 });
+        assert!(written.contains(&Effect::WriteSetting { key: "opacity".into(), value: "0.7".into() }), "{written:?}");
+        assert!(foot_rows(&m, &of).is_empty());
+        propose(&mut m, "0.8");
+        assert!(m.update(Action::SettingDecline { revision: 3 }).is_empty());
+        assert_eq!(said(&m), Some(("Proposed opacity".into(), "settled")));
     }
 }

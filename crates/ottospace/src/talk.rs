@@ -439,13 +439,13 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting draft's button, as its click: `chat-draft:<key>:<draft>:send`.
-        if kind == "chat-draft" {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`.
+        if matches!(kind, "chat-draft" | "chat-setting") {
             let mut parts = name.rsplitn(3, ':');
-            let choice = parts.next().and_then(ottospace_core::drafts::Choice::named);
-            let draft = parts.next().and_then(|id| id.parse().ok());
-            if let (Some(choice), Some(draft)) = (choice, draft) {
-                self.dispatch(Action::SessionSendDecide { draft, choice }, self.input, window, cx);
+            let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
+            let action = act.zip(id).and_then(|(act, id)| ottospace_core::chat_page::RowAct::action(act, id));
+            if let Some(action) = action {
+                self.dispatch(action, self.input, window, cx);
             }
             return true;
         }

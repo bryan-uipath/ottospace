@@ -285,7 +285,7 @@ impl Workspace {
             // The key, its value now and the one proposed, exactly as it would be written; the
             // agent's reason quoted. Plain text: data, never followed.
             WeekCard::Setting(_) => {
-                let Some(p) = self.model.setting_asks.pending.as_ref() else { return div().into_any_element() };
+                let Some(p) = self.model.setting_asks.pending.first() else { return div().into_any_element() };
                 let file = crate::config::settings_text().unwrap_or_default();
                 let now = ottospace_core::settings::value_of(&file, &p.key);
                 let now = now.unwrap_or_else(|| "not set: the default".to_string());

@@ -1,0 +1,4 @@
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "Most open tasks share a project, so I am proposing you group them by it."}]}}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "m1", "name": "mcp__ottospace_task__settings_propose", "input": {"key": "tasks_view", "value": "project", "why": "Most of your open tasks have a #project: grouped by project they read as your week."}}]}}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "message": {"content": [{"type": "tool_result", "tool_use_id": "m1", "is_error": false, "content": "{\"ok\": true, \"status\": \"pending\", \"revision\": 1}"}]}}
+{"type": "result", "subtype": "success", "is_error": false}

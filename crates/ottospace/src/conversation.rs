@@ -1496,6 +1496,8 @@ impl Workspace {
             .enumerate()
             .filter(|(n, _)| in_group(*n).is_none_or(|group| group.open))
             .filter(|(n, _)| used(*n).is_none_or(|run| run.items.start == *n))
+            // What waits for the user is at the foot alone.
+            .filter(|(_, item)| !ottospace_core::chat_page::held_at_foot(&self.model, subject, item))
             .map(|(n, i)| (n, *i))
             .unzip();
         let mut heads = groups.iter().peekable();
@@ -1524,7 +1526,12 @@ impl Workspace {
         let foot = rows.iter().flatten().map(|(at, tall)| at + tall).fold(0., f32::max);
         let top = if away { f32::from(-scroll.offset().y) } else { (foot - size.1).max(0.) };
         let shown = ottospace_core::shown_rows::shown(&rows, (top, size.1), LAST_ROWS);
-        self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
+        let waiting = match &drilled {
+            Some(_) => Vec::new(),
+            None => ottospace_core::chat_page::foot_rows(&self.model, subject),
+        };
+        let kept = items.iter().map(|item| item.id).chain(waiting.iter().map(|row| row.id));
+        self.drawer.texts.retain(subject, &kept.collect());
         let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
         let (mut children, mut placed) = (Vec::new(), Vec::new());
         for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
@@ -1573,6 +1580,10 @@ impl Workspace {
         }
         for group in heads {
             children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, vec![], cx));
+        }
+        for row in waiting {
+            children.push(self.drawer.texts.row(subject, row.id));
+            children.push(self.message(subject, &key, row, cx));
         }
         if let Some(look) = look {
             look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
@@ -3177,32 +3188,34 @@ impl Workspace {
                     )
                     .children(row.reply.map(muted))
                     .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
-                    .children(row.asks.map(|asks| self.draft_asks(key, asks, cx))),
+                    .children(row.asks.map(|asks| self.row_asks(key, asks, cx))),
             )
             .into_any_element()
     }
 
-    /// A waiting draft's question under its words: why, what its button does, Send (or Copy) and Decline.
-    fn draft_asks(&self, key: &str, asks: ottospace_core::chat_page::DraftAsks, cx: &mut Context<Self>) -> Div {
+    /// A waiting row's question under its words: why, what its button does, its buttons.
+    fn row_asks(&self, key: &str, asks: ottospace_core::chat_page::RowAsks, cx: &mut Context<Self>) -> Div {
         use crate::ui;
-        use ottospace_core::drafts::Choice;
-        let button = |choice: Choice, name: &str, kind: ui::Button| {
-            let (control, draft) = (format!("chat-draft:{key}:{}:{name}", asks.draft), asks.draft);
+        use ottospace_core::chat_page::RowAct;
+        let (of, id) = (asks.of, asks.id);
+        let button = |act: RowAct, kind: ui::Button| {
+            let control = format!("chat-{of}:{key}:{id}:{}", act.name());
             ui::button(ElementId::Name(control.clone().into()), kind, ui::State::Rest)
                 .child(self.controls.mark(control))
                 // The press must not reach the drawer, which takes the keyboard on a press.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::SessionSendDecide { draft, choice }, this.input, window, cx));
+                    if let Some(action) = RowAct::action(act.name(), id) {
+                        this.dispatch(action, this.input, window, cx);
+                    }
                 }))
         };
         // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
         let act = match asks.act {
-            Some(Choice::Copy) => button(Choice::Copy, "copy", ui::Button::Primary("Copy".into())),
-            Some(_) => button(Choice::Send, "send", ui::Button::Primary("Send".into())),
-            None => ui::button("chat-draft-not-now", ui::Button::Secondary("Send".into()), ui::State::Disabled),
+            Some(act) => button(act, ui::Button::Primary(act.label().into())),
+            None => ui::button("chat-row-not-now", ui::Button::Secondary("Send".into()), ui::State::Disabled),
         };
-        let decline = button(Choice::Decline, "decline", ui::Button::Secondary("Decline".into()));
+        let refuse = button(asks.refuse, ui::Button::Secondary(asks.refuse.label().into()));
         div()
             .mt_2()
             .flex()
@@ -3210,9 +3223,9 @@ impl Workspace {
             .gap_1()
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .child(format!("Why: “{}”", asks.why))
+            .children((!asks.why.is_empty()).then(|| format!("Why: “{}”", asks.why)))
             .child(asks.advice)
-            .child(div().mt_1().mb_1().flex().gap_2().child(act).child(decline))
+            .child(div().mt_1().mb_1().flex().flex_wrap().gap_2().child(act).child(refuse))
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.

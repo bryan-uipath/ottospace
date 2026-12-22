@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::{Action, Effect, Model};
 use crate::focus::{Area, MAX_AREAS, SetBy, project_name};
+use crate::tasks::TaskId;
 
 /// Why a client's step on the focus editor is refused: the week's focus is the user's.
 pub const USERS_ALONE: &str = "only the user sets the week's focus";
@@ -96,11 +97,11 @@ impl Model {
                     effects.push(Effect::SaveFocus { kept: self.focus.kept() });
                 }
             }
-            Action::SettingPropose { key, value, why, current, now } => {
-                let refused = self.setting_asks.refusal(&key, &value, now).is_some();
+            Action::SettingPropose { task, key, value, why, current, now } => {
+                let refused = self.setting_refusal(task, &key, &value, now).is_some();
                 self.setting_asks.attempt(now);
                 if !refused {
-                    self.setting_asks.propose(&key, &value, &why, current.as_deref(), now);
+                    self.setting_asks.propose(task, &key, &value, &why, current.as_deref(), now);
                 }
             }
             // As the week's: only while on show, at the revision named.
@@ -175,7 +176,21 @@ impl Model {
 
     /// Decisions shows the setting card at `revision`.
     fn setting_on_show(&self, revision: u32) -> bool {
-        self.on_show() == Some((super::decisions::On::Setting, revision))
+        self.on_show() == Some((super::decisions::On::Setting, revision)) || self.setting_row_on_show(revision)
+    }
+
+    /// The conversation shown is the one that proposed revision `revision`, its row at the foot.
+    pub(crate) fn setting_row_on_show(&self, revision: u32) -> bool {
+        self.setting_asks.pending.iter().any(|p| p.revision == revision && self.foot_on_show(p.task))
+    }
+
+    /// Why task `task`'s agent may not propose `key` set to `value` now, or `None`.
+    pub fn setting_refusal(&self, task: TaskId, key: &str, value: &str, now: u64) -> Option<String> {
+        // No open conversation to ask in: nothing waits unseen.
+        if !self.tasks.live(task).is_some_and(crate::tasks::Task::undone) {
+            return Some(format!("no open task {task} to ask the user in"));
+        }
+        self.setting_asks.refusal(key, value, now)
     }
 
     /// The Projects entries' names: what an area's projects link to.
@@ -204,7 +219,7 @@ impl Model {
 
     /// An agent's proposal of one setting waiting, as its card.
     pub fn setting_card(&self) -> Option<WeekCard> {
-        self.setting_asks.pending.as_ref().map(|p| WeekCard::Setting(p.revision))
+        self.setting_asks.pending.first().map(|p| WeekCard::Setting(p.revision))
     }
 
     /// The card a Decisions run shows next in the week's place: after the week's own card was
@@ -241,6 +256,9 @@ impl Model {
     /// (the folder is read while the editor is open), the user's ticks kept on the rows they ticked.
     pub(super) fn settle_focus_edit(&mut self) {
         self.focus.settle();
+        // Its task over, a proposal has no conversation to be answered in.
+        let tasks = &self.tasks;
+        self.setting_asks.pending.retain(|p| tasks.live(p.task).is_some_and(crate::tasks::Task::undone));
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;
@@ -438,9 +456,19 @@ mod tests {
         }
     }
 
+    /// An open task to propose from: the first, made if there is none.
+    fn a_task(m: &mut Model) -> crate::tasks::TaskId {
+        if m.tasks.list.is_empty() {
+            let (title, state) = ("t".into(), crate::tasks::State::Triaged);
+            m.update(Action::TaskAdd { title, priority: 1, state, tab: None, assign: Default::default() });
+        }
+        m.tasks.list[0].id
+    }
+
     fn propose_setting(m: &mut Model, key: &str, value: &str, now: u64) -> Vec<Effect> {
         let (key, value, why, current) = (key.into(), value.into(), "made-up reason".into(), Some("1".into()));
-        m.update(Action::SettingPropose { key, value, why, current, now }.sent_by(Origin::Socket))
+        let task = a_task(m);
+        m.update(Action::SettingPropose { task, key, value, why, current, now }.sent_by(Origin::Socket))
     }
 
     /// A setting an agent proposes writes nothing until the user's ↵ on the revision shown; N keeps
@@ -466,11 +494,11 @@ mod tests {
         let written = m.update(Action::SettingAccept { revision: 2 });
         let want = Effect::WriteSetting { key: "opacity".into(), value: "0.9".into() };
         assert!(written.contains(&want), "{written:?}");
-        assert!(m.decisions.is_none() && m.setting_asks.pending.is_none(), "the last card: Decisions ends");
+        assert!(m.decisions.is_none() && m.setting_asks.pending.is_empty(), "the last card: Decisions ends");
         propose_setting(&mut m, "tasks_view", "\"project\"", 4);
         m.update(Action::DecisionsOpen);
         key(&mut m, "n");
-        assert!(m.setting_asks.pending.is_none(), "declined: nothing written, the card gone");
+        assert!(m.setting_asks.pending.is_empty(), "declined: nothing written, the card gone");
     }
 
     /// The week's proposal and a setting's are two cards of "n of m", the week's first.
@@ -567,7 +595,8 @@ mod tests {
         m.update(Action::DecisionsOpen);
         let on = |m: &Model| m.decisions.as_ref().and_then(|run| run.week);
         let (key_, value) = ("tasks_view".to_string(), "\"project\"".to_string());
-        let asked = Action::SettingPropose { key: key_, value, why: "w".into(), current: None, now: 2 };
+        let task = a_task(&mut m);
+        let asked = Action::SettingPropose { task, key: key_, value, why: "w".into(), current: None, now: 2 };
         m.update(asked.sent_by(Origin::Socket));
         assert_eq!(on(&m), Some(super::WeekCard::Carry));
         key(&mut m, "enter");
