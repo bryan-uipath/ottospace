@@ -351,8 +351,11 @@ impl Claude {
             }
             Some("user") => {
                 // A replayed message: the user's own is on show already, another session's is not.
+                // One with a `senderTaskId` is a sub-agent of this session handing back: its call says so.
                 let origin = &record["origin"];
-                if origin["kind"] == "peer"
+                if main
+                    && origin["kind"] == "peer"
+                    && origin["senderTaskId"].is_null()
                     && let Some(body) = origin["body"].as_str()
                 {
                     let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
@@ -1206,6 +1209,12 @@ mod tests {
             "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
         let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
         assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
+        let (mut own, mut inner) = (peer.clone(), peer);
+        own["origin"]["senderTaskId"] = json!("a3b");
+        inner["parent_tool_use_id"] = json!("toolu_9");
+        assert_eq!(claude.read(&own.to_string()).events, []);
+        assert_eq!(claude.read(&inner.to_string()).events, []);
     }
 
     /// Race 2 of #525: a message written after a turn that a steer went into, before another turn

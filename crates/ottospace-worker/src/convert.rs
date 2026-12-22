@@ -58,7 +58,7 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::Note { text } => E::Note { text: text.text().into() },
         // The link has no such event: a note, which a main of any version draws.
         Event::Peer { name, text } => {
-            E::Note { text: format!("From another session “{}”: {}", name.text(), text.text()) }
+            E::Note { text: format!("{}: {}", ottospace_core::chat_page::from_session(name.text()), text.text()) }
         }
         Event::DeniedBy { tool, by } => E::DeniedBy { tool, by: name(&by) },
         Event::ModelFallback { from, to } => E::ModelFallback { from, to },

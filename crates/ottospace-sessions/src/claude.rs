@@ -400,13 +400,15 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
     }
 }
 
-/// Another session's message (`SendMessage`), by its record's `origin`. True if it was one.
+/// Another session's message (`SendMessage`), by its record's `origin`. True if it was one, or a
+/// sub-agent of this session handing back (`senderTaskId`): nothing to show, its call says so.
 fn peer(origin: &Value, cursor: &Cursor, emit: &mut impl FnMut(What)) -> bool {
     use ottospace_core::transcript::Text;
     if origin["kind"] != "peer" {
         return false;
     }
-    if let Some(body) = origin["body"].as_str().filter(|_| cursor.words) {
+    let shows = cursor.words && origin["senderTaskId"].is_null();
+    if let Some(body) = origin["body"].as_str().filter(|_| shows) {
         emit(What::Peer { name: Text::new(origin["name"].as_str().unwrap_or_default()), text: Text::new(body) });
     }
     true
@@ -804,14 +806,18 @@ mod tests {
         let joined = serde_json::json!({ "type": "attachment", "attachment": {
             "type": "queued_command", "prompt": wrapped, "origin": origin } });
         let peer = What::Peer { name: Text::new("bright-beacon"), text: Text::new("a <b> & c") };
-        for record in [own, joined] {
-            let read = |mut cursor: Cursor| {
+        for mut record in [own, joined] {
+            let read = |record: &Value, mut cursor: Cursor| {
                 let mut events = Vec::new();
-                record_events(&record, false, &mut cursor, &mut events);
+                record_events(record, false, &mut cursor, &mut events);
                 events.into_iter().map(|e| e.what).collect::<Vec<_>>()
             };
-            assert_eq!(read(Cursor::with_words()), [peer.clone()]);
-            assert_eq!(read(Cursor::with_edits()), []);
+            assert_eq!(read(&record, Cursor::with_words()), [peer.clone()]);
+            assert_eq!(read(&record, Cursor::with_edits()), []);
+            // A sub-agent of its own handing back.
+            let at = if record["type"] == "user" { &mut record } else { &mut record["attachment"] };
+            at["origin"]["senderTaskId"] = serde_json::json!("a3b");
+            assert_eq!(read(&record, Cursor::with_words()), []);
         }
     }
 

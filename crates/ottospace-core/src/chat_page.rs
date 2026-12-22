@@ -1085,12 +1085,15 @@ pub struct MessageRow {
     pub status: Option<&'static str>,
 }
 
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
-/// e.g. `From another session “bright-beacon-c8”`.
 fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
-    let named = clean(name.text());
-    let who =
-        if named.is_empty() { "From another session".into() } else { format!("From another session “{named}”") };
+    let who = from_session(name.text());
     let colour = format!("#{:06x}", crate::theme::identity(None));
     MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
 }
