@@ -33,6 +33,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^(docs|site)/|^(README|AGENTS|CLAUDE)\.md$|^LICENSE$|^\.gitignore$          -
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
 ^\.github/workflows/                                                         -
+^sdk/                                                                        -
 ^install\.sh$|^deny\.toml$|^duped\.json$                                     -
 ^scripts/                                                                    -
 ^crates/ottospace/skill/                                                     -

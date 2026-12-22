@@ -252,7 +252,7 @@ fn a_declined_meeting_is_not_in_the_reply() {
 }
 
 #[test]
-fn a_reply_serializes_as_the_sdk_fixture_says() {
+fn a_reply_serializes_as_the_fixture_says() {
     // Monday in Los Angeles: an all-day event, a call in a room, then a tentative meeting.
     let la = Table::fixed(-8 * 3_600);
     let (from, to) = span(None, None, midnight(2026, 11, 16) + 17 * 3_600, &la).expect("today");
