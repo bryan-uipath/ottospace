@@ -68,7 +68,7 @@ jobs:
         run: >-
           cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker --all-targets --locked
           --target x86_64-pc-windows-msvc -- -D unused -D unreachable_pub
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-machete@0.9.2
       # A dependency no source names fails: reads source only, every crate. False positives:
