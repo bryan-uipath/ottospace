@@ -5,7 +5,6 @@
 //! revocation; and Stop, lease expiry and a worker crash each end the job's every process the
 //! worker can find (`tree.rs` says which those are; on Windows the Job Object ends them all, and
 //! the fake is the native `ottospace-worker-fake`, as `claude.exe`).
-#![cfg(any(target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -32,18 +31,21 @@ use client::Asked;
 const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
 
 /// The fake's processes left behind (`tests/fakes`), and those no stop can find: on macOS the one
-/// that shed every mark; on Windows none, as none leaves its job (`breakaway` is refused).
-#[cfg(target_os = "macos")]
+/// that shed every mark; on Linux none, as the guard is given it; on Windows none, as none leaves
+/// its job (`breakaway` is refused).
+#[cfg(unix)]
 const KIDS: [&str; 6] = ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"];
 #[cfg(target_os = "macos")]
 const SURVIVE: &[&str] = &["shed"];
+#[cfg(target_os = "linux")]
+const SURVIVE: &[&str] = &[];
 #[cfg(windows)]
 const KIDS: [&str; 4] = ["child", "detached", "orphan", "breakaway"];
 #[cfg(windows)]
 const SURVIVE: &[&str] = &[];
 
 /// A file outside the job's folder.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const OUTSIDE: &str = "/etc/hosts";
 #[cfg(windows)]
 const OUTSIDE: &str = r"C:\Windows\win.ini";
@@ -172,9 +174,9 @@ impl World {
         let mut c = Command::new(env!("CARGO_BIN_EXE_ottospace-worker"));
         let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fakes");
         let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         let path = format!("{}:/usr/bin:/bin", fakes.display());
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
         // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
         #[cfg(windows)]
@@ -432,7 +434,14 @@ fn alive(pid: i32) -> bool {
     got == size && info.pbi_status != 5
 }
 
-#[cfg(target_os = "macos")]
+/// Alive and not a zombie: the state after the name's `)`.
+#[cfg(target_os = "linux")]
+fn alive(pid: i32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    stat.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+}
+
+#[cfg(unix)]
 fn kill(pid: i32) {
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }
@@ -994,7 +1003,7 @@ fn window_demo() {
 }
 
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
-/// LaunchAgent; Windows: a Run value; a test run's either in its home); off removes it.
+/// LaunchAgent; Linux: an enabled systemd user unit; Windows: a Run value; a test run's in its home); off removes it.
 #[test]
 fn start_at_login_on_and_off() {
     let w = World::new("login");
@@ -1013,6 +1022,16 @@ fn start_at_login_on_and_off() {
         let plist = std::fs::read_to_string(&agent).unwrap();
         let exe = env!("CARGO_BIN_EXE_ottospace-worker");
         assert!(plist.contains(&format!("<string>{exe}</string><string>run</string>")), "{plist}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let units = w.home().join("worker/systemd");
+        assert_eq!(Path::new(&entry), units.join("ottospace-worker.service"));
+        let link = units.join("default.target.wants/ottospace-worker.service");
+        let unit = std::fs::read_to_string(&link).expect("enabled: the link leads to the unit");
+        let exe = env!("CARGO_BIN_EXE_ottospace-worker");
+        assert!(unit.contains(&format!("ExecStart=\"{exe}\" run\n")), "{unit}");
+        assert!(unit.contains(&format!("\"OTTOSPACE_HOME={}\"", w.home().display())), "{unit}");
     }
     // A test run's Run value is a file in its home: the window beside the worker, `--start-worker`.
     #[cfg(windows)]

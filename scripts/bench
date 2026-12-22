@@ -256,6 +256,12 @@ def make_fixture(root):
                 "session_dirs": {"claude": [os.path.join(root, "claude")], "codex": os.path.join(root, "codex")}}
     with open(os.path.join(home, "settings.json"), "w") as f:
         json.dump(settings, f)
+    # A day old: a Codex session just written reads as running, a card and not one of those listed.
+    day_ago = time.time() - 86400
+    for runner in ["claude", "codex"]:
+        for folder, _, names in os.walk(os.path.join(root, runner)):
+            for name in names:
+                os.utime(os.path.join(folder, name), (day_ago, day_ago))
     return home
 
 

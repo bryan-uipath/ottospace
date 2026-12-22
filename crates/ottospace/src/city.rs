@@ -2834,7 +2834,7 @@ impl Workspace {
         true
     }
 
-    /// The wheel over a city: a mouse wheel's lines zoom about the point under the pointer; a
+    /// The wheel over a city: a mouse wheel's lines zoom (`View::zoomed`); a
     /// trackpad's scroll pans (the city follows the fingers), with ⌥ turns, with ⌘ zooms (GPUI
     /// 0.2.2 delivers no pinch or rotate gesture).
     fn city_wheel(&mut self, floor: Floor, at: At, e: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2876,7 +2876,7 @@ impl Workspace {
         Some(CameraStep::Pan { dx, dz, up })
     }
 
-    /// The point a zoom keeps where it is: under `position`, in plan units from the city's middle;
+    /// The point a zoom in keeps where it is: under `position`, in plan units from the city's middle;
     /// above the horizon (a low pitch), the point looked at (the view's pan, kept).
     fn city_about(&self, floor: Floor, at: At, position: Point<Pixels>) -> Option<[f32; 2]> {
         let (_, _, target) = self.city_camera(floor, at)?;
@@ -4306,7 +4306,11 @@ fn agents(
         // At no file: along the picture's top edge, a place of its own whatever covers the city
         // (the hints stand in its middle, then go when a pane opens over it).
         // Room above it for its station's dot and a network call's waves (`rise`).
-        let hover = point(end.x, bounds.top() + px(ICON / 2. + WAVES + 2.));
+        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
+        let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
+        let (left, right) = (bounds.left() + half, bounds.right() - half);
+        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
+        let hover = point(x, bounds.top() + px(ICON / 2. + WAVES + 2.));
         let to = match foot {
             // Down its beam while it is off the picture.
             Some(f) => [1., 0.75, 0.5, 0.25].into_iter().find_map(|t: f32| fits(f + (end - f) * t + offset)),
