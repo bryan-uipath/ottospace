@@ -4,6 +4,7 @@
 
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::features::Feature;
+use crate::insets::{Inset, Insets};
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -408,7 +409,8 @@ impl Model {
                 // The next hunk below the top, or the last above it, at the top.
                 (Some(forward), "c") if view.diff => {
                     let at = match &view.read {
-                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.top, forward),
+                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.insets.row(view.top), forward)
+                            .map(|at| view.insets.shown(at)),
                         _ => None,
                     };
                     if let Some(at) =
@@ -459,7 +461,7 @@ impl Model {
                 let lines = view.rows().saturating_sub(1);
                 let (was, page) = (view.top, view.page);
                 let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
-                let top = last.map_or(top, |last| top.min((last as u32).max(view.top)));
+                let top = last.map_or(top, |last| top.min(view.insets.shown(last as u32).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
@@ -468,9 +470,10 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
-                    let line = doc.buffer.line_of(caret.head) as i64 + top as i64 - was as i64;
-                    let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
-                    let line = line.clamp(top.min(last) as i64, last as i64) as usize;
+                    // By rows on show; in an inset, the line it opens under.
+                    let at = view.insets.shown(doc.buffer.line_of(caret.head) as u32) as i64 + top as i64 - was as i64;
+                    let last = (top + page.max(1) - 1).min(view.insets.shown(doc.buffer.lines() as u32 - 1));
+                    let line = view.insets.row(at.clamp(top.min(last) as i64, last as i64) as u32) as usize;
                     if line != doc.buffer.line_of(caret.head) {
                         view.caret = Some(caret.paged(&doc.buffer, line));
                     }
@@ -493,6 +496,19 @@ impl Model {
         if let Some(view) = self.viewers.get_mut(&pane) {
             (view.top, view.most, view.page) = (top.min(most), Some(most), page);
         }
+    }
+
+    /// What opens between viewer `pane`'s lines now, as the shell measured it: the line at the top
+    /// stays there.
+    pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        // Every row counted at most a file's worth: a sum never wraps.
+        let insets = Insets::new(insets.into_iter().filter(|inset| inset.after < view.rows()).collect());
+        let (was, row) = (view.insets.rows(), view.insets.row(view.top));
+        view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
+        view.top = insets.shown(row);
+        view.top = view.most.map_or(view.top, |most| view.top.min(most));
+        view.insets = insets;
     }
 
     /// What the shell read of `path`, if viewer `pane` still shows it.
@@ -523,7 +539,7 @@ impl Model {
             if let (Some(row), Read::Diff { hunks, .. }) = (view.start_hunk.take(), &read)
                 && hunks.contains(&row)
             {
-                view.top = row;
+                view.top = view.insets.shown(row);
             }
             view.read = read;
         }

@@ -65,6 +65,7 @@ pub mod history;
 pub mod home;
 pub mod hosted;
 pub mod ics;
+pub mod insets;
 pub mod inspect;
 pub mod key_use;
 pub mod keys;

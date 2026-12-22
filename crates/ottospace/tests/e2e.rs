@@ -26546,6 +26546,48 @@ fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]
     (otto, lines)
 }
 
+/// A comment opens an inset under its line (`Viewer::insets`): the lines under it show lower, a
+/// click there takes the line drawn there, one in the inset moves nothing; deleted, it closes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    // Each line 8 bytes, its break too.
+    let lines: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, lines).unwrap();
+    let (otto, [x, y, w, _]) = editor_viewer("insets", &file, 60, true);
+    let line = |reply: &Value| view(reply, 2)["cursor"].as_u64().map(|at| at / 8);
+    let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
+    let row = |n: f64| [x + w / 2., y + (n + 0.5) * 18.];
+    otto.user_click(row(1.));
+    assert_eq!(line(&otto.drawn()), Some(1));
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y - S E C R E T enter");
+    let reply = otto.wait_for("the inset", |o| {
+        let drawn = o.drawn();
+        view(&drawn, 2)["insets"].is_array().then_some(drawn)
+    });
+    assert_eq!(view(&reply, 2)["insets"], json!([{"id": 1, "after": 1, "rows": 2}]));
+    assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
+    // Rows 2 and 3 are the inset; row 5 is line 3.
+    otto.user_click(row(5.));
+    let reply = otto.drawn();
+    assert_eq!(line(&reply), Some(3));
+    let caret = rect(&reply["viewers"]["2"]["caret_rect"]);
+    assert!((caret[1] - (y + 5. * 18.)).abs() < 1., "the caret at {caret:?}, its row from {}", y + 90.);
+    otto.user_click(row(2.));
+    assert_eq!(line(&otto.drawn()), Some(3), "a click in the inset");
+    // Over it by a key: line 1 is row 1.
+    let reply = otto.user_key("up up");
+    assert_eq!(line(&reply), Some(1));
+    // Its words taken out, it closes.
+    otto.user_click(plus(&otto));
+    otto.user_key("cmd-a backspace enter");
+    otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+}
+
 fn editor_frames(o: &Otto) -> u64 {
     o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0)
 }

@@ -195,6 +195,28 @@ mod tests {
         assert_eq!(m.viewer(id).map(|v| v.top), Some(0));
     }
 
+    /// Insets between the lines: every move and page still ends with the caret's line on show.
+    #[test]
+    fn the_caret_stays_on_show_past_insets() {
+        let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(200);
+        text(&mut m, id, &long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 181, page: 20 }.sent_by(Origin::System));
+        let insets = [3, 18, 19, 60, 199].map(|after| crate::insets::Inset { id: after, after, rows: 4 }).to_vec();
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        for key in ["pagedown", "pageup", "pagedown", "pagedown", "ctrl-d", "ctrl-u", "cmd-down", "up", "cmd-up"]
+            .into_iter()
+            .chain(["down"; 30])
+            .chain(["up"; 25])
+        {
+            keys(&mut m, &[key]);
+            let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+            let line = buffer.line_of(view.caret.as_ref().unwrap().head) as u32;
+            let at = view.insets.shown(line);
+            assert!(view.top <= at && at < view.top + view.page, "after {key}: row {at}, top {}", view.top);
+        }
+    }
+
     /// Every key that moves the caret or the view ends with the caret's line on show: a page down
     /// takes the caret a page too (its column kept), the file's ends land whole.
     #[test]

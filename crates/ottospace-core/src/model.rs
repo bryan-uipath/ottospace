@@ -2239,6 +2239,11 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
+    ViewerInsets {
+        pane: PaneId,
+        insets: Vec<crate::insets::Inset>,
+    },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
     ViewerRead {
         pane: PaneId,
@@ -4513,6 +4518,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -5201,6 +5207,7 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -7582,7 +7589,10 @@ impl Model {
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
-            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+            Action::ViewerRead { .. }
+            | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
+            | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
                 Some(viewer::SHELLS_ALONE)
@@ -11023,6 +11033,7 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
@@ -17171,6 +17182,7 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerInsets { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -17831,6 +17843,7 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
@@ -18950,7 +18963,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
@@ -29505,7 +29521,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)

@@ -2364,6 +2364,15 @@ const MAKERS: &[Make] = &[
         Action::ViewerScrolled { pane: g.file_pane(), top: odd.unwrap_or(top), most, page }
     },
     |g| {
+        let one = |g: &mut Gen, id| crate::insets::Inset {
+            id,
+            after: g.rng.below(300) as u32,
+            rows: if g.rng.one_in(8) { u32::MAX } else { g.rng.below(9) as u32 },
+        };
+        let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
+        Action::ViewerInsets { pane: g.file_pane(), insets }
+    },
+    |g| {
         use crate::viewer::Read;
         let read = match g.rng.below(9) {
             0 => Read::Missing,
@@ -10189,6 +10198,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
