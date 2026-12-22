@@ -250,6 +250,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       meeting: { rect: [900, 879, 150, 19], join: null },
       agents: { text: "● 2 working · 1 in a terminal · ● 1 needs you", rect: [1200, 879, 180, 19], working: 2, in_terminal: 1, needs_you: 1, terminal: [1290, 879, 90, 19] },
       usage: null,
+      apps: { rect: [1402, 882, 12, 12], granted: 1 },
       awake: { rect: [1390, 882, 12, 12], mode: "on", held: "unlocked", left: "3h 12m" },
       shrink: 0,
     },
@@ -472,7 +473,7 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
 test("Snooze's menu parses: how long, each its item", () => {
   const items = ["snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow"].map((item) => ({ item, label: "1 hour", why: null, rect: null }));
   const row_menu = {
-    workbook: null, space: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false, space_tasks: false, back: false,
+    workbook: null, space: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false, space_tasks: false, back: false, apps: false,
     selected: null, items,
   };
   const parsed = snapshot({ ...replyWith(null), row_menu });

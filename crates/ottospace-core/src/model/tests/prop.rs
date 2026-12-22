@@ -396,6 +396,7 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
             9 => MenuOf::Effort(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
             6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
@@ -5404,6 +5405,8 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => true,
+            MenuOf::DesktopApps => !items.is_empty(),
+            MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_switch(subject)
@@ -8969,6 +8972,11 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                // Only the user's level from the apps' menu.
+                Effect::SaveDesktopGrant { .. } => ensure!(
+                    user && matches!(action, Action::RowMenuChoose { .. } | Action::DesktopGrant { .. }),
+                    "{origin:?}'s {action:?} wrote desktop_grants"
                 ),
                 // Said once, as the Curtain is drawn with its note.
                 Effect::SaveCurtainNoted => ensure!(

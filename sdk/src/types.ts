@@ -2165,6 +2165,8 @@ export interface RowMenu {
   space_tasks: boolean;
   /** The top row's ‹: the spaces back. */
   back: boolean;
+  /** The status bar's robot: the apps agents may use, then one app's Off, See, Act. */
+  apps: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -2174,7 +2176,8 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history" | "changes" | "machines"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour" | "agent" | "front";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour" | "agent" | "front"
+      | "desktop_app" | "grant";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -3459,6 +3462,8 @@ export interface Snapshot {
     };
     /** `heaviest`: the Mem hover's tasks, heaviest first, at most 3: `Fix the form 28 GB · tsc ×5`. */
     usage: { text: string; rect: Rect | null; heaviest: string[] } | null;
+    /** The robot: where it is drawn, and how many apps grant agents See or Act. */
+    apps: { rect: Rect | null; granted: number };
     /** Its mode, what it holds, and a timed On's time left as drawn (`3h 12m`; null when left out). */
     awake: {
       rect: Rect | null;

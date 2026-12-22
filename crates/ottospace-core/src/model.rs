@@ -5419,6 +5419,11 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
+    SaveDesktopGrant {
+        app: String,
+        level: crate::agent_mode::Level,
+    },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -7803,6 +7808,18 @@ impl Model {
                     .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Snooze(_))) =>
             {
                 Some(finish::USERS_ALONE)
+            }
+            // The apps' menu grants them, as `DesktopGrant`: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_),
+                ..
+            } => Some(desktop::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::DesktopApps | crate::row_menu::MenuOf::DesktopApp(_))
+                }) =>
+            {
+                Some(desktop::USERS_ALONE)
             }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
@@ -15812,6 +15829,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.workers_reach = started.workers.clone().unwrap_or_default();
         }
@@ -15853,6 +15871,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
