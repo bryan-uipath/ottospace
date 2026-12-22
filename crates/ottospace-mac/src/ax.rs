@@ -51,7 +51,8 @@ pub fn is_active(pid: i32) -> bool {
 /// alone leaves them there. Without Accessibility, the app alone. False: no such app, or AppKit refused.
 pub fn activate(pid: i32) -> bool {
     if is_trusted(false) {
-        for window in Window::standard_of(pid).iter().filter(|window| window.minimized()) {
+        // Each read capped at 0.25 s: a frozen app never holds the start up.
+        for window in Window::all_quick(pid).iter().filter(|window| window.minimized()) {
             let _ = write_attr(&window.element, "AXMinimized", CFBoolean::new(false));
         }
     }

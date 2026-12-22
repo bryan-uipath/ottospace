@@ -91,8 +91,9 @@ pub fn hold() -> Result<(), Option<u32>> {
 }
 
 /// The lock in `dir`, `me`'s pid written in it. Ok(None): it could not be opened; the app starts
-/// anyway. Err: held, with the holder's pid (None while it quits); or free but the `running`
-/// file names a live ottospace (`live`) of a build before the lock.
+/// anyway. Err: held, with the holder's pid if a live ottospace's (`live`; None while it quits, or
+/// a crashed run's reused pid); or free but the `running` file names a live ottospace of a build
+/// before the lock.
 fn hold_in(dir: &Path, me: u32, live: impl Fn(u32) -> bool) -> Result<Option<fs::File>, Option<u32>> {
     use std::io::Write;
     let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
@@ -104,7 +105,8 @@ fn hold_in(dir: &Path, me: u32, live: impl Fn(u32) -> bool) -> Result<Option<fs:
     match lock.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
-            return Err(fs::read_to_string(dir.join(LOCK)).ok().and_then(|text| text.trim().parse().ok()));
+            let pid = fs::read_to_string(dir.join(LOCK)).ok().and_then(|text| text.trim().parse().ok());
+            return Err(pid.filter(|&pid| live(pid)));
         }
         Err(fs::TryLockError::Error(_)) => return Ok(None),
     }
@@ -179,10 +181,12 @@ mod tests {
         let first = hold_in(&dir, 10, |_| false).unwrap().expect("opened");
         // A stale `running` file naming another pid does not matter: the lock says who holds it.
         claim(&dir, 99, Path::new("/old/ottospace"), |_| false).unwrap();
-        assert_eq!(hold_in(&dir, 20, |_| false).err(), Some(Some(10)));
+        assert_eq!(hold_in(&dir, 20, |pid| pid == 10).err(), Some(Some(10)));
+        // Its pid not a live ottospace's (reused): not named, so nothing is brought forward.
+        assert_eq!(hold_in(&dir, 20, |_| false).err(), Some(None));
         // Quitting (the lock emptied): no pid, so the start waits.
         first.set_len(0).unwrap();
-        assert_eq!(hold_in(&dir, 20, |_| false).err(), Some(None));
+        assert_eq!(hold_in(&dir, 20, |_| true).err(), Some(None));
         // Released when the first one ends: the next start takes it.
         drop(first);
         assert!(hold_in(&dir, 20, |_| false).unwrap().is_some());
