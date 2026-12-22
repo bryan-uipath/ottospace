@@ -113,6 +113,8 @@ pub struct Desktop {
     undo: Vec<Undone>,
     /// Apps opened to go in a region: each one's first new window goes there.
     pending: Vec<Pending>,
+    /// The apps' menu's list as it opened: a window that comes meanwhile never shifts a row.
+    pub(crate) listed: Vec<(String, String)>,
 }
 
 /// An arrangement's windows as they were, and whether the user made it.
@@ -137,7 +139,8 @@ struct Pending {
 
 impl Default for Desktop {
     fn default() -> Self {
-        Desktop { windows: Vec::new(), grants: BTreeMap::new(), arrange: true, undo: Vec::new(), pending: Vec::new() }
+        let (windows, grants, listed) = (Vec::new(), BTreeMap::new(), Vec::new());
+        Desktop { windows, grants, arrange: true, undo: Vec::new(), pending: Vec::new(), listed }
     }
 }
 
@@ -151,6 +154,11 @@ impl Desktop {
     pub fn waits(&self) -> bool {
         !self.pending.is_empty()
     }
+}
+
+/// The grants as the settings say: an Off one is no grant.
+pub(super) fn grants_read(grants: Option<&BTreeMap<String, Level>>) -> BTreeMap<String, Level> {
+    grants.into_iter().flatten().filter(|(_, level)| **level != Level::Off).map(|(a, l)| (a.clone(), *l)).collect()
 }
 
 /// Whether `app` names `window`'s app: its bundle id or its name, in any case.
@@ -210,6 +218,11 @@ impl Model {
     /// The desktop's windows, the grants and the switch.
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
+    }
+
+    /// How many apps grant agents See or Act.
+    pub fn desktop_granted(&self) -> usize {
+        self.desktop.grants.len()
     }
 
     /// The level `app` grants agents: Off until the user grants it.
@@ -325,7 +338,7 @@ impl Model {
     }
 
     /// Carries out a desktop action of `origin`, once `desktop_refusal` let it.
-    pub(super) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
+    pub(crate) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
         let by_user = origin == Origin::User;
         match action {
             Action::DesktopWindows { mut windows } => {
@@ -340,6 +353,7 @@ impl Model {
                 } else {
                     self.desktop.grants.insert(app, level);
                 }
+                effects.push(Effect::SaveDesktopGrants { grants: self.desktop.grants.clone() });
             }
             // The user's unsized rect is a step that does nothing (`desktop_refusal`).
             Action::WindowPlace { window, display, region } if sized(region) => {
@@ -437,6 +451,25 @@ impl Model {
         effects.push(Effect::MoveWindows { moves });
     }
 
+    /// The apps the status bar's list offers, by name: each with a window on the desktop, and each
+    /// granted whose app is not running. Its `app` (bundle id, else name) and name.
+    pub fn desktop_apps(&self) -> Vec<(String, String)> {
+        let mut apps: Vec<(String, String)> = Vec::new();
+        for w in &self.desktop.windows {
+            if !apps.iter().any(|(app, _)| *app == w.app) {
+                apps.push((w.app.clone(), w.name.clone()));
+            }
+        }
+        for app in self.desktop.grants.keys() {
+            if !apps.iter().any(|(listed, _)| listed == app) {
+                apps.push((app.clone(), app.clone()));
+            }
+        }
+        apps.sort_by_key(|(app, name)| (name.to_lowercase(), app.clone()));
+        apps.truncate(u8::MAX.into());
+        apps
+    }
+
     /// The windows where they were sent, until the shell reads them again.
     fn desktop_moved(&mut self, moves: &[Move]) {
         for m in moves {
@@ -523,6 +556,39 @@ mod tests {
         assert_eq!(m.desktop().windows().len(), 1);
         let displays = m.displays_view();
         assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+    }
+
+    #[test]
+    fn the_user_grants_an_app_from_the_status_bars_menu_and_it_is_kept() {
+        use crate::row_menu::MenuOf;
+        let mut m = model();
+        let open = Action::RowMenu { row: MenuOf::DesktopApps, dots: None, keys: false };
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+        m.update(open.sent_by(Origin::User));
+        let labels = |m: &Model| -> Vec<String> {
+            m.row_menu().map(|(_, items)| items.iter().map(|i| m.menu_label(*i)).collect()).unwrap_or_default()
+        };
+        assert_eq!(labels(&m), ["Slack · Off", "Zoom · Off"]);
+        // A window that comes while it is open shifts no row: the first is still Slack.
+        let windows = vec![window(3, "Asana", 0., false), window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(labels(&m), ["Slack · Off", "Zoom · Off"]);
+        // Slack: its levels, then See.
+        m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
+        assert_eq!(labels(&m), ["✓ Off", "See", "Act"]);
+        assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
+        let grants = BTreeMap::from([("com.example.slack".to_string(), Level::See)]);
+        assert!(effects.contains(&Effect::SaveDesktopGrants { grants }), "{effects:?}");
+        assert_eq!(m.desktop_level("com.example.slack"), Level::See);
+        // Read back from the settings: an Off one is none; a granted app not running is listed.
+        let text = r#"{"desktop_grants": {"com.example.notes": "act", "com.example.zoom": "off"}}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        assert_eq!(m.desktop_level("com.example.slack"), Level::Off);
+        assert_eq!(m.desktop_level("com.example.notes"), Level::Act);
+        let names: Vec<String> = m.desktop_apps().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names, ["Asana", "com.example.notes", "Slack", "Zoom"]);
     }
 
     #[test]

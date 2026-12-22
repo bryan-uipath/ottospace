@@ -40,6 +40,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
         MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
@@ -376,6 +377,7 @@ impl Workspace {
         let rail_tools = menu.row == MenuOf::RailTools;
         let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
         let back = menu.row == MenuOf::Back;
+        let apps = matches!(menu.row, MenuOf::DesktopApps | MenuOf::DesktopApp(_));
         let open_tab = match menu.row {
             MenuOf::Tab(id) => Some(id),
             _ => None,
@@ -407,7 +409,9 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
-                | ottospace_core::row_menu::Item::Persona(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::Persona(_)
+                | ottospace_core::row_menu::Item::DesktopApp(_)
+                | ottospace_core::row_menu::Item::Grant(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
@@ -416,7 +420,7 @@ impl Workspace {
         serde_json::json!({
             "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
-            "space_tasks": space_tasks, "back": back,
+            "space_tasks": space_tasks, "back": back, "apps": apps,
             "selected": menu.selected, "items": items
         })
     }

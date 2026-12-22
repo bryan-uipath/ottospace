@@ -1648,6 +1648,11 @@ function statusAwake(value: unknown, at: string) {
   };
 }
 
+function statusApps(value: unknown, at: string) {
+  const o = fields(value, at);
+  return { rect: orNull(rect)(o.rect, `${at}.rect`), granted: num(o.granted, `${at}.granted`) };
+}
+
 function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
   const o = fields(value, at);
   const meeting = (v: unknown, p: string) => {
@@ -1661,6 +1666,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
     usage: orNull(statusUsage)(o.usage, `${at}.usage`),
+    apps: statusApps(o.apps, `${at}.apps`),
     awake: statusAwake(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
@@ -2939,7 +2945,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history", "changes", "machines",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task", "back", "agent_colour", "agent",
+      "task", "back", "agent_colour", "agent", "desktop_app", "grant",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2961,6 +2967,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     space_tasks: bool(o.space_tasks, `${at}.space_tasks`),
     back: bool(o.back, `${at}.back`),
+    apps: bool(o.apps, `${at}.apps`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };

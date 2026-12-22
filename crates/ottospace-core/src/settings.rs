@@ -201,6 +201,10 @@ pub struct Settings {
     /// `false`, for every app. The user's own asks always may.
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
+    /// What each app grants agents on the desktop, by bundle id, else name:
+    /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
+    #[serde(default)]
+    pub desktop_grants: Option<std::collections::BTreeMap<String, crate::agent_mode::Level>>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
@@ -1050,6 +1054,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         web_profiles: _,
         // Told to the core again on each good read.
         desktop_arrange: _,
+        // Told to the core again on each good read.
+        desktop_grants: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,

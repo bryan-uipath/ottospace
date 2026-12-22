@@ -184,6 +184,7 @@ pub struct Segments {
     pub meeting: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
     pub awake: Stateful<Div>,
+    pub apps: Stateful<Div>,
     pub fit: Fit,
 }
 
@@ -312,9 +313,10 @@ impl Workspace {
             agents_short: width(window, &agents.text(true)),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
-        // The load's gap is in its width: it may be left out. So is the time left; the cup is not.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 12.;
+        let shown = 4 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        // The load's gap is in its width: it may be left out. So is the time left; the cup and the
+        // robot are not.
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 24.;
         let fit = status_bar::fit(room, widths);
         Segments {
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
@@ -322,6 +324,7 @@ impl Workspace {
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
+            apps: self.apps_segment(cx),
             fit,
         }
     }
@@ -516,6 +519,20 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 
+    /// The robot: the apps agents may use on the desktop. Lit while any is granted; a click opens
+    /// their levels.
+    fn apps_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let color = if self.model.desktop_granted() == 0 { theme::MUTED } else { theme::APP };
+        div()
+            .id("status-apps")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .child(svg().path("icons/robot.svg").size(px(12.)).text_color(rgb(color)))
+            .child(self.controls.mark("status:apps"))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("apps", window, cx)))
+    }
+
     /// A click on a segment, or its sneak label: the folder's path is copied (the user's alone),
     /// the meeting joined (the user's alone), the next task that needs you shown (as ⌘J).
     pub(crate) fn click_status(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
@@ -537,6 +554,7 @@ impl Workspace {
                 self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
+            "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
             _ => {}
         }
         cx.notify();
@@ -576,6 +594,11 @@ impl Workspace {
                 "rect": rect,
                 "heaviest": self.model.heavy_lines(&self.status_heavy),
             })),
+            // The robot: the apps agents may use, and how many are granted See or Act.
+            "apps": {
+                "rect": self.controls.bounds("status:apps").map(crate::rect),
+                "granted": self.model.desktop_granted(),
+            },
             // Stay awake's ☕: what holds, and a timed On's time left as drawn.
             "awake": serde_json::json!({
                 "rect": self.controls.bounds("status:awake").map(crate::rect),
