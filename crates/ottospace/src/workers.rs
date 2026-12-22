@@ -167,7 +167,7 @@ fn key_due(loaded: bool, failed: Option<Instant>, asked: bool) -> bool {
     !loaded && (asked || failed.is_none_or(|at| at.elapsed() >= KEY_RETRY))
 }
 
-/// A worker's id: its key's first bytes, below 2^53 (the SDK's number).
+/// A worker's id: its key's first bytes, below 2^53 (a JavaScript number).
 pub(crate) fn worker_id(key: &Key) -> WorkerId {
     let mut first = [0u8; 8];
     first.copy_from_slice(&key[..8]);

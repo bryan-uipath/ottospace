@@ -358,11 +358,11 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
-    /// A task's agent (its pass) drafts a message to another task's agent, of the same repository
-    /// (`session_send` flag): a card in Decisions, sent only by the user's ↵. `text`: up to 4000
+    /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of the
+    /// same repository (`session_send` flag): a card in Decisions, sent only by the user's ↵; to one
+    /// ottospace does not run, only copied by the user. `text`: up to 4000
     /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
-    /// "draft":3}`, not the state. Refused: its own task, another repository's, one whose agent is
-    /// not idle in ottospace (so far), a fourth waiting.
+    /// "draft":3}`, not the state. Refused: its own task, another repository's, a fourth waiting.
     SessionSend {
         to: SendTo,
         text: String,
@@ -1136,11 +1136,27 @@ pub enum Request {
     Quit,
 }
 
-/// Whom `session_send` writes to: `{"task":7}`.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// Whom `session_send` writes to: a task, or a session as `session_search` names it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum SendTo {
+    Task(ToTask),
+    Session(ToSession),
+}
+
+/// `{"task":7}`
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SendTo {
+pub struct ToTask {
     pub task: TaskId,
+}
+
+/// `{"runner":"claude","session":"<id>"}`
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToSession {
+    pub runner: String,
+    pub session: String,
 }
 
 fn opaque() -> f32 {
@@ -1383,7 +1399,7 @@ pub struct Call {
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
-/// and the SDK attach it). A `pass` that is not 32 hex digits is an error, its text not repeated.
+/// attaches it). A `pass` that is not 32 hex digits is an error, its text not repeated.
 fn parse(line: &str) -> Result<(Request, Option<Pass>), String> {
     let fields = match serde_json::from_str::<serde_json::Value>(line).map_err(|err| err.to_string())? {
         serde_json::Value::Object(_) => Some(serde_json::from_str::<Fields>(line).map_err(|err| err.to_string())?.0),

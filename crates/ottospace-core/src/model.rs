@@ -2711,14 +2711,16 @@ pub enum Action {
     SessionSendDraft {
         from: TaskId,
         given: Box<crate::drafts::Given>,
-        /// The two tasks' folders (`Model::draft_dirs`), if the shell found one repository holds both.
+        /// The sender's folder and the recipient's, if the shell found one repository holds both.
         dirs: Option<[String; 2]>,
+        /// A session's title, as the shell read it.
+        title: Option<String>,
         at: u64,
     },
-    /// ↵ (`send`) or N on draft `draft`'s card. Only the user's.
+    /// ↵, N or C on draft `draft`'s card. Only the user's.
     SessionSendDecide {
         draft: u64,
-        send: bool,
+        choice: crate::drafts::Choice,
     },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
@@ -3257,9 +3259,11 @@ pub enum Action {
     /// A row's ✎ in Agents: the agent `name`'s file, as its source, in a viewer beside the focused
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
-    /// default, the box for a draft (`AgentDraft`). Only the user's.
+    /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
     AgentOpen {
         name: String,
+        memory: bool,
     },
     /// Fold an agent's tasks under its heading in Agents (`fold`: `None` toggles), as Repos' are.
     /// `name`: its `Persona::key`, `worker` or `@bob`.
@@ -5335,7 +5339,7 @@ pub enum Effect {
     DraftStatus {
         draft: u64,
         from: TaskId,
-        to: TaskId,
+        to: talk::Subject,
         status: crate::drafts::Status,
     },
     Opened(PaneId),
@@ -9211,7 +9215,7 @@ impl Model {
             Action::RepoFold { path, fold } => self.repo_fold(&path, fold),
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
-            Action::AgentOpen { name } => self.agent_open(&name, effects),
+            Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
             Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
@@ -17558,7 +17562,7 @@ mod tests {
             Action::RepoNewTask { path: text(), axis: Right },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
-            Action::AgentOpen { name: text() },
+            Action::AgentOpen { name: text(), memory: false },
             Action::WorktreeEdit { repo: text() },
             Action::WorktreeAdded { repo: text(), path: text(), asked: text(), fresh: true, repos: Vec::new() },
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
@@ -18015,11 +18019,12 @@ mod tests {
             Action::SettingDecline { revision: 1 },
             Action::SessionSendDraft {
                 from: 1,
-                given: Box::new(crate::drafts::Given { to: 2, text: text(), why: text() }),
+                given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
                 dirs: None,
+                title: None,
                 at: 0,
             },
-            Action::SessionSendDecide { draft: 1, send: true },
+            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },

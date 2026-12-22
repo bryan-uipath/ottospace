@@ -1,0 +1,24 @@
+# An agent's memory: made-up `bob` saves two notes and forgets one (`agent_memory`), each a quiet
+# row of the conversation; then Bob's Agents row hovered (Memory beside ✎) and Memory clicked: his
+# memory's file in a viewer. The stand-in `claude` replays agents-memory/fixtures. Bob's file is
+# in agents-memory/home: a folder made before the app starts.
+{"write":"home/agents/bob.memory.md","text":"# bob's memory\n\nNotes saved for later tasks (agent_memory). Edit or delete any line.\n\n## General\n\n- [pr-style] PR bodies: terse, with before/after output.\n\n## /Users/me/code/app\n\n- [export-tests] Export tests need `--features csv`.\n"}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Keep the export's column order >app @bob"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"sleep_ms":2500}
+{"shot":"rows"}
+{"section":"agents"}
+{"until":"agents_bar.rows.3","exists":true}
+{"settle":500}
+{"hover":"agent-menu:@bob"}
+{"settle":300}
+{"shot":"hover"}
+{"click":"agent-memory:@bob"}
+{"settle":800}
+{"shot":"memory"}

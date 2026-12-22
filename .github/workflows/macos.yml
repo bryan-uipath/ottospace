@@ -2,7 +2,7 @@ name: macOS
 
 # The one macOS job: what Linux cannot build or run. Called by ci.yml on pushes to main (every
 # e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build:
-# clippy, unit tests, e2e, the SDK against a private instance, then the app-window suite. Each
+# clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
 # and the summary says which.
 on:
@@ -57,9 +57,6 @@ jobs:
           shared-key: e2e
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.149
@@ -128,17 +125,6 @@ jobs:
           path: ${{ runner.temp }}/e2e/failures
           if-no-files-found: ignore
           retention-days: 14
-      # The TypeScript client against a private instance, as cargo e2e runs one: hosting off, its
-      # own socket, no user folder. No npm install: the SDK has no runtime dependencies.
-      - name: SDK tests
-        id: sdk
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        working-directory: sdk
-        run: |
-          set -o pipefail
-          cargo build -p ottospace --locked
-          npm test 2>&1 | tee "$RUNNER_TEMP/logs/sdk.log"
       # `cargo e2e-apps`: real canary windows, hosted. After cargo e2e, never beside it: e2e hosts
       # no window, this one takes the keyboard. The image grants bash Accessibility and Screen
       # Recording. The tests post a few real pointer events with cliclick.
@@ -197,7 +183,6 @@ jobs:
           UNIT: ${{ steps.unit.outcome }}
           WORKER: ${{ steps.worker.outcome }}
           E2E: ${{ steps.e2e.outcome }}
-          SDK: ${{ steps.sdk.outcome }}
           APPS: ${{ steps.apps.outcome }}
           TRANSCRIPT: ${{ steps.transcript.outcome }}
           OUT: ${{ runner.temp }}
@@ -211,7 +196,7 @@ jobs:
             echo
             echo "| Suite | Outcome |"
             echo "|---|---|"
-            for s in "clippy:$CLIPPY" "unit tests:$UNIT" "worker tests:$WORKER" "cargo e2e:$E2E" "SDK tests:$SDK" "cargo e2e-apps:$APPS" "transcript tests:$TRANSCRIPT"; do
+            for s in "clippy:$CLIPPY" "unit tests:$UNIT" "worker tests:$WORKER" "cargo e2e:$E2E" "cargo e2e-apps:$APPS" "transcript tests:$TRANSCRIPT"; do
               echo "| ${s%%:*} | ${s#*:} |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
@@ -222,8 +207,6 @@ jobs:
             echo "cargo e2e" >> "$failed"
             sed -n 's/^- /  /p' "$OUT/e2e/failed.md" >> "$failed" 2>/dev/null || echo "  (no report: see the log)" >> "$failed"
           fi
-          # node --test marks a failed test `✖ name (time)`.
-          if [ "$SDK" = failure ]; then echo "SDK tests" >> "$failed"; { grep '^✖ .*(' "$OUT/logs/sdk.log" || true; } | sed 's/^/  /' >> "$failed"; fi
           if [ "$APPS" = failure ]; then echo "cargo e2e-apps" >> "$failed"; libtest_failures "$OUT/apps/log" >> "$failed"; fi
           if [ "$TRANSCRIPT" = failure ]; then echo "transcript tests" >> "$failed"; libtest_failures "$OUT/logs/transcript.log" >> "$failed"; fi
           { echo 'failed<<EOF'; cat "$failed"; echo EOF; } >> "$GITHUB_OUTPUT"

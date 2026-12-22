@@ -26,6 +26,10 @@ const BAD_SCOPE: &str = "scope is general or repo";
 const NO_KEY: &str = "no note with that key";
 const FULL: &str = "memory full: forget or shorten notes first";
 
+/// The call's tool, as each runner's transcript names it (`station::tool_label` of
+/// `mcp__ottospace_task__agent_memory`): drawn as a memory row (`row`).
+pub const TOOL: &str = "ottospace_task/agent_memory";
+
 /// The file of agent `name`'s memory: `bob.memory.md`.
 pub fn file_of(name: &str) -> String {
     format!("{name}.memory.md")
@@ -85,6 +89,36 @@ pub fn repo_section(repo: &str) -> Option<String> {
     (!name.is_empty() && !name.eq_ignore_ascii_case(GENERAL)).then_some(name)
 }
 
+/// A new memory file's text, before any note: its heading and what it is.
+pub fn seed(agent: &str) -> String {
+    format!("# {agent}'s memory\n\nNotes saved for later tasks (agent_memory). Edit or delete any line.\n")
+}
+
+/// An `agent_memory` call as its conversation row says it, from its input (`detail`) and `state`:
+/// what it did (saying so only once done), where (`repo`: its section's repository's name, for
+/// `scope: repo`), and its words: the note, a forget's key. E.g. `("Remembered · General", "tabs,
+/// not spaces")`. `None`: not such a call's.
+pub fn row(detail: &str, state: crate::transcript::Call, repo: Option<&str>) -> Option<(String, String)> {
+    use crate::transcript::Call;
+    let input: serde_json::Value = serde_json::from_str(detail).ok()?;
+    let scope = Scope::read(input["scope"].as_str()).ok()?;
+    let note = input["note"].as_str().map(crate::spoken::one_line).filter(|note| !note.is_empty());
+    let place = match scope {
+        Scope::General => GENERAL,
+        Scope::Repo => repo.unwrap_or("this repository"),
+    };
+    let key = crate::spoken::one_line(input["key"].as_str().unwrap_or_default());
+    let act = match (note.is_some(), state) {
+        (true, Call::Done) => "Remembered",
+        (true, Call::Running) => "Remembering",
+        (true, Call::Failed) => "Not remembered",
+        (false, Call::Done) => "Forgot",
+        (false, Call::Running) => "Forgetting",
+        (false, Call::Failed) => "Not forgotten",
+    };
+    Some((format!("{act} · {place}"), note.unwrap_or_else(|| format!("[{key}]"))))
+}
+
 /// The heading line's section name: `## app` → `app`.
 fn heading(line: &str) -> Option<&str> {
     line.strip_prefix("## ").map(str::trim)
@@ -102,11 +136,7 @@ pub fn apply(text: &str, agent: &str, op: &Op) -> Result<String, &'static str> {
     let (key, note) = checked(Some(&op.key), op.note.as_deref())?;
     let section = crate::spoken::one_line(&op.section);
     let mut lines: Vec<String> = if text.trim().is_empty() {
-        vec![
-            format!("# {agent}'s memory"),
-            String::new(),
-            "Notes saved for later tasks (agent_memory). Edit or delete any line.".into(),
-        ]
+        seed(agent).lines().map(str::to_string).collect()
     } else {
         text.lines().map(str::to_string).collect()
     };
@@ -204,6 +234,31 @@ pub fn given(text: &str, repo: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_call_reads_as_its_row_what_where_and_its_words() {
+        use crate::transcript::Call;
+        let row = |detail: &str| super::row(detail, Call::Done, Some("app"));
+        let said = row(r#"{"key":"tabs","note":"tabs, not spaces"}"#);
+        assert_eq!(said, Some(("Remembered · General".into(), "tabs, not spaces".into())));
+        let said = row(r#"{"key":"build","note":"cargo e2e","scope":"repo"}"#);
+        assert_eq!(said, Some(("Remembered · app".into(), "cargo e2e".into())));
+        assert_eq!(row(r#"{"key":"build","scope":"repo"}"#), Some(("Forgot · app".into(), "[build]".into())));
+        assert_eq!(
+            super::row(r#"{"key":"k","note":"n","scope":"repo"}"#, Call::Done, None).unwrap().0,
+            "Remembered · this repository"
+        );
+        // Said done only once done: a refused save (a full file, a key not there) says so.
+        let at = |state| super::row(r#"{"key":"k","note":"n"}"#, state, None).unwrap().0;
+        assert_eq!(
+            (at(Call::Running), at(Call::Failed)),
+            ("Remembering · General".into(), "Not remembered · General".into())
+        );
+        assert_eq!(super::row(r#"{"key":"k"}"#, Call::Failed, None).unwrap().0, "Not forgotten · General");
+        // Not a memory call's input: an ordinary row.
+        assert_eq!(row("not json"), None);
+        assert_eq!(row(r#"{"key":"k","scope":"elsewhere"}"#), None);
+    }
     use super::*;
 
     fn op(section: &str, key: &str, note: Option<&str>) -> Op {
