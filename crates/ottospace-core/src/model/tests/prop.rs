@@ -406,6 +406,7 @@ impl Gen<'_> {
             6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
+            5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
             3 => {
@@ -5354,6 +5355,8 @@ fn check(m: &Model) -> Result<(), String> {
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
             MenuOf::Link(..) => !items.is_empty(),
+            // The bar over an agent's file, on show.
+            MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
@@ -8033,6 +8036,15 @@ impl Run {
                 Effect::AgentSeed { path, .. } => {
                     let dir = m.agents_dir().map(|dir| format!("{dir}/"));
                     let theirs = origin == Origin::User && matches!(action, Action::AgentOpen { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
+                }
+                // An agent's file rewritten by the user's pick on the bar over it, in the agents folder.
+                Effect::AgentFront { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::RowMenuChoose { .. });
                     ensure!(
                         theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
                         "{origin:?}'s {action:?} wrote {path}"
@@ -15384,10 +15396,11 @@ fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
     .unwrap();
 }
 
-/// Another tab holding the same conversation closed: the one typed in, on show, kept its pane and lost its keys.
+/// Seed 196: a system's close of a hidden tab holding a pane of the shown chat took its keys: the
+/// tab on show was asked for before the closed tab's place was taken out of `active`.
 #[test]
-fn seed_196_a_tab_behind_closed_leaves_the_chat_its_keys() {
-    let asked = Said::Permission {
+fn seed_196_a_hidden_tabs_chat_pane_closed_keeps_the_keys() {
+    let permission = Said::Permission {
         ticket: 1,
         tool: "AskUserQuestion".into(),
         label: "AskUserQuestion".into(),
@@ -15403,7 +15416,7 @@ fn seed_196_a_tab_behind_closed_leaves_the_chat_its_keys() {
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, asked], at: 5 }
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, permission], at: 5 }
             .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::TalkToggle.sent_by(Origin::User),
