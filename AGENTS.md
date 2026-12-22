@@ -228,7 +228,7 @@ Design note: `docs/ai/attention/plan.md`.
     checkout. Outside a test run only the user starts a bug report (it pictures the window); the
     core refuses a `BugStart` of any other origin. The state's `bug.controls` (where the overlay's
     controls are drawn, by id, while a report is open) is null outside a test run.
-  - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
+  - `ask_bar` (`"text"`, `"confirm"`): Ask as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
     stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
     `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
@@ -422,9 +422,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
-    anything: `SayToggle`). The state's
-    `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
+    double tap says anything (Ask, `SayToggle`), without bringing the window forward. The state's
+    `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ opens Ask.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).

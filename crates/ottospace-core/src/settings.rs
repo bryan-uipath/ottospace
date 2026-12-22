@@ -209,8 +209,8 @@ pub struct Settings {
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
     pub capture_key: Option<String>,
-    /// ⌘ tapped twice, alone, does what the return key does, from any app (`double_cmd`).
-    /// Default: true. False: no ⌘⌘, return or say (`ask`); for a tool of your own that uses ⌘⌘.
+    /// ⌘ tapped twice, alone, opens Ask (say anything), from any app (`double_cmd`). Default: true.
+    /// False: no ⌘⌘; for a tool of your own that uses ⌘⌘.
     #[serde(default)]
     pub return_double_cmd: Option<bool>,
     /// Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping
@@ -1888,7 +1888,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
