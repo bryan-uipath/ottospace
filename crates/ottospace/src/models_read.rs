@@ -46,8 +46,9 @@ impl Workspace {
     }
 }
 
-/// `runner`'s models, as its CLI lists them. `None`: not started, or no answer in time.
-fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<String>> {
+/// `runner`'s models, as its CLI lists them, each with its effort levels. `None`: not started, or
+/// no answer in time.
+fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::agents::Found>> {
     let ask = ottospace_agents::models_ask(runner);
     let mut run = if std::env::var_os("OTTOSPACE_E2E").is_some() {
         // Never the user's CLI: the stand-in, given the CLI's arguments.

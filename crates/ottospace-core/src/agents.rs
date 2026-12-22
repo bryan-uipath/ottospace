@@ -2,7 +2,7 @@
 //! `codex-gpt-6-astra`), or a saved agent. `read` is the one reading of a tag; `resolve` reads a
 //! saved agent's too.
 
-use crate::runner::{Instructions, Introduced, McpAttach, RunnerId, SessionId};
+use crate::runner::{EffortArg, Instructions, Introduced, McpAttach, RunnerId, SessionId};
 use crate::settings::AgentModels;
 use std::collections::BTreeMap;
 
@@ -14,6 +14,8 @@ pub const MAX_MODEL: usize = 64;
 pub struct Models {
     pub claude: Vec<String>,
     pub codex: Vec<String>,
+    /// The effort levels each model its CLI listed takes (`Found`): none, it takes none.
+    pub efforts: BTreeMap<(RunnerId, String), Vec<String>>,
 }
 
 impl Default for Models {
@@ -22,18 +24,37 @@ impl Default for Models {
     }
 }
 
+/// A model a runner's CLI listed, and the effort levels it takes (none: it takes none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub id: String,
+    pub efforts: Vec<String>,
+}
+
+/// A test's model, with no levels listed.
+#[cfg(test)]
+impl From<&str> for Found {
+    fn from(id: &str) -> Self {
+        Found { id: id.into(), efforts: Vec::new() }
+    }
+}
+
 impl Models {
     /// Each runner's list: the settings' (`agent_models`), else what its CLI said (`found`), else
     /// its spec's. Only ids that are names (`is_name`) count.
-    pub fn with(settings: Option<&AgentModels>, found: &BTreeMap<RunnerId, Vec<String>>) -> Self {
-        let pick = |runner: RunnerId, named: Option<&Vec<String>>| match named.or(found.get(&runner)) {
-            Some(ids) => ids.iter().filter(|id| is_name(id)).cloned().collect(),
+    pub fn with(settings: Option<&AgentModels>, found: &BTreeMap<RunnerId, Vec<Found>>) -> Self {
+        let read = |runner: RunnerId| found.get(&runner).map(|list| list.iter().map(|f| f.id.clone()).collect());
+        let pick = |runner: RunnerId, named: Option<&Vec<String>>| match named.cloned().or(read(runner)) {
+            Some(ids) => ids.into_iter().filter(|id| is_name(id)).collect(),
             None => runner.spec().models.iter().map(|id| id.to_string()).collect(),
         };
         let settings = settings.cloned().unwrap_or_default();
+        let efforts =
+            found.iter().flat_map(|(runner, list)| list.iter().map(|f| ((*runner, f.id.clone()), f.efforts.clone())));
         Self {
             claude: pick(RunnerId::Claude, settings.claude.as_ref()),
             codex: pick(RunnerId::Codex, settings.codex.as_ref()),
+            efforts: efforts.collect(),
         }
     }
 
@@ -43,20 +64,110 @@ impl Models {
             RunnerId::Codex => &self.codex,
         }
     }
+
+    /// The effort levels `runner` on `model` takes: its CLI's list for it, else its spec's (`None`,
+    /// the CLI's own default model, too). Empty: none.
+    pub fn levels(&self, runner: RunnerId, model: Option<&str>) -> Vec<String> {
+        let listed = model.and_then(|id| self.efforts.get(&(runner, id.to_string())));
+        let spec = runner.spec().effort.iter().flat_map(|effort| effort.levels.iter().map(|level| level.to_string()));
+        listed.cloned().unwrap_or_else(|| spec.collect())
+    }
 }
 
 /// The most models a CLI's list keeps (`Action::ModelsRead`).
 pub(crate) const MAX_FOUND: usize = 32;
 
-/// A CLI's list as kept: its names (`is_name`), each once, at most `MAX_FOUND`.
-pub(crate) fn found(ids: Vec<String>) -> Vec<String> {
-    let mut kept: Vec<String> = Vec::new();
-    for id in ids.into_iter().filter(|id| is_name(id)) {
-        if kept.len() < MAX_FOUND && !kept.contains(&id) {
-            kept.push(id);
+/// The most effort levels a model's list keeps.
+pub(crate) const MAX_LEVELS: usize = 8;
+
+/// A CLI's list as kept: its names (`is_name`), each once, at most `MAX_FOUND`; each one's levels
+/// effort names (`is_effort`), each once, at most `MAX_LEVELS`.
+pub(crate) fn found(list: Vec<Found>) -> Vec<Found> {
+    let mut kept: Vec<Found> = Vec::new();
+    for Found { id, efforts } in list.into_iter().filter(|f| is_name(&f.id)) {
+        if kept.len() < MAX_FOUND && !kept.iter().any(|f| f.id == id) {
+            let mut levels: Vec<String> = Vec::new();
+            for level in efforts.into_iter().filter(|level| is_effort(level)) {
+                if levels.len() < MAX_LEVELS && !levels.contains(&level) {
+                    levels.push(level);
+                }
+            }
+            kept.push(Found { id, efforts: levels });
         }
     }
     kept
+}
+
+/// The longest effort level's name.
+pub const MAX_EFFORT: usize = 16;
+
+/// True if `level` can be an effort level: small letters alone, at most `MAX_EFFORT` (`high`,
+/// `xhigh`). Never an option, so it goes in argv as is.
+pub fn is_effort(level: &str) -> bool {
+    (1..=MAX_EFFORT).contains(&level.len()) && level.chars().all(|c| c.is_ascii_lowercase())
+}
+
+/// True if `level` is a runner's built-in level (`RunnerSpec::effort`): what a typed tag may end in,
+/// so a slip (`@claude@hihg`) or a name's own `@` (`ana@work`) is no level.
+pub fn known_effort(level: &str) -> bool {
+    RunnerId::ALL.iter().filter_map(|runner| runner.spec().effort).any(|effort| effort.levels.contains(&level))
+}
+
+/// A tag's name and its effort: `claude-opus-5-6@high` → (`claude-opus-5-6`, `high`), as ottobot's
+/// `runner/model@effort`. A tail that is no known level stays in the name.
+pub fn split(tag: &str) -> (&str, Option<&str>) {
+    split_by(tag, known_effort)
+}
+
+/// As `split`, for a file's `runner/model@effort`, where `@` is always the level's: any level
+/// name (`ultra`, a CLI's own), checked against its model's at the start.
+pub fn split_file(tag: &str) -> (&str, Option<&str>) {
+    split_by(tag, is_effort)
+}
+
+fn split_by(tag: &str, level_ok: fn(&str) -> bool) -> (&str, Option<&str>) {
+    match tag.rsplit_once('@') {
+        Some((name, level)) if !name.is_empty() && level_ok(level) => (name, Some(level)),
+        _ => (tag, None),
+    }
+}
+
+/// The arguments that run `runner` at `effort` (`RunnerSpec::effort`): `--effort high`, `-c
+/// model_reasoning_effort="high"`. None for a runner that takes none or a word no level is.
+pub fn effort_args(runner: RunnerId, effort: Option<&str>) -> Vec<String> {
+    let (Some(spec), Some(level)) = (runner.spec().effort, effort.filter(|level| is_effort(level))) else {
+        return Vec::new();
+    };
+    match spec.arg {
+        EffortArg::Flag(flag) => vec![flag.to_string(), level.to_string()],
+        EffortArg::Config { flag, key } => vec![flag.to_string(), format!("{key}=\"{level}\"")],
+    }
+}
+
+/// The effort a task's agent `name` starts at: the task's own pick (`picked`), else its saved
+/// agent's `effort:`, else the worker's (`default_effort`) where it starts the worker's runner;
+/// only a level its runner and model take (`Models::levels`). `None`: the CLI's own.
+pub fn effort(
+    name: &str,
+    picked: Option<&str>,
+    default: &str,
+    default_effort: Option<&str>,
+    models: &Models,
+    saved: &[Saved],
+) -> Option<String> {
+    let agent = resolve(name, models, saved);
+    let runner = agent.runner?;
+    let worker = resolve(default, models, saved);
+    let worker_effort = default_effort.filter(|_| worker.runner == Some(runner));
+    // As it starts: a bare runner on the worker's model (`launch`).
+    let model = agent.model.or(worker.model.filter(|_| worker.runner == Some(runner)));
+    // The first its model takes: a pick left from another agent gives way to this one's own.
+    let levels = models.levels(runner, model.as_deref());
+    [picked, agent.effort.as_deref(), worker_effort]
+        .into_iter()
+        .flatten()
+        .find(|level| levels.iter().any(|l| l == level))
+        .map(String::from)
 }
 
 /// True if `id` can be a model's id: letters, digits, and `.`, `-` or `_` between them one at a
@@ -85,6 +196,8 @@ pub struct Agent {
     pub runner: Option<RunnerId>,
     /// As the runner's CLI takes it. `None`: the runner's own default.
     pub model: Option<String>,
+    /// A saved agent's `effort:`. `None`: none named.
+    pub effort: Option<String>,
 }
 
 /// A runner and a model typed outright, listed or not: `codex-gpt-7` → (`codex`, `gpt-7`).
@@ -102,13 +215,17 @@ pub fn typed(name: &str) -> Option<(RunnerId, &str)> {
 pub fn read(name: &str, models: &Models) -> Agent {
     for runner in RunnerId::ALL {
         if name.eq_ignore_ascii_case(runner.name()) {
-            return Agent { runner: Some(runner), model: None };
+            return Agent { runner: Some(runner), model: None, effort: None };
         }
         if let Some(id) = models.of(runner).iter().find(|id| tag(runner, id).eq_ignore_ascii_case(name)) {
-            return Agent { runner: Some(runner), model: Some(id.clone()) };
+            return Agent { runner: Some(runner), model: Some(id.clone()), effort: None };
         }
     }
-    typed(name).map_or_else(Agent::default, |(runner, id)| Agent { runner: Some(runner), model: Some(id.into()) })
+    typed(name).map_or_else(Agent::default, |(runner, id)| Agent {
+        runner: Some(runner),
+        model: Some(id.into()),
+        effort: None,
+    })
 }
 
 /// A saved agent, `~/.ottospace/agents/<name>.md`: the runner and model it starts, and its file's
@@ -120,6 +237,8 @@ pub struct Saved {
     pub file: String,
     pub runner: Option<RunnerId>,
     pub model: Option<String>,
+    /// Its `effort:`, else its `model:`'s `@effort` (`claude/opus@high`).
+    pub effort: Option<String>,
     pub instructions: String,
 }
 
@@ -139,7 +258,8 @@ impl Saved {
         // An alias no tag names (`haiku`, `claude/opus`): kept for `--model`, not the runner's default.
         let model = model.or_else(|| alias(runner?, model_text?));
         let file = format!("{name}.md");
-        Saved { name, file, runner, model, instructions: instructions.trim().to_string() }
+        let effort = model_text.and_then(model_effort);
+        Saved { name, file, runner, model, effort, instructions: instructions.trim().to_string() }
     }
 }
 
@@ -250,6 +370,11 @@ pub fn model_tag(runner: Option<&str>, model: Option<&str>) -> Option<String> {
     Some(if named && typed(&tag).is_some() { tag } else { runner.name().into() })
 }
 
+/// ottobot's `model:` text's first candidate's effort: `claude/opus@high | codex` → `high`.
+pub fn model_effort(model: &str) -> Option<String> {
+    split_file(model.split('|').next()?.trim()).1.map(String::from)
+}
+
 /// ottobot's `model:` text's first candidate, its effort dropped: `codex/gpt-6-astra@high |
 /// claude` → `codex/gpt-6-astra`.
 fn candidate(model: &str) -> Option<&str> {
@@ -262,7 +387,7 @@ fn candidate(model: &str) -> Option<&str> {
 pub fn resolve(name: &str, models: &Models, saved: &[Saved]) -> Agent {
     let agent = read(name, models);
     match (&agent.runner, find(name, saved)) {
-        (None, Some(found)) => Agent { runner: found.runner, model: found.model.clone() },
+        (None, Some(found)) => Agent { runner: found.runner, model: found.model.clone(), effort: found.effort.clone() },
         _ => agent,
     }
 }
@@ -326,6 +451,8 @@ pub struct Launch {
     pub bypass: bool,
     /// A saved agent's instructions: given where its runner takes them (`run_args`).
     pub instructions: Option<String>,
+    /// Its effort level (`effort`): `None`, the CLI's own.
+    pub effort: Option<String>,
 }
 
 /// How a task's agent comes up in its conversation.
@@ -333,8 +460,9 @@ pub struct Launch {
 pub enum Start {
     /// A new session, asked the task.
     New(Launch),
-    /// The session the task already has, gone on with; on `model` if the user picked one.
-    Resume { runner: RunnerId, session: String, model: Option<String> },
+    /// The session the task already has, gone on with; on `model` if the user picked one, at
+    /// `effort` as it started.
+    Resume { runner: RunnerId, session: String, model: Option<String>, effort: Option<String> },
 }
 
 /// Why a client's `AgentDraft` is refused.
@@ -398,7 +526,7 @@ pub const USERS_ALONE: &str = "only the user starts or stops a task's agent";
 /// instructions. `None`: a saved agent whose file names no runner; nothing is started for it.
 pub fn launch(tag: Option<&str>, default: &str, models: &Models, saved: &[Saved], title: String) -> Option<Launch> {
     let name = tag.unwrap_or(default);
-    let Agent { runner, model } = resolve(name, models, saved);
+    let Agent { runner, model, .. } = resolve(name, models, saved);
     let instructions = instructions(name, models, saved).map(str::to_string);
     // A bare runner takes the default's model when the default is that runner's: `@claude` with
     // `default_agent` `claude-opus-5-5` starts Opus, not the CLI's own default; a saved default's too.
@@ -415,6 +543,7 @@ pub fn launch(tag: Option<&str>, default: &str, models: &Models, saved: &[Saved]
         images: Vec::new(),
         bypass: false,
         instructions,
+        effort: None,
     })
 }
 
@@ -442,6 +571,7 @@ impl Launch {
             return None;
         }
         let model = self.model.iter().flat_map(|id| [cli.model_flag.to_string(), id.clone()]);
+        let model = model.chain(effort_args(self.runner, self.effort.as_deref()));
         let flag = match cli.session {
             SessionId::Chosen { flag } => Some(flag),
             SessionId::Found { .. } => None,
@@ -455,11 +585,18 @@ impl Launch {
 }
 
 /// What goes on with a runner's session: `claude --resume <id>`, `codex resume <id>`, with
-/// `--model <id>` for a model the user picked, then `added`: a task's `run_args` (a system prompt is the run's: given again), nothing for a session
+/// `--model <id>` for a model the user picked and its `effort_args`, then `added`: a task's `run_args` (a system prompt is the run's: given again), nothing for a session
 /// that is no task's, the user's own. `None`: the id is not a UUID.
-pub fn resume(runner: RunnerId, session: &str, model: Option<&str>, added: Vec<String>) -> Option<Command> {
+pub fn resume(
+    runner: RunnerId,
+    session: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    added: Vec<String>,
+) -> Option<Command> {
     let cli = &runner.spec().terminal;
     let model = model.filter(|id| is_name(id)).into_iter().flat_map(|id| [cli.model_flag.to_string(), id.to_string()]);
+    let model = model.chain(effort_args(runner, effort));
     let args = [cli.resume.to_string(), session.to_string()].into_iter().chain(model).chain(added).collect();
     is_uuid(session).then(|| Command { program: cli.program, args })
 }
@@ -540,6 +677,14 @@ impl Start {
         match self {
             Start::New(launch) => launch.runner,
             Start::Resume { runner, .. } => *runner,
+        }
+    }
+
+    /// Its effort's arguments (`effort_args`), for a structured run.
+    pub fn effort_args(&self) -> Vec<String> {
+        match self {
+            Start::New(launch) => effort_args(launch.runner, launch.effort.as_deref()),
+            Start::Resume { runner, effort, .. } => effort_args(*runner, effort.as_deref()),
         }
     }
 }
@@ -871,7 +1016,7 @@ mod tests {
     }
 
     fn agent(runner: &str, model: Option<&str>) -> Agent {
-        Agent { runner: RunnerId::named(runner), model: model.map(str::to_string) }
+        Agent { runner: RunnerId::named(runner), model: model.map(str::to_string), effort: None }
     }
 
     #[test]
@@ -930,11 +1075,16 @@ mod tests {
             Models::with(Some(&AgentModels { claude: Some(Vec::new()), codex: Some(Vec::new()) }), &BTreeMap::new());
         assert_eq!(names(&none, Vec::new()), ["claude", "codex"]);
         // Codex names a model after itself too.
-        let codex = Models { claude: Vec::new(), codex: list(&["codex-mini-latest", "gpt-6-codex"]) };
+        let codex =
+            Models { claude: Vec::new(), codex: list(&["codex-mini-latest", "gpt-6-codex"]), ..Models::default() };
         assert_eq!(names(&codex, Vec::new()), ["claude", "codex", "codex-mini-latest", "codex-gpt-6-codex"]);
         assert_eq!(read("codex-mini-latest", &codex), agent("codex", Some("codex-mini-latest")));
         // Every model that can be listed is a row that says so, however long its id.
-        let long = Models { claude: vec!["x".repeat(MAX_MODEL)], codex: vec![format!("codex-{}", "x".repeat(58))] };
+        let long = Models {
+            claude: vec!["x".repeat(MAX_MODEL)],
+            codex: vec![format!("codex-{}", "x".repeat(58))],
+            ..Models::default()
+        };
         assert_eq!(
             names(&long, Vec::new()).iter().map(|name| kind(name)).filter(|kind| kind.ends_with("model")).count(),
             2
@@ -945,14 +1095,90 @@ mod tests {
     /// the CLI's, then the built-in one.
     #[test]
     fn a_runners_models_are_the_settings_then_its_clis_then_its_own() {
-        let cli = BTreeMap::from([(RunnerId::Claude, list(&["claude-opus-5-6", "-x"]))]);
+        let cli = BTreeMap::from([(RunnerId::Claude, bare(&["claude-opus-5-6", "-x"]))]);
         let models = Models::with(None, &cli);
         assert_eq!((models.claude, models.codex), (list(&["claude-opus-5-6"]), Models::default().codex));
         let settings = AgentModels { claude: Some(list(&["opus"])), codex: None };
         assert_eq!(Models::with(Some(&settings), &cli).claude, list(&["opus"]));
         // A list is kept as names, each once, at most `MAX_FOUND`.
-        let many = (0..40).map(|n| format!("m{n}")).chain(list(&["m1", "a b", ""]));
-        assert_eq!(found(many.collect()), (0..MAX_FOUND).map(|n| format!("m{n}")).collect::<Vec<_>>());
+        let many: Vec<String> = (0..40).map(|n| format!("m{n}")).chain(list(&["m1", "a b", ""])).collect();
+        let ids = |kept: Vec<Found>| kept.into_iter().map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(found(bare(&many.iter().map(String::as_str).collect::<Vec<_>>()))),
+            (0..MAX_FOUND).map(|n| format!("m{n}")).collect::<Vec<_>>()
+        );
+        // Levels as names, each once, at most `MAX_LEVELS`.
+        let odd = Found {
+            id: "m".into(),
+            efforts: list(&["high", "--x", "High", "high", "a", "b", "c", "d", "e", "f", "g", "h"]),
+        };
+        assert_eq!(found(vec![odd])[0].efforts, list(&["high", "a", "b", "c", "d", "e", "f", "g"]));
+    }
+
+    fn bare(ids: &[&str]) -> Vec<Found> {
+        ids.iter().map(|id| Found { id: id.to_string(), efforts: Vec::new() }).collect()
+    }
+
+    /// The owner: "specify effort … for runners + models that support it". `@claude-opus-5-6@high`.
+    #[test]
+    fn a_tag_carries_an_effort_and_each_runner_takes_it_its_way() {
+        assert_eq!(split("claude-opus-5-6@high"), ("claude-opus-5-6", Some("high")));
+        assert_eq!(split("claude@xhigh"), ("claude", Some("xhigh")));
+        // Only a runner's level: a slip, or a name's own `@`, is the name.
+        for plain in ["claude", "a@B", "@high", "a@--x", "a@", "claude@hihg", "ana@work"] {
+            assert_eq!(split(plain), (plain, None), "{plain}");
+        }
+        assert_eq!(effort_args(RunnerId::Claude, Some("high")), ["--effort", "high"]);
+        assert_eq!(effort_args(RunnerId::Codex, Some("high")), ["-c", r#"model_reasoning_effort="high""#]);
+        assert!(
+            effort_args(RunnerId::Claude, Some("--yolo")).is_empty() && effort_args(RunnerId::Claude, None).is_empty()
+        );
+        // On a launch, after the model; on a resume too.
+        let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let mut launch = launch(Some("claude-opus-5-5"), "claude", &Models::default(), &[], "x".into()).unwrap();
+        launch.effort = Some("max".into());
+        let args = launch.command(uuid, None, None).unwrap().args;
+        assert_eq!(&args[..4], ["--model", "claude-opus-5-5", "--effort", "max"]);
+        let resumed = resume(RunnerId::Codex, uuid, None, Some("low"), Vec::new()).unwrap().args;
+        assert_eq!(resumed, ["resume", uuid, "-c", r#"model_reasoning_effort="low""#]);
+    }
+
+    /// Bryan's precedence: the task's pick, its saved agent's `effort:`, the worker's, none; only a
+    /// level its model takes.
+    #[test]
+    fn an_effort_is_the_picks_then_the_saved_agents_then_the_workers() {
+        let found = BTreeMap::from([(
+            RunnerId::Claude,
+            vec![
+                Found { id: "claude-opus-5-6".into(), efforts: list(&["low", "high", "max"]) },
+                Found { id: "claude-haiku-5-5".into(), efforts: Vec::new() },
+            ],
+        )]);
+        let models = Models::with(None, &found);
+        let bob = Saved { effort: Some("low".into()), ..Saved::new("bob".into(), Some("claude"), None, "") };
+        let saved = [bob];
+        let effort = |name: &str, picked: Option<&str>, worker: &str, worker_effort: Option<&str>| {
+            super::effort(name, picked, worker, worker_effort, &models, &saved)
+        };
+        let opus = "claude-opus-5-6";
+        assert_eq!(effort(opus, Some("max"), opus, Some("high")).as_deref(), Some("max"));
+        assert_eq!(effort("bob", None, opus, Some("high")).as_deref(), Some("low"));
+        assert_eq!(effort(opus, None, opus, Some("high")).as_deref(), Some("high"));
+        assert_eq!(effort(opus, None, opus, None), None);
+        // A level its model does not take, or a model that takes none: the CLI's own.
+        assert_eq!(effort(opus, Some("xhigh"), opus, None), None);
+        // A pick its model does not take gives way to the agent's own, then the worker's.
+        assert_eq!(effort("bob", Some("xhigh"), opus, None).as_deref(), Some("low"));
+        assert_eq!(effort(opus, Some("xhigh"), opus, Some("high")).as_deref(), Some("high"));
+        assert_eq!(effort("claude-haiku-5-5", Some("high"), opus, None), None);
+        // The worker's effort is for its runner: Codex keeps its own.
+        assert_eq!(effort("codex", None, opus, Some("high")), None);
+        assert_eq!(effort("codex", Some("high"), opus, None).as_deref(), Some("high"));
+        // A model no CLI listed: its runner's built-in levels.
+        assert_eq!(effort("claude-next-9", Some("xhigh"), opus, None).as_deref(), Some("xhigh"));
+        assert_eq!(model_effort("claude/opus@high | codex"), Some("high".into()));
+        assert_eq!(model_effort("codex/gpt-6-astra@ultra"), Some("ultra".into()));
+        assert_eq!(Saved::new("dee".into(), None, Some("claude/opus@xhigh"), "").effort.as_deref(), Some("xhigh"));
     }
 
     #[test]
@@ -1018,10 +1244,11 @@ mod tests {
             images: Vec::new(),
             bypass: false,
             instructions: None,
+            effort: None,
         };
         for id in ["", "--resume", "8f14e45f-ceea-467f-a8d3-0242ac13000", "8f14e45f-ceea-467f-a8d3-0242ac13000g"] {
             assert_eq!(
-                (ask.command(id, None, None), resume(RunnerId::Claude, id, None, Vec::new())),
+                (ask.command(id, None, None), resume(RunnerId::Claude, id, None, None, Vec::new())),
                 (None, None),
                 "{id}"
             );
@@ -1038,7 +1265,7 @@ mod tests {
         // Going on with a session: its id and nothing of the task.
         let args = |runner: Option<RunnerId>| {
             runner
-                .and_then(|r| resume(r, uuid, None, Vec::new()))
+                .and_then(|r| resume(r, uuid, None, None, Vec::new()))
                 .map(|command| (command.program, command.args.join(" ")))
         };
         assert_eq!(args(RunnerId::named("claude")), Some(("claude", format!("--resume {uuid}"))));
@@ -1222,15 +1449,16 @@ mod tests {
         let launch = launch(Some("claude"), "claude", &Models::default(), &[], "fix it".into()).unwrap();
         let args = launch.command(uuid, None, Some(&server)).unwrap().args;
         assert_eq!((&args[2..6], &args[6]), (&claude[..], &"--".to_string()));
-        let resumed = resume(RunnerId::Codex, uuid, None, run_args(RunnerId::Codex, Some(&server), None)).unwrap().args;
+        let resumed =
+            resume(RunnerId::Codex, uuid, None, None, run_args(RunnerId::Codex, Some(&server), None)).unwrap().args;
         assert_eq!(resumed, [vec!["resume".into(), uuid.into()], codex].concat());
         // A task's resumed with no server (a path that is not text): told again, in its system prompt.
-        let alone = resume(RunnerId::Claude, uuid, None, run_args(RunnerId::Claude, None, None)).unwrap().args;
+        let alone = resume(RunnerId::Claude, uuid, None, None, run_args(RunnerId::Claude, None, None)).unwrap().args;
         assert_eq!(alone, ["--resume", uuid, "--append-system-prompt", &guidance(false)]);
         // A model the user picked: right after the session, before the run's own flags.
-        let picked = resume(RunnerId::Claude, uuid, Some("claude-haiku-5-5"), Vec::new()).unwrap().args;
+        let picked = resume(RunnerId::Claude, uuid, Some("claude-haiku-5-5"), None, Vec::new()).unwrap().args;
         assert_eq!(picked, ["--resume", uuid, "--model", "claude-haiku-5-5"]);
-        assert_eq!(resume(RunnerId::Codex, uuid, Some("--x"), Vec::new()).unwrap().args, ["resume", uuid]);
+        assert_eq!(resume(RunnerId::Codex, uuid, Some("--x"), None, Vec::new()).unwrap().args, ["resume", uuid]);
     }
 
     #[test]

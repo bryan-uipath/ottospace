@@ -114,8 +114,8 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page, or local file, in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>`. A page on this Mac (`https://localhost`, `*.localhost`, `127.x`, `[::1]`) loads with a certificate no one trusts (a dev server's self-signed one) where the pane was sent (your address, a task's `web_go` or `web_open`) or from a page on this Mac; a page from elsewhere never takes it, or a form, to one. Chromium keeps that pass for the host and certificate in the profile, so the page's requests to it load too; another self-signed server it calls (an API, a WebSocket) is refused unless opened once the same way. Anywhere else Chromium refuses the certificate |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
-| ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
-| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc, the pill's × or ⌘⌘ closes it without dropping the ask: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. In the web build the card itself is the dispatch slip (Heard, Will do with its trust tags, the held words with Send and Drop, the outcome), and the task it went on in shows the same first in its conversation, each line tagged Look, Arrange, Send or Held, folding to one row once seen; a snooze leaves one line with Undo. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
+| F18 | From any app: take the keyboard back and bring ottospace forward (a click on ottospace does too) |
+| ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask; Esc cancels. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. While the dispatcher answers, the card is a one-line pill: `Asking the dispatcher…` and its seconds; the answer shows under `You said: …`. Esc, the pill's × or ⌘⌘ closes it without dropping the ask: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. In the web build the card itself is the dispatch slip (Heard, Will do with its trust tags, the held words with Send and Drop, the outcome), and the task it went on in shows the same first in its conversation, each line tagged Look, Arrange, Send or Held, folding to one row once seen; a snooze leaves one line with Undo. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens |
 | ⌘T | New tab in the focused pane, empty: ⌘E picks what goes in it; what the pane showed is kept behind it. On Welcome: a new, empty workspace |
 | ⌘1 … ⌘9 | Select a tab of the focused pane |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the focused pane |
@@ -763,10 +763,19 @@ review the export PR >canvas-app @codex $code-review /src/export
   `-`, `_`) is a runner and a model, kept as typed. So a saved agent whose file is named as a
   runner, or `claude-…` or `codex-…`, is not offered: the name means the runner or its model.
   Name saved agents otherwise.
+- **An effort.** `@claude-opus-5-6@high`, `@codex-gpt-6-astra@high`, `@claude@high`: the agent
+  starts at that effort level (Claude Code's `--effort`, Codex's `-c model_reasoning_effort`), and a
+  resume keeps it. A typed level is one of `low`, `medium`, `high`, `xhigh`, `max`; another word
+  stays in the name. A worker's task (`%`) takes none: its CLI's own. Its picker sits beside the agent's while its model takes levels, offering only
+  those its CLI lists for it (else Claude's `low` to `max`, Codex's `low` to `high`). Else a saved
+  agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
+  In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
+  it at once, a running one from its next start.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
-  `codex`) and `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, effort dropped;
+  `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
-  `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file), its
+  `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
+  `effort:` (`high`; it wins over the model's `@high`), its
   body the agent's instructions. One named `briefer` runs ottospace's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
   ottospace itself (a remote device's say, dictation's commands) in place of `summarize.model` and
@@ -1535,16 +1544,17 @@ lists and a new window would be offered: a standard window, a dialog or a panel 
 
 ## The return key
 
-The return key works while any app is frontmost. Tap ⌘ twice, alone: either ⌘ key, each press
-under 250 ms, the second within 300 ms of the first's release, and no other key, modifier or mouse
-button in between. ⌘ held, ⌘C, ⌘Tab, ⌘-click and ⌘⇧ do not count. While ottospace itself has the
-keyboard, ⌘⌘ does nothing. ottospace hears only the modifier keys' changes (never which key you
-type), cannot change or stop them, and uses the Accessibility access ottospace already has. A key or
-mouse button held, or Caps Lock toggled, between the taps spoils them. `"return_double_cmd": false`
-turns it off, e.g. for another tool that uses ⌘⌘. With the `ask` flag on, ⌘⌘ says anything instead
-(also in ottospace's own window): Ask listens, and ⌘⌘ again asks what you said; F18 still returns.
+The return key works while any app is frontmost: F18, or a click on ottospace itself.
 
-F18 works too. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
+⌘ tapped twice, alone, opens Ask (say anything), from any app or ottospace's own window: Ask
+listens, and ⌘⌘ again asks what you said. Either ⌘ key, each press under 250 ms, the second within
+300 ms of the first's release, and no other key, modifier or mouse button in between. ⌘ held, ⌘C,
+⌘Tab, ⌘-click and ⌘⇧ do not count. ottospace hears only the modifier keys' changes (never which key
+you type), cannot change or stop them, and uses the Accessibility access ottospace already has. A
+key or mouse button held, or Caps Lock toggled, between the taps spoils them.
+`"return_double_cmd": false` turns ⌘⌘ off, e.g. for another tool that uses it.
+
+F18 is the return key. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
 holds the key, ottospace logs that and runs without it. The status bar names the keys in use. Most
 keyboards have no F18: `"return_caps_lock": true` makes Caps Lock the return key while ottospace
 runs. At start ottospace adds one entry to macOS's key mapping (`hidutil`'s `UserKeyMapping`),
@@ -1693,7 +1703,7 @@ first. Again while that tab is open brings it forward; quitting the editor close
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
 the editor running again ([Restoring the layout](#restoring-the-layout)).
 
-A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
+A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
 
 ```json
@@ -1743,6 +1753,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
 | `account_switch` | What picks the account a runner's agent starts on, if you have more than one: shell text put before its command (`agent_commands`' or the program) at every start, `{"claude": "ja"}` runs `ja claude`. With it, a turn your account's usage limit refused offers Try another account: the same chat in a new process, the switch run again. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: one account |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`), a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`), or a saved agent (`bob`: its file's runner, model and instructions; with no such file, or one that names no runner, nothing starts and the conversation says why). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it (a saved agent once its file names a runner). A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
+| `default_effort` | The worker's effort level (`low`, `medium`, `high`, `xhigh`, `max`; small letters): a task on the `default_agent`'s runner with no `@agent@level`, picked level or saved agent's `effort:` starts at it. Shown beside the worker's model in Agents. Passed only where its model takes it; none: the CLI's own | none |
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
 | `agent_mode` | The level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
 | `web_profiles` | Per web profile, what agents may do with its logins: `{"default": {"agents": "act", "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents` (`off`, `see`, `act`) is the most its panes are granted, whatever the robot says; `off` also hides the profile from agents. `devtools` (`off`, `local`: pages on this Mac, `on`): where a task's `web_eval` runs script (with See and act). `reach` (`public`: the internet; `local`: also this Mac, a dev server; `network`: also the local network, another machine or a VM, and any machine that answers, a cloud host's own services included): where a task's `web_go` and `web_open` may send its pages, checked before it goes (a name looked up too, at every reach), and each step after while a task holds the page (a redirect, a script's, the task's click; never yours, but a click in a page a task ran script in): one past it is stopped and the page stays. A response from past it (a name that answered from the local network when fetched: rebinding) leaves the page for a blank one. Never at any reach: unspecified (`0.0.0.0`), multicast, broadcast, a cloud metadata service (`169.254.169.254`). `workspace` lists the reach that holds (`web_go_loopback: false`: `public`). `about`: your words, listed to agents in `workspace`. A key is a profile's name, any case; two for one profile: the stricter. Named but unreadable at start, or the file no JSON object then but naming `web_profiles`: every profile Off until fixed. Never given to a client (`settings`) | `default`: `act`, `local`; another: `act`, `off`; every `reach` `local` |
@@ -1763,7 +1774,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
-| `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)); with `ask` on, it says anything instead. `false`: no ⌘⌘, only F18. Read at start | `true` |
+| `return_double_cmd` | ⌘ tapped twice, alone, opens Ask (say anything) from any app ([the return key](#the-return-key)). `false`: no ⌘⌘. Read at start | `true` |
 | `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
 | `hide_dock` | The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, so it never shows. Your own Dock settings are kept in `dock.json` and put back at quit, or at the next start after a crash. Restarts the Dock at start and quit. Read at start | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
@@ -1813,7 +1824,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
-| `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once, anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
@@ -1822,7 +1832,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 
-- Agents: the section (after Tasks) lists the worker (`default_agent`),
+- Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
   briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
@@ -1956,8 +1966,13 @@ ottospace says of a run and then the file's body, started in its conversation as
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
 `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
-runs Claude's default model, and an ottobot alias (`investigate`) the default agent. A saved
-agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`). A run asks
+runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
+the worker: `default_agent` as it is at the run, one place to change them all. A saved
+agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
+Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
+claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
+saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
+(claude-opus-5-6) · effort high`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed

@@ -149,7 +149,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     compose_status: null,
     compose_images: 0,
     compose_hint: null,
-    compose_choices: { project: null, place: "app · main", agent: "claude", default: true, when: null },
+    compose_choices: { project: null, place: "app · main", agent: "claude", default: true, when: null, effort: "high effort" },
     compose_picker: null,
     quick_project: null,
     compose_worktree: null,

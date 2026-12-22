@@ -654,12 +654,12 @@
     return d;
   }
 
-  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
-  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
+  // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
     const d = el("div", "c8-menu c8-up");
     const h = el("div", "h");
-    h.appendChild(el("span", null, "Model"));
+    h.appendChild(el("span", null, m.head));
     d.appendChild(h);
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
@@ -973,7 +973,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts" };
+  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -1031,7 +1031,7 @@
       const p = ctl(el("span", "pick" + cls), id);
       // The clock's mark is a clock, never typed.
       if (mark === "~") p.appendChild(icon("clock", "m ti"));
-      else if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      else if (mark && mark !== "!") p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
@@ -1102,7 +1102,9 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
-    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
+    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);

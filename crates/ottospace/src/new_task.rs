@@ -449,12 +449,13 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '~'), cx));
+        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '!' | '~'), cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
             '>' => "Repository · type >",
             '~' => "When it starts",
+            '!' => "Effort · type @agent@high",
             _ => "Agent · type @",
         };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
@@ -559,8 +560,9 @@ impl Workspace {
     fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let choices = self.model.compose_choices()?;
         let agent = self.picker('@', choices.agent.to_string(), cx);
+        let effort = choices.effort.map(|effort| self.picker('!', effort, cx));
         let when = choices.when.map(|when| self.picker('~', when, cx));
-        Some(div().flex().items_center().gap_1().child(agent).children(when).into_any_element())
+        Some(div().flex().items_center().gap_1().child(agent).children(effort).children(when).into_any_element())
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.

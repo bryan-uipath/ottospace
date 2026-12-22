@@ -244,8 +244,9 @@ rise's share as a uniform and each box's start as an instance value: nothing is 
 scene is made once (the picture's thread keeps the last). Frames measured offscreen: release at
 most 6 ms at 2,000 files and 8 ms at 20,000; a dev build 6 and 23 ms (load average 18 to 40).
 A frame of the rise rendered slower than 12 ms ends it for that city: its standing picture fades
-in over 250 ms instead. Reduce Motion: at once. No frames at rest (`counts.city_rise_frames`,
-`counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
+in over 250 ms instead. It plays once a folder, its clock from its first frame made (a slow layout
+uses up none of it; `counts.city_rises`). Reduce Motion: at once. No frames at rest
+(`counts.city_rise_frames`, `counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
 again paints its city at once, with no rise. `scripts/bench`: `city_2000_ms`, `city_20000_ms`.
 
 ## The camera (built by the user's pointer, slice 7; following navigation proposed)
