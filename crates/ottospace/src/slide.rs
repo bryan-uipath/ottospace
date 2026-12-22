@@ -6,13 +6,12 @@ use ottospace_core::Action;
 
 use crate::{Tooltip, Workspace, ui};
 
-/// The arrows: `|←` slides toward the left edge, `→|` toward the right.
-pub(crate) const LEFT: &str = "icons/slide-left.svg";
+/// The arrow `→|`: slides toward the right edge.
 pub(crate) const RIGHT: &str = "icons/slide-right.svg";
 /// The drawer's key, as its tooltip says.
 pub(crate) const DRAWER_KEY: &str = "⌘⇧R";
 /// The drawer pulled out over the panes, `|←`, and back, `|→`; its key.
-const PULL: &str = "icons/slide-left.svg";
+pub(crate) const PULL: &str = "icons/slide-left.svg";
 const PULL_BACK: &str = "icons/pull-back.svg";
 const PULL_KEY: &str = "⌘⌥R";
 
@@ -25,7 +24,7 @@ impl Workspace {
         (icon, key): (&'static str, &'static str),
         tip: &'static str,
     ) -> Stateful<Div> {
-        let tip: gpui::SharedString = if key.is_empty() { tip.into() } else { format!("{tip} · {key}").into() };
+        let tip: gpui::SharedString = format!("{tip} · {key}").into();
         ui::button(ElementId::Name(control.into()), ui::Button::Icon(icon), ui::State::Rest)
             .child(self.controls.mark(control))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))

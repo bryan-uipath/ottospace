@@ -684,7 +684,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     let r = otto.drawn();
     assert_eq!((r["state"]["sidebar"].clone(), r["drawer"]["transcript_left"].clone()), (Value::Null, json!(true)));
-    // Again: hidden; its ← too.
+    // Again: hidden.
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
@@ -713,7 +713,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
             .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
             .then_some(())
     });
-    otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
 }
 
@@ -25142,9 +25142,8 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
     assert_eq!(resumed["state"]["listen"]["status"], "on", "{resumed}");
     assert!(resumed["listen_lines"].as_array().unwrap().iter().any(|l| l["paused_ms"].is_u64()), "{resumed}");
 
-    // No × of its own: its collapse folds it into the left rail; the dot in the pane's header
-    // shows it again.
-    otto.user_click(at(otto.listen_rect("listen-collapse"), 0.5, 0.5));
+    // No × of its own: its rail icon folds it into the left rail; the dot in the pane's header shows it again.
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     let closed = otto.drawn();
     assert!(closed["listen_rects"].get("listen-view").is_none(), "{}", closed["listen_rects"]);
     otto.user_click(at(otto.listen_rect("listen-header:1"), 0.5, 0.5));
@@ -25428,7 +25427,7 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
         otto.user_click(at(otto.listen_rect("listen-back"), 0.5, 0.5));
     }
     // Put away, the file gone meanwhile, opened again: Today is read anew, not what it last listed.
-    otto.user_click(at(otto.listen_rect("listen-collapse"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     assert!(otto.drawn()["listen_rects"].get("listen-idle").is_none(), "{}", otto.drawn()["listen_rects"]);
     std::fs::remove_file(home.join("transcripts").join(&name)).unwrap();
     std::thread::sleep(Duration::from_millis(1_500));
@@ -25758,25 +25757,21 @@ fn in_a_narrow_sidebar_the_transcripts_time_stays_clear_of_the_meter() {
     otto.user_click(at(otto.control("rail:transcript"), 0.5, 0.5));
     otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
     otto.listen_hearing("speech");
-    // Left to right, apart: the time, the meter, Stop; the collapse arrow in the view.
+    // Left to right, apart: the time, the meter, Stop; the pin in the view.
     let apart = |o: &Otto| {
         let (clock, meter) = (o.listen_rect("listen-clock"), o.listen_rect("listen-hearing:speech"));
-        let (stop, view, collapse) =
-            (o.listen_rect("listen-stop:view"), o.listen_rect("listen-view"), o.listen_rect("listen-collapse"));
+        let (stop, view, pin) = (o.listen_rect("listen-stop:view"), o.listen_rect("listen-view"), o.control("bar:pin"));
         assert!(clock[0] + clock[2] <= meter[0] && meter[0] + meter[2] <= stop[0], "{clock:?} {meter:?} {stop:?}");
-        assert!(
-            collapse[2] >= 20.0 && collapse[0] + collapse[2] <= view[0] + view[2] + 1.0,
-            "{collapse:?} in {view:?}"
-        );
+        assert!(pin[2] >= 20.0 && pin[0] + pin[2] <= view[0] + view[2] + 1.0, "{pin:?} in {view:?}");
     };
     apart(&otto);
-    // Paused: the time, then ▶ where ⏸ was; the collapse arrow whole (a mark is cut to what shows).
+    // Paused: the time, then ▶ where ⏸ was; the pin whole (a mark is cut to what shows).
     otto.user_click(at(otto.listen_rect("listen-pause:view"), 0.5, 0.5));
     let (clock, resume) = (otto.listen_rect("listen-clock"), otto.listen_rect("listen-resume:view"));
-    let (view, collapse) = (otto.listen_rect("listen-view"), otto.listen_rect("listen-collapse"));
+    let (view, pin) = (otto.listen_rect("listen-view"), otto.control("bar:pin"));
     let stop = otto.listen_rect("listen-stop:view");
     assert!(clock[0] + clock[2] <= resume[0] && resume[0] + resume[2] <= stop[0], "{clock:?} {resume:?} {stop:?}");
-    assert!(collapse[2] >= 20.0 && collapse[0] + collapse[2] <= view[0] + view[2] + 1.0, "{collapse:?} in {view:?}");
+    assert!(pin[2] >= 20.0 && pin[0] + pin[2] <= view[0] + view[2] + 1.0, "{pin:?} in {view:?}");
     otto.user_click(at(resume, 0.5, 0.5));
     otto.listen_hearing("speech");
     // Dragged to its narrowest (200 pt): the meter's label and bars give way, the time stays.
