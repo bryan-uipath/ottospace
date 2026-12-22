@@ -90,6 +90,12 @@ jobs:
           { echo "## Bench"; echo; cat "$RUNNER_TEMP/bench/bench.md" 2>/dev/null || echo "No results: see the log."; } \
             >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      # On main, the long GIF on its own too: the bench above may stop before it gets there.
+      - name: A long GIF
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: |
+          scripts/bench --gif --bin "$RUNNER_TEMP/ottospace-after" --out "$RUNNER_TEMP/bench/gif"
+          { echo "## A long GIF"; echo; cat "$RUNNER_TEMP/bench/gif/bench.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

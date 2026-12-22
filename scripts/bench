@@ -735,19 +735,19 @@ def long_gif(binary):
         idle = usage(inst.proc.pid)
         start = time.perf_counter()
         inst.ok({"cmd": "open_file", "path": GIF})
-        inst.wait("the GIF read", lambda: read() not in (None, "reading"), timeout=60)
-        first, used = (time.perf_counter() - start) * 1000, usage(inst.proc.pid)
-        if read() != "picture":
-            return None
-        # Its first frames may come late, the decoder just started.
-        time.sleep(2)
         shown = lambda: inst.state()["counts"]["picture_frames"]
+        # Until it moves: its first frame may stand while the decoder starts.
+        inst.wait("the GIF playing", lambda: shown() or read() not in (None, "reading", "picture"), timeout=60, fail=False)
+        first, used = (time.perf_counter() - start) * 1000, usage(inst.proc.pid)
+        if not shown():
+            say(f"the long GIF never played: {read()}")
+            return None
         begin = trace_events(inst)[-1]["ms"]
         before, u0, since = shown(), usage(inst.proc.pid), time.perf_counter()
         time.sleep(GIF_S)
         frames, u1, wall = shown() - before, usage(inst.proc.pid), time.perf_counter() - since
         if not frames:
-            say("the long GIF opened and never moved")
+            say("the long GIF stopped")
             return None
         took = [e["took_ms"] for e in trace_events(inst) if e.get("ev") == "frame" and e["ms"] >= begin]
         return {"first_cpu_ms": (used["cpu_s"] - idle["cpu_s"]) * 1000, "first_ms": first,
@@ -759,14 +759,19 @@ def long_gif(binary):
 
 
 def gifs_of(sides):
-    """Each side's long GIF as metrics, each the median of `MOTION_RUNS` runs."""
+    """Each side's long GIF as metrics: the median of the runs it played in, and how many did."""
     say(f"a long GIF ({MOTION_RUNS} runs a side) ...")
     runs = {name: [] for name in sides}
     for i in range(MOTION_RUNS):
         for name in order_of(list(sides), i):
             runs[name].append(long_gif(sides[name]))
-    return {name: {f"gif_{key}": round(statistics.median(r[key] for r in rs), 1) for key in rs[0]} if all(rs) else {}
-            for name, rs in runs.items()}
+    out = {}
+    for name, rs in runs.items():
+        played = [r for r in rs if r]
+        out[name] = {"gif_played": len(played)}
+        if played:
+            out[name].update({f"gif_{key}": round(v, 1) for key, v in median_of(played).items()})
+    return out
 
 
 def stats(values):
@@ -947,7 +952,8 @@ ROWS = [
     ("editor_typing_p50_ms", "typing in a 2 MB Rust file: key to drawn, p50 (ms)"),
     ("editor_typing_p95_ms", "  p95 (ms)"),
     ("editor_typing_max_ms", "  max (ms)"),
-    ("gif_first_cpu_ms", "a long GIF: CPU until it plays (ms)"),
+    ("gif_played", f"a long GIF: runs it played in, of {MOTION_RUNS}"),
+    ("gif_first_cpu_ms", "  CPU until it plays (ms)"),
     ("gif_first_ms", "  opened to playing (ms)"),
     ("gif_frame_cpu_ms", "  CPU a frame shown (ms)"),
     ("gif_missed", f"  frames missed of {GIF_S * GIF_FPS} due"),
@@ -998,8 +1004,9 @@ def regressions(before, after, held):
     # A spin the base made and this side did not (no city, a failed spin): never a pass by absence.
     if "spin_9500_p99_ms" in before and "spin_9500_p99_ms" not in after:
         found.append("spin_9500: the base spun, this side did not")
-    if "gif_first_ms" in before and "gif_first_ms" not in after:
-        found.append("gif: the base played it, this side did not")
+    played, base = after.get("gif_played", 0), before.get("gif_played", 0)
+    if played < base:
+        found.append(f"gif: played in {played} of {MOTION_RUNS} runs, the base in {base}")
     for kind in ("typing", "typing_busy", "typing_full"):
         if f"{kind}_total_p99_ms" in before and f"{kind}_total_p99_ms" not in after:
             found.append(f"{kind}: the base timed it, this side did not (or its run failed)")
