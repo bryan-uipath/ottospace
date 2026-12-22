@@ -787,6 +787,15 @@ review the export PR >canvas-app @codex $code-review /src/export
   ---
   You are Bob. Review before you change anything.
   ```
+- **An agent's memory.** Each agent keeps notes across tasks in `~/.ottospace/agents/<name>.memory.md`
+  (the worker's `worker.memory.md`; the dispatcher and briefer keep none): `## General`, and a
+  section per repository (its folder's name). The agent saves them itself as it goes, through its
+  MCP tool `agent_memory`: a note (one line, up to 500 characters), a `key` that replaces that
+  note, or a key alone that forgets it; never by writing the file. A new session (not a resumed
+  one) is given the general notes and its repository's, the newest 8 KB of each, fenced in
+  `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
+  note a page it read planted must not command later tasks). Edit or delete any line yourself; the file is read every 2
+  seconds and holds at most 32 KB. A memory file is never read as an agent.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A

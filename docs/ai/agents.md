@@ -135,3 +135,16 @@ mediates them to one refined answer. Each agent's conversation is visible in the
 13. Later: a call view, as a video call's: every agent of a task in one place, a tile each in its
     colour (what it does now, its last words), and one line that talks to them all at once, or to
     one by its tile. Built on step 12's call and board.
+14. `feat(agents): each agent keeps its own memory`. Answers "each agent builds its own memory
+    store" (the user: general and per repository; saved by the agent itself). A markdown file per
+    agent beside its instructions, `~/.ottospace/agents/<name>.memory.md` (`worker.memory.md` for
+    the worker; the dispatcher and briefer keep none), `## General` and a `## <repo>` section per
+    repository. The agent saves, replaces (a `key`) or forgets a note through the MCP tool
+    `agent_memory` (`Action::AgentMemory`, its task's pass), never by writing the file; the shell
+    applies it to the file as it reads then, so the user's edits stay. A new session (not a resumed
+    one) is given the general notes and its repository's, newest first within 8 KB each, fenced in
+    `<memory>` in its first message, labelled data, never in its instructions (a security review: a
+    note planted by text the agent read must not become a later session's system prompt). The tool
+    is auto-approved (the user's choice: saved by itself); each save is a row of the conversation
+    and the file is the user's to read and edit. Never in the state. Next: a quiet "Remembered" row in the
+    conversation and a Memory word on the agent's row.

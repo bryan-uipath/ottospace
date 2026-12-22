@@ -75,6 +75,7 @@ import type {
   SessionHit,
   SessionSearchReply,
   TaskHandoffReply,
+  AgentMemoryReply,
   Filed,
   FiledRow,
   WorkspaceReply,
@@ -1293,6 +1294,14 @@ function handoffSeen(value: unknown, at: string): HandoffSeen {
     at: num(o.at, `${at}.at`),
     runner: orNull(str)(o.runner, `${at}.runner`),
     replaced: num(o.replaced, `${at}.replaced`),
+  };
+}
+
+export function agentMemoryReply(value: unknown): AgentMemoryReply {
+  const memory = fields(fields(value, "reply").memory, "memory");
+  return {
+    ok: true,
+    memory: { agent: str(memory.agent, "memory.agent"), section: str(memory.section, "memory.section") },
   };
 }
 

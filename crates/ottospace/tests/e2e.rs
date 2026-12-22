@@ -21781,6 +21781,51 @@ fn a_task_decision_carries_the_proof_it_names_and_the_users_click_opens_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `agent_memory` saves to the memory file of the agent of the task its pass names, general or its
+/// repository's section; the words are never in the state; a new task of that agent is given them,
+/// in its first message, never its instructions.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
+    let (root, record, env) = native_setup("memory", &[], &[("FAKE_SAY_PASS", "1")]);
+    let agents = root.join("home/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("bob.md"), "---\nrunner: claude\n---\nMade-up Bob.\n").unwrap();
+    let otto = launch_env("memory", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app @bob"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let save = |line: Value| otto.raw(&line.to_string());
+    assert_eq!(save(json!({"cmd": "agent_memory", "note": "no pass"}))["ok"], false);
+    let saved = save(json!({"cmd": "agent_memory", "pass": pass, "note": "terse PRs-7f3a", "key": "terse"}));
+    assert_eq!(saved["memory"], json!({"agent": "bob", "section": "General"}), "{saved}");
+    let saved = save(json!({"cmd": "agent_memory", "pass": pass, "note": "e2e needs a screen-7f3a", "scope": "repo"}));
+    assert_eq!(saved["memory"]["section"], "app", "{saved}");
+    assert_eq!(save(json!({"cmd": "agent_memory", "pass": pass, "note": "x", "key": "no spaces"}))["ok"], false);
+    let file = otto.wait_for("bob's memory", |_| std::fs::read_to_string(agents.join("bob.memory.md")).ok());
+    assert!(file.contains("## General\n\n- [terse] terse PRs-7f3a") && file.contains("## app\n\n- e2e"), "{file}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("7f3a"), "the words are never in the state");
+    // Bob's next task starts told it, after his instructions.
+    let _ = std::fs::remove_file(record.join("argv"));
+    let _ = std::fs::remove_file(record.join("stdin"));
+    otto.call(json!({"cmd": "task_new", "line": "second >app @bob"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(2);
+    let argv = otto.wait_for("its start", |_| std::fs::read_to_string(record.join("argv")).ok());
+    assert!(argv.contains("Made-up Bob.") && !argv.contains("7f3a"), "never in its instructions: {argv}");
+    let stdin = otto.wait_for("its first message", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("e2e needs a screen-7f3a"))
+    });
+    assert!(stdin.contains("<memory>") && stdin.contains("terse PRs-7f3a"), "{stdin}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `task_handoff` saves a checkpoint on the task its pass names alone; a second replaces the
 /// first; another task's agent neither reads nor writes it; the words are never in the state; it
 /// outlives a restart.

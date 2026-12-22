@@ -878,6 +878,32 @@
       }
     },
     {
+      "name": "agent_memory",
+      "description": "Your memory across tasks. Save as you go what a later task needs: the user's preferences and corrections, repo facts. Same key replaces; a key, no note, forgets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "max 500 chars"
+          },
+          "key": {
+            "type": "string",
+            "description": "short id"
+          },
+          "scope": {
+            "type": "string",
+            "description": "general|repo"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_evidence",
       "description": "Attach proof: before/after shots, test log, HTML diagram; none lists.",
       "inputSchema": {
