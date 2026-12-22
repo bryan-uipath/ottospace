@@ -237,18 +237,48 @@ impl Model {
     /// (`AgentDraft`), as if sent so: every rule about the box applies.
     pub(super) fn agent_open_route(&self, sent: super::Envelope) -> super::Envelope {
         match &sent.action {
-            Action::AgentOpen { name } if self.agents_dir.is_some() && self.agent_file(name).is_none() => {
+            Action::AgentOpen { name, memory: false }
+                if self.agents_dir.is_some() && self.agent_file(name).is_none() =>
+            {
                 Action::AgentDraft { name: Some(name.clone()) }.sent_by(sent.origin)
             }
             _ => sent,
         }
     }
 
+    /// The agent whose memory the row `key` (`Persona::key`) shows, as `memory_agent` names a
+    /// task's: a saved agent's own; the worker, its saved default, else `worker`. The dispatcher and
+    /// the briefer keep none.
+    pub fn memory_of_row(&self, key: &str) -> Option<String> {
+        let builtin = |name: &str| crate::agents::BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b));
+        let saved = |name: &str| {
+            self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name) && self.is_saved(&saved.name))
+        };
+        // As `memory_agent`: a saved built-in keeps none, one not saved is the worker's.
+        let own = |found: Option<&crate::agents::Saved>| match found {
+            Some(saved) if builtin(&saved.name) => None,
+            Some(saved) => Some(saved.name.clone()),
+            None => Some(WORKER.to_string()),
+        };
+        match key.strip_prefix('@') {
+            Some(name) => saved(name).and_then(|saved| own(Some(saved))),
+            None if key == WORKER => own(saved(self.default_agent())),
+            None => None,
+        }
+    }
+
     /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
-    /// in the tab already, focused); a built-in with no file has one written first.
-    pub(super) fn agent_open(&mut self, key: &str, effects: &mut Vec<Effect>) {
+    /// in the tab already, focused); a built-in with no file has one written first. `memory`: its
+    /// memory's file, a new one's heading written first if none.
+    pub(super) fn agent_open(&mut self, key: &str, memory: bool, effects: &mut Vec<Effect>) {
         let Some(dir) = self.agents_dir.clone() else { return };
-        let Some((file, seed)) = self.agent_file(key) else { return };
+        let found = match memory {
+            true => {
+                self.memory_of_row(key).map(|name| (crate::memory::file_of(&name), Some(crate::memory::seed(&name))))
+            }
+            false => self.agent_file(key),
+        };
+        let Some((file, seed)) = found else { return };
         let path = format!("{dir}/{file}");
         if let Some(text) = seed {
             effects.push(Effect::AgentSeed { path: path.clone(), text });
@@ -646,10 +676,10 @@ mod tests {
         let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
         m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
         // A client's ✎ opens nothing: it may write a file.
-        m.update(Action::AgentOpen { name: "@bob".into() }.sent_by(Origin::Socket));
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: false }.sent_by(Origin::Socket));
         assert!(m.viewers.is_empty());
         // Bob's file, its source: the frontmatter shows, and lines take comments.
-        m.update(Action::AgentOpen { name: "@bob".into() });
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: false });
         let pane = m.focused.unwrap_or_default();
         assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(crate::Kind::File { path: "/h/agents/bob.md".into() }));
         assert_eq!(m.viewers[&pane].shows, Shows::Code);
@@ -668,7 +698,7 @@ mod tests {
         m.update(Action::CloseCompose);
 
         // The briefer has no file: one is written as it runs now, then opened.
-        let effects = m.update(Action::AgentOpen { name: "briefer".into() });
+        let effects = m.update(Action::AgentOpen { name: "briefer".into(), memory: false });
         let seed = Effect::AgentSeed {
             path: "/h/agents/briefer.md".into(),
             // Its model the setting's: left out, so the setting still says it.
@@ -676,7 +706,7 @@ mod tests {
         };
         assert!(effects.contains(&seed), "{effects:?}");
         // The worker with no saved default has no file: the box for its draft.
-        m.update(Action::AgentOpen { name: "worker".into() });
+        m.update(Action::AgentOpen { name: "worker".into(), memory: false });
         assert_eq!(m.compose_agent.as_deref(), Some("worker"));
     }
 
@@ -690,18 +720,55 @@ mod tests {
         let shown = |m: &Model| m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
         let file = |path: &str| Some(crate::Kind::File { path: path.into() });
         // `worker.md`'s row is its own file; the built-in worker's (no saved default), the box.
-        m.update(Action::AgentOpen { name: "@worker".into() });
+        m.update(Action::AgentOpen { name: "@worker".into(), memory: false });
         assert_eq!(shown(&m), file("/h/agents/worker.md"));
-        m.update(Action::AgentOpen { name: "worker".into() });
+        m.update(Action::AgentOpen { name: "worker".into(), memory: false });
         assert_eq!(m.compose_agent.as_deref(), Some("worker"));
         m.update(Action::CloseCompose);
         // A file's name as found; a second ✎ focuses its viewer, no second one.
-        m.update(Action::AgentOpen { name: "@cy".into() });
+        m.update(Action::AgentOpen { name: "@cy".into(), memory: false });
         assert_eq!(shown(&m), file("/h/agents/Cy.MD"));
         let panes = m.panes.len();
-        m.update(Action::AgentOpen { name: "@worker".into() });
-        m.update(Action::AgentOpen { name: "@cy".into() });
+        m.update(Action::AgentOpen { name: "@worker".into(), memory: false });
+        m.update(Action::AgentOpen { name: "@cy".into(), memory: false });
         assert_eq!((shown(&m), m.panes.len()), (file("/h/agents/Cy.MD"), panes));
+    }
+
+    #[test]
+    fn memory_opens_its_agents_memory_as_its_source_written_first_if_none() {
+        let mut m = Model::default();
+        let saved =
+            vec![Saved::new("bob".into(), Some("codex"), None, ""), Saved::new("briefer".into(), None, None, "")];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        let open = |m: &mut Model, name: &str| m.update(Action::AgentOpen { name: name.into(), memory: true });
+        let shown = |m: &Model| m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
+        let file = |path: &str| Some(crate::Kind::File { path: path.into() });
+        // A client's opens nothing.
+        m.update(Action::AgentOpen { name: "@bob".into(), memory: true }.sent_by(Origin::Socket));
+        assert!(m.viewers.is_empty());
+        // Bob's: his memory's file, its heading written first if none, as its source.
+        let effects = open(&mut m, "@bob");
+        let seed = Effect::AgentSeed { path: "/h/agents/bob.memory.md".into(), text: crate::memory::seed("bob") };
+        assert!(effects.contains(&seed), "{effects:?}");
+        assert_eq!(shown(&m), file("/h/agents/bob.memory.md"));
+        assert_eq!(m.viewers[&m.focused.unwrap_or_default()].shows, crate::viewer::Shows::Code);
+        // The worker with no saved default: `worker.memory.md`, never the box for its draft.
+        open(&mut m, "worker");
+        assert_eq!((shown(&m), m.compose_agent.as_deref()), (file("/h/agents/worker.memory.md"), None));
+        // The dispatcher and the briefer keep none, a saved briefer either.
+        let panes = m.panes.len();
+        for name in ["briefer", "dispatcher", "@briefer", "@nobody"] {
+            assert!(open(&mut m, name).is_empty(), "{name}");
+        }
+        assert_eq!(m.panes.len(), panes);
+        // The worker's row is its default's: Bob's, or none for a saved built-in, as its tasks save.
+        let settings = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        settings(&mut m, r#"{"default_agent": "bob"}"#);
+        assert_eq!(m.memory_of_row("worker").as_deref(), Some("bob"));
+        settings(&mut m, r#"{"default_agent": "briefer"}"#);
+        assert_eq!(m.memory_of_row("worker"), None);
     }
 
     #[test]

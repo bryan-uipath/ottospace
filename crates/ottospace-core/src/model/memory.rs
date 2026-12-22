@@ -47,9 +47,19 @@ impl Model {
     /// The section of task `id`'s repository: a worktree's is its repository's, so a note made in
     /// one checkout reaches the others.
     fn memory_repo(&self, id: TaskId) -> Option<String> {
-        let path = self.tasks.get(id)?.repo.as_deref()?;
+        memory::repo_section(self.memory_owner(self.tasks.get(id)?.repo.as_deref()?))
+    }
+
+    /// The repository whose section a note from checkout `path` goes in: a worktree's owner.
+    fn memory_owner<'a>(&'a self, path: &'a str) -> &'a str {
         let owner = self.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == path));
-        memory::repo_section(owner.map_or(path, |repo| repo.path.as_str()))
+        owner.map_or(path, |repo| repo.path.as_str())
+    }
+
+    /// The name a memory row gives a note saved from checkout `path` (`memory::row`): its
+    /// section's repository's, `/code/app` for a worktree of it at `/wt/app/fix` → `app`.
+    pub fn memory_place<'a>(&'a self, path: &'a str) -> Option<&'a str> {
+        crate::marks::directory_name(self.memory_owner(path))
     }
 
     /// Task `id`'s agent's save, checked: where it goes and what, else why not. Whether its key is
@@ -123,6 +133,23 @@ mod tests {
         let text = crate::memory::apply(m.memory_text(&save.agent), &save.agent, &save.op).unwrap();
         m.update(Action::AgentMemory { id, text }.sent_by(Origin::Socket));
         save.path
+    }
+
+    /// A memory row names the repository whose section a note went in: a worktree's owner's.
+    #[test]
+    fn a_rows_place_is_its_sections_repository() {
+        let mut m = Model::default();
+        let worktree =
+            crate::repos::Worktree { name: "fix".into(), path: "/wt/app/fix".into(), branch: None, locked: false };
+        let app = crate::repos::Repo {
+            name: "app".into(),
+            path: "/code/app".into(),
+            branch: None,
+            worktrees: vec![worktree],
+        };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        assert_eq!(m.memory_place("/wt/app/fix"), Some("app"));
+        assert_eq!((m.memory_place("/code/app"), m.memory_place("/else/api/")), (Some("app"), Some("api")));
     }
 
     /// A task's agent saves to its own file, general or its repository's section; the next start
