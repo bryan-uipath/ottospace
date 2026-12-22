@@ -218,7 +218,6 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "cookie_import"
-  | "desktop_tools"
   | "editor"
   | "workers"
   | "change_dots"
@@ -1446,7 +1445,7 @@ export interface MachineNetwork {
 export interface MachineRow {
   /** The worker's `%` tag name. */
   name: string;
-  state: "online" | "busy" | "reconnecting" | "offline";
+  state: "online" | "busy" | "reconnecting" | "connecting" | "offline";
   /** Percent, while up and once it said. */
   cpu: number | null;
   memory: number | null;
@@ -2152,7 +2151,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history" | "changes" | "machines"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour" | "agent";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -3811,7 +3810,7 @@ export interface AppReadReply {
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string; stopped?: string };
 }
 
-/** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
+/** A window of the desktop (`windows`): its title only at See or more. */
 export interface DesktopWindow {
   id: number;
   app: string;

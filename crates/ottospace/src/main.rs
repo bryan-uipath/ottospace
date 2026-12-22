@@ -111,6 +111,7 @@ mod dictate;
 mod dictate_card;
 mod dictate_live;
 mod divider;
+mod dock;
 mod drawer_rail;
 mod ear;
 mod editing;
@@ -1589,7 +1590,7 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
-    /// The desktop's windows, read for desktop tools (`desktop_tools` flag).
+    /// The desktop's windows, read for desktop tools.
     desktop: desktop::Reads,
     /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
     strays: strays::Scan,
@@ -1879,6 +1880,7 @@ impl Workspace {
                 }
                 running::remove();
                 caps_return::quit();
+                dock::quit();
                 whisper::quit();
                 if !chat_trace::drain(Duration::from_millis(100)) {
                     eprintln!("chat trace did not drain on quit");
@@ -13108,8 +13110,11 @@ fn main() {
             let on = config::get().settings.return_caps_lock == Some(true);
             let f = RETURN_KEY.get().filter(|_| on).and_then(|key| key.trim_start_matches('F').parse().ok());
             let caps = caps_return::start(f.and_then(ottospace_core::caps_return::caps_as));
+            // The Dock hidden, if the user's settings ask: else a crashed run's leftover is put back.
+            let dock = dock::start(config::get().settings.hide_dock == Some(true));
             let captures = collect::register_key(host_only.is_some());
-            let notice: Vec<String> = returns.into_iter().chain(double).chain(caps).chain(captures).collect();
+            let notice: Vec<String> =
+                returns.into_iter().chain(double).chain(caps).chain(dock).chain(captures).collect();
             if !notice.is_empty() {
                 eprintln!("{}", notice.join("; "));
                 let _ = workspace.update(cx, |this, _, cx| {

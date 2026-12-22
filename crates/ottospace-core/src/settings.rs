@@ -197,8 +197,8 @@ pub struct Settings {
     /// Unset: `default` is `act`, `local`; another `act`, `off`.
     #[serde(default)]
     pub web_profiles: Option<std::collections::BTreeMap<String, crate::agent_mode::ProfileRule>>,
-    /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
-    /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
+    /// Whether agents may open apps and place or tile windows on the desktop: `true` (default) or
+    /// `false`, for every app. The user's own asks always may.
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
@@ -213,6 +213,10 @@ pub struct Settings {
     /// at start, taken out at quit (`caps_return`). Default: false. Only this file sets it.
     #[serde(default)]
     pub return_caps_lock: Option<bool>,
+    /// The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, the user's own
+    /// values put back at quit, or at the next start after a crash (`dock`). Default: false.
+    #[serde(default)]
+    pub hide_dock: Option<bool>,
     /// Capture options keep_images and ax control image storage and accessibility reads. Both default to true.
     #[serde(default)]
     pub capture: Capture,
@@ -1072,6 +1076,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         capture_key,
         return_double_cmd,
         return_caps_lock,
+        hide_dock,
         capture: _,
         workbook_scrollback_lines: _,
         restore_layout,
@@ -1120,6 +1125,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("capture_key", *capture_key != started.capture_key),
         ("return_double_cmd", *return_double_cmd != started.return_double_cmd),
         ("return_caps_lock", *return_caps_lock != started.return_caps_lock),
+        ("hide_dock", *hide_dock != started.hide_dock),
         ("restore_layout", *restore_layout != started.restore_layout),
         ("restore_apps", *restore_apps != started.restore_apps),
         ("calendar_ics", *calendar_ics != started.calendar_ics),
@@ -1899,7 +1905,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

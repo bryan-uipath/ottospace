@@ -1430,9 +1430,11 @@ pub enum Action {
         id: TaskId,
     },
     /// The user's Continue on task `id`'s handoff card: the other runner takes the task over, a
-    /// new session whose first message carries the checkpoint. Only the user's.
+    /// new session whose first message carries the checkpoint. `agent`: an agent picked in the
+    /// conversation's model menu instead (`worker`, `@bob`: `Persona::key`), on its own runner. Only the user's.
     HandoffContinue {
         id: TaskId,
+        agent: Option<String>,
     },
     TaskSetState {
         id: TaskId,
@@ -3000,7 +3002,7 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
-    /// The desktop's windows as the shell read them (`desktop_tools`). Only the shell's (System).
+    /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
     },
@@ -4550,12 +4552,6 @@ impl Action {
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
                 None
             }
-            Action::DesktopWindows { .. }
-            | Action::DesktopGrant { .. }
-            | Action::WindowPlace { .. }
-            | Action::WindowTile { .. }
-            | Action::AppOpen { .. }
-            | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
@@ -4657,6 +4653,12 @@ impl Action {
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
             | Action::AxModeOff { .. }
+            | Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
             // Behind settings now (`summarize`), not a flag.
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
@@ -5732,11 +5734,11 @@ pub enum Effect {
         axis: Axis,
         new_tab: bool,
     },
-    /// Move and size each desktop window (`desktop_tools`), never raising it.
+    /// Move and size each desktop window, never raising it.
     MoveWindows {
         moves: Vec<desktop::Move>,
     },
-    /// Open `app` (a bundle id or a name) as it opens itself (`desktop_tools`).
+    /// Open `app` (a bundle id or a name) as it opens itself.
     OpenApp {
         app: String,
     },
@@ -6170,7 +6172,7 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
-    /// The desktop's windows, each app's grant and the arrange switch (`desktop_tools`). Not in
+    /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
@@ -6416,6 +6418,9 @@ pub struct Model {
     /// first message carries the handoff (`agent_start`).
     #[serde(skip)]
     continuing: Vec<TaskId>,
+    /// Handovers picked in a task's model menu, waiting for the user's next message.
+    #[serde(skip)]
+    handing: Vec<chat::Handing>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -6992,6 +6997,7 @@ impl Default for Model {
             briefs_folded: Vec::new(),
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
+            handing: Vec::new(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -8819,7 +8825,7 @@ impl Model {
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
-            _ if action.feature() == Some(Feature::DesktopTools) => self.desktop_act(action, origin, &mut effects),
+            _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -9178,13 +9184,16 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::TaskHandoff { id, given, at } => self.task_handoff(id, *given, at),
+            Action::TaskHandoff { id, given, at } => {
+                self.task_handoff(id, *given, at);
+                self.handover_go(id, false, effects);
+            }
             Action::HandoffFold { id } => match self.handoffs_open.iter().position(|open| *open == id) {
                 Some(at) => drop(self.handoffs_open.remove(at)),
                 None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
                 None => {}
             },
-            Action::HandoffContinue { id } => self.handoff_continue(id, effects),
+            Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -11250,6 +11259,7 @@ impl Model {
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
                 self.continuing.retain(|task| Subject::Task(*task) != id);
+                self.handing.retain(|handing| Subject::Task(handing.task) != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
                     if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
@@ -11621,9 +11631,6 @@ impl Model {
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
-        }
-        if !self.features.on(Feature::DesktopTools) {
-            self.desktop_off();
         }
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);
@@ -17130,6 +17137,7 @@ mod tests {
             link: crate::workers::Link::Up,
             runners: Vec::new(),
             aliases: Vec::new(),
+            folders: 0,
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
@@ -17298,7 +17306,7 @@ mod tests {
                 at: 1,
             },
             Action::HandoffFold { id: 1 },
-            Action::HandoffContinue { id: 1 },
+            Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
