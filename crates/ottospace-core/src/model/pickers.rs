@@ -38,12 +38,20 @@ pub(super) const NONE: &str = "none";
 impl Model {
     /// The pickers the open box shows, in Tab's order. The quick note's is its project's alone.
     pub fn compose_pickers(&self) -> &'static [char] {
+        let timed = self.later.read;
         match (&self.compose, &self.quick) {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
+            // An agent's file is written in the agents folder: no repository to pick (`agent_draft`).
+            (Some(_), None) if self.compose_agent.is_some() => match (timed, !self.compose_efforts().is_empty()) {
+                (true, true) => &['#', '@', '!', '~'],
+                (true, false) => &['#', '@', '~'],
+                (false, true) => &['#', '@', '!'],
+                (false, false) => &['#', '@'],
+            },
             // A time only where it can be kept: this instance holds later.json; an effort only
             // where the agent takes one.
-            (Some(_), None) => match (self.later.read, !self.compose_efforts().is_empty()) {
+            (Some(_), None) => match (timed, !self.compose_efforts().is_empty()) {
                 (true, true) => &['#', '>', '@', '!', '~'],
                 (true, false) => &['#', '>', '@', '~'],
                 (false, true) => &['#', '>', '@', '!'],
@@ -72,7 +80,7 @@ impl Model {
 
     /// What the pickers show, while the box has them.
     pub fn compose_choices(&self) -> Option<Choices> {
-        if self.compose_pickers().len() < 3 {
+        if self.quick.is_some() {
             return None;
         }
         let draft = self.compose_draft()?;

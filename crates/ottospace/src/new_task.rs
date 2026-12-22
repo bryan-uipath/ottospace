@@ -535,13 +535,20 @@ impl Workspace {
             let label = project.unwrap_or_else(|| "no project".into());
             let pill =
                 div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
-            return vec![pill.into_any_element()];
+            return std::iter::once(pill.into_any_element()).chain(self.where_toggle(cx)).collect();
         }
         let Some(choices) = self.model.compose_choices() else { return Vec::new() };
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
         let place = choices.place.unwrap_or_else(|| "no repository".into());
-        let worktree = self.model.compose_where().map(|label| {
+        // None for a new agent's: its file has a folder of its own.
+        let place = self.model.compose_pickers().contains(&'>').then(|| self.picker('>', place, cx));
+        std::iter::once(self.picker('#', project, cx)).chain(place).chain(self.where_toggle(cx)).collect()
+    }
+
+    /// Where the task goes, while there is a choice (`compose_where`): a click flips it (⌥⌘N).
+    fn where_toggle(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.model.compose_where().map(|label| {
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
                 .child(self.controls.mark("pick:worktree"))
                 .on_mouse_down(
@@ -552,8 +559,7 @@ impl Workspace {
                     }),
                 )
                 .into_any_element()
-        });
-        [self.picker('#', project, cx), self.picker('>', place, cx)].into_iter().chain(worktree).collect()
+        })
     }
 
     /// The agent's picker, at the edge's right: the default shows from the start; then the clock's

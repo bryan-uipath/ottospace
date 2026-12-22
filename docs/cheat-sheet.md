@@ -168,7 +168,7 @@ Key Counts forgets it.
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
-| Add a task for later | ⌘N, type a line, ⌘⇧↵ |
+| Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
 | See what ↵ will do, and the tags | The pickers say who and where; the line under them its keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); "?" or ⌘/ shows the tags, ⌘/ again every key |
@@ -200,7 +200,7 @@ Key Counts forgets it.
 | The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
-| Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now). It is filed under the project in front; × on its #project leaves it untagged |
+| Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now, in a new worktree or this checkout: ⌥⌘N). It is filed under the project in front; × on its #project leaves it untagged |
 | Go through what waits on me | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task |
 | Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
 | Sort what agents filed | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
