@@ -3205,7 +3205,11 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRunOpen { task: g.task() },
     |g| {
         let task = g.task();
-        Action::RoutineDiscuss { task, notes: "/m/notes.md".into(), reports: vec![(task, "/runs/report.md".into())] }
+        Action::RoutineDiscuss {
+            task,
+            notes: Some("/m/notes.md".into()),
+            reports: vec![(task, "/runs/report.md".into())],
+        }
     },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
     |g| {

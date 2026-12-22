@@ -32670,7 +32670,7 @@ fn a_routines_run_discussed_starts_a_task_told_its_files() {
         "routines/made-up-ci.md",
         "runs/2-0/report.md",
         "runs/1-0/report.md",
-        "/notes.md",
+        "between runs: none yet",
     ] {
         assert!(stdin.contains(said), "{said}: {stdin}");
     }
