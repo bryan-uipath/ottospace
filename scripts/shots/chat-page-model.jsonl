@@ -1,5 +1,6 @@
 # The model chip's menu in the page (the web bundle: `--bin
-# target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.4: opened while idle (`idle`), and
+# target/web/ottospace.app/Contents/MacOS/ottospace`), mockup §8.4: opened while idle (`idle`), a Codex model
+# picked there (`handover`: the chip says what waits for the next message), and
 # while a turn runs, a pick waiting for its end (`turn`). The stand-in `claude` replays
 # chat-page-model/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
@@ -13,7 +14,12 @@
 {"click":"talk:talk-model"}
 {"settle":800}
 {"shot":"idle"}
+{"click":"row-menu:5"}
+{"settle":800}
+{"shot":"handover"}
 {"click":"talk:talk-model"}
+{"settle":400}
+{"click":"row-menu:0"}
 {"settle":400}
 {"click":"talk:composer"}
 {"cmd":"key","keys":"g o space o n enter","as":"user"}
