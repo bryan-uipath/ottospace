@@ -47,8 +47,14 @@ pub fn is_active(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|app| app.isActive())
 }
 
-/// Brings the app with this pid to the front. False: no such app, or AppKit refused.
+/// Brings the app with this pid to the front, its minimised windows out of the Dock first: activating
+/// alone leaves them there. Without Accessibility, the app alone. False: no such app, or AppKit refused.
 pub fn activate(pid: i32) -> bool {
+    if is_trusted(false) {
+        for window in Window::standard_of(pid).iter().filter(|window| window.minimized()) {
+            let _ = write_attr(&window.element, "AXMinimized", CFBoolean::new(false));
+        }
+    }
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
 }
