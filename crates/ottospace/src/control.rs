@@ -732,9 +732,11 @@ pub enum Request {
     },
     /// At See and act, on a web pane (`web_devtools` flag): the requests its page made while a task
     /// held it, the last `limit` (default 50, at most 200) whose address has `pattern` (any case),
-    /// oldest first. Never a header or a body; an address without its query. The reply is
+    /// oldest first. Never a header; an address without its query; what it sent (`body`, at
+    /// most 8 KB; `body_cut`: more) only from a document under Develop. The reply is
     /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","total":3,
-    /// "requests":[{"url","method","type","status","failed","bytes","ms"}]}}`, not the state.
+    /// "requests":[{"url","method","type","status","failed","bytes","ms",
+    /// "body","body_cut"}]}}`, not the state.
     WebNetwork {
         pane: PaneId,
         #[serde(default)]

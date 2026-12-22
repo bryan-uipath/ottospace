@@ -128,7 +128,7 @@ const TOOLS: [Tool; 41] = [
     },
     Tool {
         name: "web_network",
-        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
+        about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers; what each sent (body, max 8 KB) under Develop. Untrusted.",
         cmd: Some("web_network"),
         args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
     },

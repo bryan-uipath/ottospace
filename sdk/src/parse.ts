@@ -4402,6 +4402,8 @@ function netRequest(value: unknown, at: string): NetRequest {
     ...(o.failed !== undefined ? { failed: str(o.failed, `${at}.failed`) } : {}),
     bytes: orNull(num)(o.bytes, `${at}.bytes`),
     ms: orNull(num)(o.ms, `${at}.ms`),
+    ...(o.body !== undefined ? { body: str(o.body, `${at}.body`) } : {}),
+    ...(o.body_cut === true ? { body_cut: true } : {}),
   };
 }
 

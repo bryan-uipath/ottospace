@@ -2290,7 +2290,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), `web_network`
   lists the requests it made while a task held it (method, type, status, size, time; addresses
-  without their query; never a header or a body; the agent's CLI asks first), and at See
+  without their query; never a header; what each sent, at most 8 KB, only under Develop, until the page goes elsewhere or the grant changes; the agent's CLI asks first), and at See
   `web_wait` waits until a node shows or goes, or with `quiet` (See and act) until the page's requests (`requests`: those whose address holds it) have been in flight none for half a second; a WebSocket or a long poll never keeps it waiting. A task's agent's `web_open` opens its own page in its
   workspace (on show, a split beside its conversation or the focused pane, the keyboard where it was; else, or if it would take the keyboard, a tab behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
   Under Develop (See and act, and the profile's `devtools` for the page: `local`, the default

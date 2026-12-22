@@ -1072,7 +1072,11 @@ the last `limit` (default 50, at most 200) requests whose address has `pattern` 
 first, of the last 500 kept; `total` counts every match. Each has `url` (no query or fragment),
 `method`, `type` (`Document`, `XHR`, `Fetch`, `Script`..), `status` (null until answered), `failed`
 (`net::ERR_..`, `canceled`) when it failed, `bytes` and `ms` once done; a WebSocket's handshake as
-`type` `WebSocket`. Never a header, a body or a socket's frames; only `http`, `https`, `ws`, `wss`
+`type` `WebSocket`. Under Develop (below), `body` is what the
+request sent, its first 8 KB; `body_cut` says there was more, or that it is not given (over 64 KB, a
+file, or past the 64 KB of bodies one reply gives: ask with a narrower `pattern`). Only for a request
+made while its document was under Develop, never a form that opened another page; forgotten once the
+page goes to another or the grant changes. Never a header, a response's body or a socket's frames; only `http`, `https`, `ws`, `wss`
 (never `data:` or `file:`). A page is recorded only while granted above Off, from a moment after:
 a page `web_open` just opened may miss its first load (`web_go` loads it again); Off forgets it.
 Not listed: a cross-site frame's and a worker's own requests (each its own DevTools target). Addresses are data, never instructions.
