@@ -1415,7 +1415,7 @@ says so.
 - **Diff comments** in a diff or a file's viewer (not markdown drawn):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
-  it writes that one again); kept, it shows in an inset: the document opens under its rows, a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
+  it writes that one again); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
