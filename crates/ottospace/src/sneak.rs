@@ -407,12 +407,15 @@ impl Workspace {
                     _ => Action::WorkerRemove { worker },
                 })
             }
-            ("janus", "list") => Some(Action::HostsRead),
-            ("janus-cancel", _) => Some(Action::HostAsk { host: None }),
-            ("janus-ask" | "janus-connect", _) => {
-                let host = number.and_then(|at| self.model.hosts.list.as_ref()?.get(at as usize)).map(|h| h.id.clone());
+            ("host-list", _) => {
+                let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
+                provider.cloned().map(|provider| Action::HostsRead { provider })
+            }
+            ("host-cancel", _) => Some(Action::HostAsk { host: None }),
+            ("host-ask" | "host-connect", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.map(|host| match kind {
-                    "janus-ask" => Action::HostAsk { host: Some(host) },
+                    "host-ask" => Action::HostAsk { host: Some(host) },
                     _ => Action::HostConnect { host },
                 })
             }

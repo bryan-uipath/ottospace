@@ -1,4 +1,4 @@
-//! `join` and `carry`: a main that made this machine (a Janus VM, plan §9) and reaches it over SSH as
+//! `join` and `carry`: a main that made this machine (a provider's VM, plan §9) and reaches it over SSH as
 //! its user. SSH proved both ends, so no code or digits: `join` writes the main's pin and prints this
 //! worker's key; `carry` says where that main listens for as long as its SSH session lasts. Each
 //! reads one JSON line on its stdin, never an argument.

@@ -624,6 +624,10 @@ impl Settings {
             }
             rules.iter().try_for_each(|r| crate::calendar::ColorRule::new(&r.text, &r.color).map(drop))?;
         }
+        let providers = settings.workers.iter().flat_map(|workers| &workers.providers);
+        if let Some(why) = providers.into_iter().find_map(|(key, provider)| provider.wrong(key)) {
+            return Err(format!("workers.providers: {why}"));
+        }
         if let Some(exclude) = settings.city_exclude.as_ref() {
             crate::city_filter::check_setting(exclude)?;
         }
@@ -698,6 +702,26 @@ impl Settings {
             {
                 keys.remove(key);
                 wrong.push(format!("{key}: each runner's command as text: {{ \"claude\": \"{example}\" }}"));
+            }
+        }
+        // A provider that is wrong goes by itself, its commands unsaid: the port and the others stay.
+        if let Some(workers) = keys.get_mut("workers").and_then(serde_json::Value::as_object_mut) {
+            match workers.get_mut("providers") {
+                Some(serde_json::Value::Object(providers)) => providers.retain(|key, value| {
+                    let why = match serde_json::from_value::<Provider>(value.clone()) {
+                        Ok(provider) => provider.wrong(key),
+                        Err(_) => Some(format!(
+                            "{key:?} needs `list` and `ssh`, each [\"program\", \"argument\"], and has only a provider's keys"
+                        )),
+                    };
+                    wrong.extend(why.as_ref().map(|why| format!("workers: providers: {why}")));
+                    why.is_none()
+                }),
+                Some(_) => {
+                    workers.remove("providers");
+                    wrong.push("workers: providers: each by a key of yours: { \"lab\": { \"list\": [..], .. } }".into());
+                }
+                None => {}
             }
         }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
@@ -958,6 +982,91 @@ pub struct Workers {
     /// `["utun4"]` (a tailnet). None: loopback alone (the SSH carrier's).
     #[serde(default)]
     pub interfaces: Vec<String>,
+    /// What makes machines for the user, by a key of theirs (`hosts`): kept with each worker of it.
+    #[serde(default)]
+    pub providers: std::collections::BTreeMap<String, Provider>,
+}
+
+/// The user's commands for one provider's machines, each an argv, run by no shell. A first word with
+/// no `/` is looked for on `PATH`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    /// Its heading in Machines. Default: its key.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Prints its machines as JSON: `["vms", "list", "--json"]`.
+    pub list: Vec<String>,
+    /// The key the array is under; none: the output is the array.
+    #[serde(default)]
+    pub items: Option<String>,
+    #[serde(default)]
+    pub fields: Fields,
+    /// The status of a machine SSH reaches, in any case.
+    #[serde(default = "running")]
+    pub ready: String,
+    /// Fails, asking nothing, when the user is signed out: run before each link this Mac starts itself.
+    #[serde(default)]
+    pub check: Option<Vec<String>>,
+    /// Runs `{command}` there. `{options}`: OpenSSH's options (`-o`, `-R`), each a word of its own.
+    /// `["ssh", "{options}", "me@{id}", "{command}"]`.
+    pub ssh: Vec<String>,
+}
+
+fn running() -> String {
+    "running".into()
+}
+
+/// What each of a listed machine's fields is called.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Fields {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    /// `linux`, `windows` or `macos`.
+    pub os: String,
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        let [id, name, status, os] = ["id", "name", "status", "os"].map(String::from);
+        Self { id, name, status, os }
+    }
+}
+
+impl Provider {
+    pub fn title<'a>(&'a self, key: &'a str) -> &'a str {
+        self.name.as_deref().unwrap_or(key)
+    }
+
+    /// `ssh` for the machine `id`: `options` and `command` in their places.
+    pub fn ssh_argv(&self, id: &str, options: &[&str], command: &str) -> Vec<String> {
+        let word = |word: &String| match word.as_str() {
+            "{options}" => options.iter().map(|o| o.to_string()).collect(),
+            "{command}" => vec![command.to_string()],
+            word => vec![word.replace("{id}", id)],
+        };
+        self.ssh.iter().flat_map(word).collect()
+    }
+
+    /// Why it cannot be used, or `None`.
+    fn wrong(&self, key: &str) -> Option<String> {
+        let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
+        if !plain(key) || key.len() > 64 || !plain(self.title(key)) {
+            return Some("a provider's key and name are plain words".into());
+        }
+        let argvs = [("list", Some(&self.list)), ("check", self.check.as_ref()), ("ssh", Some(&self.ssh))];
+        for (name, argv) in argvs {
+            if argv.is_some_and(|argv| argv.first().is_none_or(|program| !plain(program) || program.contains('{'))) {
+                return Some(format!("{key}.{name} is a program and its arguments: [\"vms\", \"list\"]"));
+            }
+        }
+        let once = |mark: &str| self.ssh.iter().filter(|word| *word == mark).count() == 1;
+        let id = self.ssh.iter().any(|word| word.contains("{id}"));
+        (!id || !once("{options}") || !once("{command}"))
+            .then(|| format!("{key}.ssh needs {{id}}, and {{options}} and {{command}} each a word of its own"))
+    }
 }
 
 impl Workers {
@@ -1281,7 +1390,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others).
-pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
+pub const WITHHELD: [&str; 6] =
+    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1881,6 +1991,46 @@ mod tests {
         assert_eq!(PermissionMode::default().flag(), Some("default"));
         let (_, wrong) = Settings::read(r#"{"dispatcher": {"permission_mode": "bypassPermissions"}}"#);
         assert!(!wrong.is_empty());
+    }
+
+    #[test]
+    fn a_provider_is_its_commands_each_word_an_argument() {
+        let read =
+            |provider: &str| Settings::parse(&format!(r#"{{"workers": {{"providers": {{"lab": {provider}}}}}}}"#));
+        let ssh = r#""ssh": ["vms", "ssh", "me@{id}", "{options}", "--", "{command}"]"#;
+        let lab = read(&format!(r#"{{"list": ["vms", "list"], {ssh}}}"#)).unwrap().workers.unwrap();
+        let lab = &lab.providers["lab"];
+        assert_eq!((lab.title("lab"), lab.ready.as_str(), lab.fields.os.as_str()), ("lab", "running", "os"));
+        // The script stays one word, whatever it holds.
+        let argv = lab.ssh_argv("a-1", &["-R", "1:2"], "echo {id} {options}");
+        assert_eq!(argv, ["vms", "ssh", "me@a-1", "-R", "1:2", "--", "echo {id} {options}"]);
+        let wrong = |provider: &str| read(provider).unwrap_err();
+        assert!(wrong(&format!(r#"{{"list": [], {ssh}}}"#)).contains("lab.list"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "check": [""], {ssh}}}"#)).contains("lab.check"));
+        assert!(wrong(r#"{"list": ["x"], "ssh": ["ssh", "{id}", "{command}"]}"#).contains("{options}"));
+        assert!(wrong(r#"{"list": ["x"], "ssh": ["{id}", "{options}", "{command}"]}"#).contains("lab.ssh"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "create": ["x"], {ssh}}}"#)).contains("create"));
+        // A command may name a secret: a client gets none, right or wrong.
+        for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);
+            let given = for_clients(&text);
+            assert!(!given.to_string().contains("s3cret") && given["withheld"][0] == "workers", "{given}");
+        }
+        // Nor does what is said of a wrong one; the port and the right one stay.
+        for bad in [r#"{"list": "s3cret"}"#, r#"{"list": ["x"], "ssh": ["s3cret"]}"#] {
+            let text = format!(
+                r#"{{"workers": {{"port": 9000, "providers": {{"bad": {bad}, "lab": {{"list": ["x"], {ssh}}}}}}}}}"#
+            );
+            let (read, wrong) = Settings::read(&text);
+            let workers = read.workers.unwrap();
+            assert!(workers.port == Some(9000) && workers.providers.keys().eq(["lab"]), "{workers:?}");
+            assert!(wrong.len() == 1 && wrong[0].contains("bad") && !wrong[0].contains("s3cret"), "{wrong:?}");
+        }
+        let (_, wrong) = Settings::read(r#"{"workers": {"providers": "s3cret"}}"#);
+        assert!(wrong.len() == 1 && !wrong[0].contains("s3cret"), "{wrong:?}");
+        // The interfaces' boxes write beside it.
+        let text = r#"{"workers": {"providers": {"lab": {"list": ["x"]}}}}"#;
+        assert!(with_workers_interfaces(text, &["en0".into()]).unwrap().contains("\"lab\""));
     }
 
     #[test]
