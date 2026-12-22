@@ -2995,7 +2995,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
-                Effect::OpenApp { app } => self.open_desktop_app(app.clone(), cx),
+                Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
                 Effect::AskWarm => self.ask_warm(cx),

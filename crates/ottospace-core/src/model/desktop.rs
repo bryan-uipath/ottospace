@@ -368,7 +368,7 @@ impl Model {
                     self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
                     self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });
                 }
-                effects.push(Effect::OpenApp { app });
+                effects.push(Effect::OpenApp { app, front: by_user });
             }
             Action::LayoutUndo => {
                 let back = self.undoable(origin);
@@ -652,7 +652,7 @@ mod tests {
     fn an_app_opened_for_a_region_puts_its_first_new_window_there() {
         let mut m = model();
         let open = Action::AppOpen { app: "slack".into(), region: Some(Region::Right) };
-        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::OpenApp { app: "slack".into() }]);
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::OpenApp { app: "slack".into(), front: false }]);
         // The window it had already stays; the new one goes right, once.
         let mut windows = m.desktop().windows.clone();
         windows.push(window(5, "Slack", 300., false));

@@ -1067,18 +1067,18 @@ impl Model {
     /// names is not there.
     fn ask_bar_action(&self, intent: Intent) -> Option<(Action, String)> {
         let windows = &self.desktop.windows;
-        let named = |app: &str| window_of(windows, app).map(|w| w.name.clone()).unwrap_or_else(|| app.to_string());
         match intent {
             Intent::Undo => Some((Action::LayoutUndo, "Undid the last move".into())),
             // Only an app ottospace knows: installed, running or with a window. Else the words are
             // the dispatcher's ("open the PR Sam sent").
             Intent::Open { app, region } => {
+                // Running ones by their bundle's name: `/Applications/Slack.app` is `Slack`.
                 let (installed, running) = &self.installed;
-                let known = installed.iter().any(|i| i.name.eq_ignore_ascii_case(&app))
-                    || running.iter().any(|name| name.eq_ignore_ascii_case(&app))
-                    || window_of(windows, &app).is_some();
-                let said = format!("Opened {}", named(&app));
-                known.then_some((Action::AppOpen { app, region }, said))
+                let bundle = |path: &String| std::path::Path::new(path).file_stem()?.to_str().map(str::to_string);
+                let names = (installed.iter().map(|i| i.name.clone())).chain(running.iter().filter_map(bundle));
+                let listed = names.into_iter().find(|n| n.eq_ignore_ascii_case(&app));
+                let shown = window_of(windows, &app).map(|w| w.name.clone()).or(listed)?;
+                Some((Action::AppOpen { app, region }, format!("Opened {shown}")))
             }
             Intent::Place { app, region } => {
                 let window = window_of(windows, &app)?;
@@ -1935,7 +1935,8 @@ mod tests {
         assert!(matches!(&effects[..], [Effect::MoveWindows { moves }] if moves.len() == 2), "{effects:?}");
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Tiled Slack and Zoom"));
         assert!(matches!(&submit(&mut m, "undo")[..], [Effect::MoveWindows { .. }]));
-        assert_eq!(submit(&mut m, "open slack"), [Effect::OpenApp { app: "slack".into() }]);
+        // The user's ask: the app comes to the front, not behind the window they are in.
+        assert_eq!(submit(&mut m, "open slack"), [Effect::OpenApp { app: "slack".into(), front: true }]);
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Slack"));
         // Nothing left to undo: it says so.
         assert_eq!(submit(&mut m, "undo"), []);
@@ -1951,7 +1952,13 @@ mod tests {
         assert!(dispatched(&submit(&mut m, "tile slack and slack"), "tile slack and slack"));
         // Installed and not running: known.
         m.installed.0.push(crate::settings::Installed { name: "Notes".into(), path: "/Applications/Notes.app".into() });
-        assert_eq!(submit(&mut m, "open notes"), [Effect::OpenApp { app: "notes".into() }]);
+        assert_eq!(submit(&mut m, "open notes"), [Effect::OpenApp { app: "notes".into(), front: true }]);
+        // Said by the app's own name, not the words typed.
+        assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Notes"));
+        // Running with no window here: known by its bundle's name.
+        m.installed.1.push("/Applications/Linear.app".into());
+        assert_eq!(submit(&mut m, "open linear"), [Effect::OpenApp { app: "linear".into(), front: true }]);
+        assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Linear"));
     }
 
     #[test]

@@ -8097,10 +8097,15 @@ impl Run {
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
-                Effect::OpenApp { app } => {
+                Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}")
+                    ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}");
+                    // In front only for the user's own act: never an agent's.
+                    ensure!(
+                        *front == (origin == Origin::User || said_to_ask),
+                        "{origin:?}'s {action:?} opened {app:?} front {front}"
+                    )
                 }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
