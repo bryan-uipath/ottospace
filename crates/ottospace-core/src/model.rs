@@ -8487,7 +8487,10 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        let dictated = matches!(sent.action, Action::DictateClosed { .. });
+        // What the user's editor saved (⌃G) is theirs, as dictated words are, unless it was given a client's.
+        let edited = self.editing.as_ref().is_some_and(|editing| !editing.untrusted);
+        let dictated = matches!(sent.action, Action::DictateClosed { .. })
+            || (edited && matches!(sent.action, Action::EditorDone { .. }));
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
@@ -8598,7 +8601,7 @@ impl Model {
         // Last: a step above may have closed its box or conversation.
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
-        // are the user's own.
+        // and their editor's are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
@@ -9504,26 +9507,20 @@ impl Model {
                     self.act(Action::Focus { pane }, effects);
                     return effects.push(Effect::Notice { text: editing::KEEP_FIRST.into() });
                 }
+                // One behind: what is on show stays as it is, the keyboard too.
+                if index != self.active {
+                    return self.close_background_tab(index, effects);
+                }
                 self.leave(effects);
                 self.park_active();
-                let was_on_show = index == self.active;
                 // A space left with no tab gives way as a hidden one does.
                 let after = self.space_after(&self.tabs[index].space).map(|at| at - usize::from(at > index));
                 let tab = self.tabs.remove(index);
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
                 self.marks.forget_tab(tab.id);
-                // The tab on show stays; it may have moved one place left. Back before the closed
-                // tab's panes go, which ask what it shows (seed 196).
-                if !was_on_show {
-                    self.active -= usize::from(index < self.active);
-                    self.unpark_active();
-                }
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
-                }
-                if !was_on_show {
-                    return;
                 }
                 // Its right neighbour in its space takes its place, else the left one; its space
                 // left with none, the space beside it: Home is always there.
@@ -16278,7 +16275,7 @@ impl Model {
     }
 
     /// Closes tab `index`, not on show, with its panes; what is on show stays as it is: no app
-    /// parked, no mode ended. A closed workspace's tabs, once its Undo runs out.
+    /// parked, no mode ended.
     pub(crate) fn close_background_tab(&mut self, index: usize, effects: &mut Vec<Effect>) {
         if index == self.active || self.tabs.get(index).is_none_or(|tab| tab.id == spaces::HOME_TAB) {
             return;
@@ -28142,6 +28139,21 @@ mod tests {
         assert_eq!(m.update(Action::NewTab), [Effect::Parked(1), Effect::Opened(2)]);
         // Its empty place offers the new-task box.
         assert_eq!(m.mode(), Mode::Compose);
+    }
+
+    /// A client closes a tab behind the live app the user types in: the app is not parked.
+    #[test]
+    fn a_tab_behind_closed_parks_no_live_app() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: listed() });
+        m.update(Action::OpenRepo { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right });
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        m.update(Action::Enter { pane: 3 });
+        assert_eq!((m.live, m.active), (Some(3), 0));
+        let effects = m.update(Action::CloseTab { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(!effects.contains(&Effect::Parked(3)), "{effects:?}");
+        assert_eq!((m.live, m.tabs.len()), (Some(3), 2));
     }
 
     #[test]

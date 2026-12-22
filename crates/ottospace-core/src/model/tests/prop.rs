@@ -7227,7 +7227,10 @@ impl Run {
         // A draft's title and drawings are the user's: nobody else changes them, and a line
         // someone else wrote is never a draft's title.
         if let (Some(before), Some(draft), false) = (&drafted, &m.capture, origin == Origin::User) {
-            let now = (m.compose_line().cloned(), draft.materials.iter().map(drawn).collect());
+            // What the user's own editor saved (⌃G) is their title.
+            let saved = origin == Origin::System && matches!(action, Action::EditorDone { .. });
+            let title = if saved { before.0.clone() } else { m.compose_line().cloned() };
+            let now = (title, draft.materials.iter().map(drawn).collect());
             ensure!(*before == now, "a draft's title or drawings changed, and not by the user: {before:?}");
         }
         ensure!(m.capture.is_none() || !m.compose_theirs, "a draft's title holds what a client wrote");
@@ -15354,6 +15357,41 @@ fn the_users_app_open_of_no_size_ends_a_marks_wait() {
         Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
         Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Continue on a done task's handoff starts no agent.
+#[test]
+fn seed_870_a_continue_on_a_done_task_starts_nothing() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let given = crate::handoff::Given { summary: "done".into(), ..Default::default() };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Running, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskDone { id: 1 }.sent_by(Origin::User),
+        Action::TaskHandoff { id: 1, given: Box::new(given), at: 0 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 1, agent: None }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A capture's title written in the user's editor is theirs, though its save is the shell's report.
+#[test]
+fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![] }.sent_by(Origin::Socket),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::EditorDone { saved: Some("a title".into()), more: false }.sent_by(Origin::System),
     ])
     .unwrap();
 }
