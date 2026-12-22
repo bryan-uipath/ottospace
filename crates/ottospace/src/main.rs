@@ -1583,7 +1583,7 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
-    /// The desktop's windows, read for desktop tools (`desktop_tools` flag).
+    /// The desktop's windows, read for desktop tools.
     desktop: desktop::Reads,
     /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
     strays: strays::Scan,

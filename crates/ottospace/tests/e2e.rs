@@ -18,7 +18,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
-const DESKTOP_TOOLS: (&str, &str) = ("OTTOSPACE_FEATURES", "desktop_tools");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -8853,8 +8852,7 @@ fn mark_names(reply: &Value) -> Vec<String> {
     marks.iter().filter_map(|mark| mark["name"].as_str().map(str::to_string)).collect()
 }
 
-/// Off by default, a feature is absent: no rail cell, and its requests answer "feature off".
-/// Turned on in Features…, it is back at once.
+/// Off by default, a feature is absent: no rail cell. Turned on in Features…, it is back at once.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
@@ -8862,9 +8860,8 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     let otto = Otto::launch_with("flags", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["features"], json!([]));
-    // Its requests answer why; a section of no flag still opens.
+    // A section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
-    assert_eq!(otto.raw(r#"{"cmd":"windows"}"#)["error"], "feature off: desktop_tools");
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
     // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
@@ -21315,11 +21312,11 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
-/// is granted See; `displays` numbers the displays. With the flag off, both are refused.
+/// is granted See; `displays` numbers the displays.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
-    let otto = Otto::launch_with("desktop-windows", &[DESKTOP_TOOLS]);
+    let otto = Otto::launch("desktop-windows");
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1600, 1000], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -21343,12 +21340,6 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
         .map(|d| (d["index"].clone(), d["main"].clone()))
         .collect();
     assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
-    drop(otto);
-    let otto = Otto::launch("desktop-windows-off");
-    for cmd in ["windows", "displays", "layout_undo"] {
-        let refused = otto.raw(&json!({"cmd": cmd}).to_string());
-        assert!(refused["error"].as_str().is_some_and(|e| e.contains("desktop_tools")), "{refused}");
-    }
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
@@ -21357,7 +21348,7 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_places_a_window_in_the_visible_area_and_undoes_it() {
-    let otto = Otto::launch_with("desktop-place", &[DESKTOP_TOOLS]);
+    let otto = Otto::launch("desktop-place");
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "visible": [0, 25, 1600, 900]});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
     let window = |id: u32, front: bool| {

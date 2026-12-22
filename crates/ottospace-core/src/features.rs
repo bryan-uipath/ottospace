@@ -32,7 +32,6 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
-    DesktopTools,
     Awake,
     CookieImport,
     Ask,
@@ -46,11 +45,10 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 14] = [
+pub const ALL: [Feature; 13] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
-    Feature::DesktopTools,
     Feature::Awake,
     Feature::CookieImport,
     Feature::Ask,
@@ -105,6 +103,7 @@ pub const RETIRED: &[&str] = &[
     "task_summaries",
     "suggested_reply",
     "pane_tabs",
+    "desktop_tools",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -123,7 +122,6 @@ impl Feature {
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
-            Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
             Feature::Ask => "ask",
@@ -142,7 +140,6 @@ impl Feature {
             Feature::SideQuestions
             | Feature::Whisper
             | Feature::Remote
-            | Feature::DesktopTools
             | Feature::Awake
             | Feature::CookieImport
             | Feature::Ask
@@ -167,7 +164,6 @@ impl Feature {
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
-            Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
             Feature::Ask => "Ask: quick asks from any app",
@@ -201,9 +197,6 @@ impl Feature {
             Feature::Awake => {
                 "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
             }
-            Feature::DesktopTools => {
-                "Agents open apps and place or tile windows on the desktop, not in panes; `windows` lists the desktop's windows, each one's title only once you grant its app See (design: docs/ai/desktop-tools.md)"
-            }
             Feature::CookieImport => {
                 "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
             }
@@ -214,7 +207,7 @@ impl Feature {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Ask => {
-                "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
+                "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once, anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
             Feature::Editor => {
                 "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
@@ -244,7 +237,6 @@ impl Feature {
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
-            Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
             Feature::Ask => "feature off: ask",
@@ -378,7 +370,6 @@ mod tests {
             Feature::SideQuestions,
             Feature::Whisper,
             Feature::Remote,
-            Feature::DesktopTools,
             Feature::Awake,
             Feature::CookieImport,
             Feature::Ask,
@@ -405,7 +396,6 @@ mod tests {
             Features(vec![
                 Feature::SideQuestions,
                 Feature::Remote,
-                Feature::DesktopTools,
                 Feature::Awake,
                 Feature::CookieImport,
                 Feature::Ask,
@@ -423,7 +413,6 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
                 .with(Feature::Ask, true)
@@ -436,7 +425,7 @@ mod tests {
                 .with(Feature::WarmTarget, true),
             Features::all()
         );
-        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions ";
+        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -477,7 +466,6 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("desktop_tools", false),
                     ("awake", false),
                     ("cookie_import", false),
                     ("ask", false),
@@ -512,7 +500,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

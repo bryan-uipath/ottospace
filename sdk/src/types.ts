@@ -218,7 +218,6 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "cookie_import"
-  | "desktop_tools"
   | "editor"
   | "workers"
   | "change_dots"
@@ -3808,7 +3807,7 @@ export interface AppReadReply {
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string; stopped?: string };
 }
 
-/** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
+/** A window of the desktop (`windows`): its title only at See or more. */
 export interface DesktopWindow {
   id: number;
   app: string;

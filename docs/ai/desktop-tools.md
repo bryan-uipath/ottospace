@@ -189,7 +189,7 @@ Mac has a slot of its own, never refused because a headset is mid-call: today's 
 The owner's priorities (2026-12-14): managing layout and outlining a control on a real window
 come first.
 
-1. **Grants per app and the arrange tools**, beside hosting, behind a flag (`desktop_tools`):
+1. **Grants per app and the arrange tools**, beside hosting, behind a flag (`desktop_tools`, retired 2026-12-21: always on):
    `windows`, `displays`, `app_open`, `window_place`, `window_tile`, `layout_undo`. Core first:
    `Action`s and `Effect`s, their tests and `MAKERS`; then the shell (AX frames, Launch Services).
    Ask (the front door) goes beside it, behind its own flag: its local match needs only these.
