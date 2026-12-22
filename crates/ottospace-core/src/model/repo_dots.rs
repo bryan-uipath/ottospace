@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::Model;
-use super::worktrees::Placed;
+use super::worktrees::{Placed, paths};
 use crate::activity::Pulse;
 use crate::repos::Repo;
 use crate::talk::Subject;
@@ -46,6 +46,15 @@ pub struct Look {
     pub done: bool,
 }
 
+/// What the Repos section says at one moment (`Model::repo_looks`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Looks {
+    /// Each listed checkout's, in the list's order, a folded one's too.
+    pub rows: Vec<Look>,
+    /// Each repository's name's dot (`repo_dot`).
+    pub names: Vec<Option<Dot>>,
+}
+
 /// A checkout's `HEAD` log as last read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Head {
@@ -71,16 +80,18 @@ impl Model {
         self.dot(path, now, &self.placed())
     }
 
-    /// What each listed checkout's row says at `now`, in the list's order, a folded one's too: for
-    /// a frame that draws them all.
-    pub fn repo_looks(&self, now: u64) -> Vec<Look> {
+    /// What every row and name says at `now`, from one look at where the tasks work: for a frame.
+    pub fn repo_looks(&self, now: u64) -> Looks {
         let placed = self.placed();
         let look = |path: &str| Look {
             task: self.task_in(path, &placed),
             dot: self.dot(path, now, &placed),
             done: self.done(path, &placed),
         };
-        self.repos.iter().flat_map(super::worktrees::paths).map(look).collect()
+        Looks {
+            rows: self.repos.iter().flat_map(paths).map(look).collect(),
+            names: self.repos.iter().map(|repo| self.name_dot(repo, &placed)).collect(),
+        }
     }
 
     /// `repo_task`, of the tasks `placed`.
@@ -98,10 +109,12 @@ impl Model {
     /// A folded repository's name: one dot for all its checkouts, by the rule of one (`activity`
     /// over them all); `None` while unfolded (its rows say it) or every checkout is idle. No pulse.
     pub fn repo_dot(&self, repo: &Repo) -> Option<Dot> {
+        self.name_dot(repo, &self.placed())
+    }
+
+    fn name_dot(&self, repo: &Repo, placed: &[Placed]) -> Option<Dot> {
         self.repo_folded(repo).then_some(())?;
-        let checkouts = repo.checkouts();
-        let paths: Vec<&str> = checkouts.iter().map(|c| c.path.as_str()).collect();
-        let (activity, task) = self.activity(&paths, &self.placed());
+        let (activity, task) = self.activity(&paths(repo).collect::<Vec<_>>(), placed);
         (activity != Activity::Idle).then_some(Dot { activity, task, pulse: None })
     }
 
@@ -278,9 +291,13 @@ mod tests {
         task(&mut m, 3, APP, State::Done);
         sessions(&mut m, APP, &[("s1", true)]);
         let own = |path| Look { task: m.repo_task(path), dot: m.checkout_dot(path, 0), done: m.worktree_done(path) };
-        assert_eq!(m.repo_looks(0), [own(APP), own(WT)]);
+        assert_eq!(m.repo_looks(0), Looks { rows: vec![own(APP), own(WT)], names: vec![None] });
         assert_eq!(m.repos[0].checkouts().iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), [APP, WT]);
         assert_eq!((m.repo_task(WT), dot(&m, WT)), (Some(2), (Activity::NeedsYou, Some(1))));
+        // Folded: its name's dot.
+        fold(&mut m, true);
+        assert_eq!(m.repo_looks(0).names, [m.repo_dot(&m.repos[0])]);
+        assert_eq!(head(&m), Some((Activity::NeedsYou, Some(1))));
     }
 
     #[test]

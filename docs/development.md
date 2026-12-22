@@ -230,7 +230,6 @@ than a user's; compare them with each other, not with a release build.
 | RSS, footprint, 8 terminals | after 8 terminals each printed 5000 lines of scrollback |
 | CPU, idle | the app's CPU over 30 s with nothing moving, 100 = one core; with its wakeups a second, frames drawn ( 0 at rest), and the tick's runs (`counts.ticks`: each frame for a second after the first request, then about one a second) |
 | CPU, streaming | over 10 s while one terminal prints about 2500 lines a second: a fixed load |
-
 | side panes | a frame (render to paint, on the main thread) with each side pane open, over 114 checkouts, 307 tasks and 50 sessions, p50 and p95, by stage. A release build's p95 stays under 10 ms |
 
 The hot spots, and what times each:

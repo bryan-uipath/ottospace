@@ -61,7 +61,8 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
                        114 checkouts, 307 tasks, 32 not done, a merged pull request a branch, 50
                        sessions, 40 routines, skills and projects), its frames while the user's pointer
                        crosses it: render to paint on the main thread, p50 / p95, and by stage (build,
-                       layout, prepaint, paint). A pane's rows are built in prepaint. `closed`: none open.
+                       layout, prepaint, paint). A pane's rows are built in prepaint. `closed`: none open;
+                       `machines`: none paired.
                        A release build's p95 must stay under 10 ms (`PANE_LIMIT_MS`).
 
 Startups: median and p90 of --runs launches (cold: --cold-runs). With --compare, both sides
@@ -258,7 +259,8 @@ def make_large(root):
         repo = os.path.join(root, "repos", name)
         shutil.rmtree(os.path.join(repo, ".git"))
         shot.commit_all(root, f"repos/{name}", remote=f"https://github.com/acme/{name}.git")
-        head = heads[name] = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        with open(os.path.join(repo, ".git/refs/heads/main")) as f:
+            head = heads[name] = f.read().strip()
         # Linked worktrees as git writes them, without 109 runs of it: a minute on a busy Mac.
         for n in range(1, count + 1):
             tree, at = os.path.join(root, "worktrees", name, f"made-up-{n:02d}"), os.path.join(repo, ".git", "worktrees", f"made-up-{n:02d}")
@@ -268,6 +270,9 @@ def make_large(root):
             write(os.path.join(at, "commondir"), "../..\n")
             write(os.path.join(tree, ".git"), f"gitdir: {at}\n")
             trees.append(tree)
+    # app's own folder: the Changes pane's files.
+    for n in range(300):
+        write(os.path.join(root, "repos/app/src", f"made_up_{n}.rs"), "// made up\n")
     # A stand-in gh: no open pull request, and each branch's merged at its commit, so a worktree no
     # task works in reads as done. The shell's own words only: it runs once a branch.
     gh = os.path.join(root, "gh")
@@ -631,13 +636,14 @@ def panes(inst, trace):
         first = inst.state()["frame"]["number"]
         for i in range(PANE_MOVES):
             inst.ok({"cmd": "mouse", "action": "move", "x": 150, "y": 100 + i * 60, "as": "user"})
-        stages = []
+        # Its reply waits for the trace's queued lines to be written.
+        inst.ok({"cmd": "trace"})
         with open(trace) as f:
-            for line in f:
-                # The last line may be half written.
-                event = json.loads(line) if line.endswith("\n") else {}
-                if event.get("ev") == "frame_paint" and event["n"] > first:
-                    stages.append(event["stages_us"])
+            events = [json.loads(line) for line in f]
+        stages = [e.get("stages_us") for e in events if e["ev"] == "frame_paint" and e["n"] > first]
+        # A build from before the stages were traced.
+        if None in stages:
+            return {pane: None for pane in PANES}
         names = ["build", "layout", "prepaint", "paint"]
         took = [sum(s[n] for n in names) / 1000 for s in stages]
         if len(took) < PANE_MOVES // 2:
@@ -665,12 +671,15 @@ def panes_of(sides, scratch):
             root = tempfile.mkdtemp(prefix="large-", dir=scratch)
             traces[name] = os.path.join(root, "stages.jsonl")
             insts[name] = inst = launch(binary, {**make_large(root), "OTTOSPACE_CHAT_TRACE": traces[name]})
-            inst.ok({"cmd": "split", "kind": "empty"})
+            # A terminal in app, marked: its changes and its mark are the panes' rows.
+            inst.ok({"cmd": "open_repo", "path": os.path.join(os.path.realpath(root), "repos/app")})
+            inst.ok({"cmd": "mark_add"})
             inst.ok({"cmd": "section", "section": "repos"})
         for inst in insts.values():
             inst.poll = 1
-            done = lambda: sum(row["done"] for repo in inst.state()["repos_bar"] for row in repo["rows"]) >= 60
-            inst.wait("the worktrees done", done, timeout=120)
+            # Every linked worktree's pull request read: the rows are then as they stay.
+            read = lambda: all(row["merged"] for repo in inst.state()["repos_bar"] for row in repo["rows"] if not row["default"])
+            inst.wait("the pull requests read", read, timeout=120)
             inst.poll = 0.02
         for i in range(MOTION_RUNS):
             for name in order_of(list(sides), i):
@@ -918,9 +927,7 @@ def regressions(before, after, held):
     live = after.get("spin_live_9500_repeats")
     if after.get("release") and live is not None and live > LIVE_REPEATS:
         found.append(f"spin_live_9500_repeats: {live:.0f} (at most {LIVE_REPEATS} in a release build)")
-    if after.get("release"):
-        slow = [(pane, m["p95"]) for pane, m in after.get("panes", {}).items() if m and m["p95"] > PANE_LIMIT_MS]
-        found += [f"pane_{pane}_p95_ms: {p95:.1f} ms, past {PANE_LIMIT_MS} ms" for pane, p95 in slow]
+    found += slow_panes(after)
     found += [f"pane_{pane}: the base drew it, this side did not"
               for pane, m in (before.get("panes") or {}).items() if m and not (after.get("panes") or {}).get(pane)]
     # A spin the base made and this side did not (no city, a failed spin): never a pass by absence.
@@ -992,6 +999,12 @@ def typing_table(result):
     return lines
 
 
+def slow_panes(side):
+    """A release build's panes past `PANE_LIMIT_MS` (p95), whatever a base took."""
+    timed = side.get("panes", {}).items() if side.get("release") else []
+    return [f"pane_{pane}_p95_ms: {m['p95']:.1f} ms, past {PANE_LIMIT_MS} ms" for pane, m in timed if m and m["p95"] > PANE_LIMIT_MS]
+
+
 def panes_table(result):
     """The side panes, each side: a frame with each open, and its stages."""
     lines = ["", f"Side panes over 114 checkouts and 307 tasks, the median of {MOTION_RUNS} runs a side (a frame, render to paint on the "
@@ -1010,9 +1023,8 @@ def table(result, meta):
     first = result[names[0]]
     if "startup_warm_ms" not in first:
         lines = [f"Build: {meta['profile']}."] + panes_table(result)
-        if len(names) == 2:
-            found = regressions(first, result[names[1]], [])
-            lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
+        found = regressions(first, result[names[1]], []) if len(names) == 2 else slow_panes(first)
+        lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
         return "\n".join(lines) + "\n"
     runs, cold = len(first["startup_warm_ms"]["runs"]), len(first["startup_cold_ms"]["runs"])
     lines = [f"Build: {meta['profile']}. Startups: median / p90 of {runs} runs (cold: {cold}).", ""]
@@ -1088,7 +1100,9 @@ def main():
         shutil.rmtree(scratch, ignore_errors=True)
     print(md)
     say(f"wrote {args.out}/bench.json and bench.md")
-    return 1 if len(result) == 2 and regressions(result["before"], result["after"], held) else 0
+    if len(result) == 2:
+        return 1 if regressions(result["before"], result["after"], held) else 0
+    return 1 if args.panes and slow_panes(result["this"]) else 0
 
 if __name__ == "__main__":
     sys.exit(main())
