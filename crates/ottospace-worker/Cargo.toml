@@ -39,7 +39,7 @@ security-framework = { version = "3", features = ["OSX_10_15"] }
 # Windows: DPAPI (the key), the control pipe and its DACL, the home's DACL, the input desktop and
 # session (the lock), vitals, the system's generator, the Run value (start at login). Already in the lock file.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
