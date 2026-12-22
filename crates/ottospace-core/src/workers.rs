@@ -32,19 +32,22 @@ pub struct Vitals {
     pub at: u64,
 }
 
-/// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline.
+/// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline. `New`:
+/// paired (or this Mac started) at `since`, not connected yet: connecting a while, then offline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
     Up,
     Lost { since: u64 },
+    New { since: u64 },
 }
 
-/// A worker's state as its row says it: `online`, `busy`, `reconnecting`, `offline · 12m`.
+/// A worker's state as its row says it: `online`, `busy`, `connecting`, `reconnecting`, `offline · 12m`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Online,
     Busy,
     Reconnecting,
+    Connecting,
     Offline { since: u64 },
 }
 
@@ -65,6 +68,8 @@ pub struct Worker {
     pub runners: Vec<RunnerId>,
     /// The folders its policy grants, by alias: never a path (plan rule 2).
     pub aliases: Vec<String>,
+    /// How many folders its hello listed, a tag's name or not: none, and it can run nothing.
+    pub folders: usize,
     /// Its policy's revision: a job names the one it was chosen under.
     pub policy_rev: u64,
     pub vitals: Option<Vitals>,
@@ -77,8 +82,11 @@ impl Worker {
         match self.link {
             Link::Up if self.vitals.is_some_and(|v| v.jobs > 0) => State::Busy,
             Link::Up => State::Online,
-            Link::Lost { since } if now.saturating_sub(since) < RECONNECTING => State::Reconnecting,
-            Link::Lost { since } => State::Offline { since },
+            Link::Lost { since } | Link::New { since } if now.saturating_sub(since) >= RECONNECTING => {
+                State::Offline { since }
+            }
+            Link::Lost { .. } => State::Reconnecting,
+            Link::New { .. } => State::Connecting,
         }
     }
 
@@ -380,6 +388,7 @@ mod tests {
             link: Link::Up,
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
+            folders: 1,
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,

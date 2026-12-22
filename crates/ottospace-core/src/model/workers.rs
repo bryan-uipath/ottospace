@@ -78,6 +78,7 @@ impl Model {
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
                     Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit } => {
+                        w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
@@ -143,7 +144,6 @@ impl Model {
                 self.prune_open();
                 None
             }
-            (Some(Pairing::Code { error }), PairStep::Failed { .. }) => Some(Pairing::Code { error }),
             (Some(_), PairStep::Failed { why }) => Some(Pairing::Failed { why }),
             (pairing, _) => pairing,
         };
@@ -228,6 +228,7 @@ mod tests {
             link: Link::Up,
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
+            folders: 1,
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
@@ -406,6 +407,17 @@ mod tests {
         // A name written by hand that is no interface's is unchecked all the same.
         read(&mut m, r#"{"workers": {"interfaces": ["Wi-Fi"]}}"#);
         assert_eq!(m.update(check("Wi-Fi", false).sent_by(Origin::User)), save(&[]));
+    }
+
+    #[test]
+    fn a_new_pairing_says_connecting_and_a_key_refused_while_typing_is_said() {
+        let new = Worker { link: Link::New { since: 1_000 }, ..atlas() };
+        assert_eq!(new.state(2_000), State::Connecting);
+        assert_eq!(new.state(1_000 + workers::RECONNECTING), State::Offline { since: 1_000 });
+        let mut m = Model { pairing: Some(Pairing::Code { error: None }), ..Model::default() };
+        let why = "This Mac's key: the Keychain refused".to_string();
+        m.update(Action::MachinesPairing { pair: PairStep::Failed { why: why.clone() } }.sent_by(Origin::System));
+        assert_eq!(m.pairing, Some(Pairing::Failed { why }), "said, with Pair again: never a typo");
     }
 
     #[test]
@@ -617,6 +629,7 @@ mod tests {
         };
         m.update(said(hello));
         assert_eq!((m.workers[0].vitals, m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
+        assert_eq!(m.workers[0].folders, 4, "each listed: a folder shared, if not taggable");
         assert_eq!(m.workers[0].state(6), State::Online);
     }
 

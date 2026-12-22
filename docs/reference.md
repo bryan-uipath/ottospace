@@ -2069,7 +2069,8 @@ field, or `ottospace-worker pair <address>`), which shows a code; type it here, 
 digits: when they match, allow on the worker, then Pair here. The code is good for one pairing within
 two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
-worker's row says online, busy, reconnecting or offline, and under it its CPU and memory while up;
+worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
+offline, and under it its CPU and memory while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
 row shows its tasks not done; again hides them. Remove forgets its key (and tells it, if connected).
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
