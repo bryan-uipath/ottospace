@@ -3137,6 +3137,10 @@ impl Workspace {
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
                     agents.push(Action::RoutineVerdict { task: *task, text, report });
                 }
+                Effect::DraftStatus { draft, from, to, status } => event_log::event(
+                    "session_send",
+                    serde_json::json!({ "draft": draft, "from": from, "to": to, "status": status }),
+                ),
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
@@ -4645,7 +4649,7 @@ impl Workspace {
                         None => {
                             let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
                             self.dispatch(draft, Origin::Socket, window, cx);
-                            let id = self.model.drafts.of(from).last().map(|d| d.id);
+                            let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
                             serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
                         }
                     };
@@ -4658,7 +4662,8 @@ impl Workspace {
                             control::error(Feature::SessionSend.off())
                         }
                         Caller::Task(from) => {
-                            let drafts: Vec<_> = self.model.drafts.of(from).map(|d| d.seen()).collect();
+                            let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
+                            let drafts = ottospace_core::drafts::listed(drafts);
                             serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
                         }
                         _ => control::error("session_drafts requires a live task pass"),

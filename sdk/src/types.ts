@@ -652,6 +652,8 @@ export interface Task {
   body?: string;
   /** Messages queued in its conversation, kept over a restart: how many, never their words. Absent: none. */
   queued?: number;
+  /** Messages its agent drafted for others' (`session_send`), never their words. Absent: none. */
+  drafts?: SessionDraft[];
   /** Images pasted for it, kept until it is done: how many. Absent: none. */
   images?: number;
   /** Its agent's last checkpoint (`task_handoff`): when, whose, how many it replaced; never its words (`handoff`). Absent: none. */
@@ -1069,7 +1071,7 @@ export interface SessionSendReply {
 export interface SessionDraft {
   draft: number;
   to: { task: TaskId };
-  status: "pending" | "declined" | "expired" | "delivered" | "failed";
+  status: "pending" | "declined" | "expired" | "queued" | "delivered" | "failed";
   at: number;
 }
 export interface SessionDraftsReply {

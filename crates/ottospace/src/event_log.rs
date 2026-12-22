@@ -208,6 +208,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // By id alone: never the names or the words.
+        "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
         // An ask's dispatcher: how long, which router, whether it answered; never the words.

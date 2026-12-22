@@ -21420,16 +21420,12 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
-/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
-/// and shows what was on show before. N leaves the other agent's transcript as it was.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
-    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+/// Two tasks of one repository, their agents (the fake `claude`) idle after a first turn: its
+/// folders, the app, and task 1's pass.
+fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Otto, String) {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "session_send")];
-    let (root, record, env) = native_setup("session-send", &fixtures, &extra);
-    let otto = launch_env("session-send", &env);
+    let (root, record, env) = native_setup(name, fixtures, &extra);
+    let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix the login >app"}));
     otto.call(json!({"cmd": "task_new", "line": "retry policy >app"}));
@@ -21449,6 +21445,17 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
         idle(n);
     }
     let pass = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    (root, record, otto, pass)
+}
+
+/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
+/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
+/// and shows what was on show before. N leaves the other agent's transcript as it was.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, record, otto, pass) = two_agents("session-send", &fixtures);
     let ask = |mut line: Value| {
         line["pass"] = json!(pass);
         otto.raw(&line.to_string())
@@ -21487,6 +21494,57 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     otto.user_key("n");
     assert_eq!(status(1), "declined");
     assert!(!prompts().contains("unwanted"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Its recipient works: the user's ↵ queues it, and the turn's end writes it. A second one the user
+/// takes off the queue failed, and never reaches it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_waits_in_a_working_agents_queue() {
+    let busy = format!("{}\n{}", r#"{"_sleep":4}"#, said("Noted."));
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", busy), ("turn3.jsonl", said("Read it."))];
+    let (root, record, otto, pass) = two_agents("session-send-queue", &fixtures);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send = |text: &str| {
+        let to = json!({"task": 2});
+        assert_eq!(ask(json!({"cmd": "session_send", "to": to, "text": text, "why": "w"}))["ok"], true);
+        otto.user_key("cmd-j");
+        otto.user_key("enter");
+    };
+    let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    // The first starts a long turn; the other two come while it runs.
+    send("made-up one");
+    send("made-up two");
+    send("made-up three");
+    assert_eq!([status(0), status(1), status(2)], ["delivered", "queued", "queued"]);
+    let state = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert!(!state.to_string().contains("made-up"), "its words are in the state");
+    otto.user_click(at(otto.control("task:2"), 0.3, 0.3));
+    let rows = |o: &Otto, kind: &str| -> Vec<u64> {
+        let ids = o.controls().into_iter().filter_map(|(id, _)| id.strip_prefix(kind)?.parse().ok());
+        let mut ids: Vec<u64> = ids.collect();
+        ids.sort_unstable();
+        ids
+    };
+    let ids = otto.wait_for("both queued rows", |o| {
+        let ids = rows(o, "talk:queue-remove:");
+        (ids.len() == 2).then_some(ids)
+    });
+    assert!(rows(&otto, "talk:queue-edit:").is_empty(), "an agent's words to edit");
+    // Its × shows under the pointer alone.
+    let x = at(otto.control(&format!("talk:queue-remove:{}", ids[1])), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x[0], "y": x[1], "as": "user"}));
+    otto.user_click(x);
+    assert_eq!(status(2), "failed");
+    otto.wait_for("the queued one written", |_| prompts().contains("made-up two").then_some(()));
+    assert_eq!(status(1), "delivered");
+    assert!(!prompts().contains("made-up three"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

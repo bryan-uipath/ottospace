@@ -5331,6 +5331,13 @@ pub struct Card {
 /// What the shell must do after an update.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Draft `draft` (`session_send`) went to `status`: for the event log, by id, never its words.
+    DraftStatus {
+        draft: u64,
+        from: TaskId,
+        to: TaskId,
+        status: crate::drafts::Status,
+    },
     Opened(PaneId),
     /// The user pressed Pair (`Action::MachinesPairConfirm`): send the worker the confirm.
     WorkerPairConfirm,
@@ -6162,7 +6169,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
-mod drafts;
+pub mod drafts;
 mod evidence;
 mod filed;
 pub mod focus;
@@ -6800,6 +6807,9 @@ pub struct Model {
     /// The next queued message's id (`tasks::Queued`): never used twice in a run.
     #[serde(skip)]
     queue_next: u64,
+    /// The next draft's id (`Task::drafts`): never used twice in a run.
+    #[serde(skip)]
+    draft_next: u64,
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
@@ -6901,10 +6911,6 @@ pub struct Model {
     /// state: its words are an agent's (the card's `week` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
-    /// Agents' messages to other tasks' agents (`session_send`). Not in the state: their words are
-    /// an agent's, on their cards alone.
-    #[serde(skip)]
-    pub drafts: crate::drafts::Drafts,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7260,7 +7266,7 @@ impl Default for Model {
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
-            drafts: Default::default(),
+            draft_next: 1,
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
@@ -8546,7 +8552,7 @@ impl Model {
         self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
-        self.settle_drafts();
+        self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
