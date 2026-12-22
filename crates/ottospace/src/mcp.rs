@@ -280,8 +280,8 @@ const TOOLS: [Tool; 45] = [
     },
     Tool {
         name: "session_send",
-        about: "Draft a message to another task's agent or session, same repo. Only the user sends it, on its row: \
-            no other tool; do not wait.",
+        about: "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: \
+            no other tool. Don't wait.",
         cmd: Some("session_send"),
         args: &[
             ("to", "whom", "a task from tasks, or a hit's runner and session from session_search", true),
