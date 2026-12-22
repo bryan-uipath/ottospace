@@ -1596,11 +1596,11 @@ fn arrow_name(event: &KeyDownEvent) -> Option<String> {
     Some(with_mods(&event.keystroke))
 }
 
-/// A key with its ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`).
+/// A key with its ⌃, ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`, `ctrl-w`).
 pub(crate) fn with_mods(keystroke: &gpui::Keystroke) -> String {
     let (key, m) = (&keystroke.key, keystroke.modifiers);
     let on = |on: bool, name: &'static str| if on { name } else { "" };
-    format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
+    format!("{}{}{}{}{key}", on(m.control, "ctrl-"), on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
 }
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).
