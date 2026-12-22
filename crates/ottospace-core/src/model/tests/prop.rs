@@ -533,6 +533,30 @@ impl Gen<'_> {
         }
     }
 
+    fn host_id(&mut self) -> String {
+        self.rng.pick(&["h1", "h2", "gone"]).into()
+    }
+
+    fn hosts(&mut self) -> Vec<crate::hosts::Host> {
+        let host = |g: &mut Self, id: &str| crate::hosts::Host {
+            id: id.into(),
+            name: id.into(),
+            os: g.rng.pick(&[Os::Linux, Os::Linux, Os::Windows]),
+            ready: g.rng.below(4) > 0,
+            status: String::new(),
+        };
+        vec![host(self, "h1"), host(self, "h2")]
+    }
+
+    fn host_step(&mut self) -> crate::hosts::Step {
+        use crate::hosts::{Stage, Step};
+        match self.rng.below(3) {
+            0 => Step::At(self.rng.pick(&[Stage::Installing, Stage::Pairing, Stage::Starting])),
+            1 => Step::Failed { why: "no".into() },
+            _ => Step::Joined { worker: self.worker() },
+        }
+    }
+
     fn worker(&mut self) -> Worker {
         let since = self.time();
         let link = self.rng.pick(&[WorkerLink::Up, WorkerLink::Lost { since }, WorkerLink::New { since }]);
@@ -549,6 +573,7 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: self.rng.coin().then(|| self.rng.pick(&["h1", "h2"]).to_string()),
         };
         if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
@@ -1991,6 +2016,11 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
+    |_| Action::HostsRead,
+    |g| Action::HostsSaid { result: if g.rng.coin() { Ok(g.hosts()) } else { Err("janus: no".into()) } },
+    |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
+    |g| Action::HostConnect { host: g.host_id() },
+    |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
         jobs: (0..g.rng.below(2)).map(|_| (g.task(), g.job())).collect(),
@@ -7929,6 +7959,18 @@ impl Run {
                 Effect::WorkerPairCancel => {
                     let flag = matches!(action, Action::SetFeatures { .. });
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
+                }
+                // The user's own `janus` runs on the user's word alone; one set up at a time, one that can be.
+                Effect::HostsRead => {
+                    ensure!(user && matches!(action, Action::HostsRead) && m.hosts.reading, "{origin:?} listed hosts")
+                }
+                Effect::HostConnect { host, .. } => {
+                    let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
+                    let fit = host.ready && host.os == Os::Linux;
+                    ensure!(
+                        user && matches!(action, Action::HostConnect { .. }) && at && fit,
+                        "{origin:?}'s {action:?} set up {host:?}"
+                    )
                 }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);

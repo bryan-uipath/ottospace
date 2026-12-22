@@ -125,6 +125,8 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
+    /// The provider's machine it is (`hosts::Host::id`), reached over SSH this Mac keeps up.
+    pub host: Option<String>,
 }
 
 impl Worker {
@@ -297,7 +299,10 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
-            | Action::MachinesReach { .. },
+            | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. },
             Origin::User,
         ) => None,
         (
@@ -305,11 +310,16 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
-            | Action::MachinesReach { .. },
+            | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. },
             _,
         ) => Some(PAIRS_ALONE),
         (
             Action::MachinesPairing { .. }
+            | Action::HostsSaid { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::AskRouted { .. },
@@ -317,6 +327,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         ) => None,
         (
             Action::MachinesPairing { .. }
+            | Action::HostsSaid { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::AskRouted { .. },
@@ -528,6 +540,7 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            host: None,
         }
     }
 
