@@ -5765,9 +5765,11 @@ pub enum Effect {
         path: String,
         lock: bool,
     },
-    /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
+    /// The user's Done on this task plays its seal (`seal`): over its conversation, or, its
+    /// workspace on show `closed`, over what shows in its place.
     Seal {
         task: TaskId,
+        closed: bool,
     },
     /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
     /// the flag ended may still be closing: the shell closes it first.

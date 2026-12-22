@@ -1,5 +1,4 @@
-# The seal, fold and land of ✓ Done (⌘↵): the ring and tick with sparks, the drawer into the
-# rail, the task's item popping with a ✓ before it leaves. `--record` films it.
+# The seal of ✓ Done (⌘↵): the ✓ and its confetti over what is next. `--record` films it.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}

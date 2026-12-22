@@ -4091,8 +4091,8 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
     !g.effects.is_empty()
 }
 
-/// A box's top face (window points), filled.
-fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
+/// Four corners (window points), filled: a box's top face, a piece of confetti.
+pub(crate) fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
     let mut path = PathBuilder::fill();
     path.move_to(face[0]);
     for corner in &face[1..] {

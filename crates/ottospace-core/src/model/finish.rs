@@ -215,7 +215,7 @@ impl Model {
                 let subject = Subject::Task(id);
                 let Some(task) = self.tasks.live(id).filter(|t| t.state != State::Done) else { return };
                 let (before, title) = (task.state, task.title.clone());
-                // The seal plays where it was pressed: the drawer on this task.
+                // Its conversation is on show: the seal plays there.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 // Done ends a Later: else, its agent stopped, the snooze would wake it, off the
                 // put-away list though done.
@@ -227,12 +227,14 @@ impl Model {
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
-                // Its workspace gone from view: no seal folding into another's rail; what needs
-                // the user next is on show instead, as ⌘J would.
-                if hid == Some(true) {
+                // Its workspace gone from view: what needs the user next is on show instead, as ⌘J
+                // would. The seal plays over what is on show now, closed or not.
+                let closed = hid == Some(true);
+                if closed {
                     self.act(self.next_needs_you(), effects);
-                } else if shown {
-                    effects.push(Effect::Seal { task: id });
+                }
+                if closed || shown {
+                    effects.push(Effect::Seal { task: id, closed });
                 }
             }
             Action::TaskDoneAsked { id, running } => {
@@ -784,7 +786,7 @@ mod tests {
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert_eq!((rail(&m), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
-        assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1 }]);
+        assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1, closed: false }]);
         assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
         // No conversation in front; the workspace stays on the row, with no task in front.
         assert!(m.talk.is_none());
@@ -1292,8 +1294,10 @@ mod tests {
         let on_row = |m: &Model| m.shown_spaces().iter().any(|space| space.of == of);
         let book = m.workbooks.bound_to(1);
         assert!(book.is_some(), "the box's workspace is bound to it");
-        m.update(Action::TaskDone { id: 1 });
+        let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!((on_row(&m), m.space() == &of), (false, false));
+        let sealed = effects.iter().filter(|e| **e == Effect::Seal { task: 1, closed: true }).count();
+        assert_eq!((sealed, m.seal_plays(1)), (1, true), "its seal plays once, over the neighbour");
         assert_eq!(m.workbooks.bound_to(1), None, "off Workspaces too");
         m.update(Action::DoneUndo);
         assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));

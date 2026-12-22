@@ -20923,17 +20923,16 @@ fn a_done_task_leaves_its_repo_row_and_its_workspaces_item_until_undo() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The seal, fold and land of the user's Done: frames while it plays (about 0.8 s), sparks among
-/// them, then none: at rest it asks for no frame.
+/// The seal of the user's Done: frames while it plays (0.9 s), confetti among them, then none: at rest it asks for no frame.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn dones_seal_plays_its_frames_and_stops() {
     let (root, _record, otto) = finish_launch("seal");
     let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
-    assert_eq!((&counts(&otto)["seal_frames"], &counts(&otto)["seal_spark_frames"]), (&json!(0), &json!(0)));
+    assert_eq!((&counts(&otto)["seal_frames"], &counts(&otto)["seal_confetti_frames"]), (&json!(0), &json!(0)));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
-    otto.wait_for("the seal's frames", |o| (counts(o)["seal_spark_frames"].as_u64()? > 0).then_some(()));
+    otto.wait_for("the seal's frames", |o| (counts(o)["seal_confetti_frames"].as_u64()? > 0).then_some(()));
     let done = otto.wait_for("the seal at rest", |o| {
         let before = counts(o)["seal_frames"].clone();
         std::thread::sleep(Duration::from_millis(300));
@@ -20965,18 +20964,18 @@ fn an_undo_stops_dones_seal() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// With Reduce Motion (a test run's `OTTOSPACE_REDUCE_MOTION`): the seal plays still, the drawer
-/// fades; no frame of it has sparks.
+/// With Reduce Motion (a test run's `OTTOSPACE_REDUCE_MOTION`): the ✓ shows still; no frame
+/// of it has confetti.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn dones_seal_has_no_sparks_with_reduce_motion() {
+fn dones_seal_has_no_confetti_with_reduce_motion() {
     let (root, _record, otto) = finish_launch_with("seal-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
     let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
     otto.wait_for("the seal's frames", |o| (counts(o)["seal_frames"].as_u64()? > 2).then_some(()));
     std::thread::sleep(Duration::from_millis(1000));
-    assert_eq!(counts(&otto)["seal_spark_frames"], 0, "{}", counts(&otto));
+    assert_eq!(counts(&otto)["seal_confetti_frames"], 0, "{}", counts(&otto));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21198,7 +21197,11 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     std::fs::remove_file(Path::new(&made).join("notes.md")).unwrap();
     otto.user_start();
     otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));
+    let seals = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["seal_confetti_frames"].as_u64().unwrap_or(0);
+    let sealed = seals(&otto);
     otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    // Its workspace closes with it: the seal plays all the same, over what is next.
+    otto.wait_for("the seal's confetti", |o| (seals(o) > sealed).then_some(()));
     otto.wait_for("the worktree removed", |o| {
         let gone = !Path::new(&made).exists();
         let listed = o.call(json!({"cmd": "state"}))["state"]["repos"][0]["worktrees"].as_array().map(Vec::len);
