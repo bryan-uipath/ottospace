@@ -1586,6 +1586,17 @@ pub enum Action {
         workers: Vec<crate::workers::Worker>,
         jobs: Vec<(TaskId, crate::workers::Job)>,
     },
+    /// An agent's suggestion of where a task it filed runs (`task_new`'s `machine`): a chip on the
+    /// task, never a move (plan rule 7). Only for a task not started, on this Mac, and a worker paired.
+    TaskSuggest {
+        task: TaskId,
+        machine: crate::workers::WorkerId,
+    },
+    /// The task the dispatcher filed for Ask on the user's word (`Effect::AskFile`'s `route`) was
+    /// just filed (`TaskFromLine`, `line_filed`): it runs on that route's worker. The shell's alone.
+    AskRouted {
+        route: u64,
+    },
     /// A task's job on its worker as the link knows it; `None`: ended. The shell's alone.
     TaskJob {
         task: TaskId,
@@ -4322,6 +4333,8 @@ impl Action {
             | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
+            | Action::TaskSuggest { .. }
+            | Action::AskRouted { .. }
             | Action::RunHere { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
@@ -4636,6 +4649,8 @@ impl Action {
             | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
+            | Action::TaskSuggest { .. }
+            | Action::AskRouted { .. }
             | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
@@ -5861,6 +5876,8 @@ pub enum Effect {
         line: String,
         /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
         ask: Option<crate::tasks::TaskId>,
+        /// The worker the user sent it to, once filed (`AskRouted`).
+        route: Option<u64>,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -6688,6 +6705,16 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// The workers the dispatcher's tasks filed for Ask go to, by route, until filed
+    /// (`Effect::AskFile`, `AskRouted`): the user sent each.
+    #[serde(skip)]
+    pub(crate) ask_routes: Vec<(u64, crate::workers::WorkerId)>,
+    #[serde(skip)]
+    pub(crate) next_route: u64,
+    /// The task the last `TaskFromLine` filed, if it filed one: what a suggestion or route made
+    /// for that line goes to, never a task filed meanwhile (a routine due).
+    #[serde(skip)]
+    pub(crate) line_filed: Option<TaskId>,
     /// Where workers reach this Mac (`workers` in `settings.json`), as last read or checked.
     #[serde(skip)]
     pub workers_reach: crate::settings::Workers,
@@ -7185,6 +7212,9 @@ impl Default for Model {
             workers: Vec::new(),
             pairing: None,
             machines_open: Vec::new(),
+            ask_routes: Vec::new(),
+            next_route: 0,
+            line_filed: None,
             workers_reach: Default::default(),
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
@@ -8772,10 +8802,12 @@ impl Model {
                     | Action::FocusDir { dir: Dir::Left | Dir::Right }
             )
             || (matches!(action, Action::FieldEdit { .. }) && self.field().is_some_and(|(of, _)| of == "inspector"));
-        if let Some(inspector) = self.inspector.as_mut().filter(|_| user && !own_filter) {
+        // A refused move is none: it keeps the filter (an app open of no size).
+        let refused = self.refusal(&action, origin).is_some();
+        if let Some(inspector) = self.inspector.as_mut().filter(|_| user && !own_filter && !refused) {
             inspector.filtering = false;
         }
-        if self.refusal(&action, origin).is_some() || unfielded {
+        if refused || unfielded {
             return effects;
         }
         // The Decisions card stays in its tab.
@@ -9973,7 +10005,8 @@ impl Model {
                 self.keys_back(effects);
             }
             Action::TaskFromLine { line, known, open, body, by } => {
-                if let Some(id) = self.file_line(&line, Some(known)) {
+                self.line_filed = self.file_line(&line, Some(known));
+                if let Some(id) = self.line_filed {
                     self.add_body(id, body);
                     self.tasks.filed_by(id, by);
                     self.start(id, open, effects);
@@ -11636,6 +11669,8 @@ impl Model {
             | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
+            | Action::TaskSuggest { .. }
+            | Action::AskRouted { .. }
             | Action::RunHere { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -17277,6 +17312,8 @@ mod tests {
         Action::MachinesReach { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
+        Action::TaskSuggest { .. },
+        Action::AskRouted { .. },
         Action::RunHere { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
@@ -17966,6 +18003,8 @@ mod tests {
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
+            Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
+            Action::AskRouted { route: 1 },
             Action::RunHere { task: 1 },
             Action::ActStarted {
                 pane: 1,
@@ -18754,7 +18793,10 @@ mod tests {
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
-                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }
+                    Action::MachinesPairing { .. }
+                    | Action::WorkersRestore { .. }
+                    | Action::TaskJob { .. }
+                    | Action::AskRouted { .. }
                         if origin != Origin::System =>
                     {
                         Some(crate::workers::LINKS_ALONE)
@@ -29306,7 +29348,10 @@ mod tests {
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
-                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }
+                    Action::MachinesPairing { .. }
+                    | Action::WorkersRestore { .. }
+                    | Action::TaskJob { .. }
+                    | Action::AskRouted { .. }
                         if origin != Origin::System =>
                     {
                         Some(crate::workers::LINKS_ALONE)

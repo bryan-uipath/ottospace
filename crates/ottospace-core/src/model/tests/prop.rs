@@ -1103,6 +1103,7 @@ impl Gen<'_> {
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
+            suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
             job: None,
             paths: self.names(DIRS, 2),
@@ -1986,6 +1987,8 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| Action::TaskJob { task: g.task(), job: g.rng.coin().then(|| g.job()) },
+    |g| Action::TaskSuggest { task: g.task(), machine: g.worker_id() },
+    |g| Action::AskRouted { route: g.rng.below(3) as u64 },
     |g| Action::RunHere { task: g.task() },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -6136,6 +6139,7 @@ impl Run {
         };
         let started: Vec<(TaskId, Option<WorkerId>)> =
             m.tasks.list.iter().filter(|t| m.task_started(t.id)).map(|t| (t.id, t.machine)).collect();
+        let here: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.machine.is_none()).map(|t| t.id).collect();
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
@@ -7461,6 +7465,13 @@ impl Run {
         for (id, machine) in started.iter().filter(|_| !moves) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
+        }
+        // A task here goes to a worker only by the user's act, or the dispatcher's task the user
+        // sent (`AskRouted`, the shell's); tasks read again are as their files say. A suggestion moves none.
+        let routes = origin == Origin::User
+            || matches!(action, Action::AskRouted { .. } | Action::RestoreTasks { .. } | Action::WorkersRestore { .. });
+        if let Some(t) = m.tasks.list.iter().find(|t| here.contains(&t.id) && t.machine.is_some()).filter(|_| !routes) {
+            return Err(format!("{origin:?}'s {action:?} moved task {} to a worker", t.id));
         }
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
@@ -10563,6 +10574,43 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// The user's app open with a rect of no size is refused, and keeps the inspector's filter (seed
+/// 598, with the machine suggestion's makers).
+#[test]
+fn the_users_app_open_of_no_size_changes_nothing() {
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::Open {
+            kind: Kind::App {
+                window: 2,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Down,
+            beside: Some(1),
+        }
+        .into(),
+        Action::Open {
+            kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::InspectorOpen { pane: 5, app: "Fixture".into() }.into(),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .into(),
+    ])
+    .unwrap();
+}
 
 /// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
 /// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).

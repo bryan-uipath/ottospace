@@ -449,6 +449,10 @@ pub struct Task {
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
+    /// The worker an agent suggested when it filed it (`task_new`'s `machine`): a chip the user
+    /// picks before ↵, never a move by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::workers::WorkerId>,
     /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1064,6 +1068,7 @@ impl Tasks {
             persona: None,
             effort,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths,
@@ -1283,6 +1288,13 @@ impl Tasks {
     pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.job = job;
+        }
+    }
+
+    /// The worker an agent suggested for it.
+    pub fn set_suggested(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.suggested = machine;
         }
     }
 
@@ -1706,6 +1718,7 @@ mod tests {
             persona: None,
             effort: None,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths: Vec::new(),

@@ -516,7 +516,8 @@ impl Model {
             None => self.tab_task(),
         };
         let path = task.and_then(|id| self.tasks.get(id)).and_then(|task| task.repo.clone());
-        Context { task, pane: self.focused, repo: path.and_then(|path| self.repo_name(&path)), note: None }
+        let repo = path.and_then(|path| self.repo_name(&path));
+        Context { task, pane: self.focused, repo, note: None, machines: true }
     }
 
     /// The dispatcher's answer to ask `id`, if still the one waiting: the user's own words carried
@@ -559,19 +560,30 @@ impl Model {
                 self.remote_act(Action::RemoteSnooze { task, until }, USER, effects);
                 format!("Snoozed {}", named(self, task))
             }
-            Decision::NewTask { ref title, ref repo, .. } => {
+            Decision::NewTask { ref title, ref repo, ref machine, .. } => {
                 let line = decision.line().unwrap_or_default();
                 let line = match repo {
                     Some(name) => format!(">{} {line}", compose::escape(name)),
                     None => line,
                 };
-                effects.push(Effect::AskFile { line, ask });
+                // Its worker, which the user saw before sending it: kept until it is filed.
+                let route = machine.as_deref().and_then(|name| self.worker_named(name)).map(|w| w.id).map(|worker| {
+                    self.next_route += 1;
+                    self.ask_routes.push((self.next_route, worker));
+                    self.next_route
+                });
+                effects.push(Effect::AskFile { line, ask, route });
                 // The tags reader files it after: never said filed before it is.
                 format!("Filing {title}…")
             }
             Decision::Reply { text, .. } | Decision::Ask { text, .. } => text,
             Decision::Nothing { why } => why,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ask_bar_carry_for_test(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
+        self.ask_bar_carry(decision, None, effects)
     }
 
     /// The ask waiting, moved into a task of its own as its card goes (closed, Esc, ⌘⌘ again): its
@@ -737,6 +749,10 @@ impl Model {
         let repo = match decision {
             Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
             _ => String::new(),
+        };
+        let repo = match decision {
+            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}"),
+            _ => repo,
         };
         let what = match shown.action {
             "message" => format!("Send to {title}"),
@@ -1176,13 +1192,16 @@ mod tests {
         assert!(dispatched(&submit(&mut m, words), words));
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#;
         let line = "Fix the flaky test\nfix the flaky test".to_string();
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None }]);
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None, route: None }]);
         assert_eq!(said(&m), Some("Filing Fix the flaky test…"));
         // In a listed repository: `>repo` first, as the box reads it.
         m.update(Action::SetRepos { repos: vec![app()] }.sent_by(Origin::System));
         submit(&mut m, "fix it");
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it","repo":"app"}"#;
-        assert_eq!(routed(&mut m, 2, filed), [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None }]);
+        assert_eq!(
+            routed(&mut m, 2, filed),
+            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: None }]
+        );
     }
 
     fn app() -> crate::repos::Repo {
@@ -1249,7 +1268,10 @@ mod tests {
         assert!(!submit(&mut m, "tile slack and zoom").is_empty());
         assert_eq!(said(&m), Some("Tiled Slack and Zoom"));
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None }]);
+        assert_eq!(
+            routed(&mut m, 1, filed),
+            [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None, route: None }]
+        );
         // Answered, the next goes to a router of its own.
         assert!(dispatched(&submit(&mut m, "fix it now"), "fix it now"));
     }
@@ -1481,7 +1503,7 @@ mod tests {
         assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()));
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#);
         assert!(
-            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2) }),
+            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2), route: None }),
             "{filed:?}"
         );
         // Nothing heard: the empty panel goes with the mic.
@@ -1678,7 +1700,10 @@ mod tests {
         submit_open(&mut m, "fix it");
         close(&mut m);
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#);
-        assert!(filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3) }), "{filed:?}");
+        assert!(
+            filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3), route: None }),
+            "{filed:?}"
+        );
         let new = Action::AskTaskFiled { ask: 3, task: 1 };
         assert_eq!(m.refusal(&new, Origin::Socket), Some(SHELLS_ALONE));
         m.update(new.sent_by(Origin::System));

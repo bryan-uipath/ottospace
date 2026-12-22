@@ -122,10 +122,77 @@ impl Model {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !self.task_started(task) {
                     self.tasks.set_machine(task, machine);
+                    self.keep_alias(task);
+                }
+            }
+            // A chip, nothing moved: only on a task still here, not started.
+            Action::TaskSuggest { task, machine } => {
+                let here = self.tasks.get(task).is_some_and(|t| t.machine.is_none() && t.undone());
+                if here && !self.task_started(task) && self.workers.iter().any(|w| w.id == machine) {
+                    self.tasks.set_suggested(task, Some(machine));
+                }
+            }
+            // A route is taken once, by the task just filed for it.
+            Action::AskRouted { route } => {
+                let Some(at) = self.ask_routes.iter().position(|(r, _)| *r == route) else { return };
+                let (_, worker) = self.ask_routes.remove(at);
+                let Some(task) = self.line_filed.take() else { return };
+                if self.workers.iter().any(|w| w.id == worker) && !self.task_started(task) {
+                    self.tasks.set_machine(task, Some(worker));
+                    self.keep_alias(task);
                 }
             }
             _ => {}
         }
+    }
+
+    /// A task moved to a worker names its folder by the alias the worker grants: its repository's
+    /// name (a worktree's: its repository's), as a tagged line's does (`file_titled`). Back here,
+    /// a repository this Mac has needs none.
+    fn keep_alias(&mut self, task: TaskId) {
+        if self.tasks.get(task).is_some_and(|t| t.machine.is_none() && t.repo.is_some()) {
+            return self.tasks.set_alias(task, None);
+        }
+        let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
+        let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
+        let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
+        self.tasks.set_alias(task, alias);
+    }
+
+    /// The chip of an unstarted task an agent suggested a worker for (`workers` flag): that
+    /// worker, and whether the user picked it. None once it started or with no suggestion.
+    pub fn machine_chip(&self, task: TaskId) -> Option<(WorkerId, String, bool)> {
+        let t = self.tasks.get(task).filter(|t| t.undone() && t.session.is_none())?;
+        let id = t.suggested.filter(|_| self.features.on(crate::features::Feature::Workers))?;
+        let w = self.workers.iter().find(|w| w.id == id)?;
+        (!self.task_started(task)).then(|| (id, w.name.clone(), t.machine == Some(id)))
+    }
+
+    /// The task the last `TaskFromLine` filed, if it filed one.
+    pub fn line_filed(&self) -> Option<crate::tasks::TaskId> {
+        self.line_filed
+    }
+
+    /// The worker named `name` a task of `line` may be suggested for, or why not: the flag on, a
+    /// paired worker that takes it (`worker_takes`). `known`: the names read for filing it.
+    pub fn suggest_check(&self, line: &str, name: &str, known: &crate::compose::Known) -> Result<WorkerId, String> {
+        if !self.features.on(crate::features::Feature::Workers) {
+            return Err(workers::NO_WORKERS.into());
+        }
+        let w = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: see `machines`"))?;
+        let draft = self.draft_knowing(line, known, true);
+        self.worker_takes(w, draft.repo.as_deref(), draft.agent.as_deref()).map(|()| w.id)
+    }
+
+    /// Whether `w` can take a task in repository `repo` (by name: a worktree's is its
+    /// repository's alias) for `agent`, or why not: online, its runner, the alias (`workers::unfit`).
+    pub(crate) fn worker_takes(&self, w: &Worker, repo: Option<&str>, agent: Option<&str>) -> Result<(), String> {
+        if w.link != Link::Up {
+            return Err(format!("{} is {}", w.name, w.state(self.now).word()));
+        }
+        let alias = repo.map(|name| self.repo_of(name).unwrap_or(name));
+        let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
+        workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
     }
 
     /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
@@ -339,7 +406,7 @@ mod tests {
     use crate::model::Origin;
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
-    use crate::workers::{Os, State, Vitals};
+    use crate::workers::{Os, RECONNECTING, State, Vitals};
 
     fn atlas() -> Worker {
         Worker {
@@ -429,6 +496,128 @@ mod tests {
             Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
         );
         assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
+    }
+
+    /// An agent's suggestion is a chip on its task, never a move: the user's pick moves it, with
+    /// its repository's alias; a started task, or one already on a worker, takes none.
+    #[test]
+    fn an_agents_suggestion_is_a_chip_the_user_picks() {
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.repos.push(app);
+        let id = m.file_line("fix it >app", Some(m.known.clone())).expect("filed");
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(Action::TaskSuggest { task: id, machine: WorkerId(9) }.sent_by(origin));
+        }
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.suggested, t.alias.as_deref()), (None, Some(WorkerId(9)), None), "nothing moved");
+        assert_eq!(m.machine_chip(id), Some((WorkerId(9), "atlas".into(), false)));
+        // No such worker: none.
+        let other = m.file("b".into(), 3, crate::tasks::State::Captured);
+        m.update(Action::TaskSuggest { task: other, machine: WorkerId(4) }.sent_by(Origin::Socket));
+        assert_eq!(m.machine_chip(other), None);
+        // Only the user's pick moves it; a client's is refused.
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.alias.as_deref()), (Some(WorkerId(9)), Some("app")), "its repository's alias");
+        assert_eq!(m.machine_chip(id), Some((WorkerId(9), "atlas".into(), true)));
+        // Started: no chip, and no suggestion taken.
+        m.tasks.started(id, Some(1_000));
+        assert_eq!(m.machine_chip(id), None);
+        let ran = m.file("c".into(), 3, crate::tasks::State::Captured);
+        m.tasks.started(ran, Some(1_000));
+        m.update(Action::TaskSuggest { task: ran, machine: WorkerId(9) }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(ran).and_then(|t| t.suggested), None);
+    }
+
+    /// `task_new`'s machine: a paired worker online that can take its repository, else why not.
+    #[test]
+    fn a_suggestion_names_an_online_worker_that_shares_the_repository() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["app".into()];
+        m.repos.push(crate::repos::Repo {
+            name: "web".into(),
+            path: "/code/web".into(),
+            branch: None,
+            worktrees: vec![],
+        });
+        assert_eq!(m.suggest_check("fix it >app", "ATLAS", &m.known), Ok(WorkerId(9)));
+        assert_eq!(m.suggest_check("fix it >web", "atlas", &m.known), Err("atlas has no web".into()));
+        assert_eq!(m.suggest_check("fix it", "atlas", &m.known), Err("atlas needs a repository".into()));
+        assert_eq!(
+            m.suggest_check("fix it >app", "zeus", &m.known),
+            Err("no machine named zeus: see `machines`".into())
+        );
+        m.update(Action::WorkerLost { worker: WorkerId(9), at: 0 }.sent_by(Origin::System));
+        m.now = RECONNECTING;
+        assert_eq!(m.suggest_check("fix it >app", "atlas", &m.known), Err("atlas is offline".into()));
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.suggest_check("fix it >app", "atlas", &m.known), Err(workers::NO_WORKERS.into()));
+    }
+
+    /// The dispatcher's new task on a machine: Ask (`Context::machines`) is told the workers; the
+    /// machine is checked, shown in the proposal, and the task filed on it only once the user sent
+    /// it (`AskRouted`, the shell's, once). A device's say names none.
+    #[test]
+    fn the_dispatchers_task_runs_on_the_machine_the_user_sent_it_to() {
+        use super::super::remote_say::{Context, Decision};
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let ask = Context { machines: true, ..Context::default() };
+        let plain = |s: &str| s.to_string();
+        let input = m.remote_say_input("build it on atlas", &ask, super::super::ask_bar::USER, &plain);
+        assert!(input.contains("machines: atlas (Windows, online; folders: app)"), "{input}");
+        let device = m.remote_say_input("build it", &Context::default(), super::super::ask_bar::USER, &plain);
+        assert!(!device.contains("machines:"), "{device}");
+        let answer = |machine: &str, repo: &str| {
+            format!(
+                r#"{{"do":"new_task","title":"Build it","text":"build it on atlas","repo":"{repo}","machine":"{machine}"}}"#
+            )
+        };
+        let decide = |m: &Model, a: &str, c: &Context| {
+            m.remote_say_decide(a, "build it on atlas", c, super::super::ask_bar::USER).0
+        };
+        let nothing = |why: &str| Decision::Nothing { why: why.into() };
+        assert_eq!(decide(&m, &answer("zeus", "app"), &ask), nothing("no machine of that name"));
+        assert_eq!(decide(&m, &answer("atlas", "web"), &ask), nothing("no repository of that name"));
+        assert_eq!(
+            decide(&m, &answer("atlas", "app"), &Context::default()),
+            nothing("no machine of that name"),
+            "a device's"
+        );
+        let checked = decide(&m, &answer("ATLAS", "app"), &ask);
+        assert!(matches!(&checked, Decision::NewTask { machine: Some(name), .. } if name == "atlas"), "{checked:?}");
+        // Always a proposal, even in the user's own words: "not on atlas" names it too.
+        let at_once =
+            m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
+        assert!(!at_once.1, "{at_once:?}");
+        assert_eq!(m.ask_proposal_what(&checked).0, "New task: Build it in app on atlas");
+        // Carried out on the user's Send: filed by the shell, then routed once.
+        let mut effects = Vec::new();
+        m.ask_bar_carry_for_test(checked, &mut effects);
+        let route = match effects.as_slice() {
+            [Effect::AskFile { route: Some(route), .. }] => *route,
+            other => panic!("{other:?}"),
+        };
+        let line = |m: &mut Model, line: &str| {
+            let (known, line) = (m.known.clone(), line.into());
+            m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None }.sent_by(Origin::System));
+            m.line_filed.expect("filed")
+        };
+        let id = line(&mut m, ">app Build it");
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None, "filed here first");
+        m.update(Action::AskRouted { route }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None, "the shell's alone");
+        m.update(Action::AskRouted { route }.sent_by(Origin::System));
+        let t = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((t.machine, t.alias.as_deref()), (Some(WorkerId(9)), Some("app")));
+        let again = line(&mut m, ">app again");
+        m.update(Action::AskRouted { route }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
     }
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {

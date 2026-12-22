@@ -308,12 +308,20 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesReach { .. },
             _,
         ) => Some(PAIRS_ALONE),
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }, Origin::System) => {
-            None
-        }
-        (Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }, _) => {
-            Some(LINKS_ALONE)
-        }
+        (
+            Action::MachinesPairing { .. }
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::AskRouted { .. },
+            Origin::System,
+        ) => None,
+        (
+            Action::MachinesPairing { .. }
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::AskRouted { .. },
+            _,
+        ) => Some(LINKS_ALONE),
         _ => None,
     }
 }

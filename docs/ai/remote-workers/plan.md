@@ -35,8 +35,9 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
    else. Pairing, removal and assignment are the user's acts.
-7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker; a
-   suggestion is a chip seen before ↵. A started task is never re-routed.
+7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
+   the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
+   task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
 9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
    (`RunnerSpec::confined`, Claude Code).

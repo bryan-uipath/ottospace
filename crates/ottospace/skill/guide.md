@@ -416,6 +416,7 @@ ottospace ctl '{"cmd":"task_add","title":"Review the export PR","agent":"codex@h
 ottospace ctl '{"cmd":"task_new","line":"fix zoom flicker #canvas >flow-workbench @claude p1"}'
 ottospace ctl '{"cmd":"task_new","line":"review the export PR >flow-workbench @codex $code-review /src/export"}'
 ottospace ctl '{"cmd":"task_new","line":"fix the retry backoff #api p2","body":"It retries at once on 429.\nSee src/retry.rs."}'
+ottospace ctl '{"cmd":"task_new","line":"run the slow suite >app","machine":"atlas"}'  # a suggestion: the user picks
 ottospace ctl '{"cmd":"task_evidence","id":1,"path":"/Users/me/code/app/target/test.log","kind":"tests","summary":"cargo test: 812 passed"}'
 ottospace ctl '{"cmd":"task_evidence","id":1,"path":"/Users/me/code/app/target/after.png","kind":"screenshot","summary":"retries back off","subject":"chart","role":"after"}'
 ottospace ctl '{"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n    sleep(backoff(attempt));\n}"}'
