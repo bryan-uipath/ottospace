@@ -406,6 +406,7 @@ impl Gen<'_> {
             6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
+            5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
             3 => {
@@ -5354,6 +5355,8 @@ fn check(m: &Model) -> Result<(), String> {
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
             MenuOf::Link(..) => !items.is_empty(),
+            // The bar over an agent's file, on show.
+            MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
@@ -8030,6 +8033,15 @@ impl Run {
                 Effect::AgentSeed { path, .. } => {
                     let dir = m.agents_dir().map(|dir| format!("{dir}/"));
                     let theirs = origin == Origin::User && matches!(action, Action::AgentOpen { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
+                }
+                // An agent's file rewritten by the user's pick on the bar over it, in the agents folder.
+                Effect::AgentFront { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::RowMenuChoose { .. });
                     ensure!(
                         theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
                         "{origin:?}'s {action:?} wrote {path}"

@@ -114,6 +114,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
 /src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent
 /src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer
+/src/(.*/)?(front|model/agent_front)\.rs                                     the_bar_over_an_agents_file
 /src/(.*/)?models_read\.rs                                                     the_models_are_the_clis|agent_tag_names
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?history(\.rs|/)                                                   history_section

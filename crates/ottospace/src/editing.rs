@@ -31,6 +31,19 @@ pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {
 /// its mode copied, then swapped in with `renamex_np(RENAME_SWAP)`: the file displaced is looked
 /// at, and a write that landed after the check (`between`, for a test) comes back as `Displaced`.
 /// A file with other hard links is written in place, so they all keep it.
+/// `Effect::AgentFront`: agent file `path`'s frontmatter set to `sets`, the rest as it was, written
+/// as a save is (`write_safely`): a write since the read is never lost. `Err`: why not.
+pub(crate) fn agent_front(path: &str, sets: &[(ottospace_core::front::Field, Option<String>)]) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|err| err.to_string())?;
+    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    match write_safely(path, &ottospace_core::front::apply(&text, sets), stamp_of(&meta), || {}) {
+        Saved::Written { .. } => Ok(()),
+        Saved::Changed { .. } => Err("it changed while being written: pick again".into()),
+        Saved::Displaced { .. } => Err("a change made at the same moment was written over".into()),
+        Saved::Failed { why } => Err(why),
+    }
+}
+
 pub(crate) fn write_safely(path: &str, text: &str, expect: caret::Stamp, between: impl FnOnce()) -> Saved {
     let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
     let real = match fs::canonicalize(path) {
@@ -288,6 +301,53 @@ impl Workspace {
 
     /// Over the viewer's foot while its file and its unsaved text disagree: why, and Keep mine,
     /// Take theirs and (for a change on disk) Show diff. A test run notes where each is.
+    /// The bar over an agent's file (`Model::agent_front`): its runner, model and effort, each a
+    /// chip that opens its picker. Top right, over the frontmatter's short lines.
+    pub(crate) fn front_bar(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use ottospace_core::front::Field;
+        use ottospace_core::row_menu::MenuOf;
+        self.model.agent_front(id)?;
+        let open = self.model.row_menu().and_then(|(menu, _)| match menu.row {
+            MenuOf::Front(pane, field) if pane == id => Some(field),
+            _ => None,
+        });
+        let chip = |field: Field| {
+            let shown = self.model.front_shown(id, field).unwrap_or_default();
+            div()
+                .id(gpui::SharedString::from(format!("agent-front-{id}-{}", field.key())))
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .when(open == Some(field), |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{shown} ▾"))
+                .child(self.controls.mark(format!("agent-front:{}", field.key())))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Front(id, field), false, window, cx)
+                }))
+        };
+        Some(
+            div()
+                .absolute()
+                .top_1()
+                .right_3()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .rounded_md()
+                .bg(rgb(theme::RAISED))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .text_xs()
+                .text_color(rgb(theme::TEXT))
+                .child(chip(Field::Runner))
+                .child(chip(Field::Model))
+                .child(chip(Field::Effort)),
+        )
+    }
+
     pub(crate) fn conflict_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let conflict = self.model.viewer(id)?.conflict?;
         // Gone, or no longer text: nothing of theirs to take or diff.

@@ -7243,6 +7243,79 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The bar over an agent's file (✎ in Agents) picks its runner, model and effort, each the user's
+/// click on a chip and an item: written into its frontmatter, the rest kept; its Agents row follows.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
+    let home = user_folder("agent-front", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    let bob = home.join("agents/bob.md");
+    std::fs::write(&bob, "---\nrunner: claude\ndescription: made up\n---\n\nMade up.\n").unwrap();
+    let otto = Otto::launch_with("agent-front", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "agents"}));
+    let at_rest = |o: &Otto, id: &str| {
+        let last = std::cell::Cell::new(None);
+        o.wait_for("the control at rest", |o| {
+            let now = o.control_opt(id)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let pen = at_rest(&otto, "agent-edit:@bob");
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": pen[0], "y": pen[1], "as": "user"}));
+    otto.user_click(pen);
+    let file = json!({"type": "file", "path": bob.to_str().unwrap()});
+    let pane = otto.wait_for("Bob's file", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let panes = state["state"]["panes"].as_array()?.clone();
+        panes.iter().find(|p| p["kind"] == file).and_then(|p| p["id"].as_u64())
+    });
+    viewer_read(&otto, pane, line_count(&bob));
+    // A client's click on a chip opens nothing.
+    let runner = at_rest(&otto, "agent-front:runner");
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": runner[0], "y": runner[1]}));
+    }
+    assert!(otto.call(json!({"cmd": "state"}))["row_menu"].is_null());
+    // The user's: a chip, then an item by its label (`None`: the first after the default).
+    let pick = |chip: &str, label: Option<&str>| -> String {
+        otto.user_click(at_rest(&otto, chip));
+        let item = otto.wait_for("its picker", |o| {
+            let items = o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array()?.clone();
+            let found = match label {
+                Some(label) => items.iter().find(|i| i["label"].as_str()?.trim_start_matches("✓ ") == label)?,
+                None => items.get(1)?,
+            };
+            found["rect"].is_array().then(|| found.clone())
+        });
+        otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+        item["label"].as_str().unwrap().to_string()
+    };
+    let written = |o: &Otto, has: &str| {
+        let has = has.to_string();
+        o.wait_for("the file written", |_| std::fs::read_to_string(&bob).ok().filter(|text| text.contains(&has)))
+    };
+    pick("agent-front:runner", Some("codex"));
+    written(&otto, "runner: codex");
+    let model = pick("agent-front:model", None);
+    let text = written(&otto, "model: ");
+    let id = text.lines().find_map(|line| line.strip_prefix("model: ")).unwrap().to_string();
+    assert!(id.starts_with("gpt-"), "{model}: {text}");
+    pick("agent-front:effort", Some("high"));
+    let text = written(&otto, "effort: high");
+    let want = format!("---\nrunner: codex\ndescription: made up\nmodel: {id}\neffort: high\n---\n\nMade up.\n");
+    assert_eq!(text, want);
+    // Its row in Agents says what it runs now.
+    otto.wait_for("bob's row", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["agents_bar"]["rows"].as_array()?.clone();
+        let detail = rows.iter().find(|r| r["name"] == "bob")?["detail"].as_str()?.to_string();
+        (detail.starts_with("codex ") && detail.contains("gpt-")).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The Agents section's + and a row's ✎ (on hover) open the box for an agent's draft, the user's
 /// alone: filed, its task's agent will write the agent's file in the agents folder.
 #[test]

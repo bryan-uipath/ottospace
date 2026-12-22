@@ -268,6 +268,11 @@ impl Model {
 
     /// `over` replaced by `text` in viewer `id`, joining the open undo step if `run` goes on
     /// from it; the caret after it (`mark`: what landed is the input method's, marked).
+    /// Replace `over` in viewer `id`'s text with `text`, one undo step of its own.
+    pub(super) fn viewer_replace(&mut self, id: PaneId, over: Range<usize>, text: &str, effects: &mut Vec<Effect>) {
+        self.change(id, over, text, Run::Alone, false, effects);
+    }
+
     fn change(&mut self, id: PaneId, over: Range<usize>, text: &str, run: Run, mark: bool, effects: &mut Vec<Effect>) {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let head = view.caret.as_ref().map(|c| c.head);

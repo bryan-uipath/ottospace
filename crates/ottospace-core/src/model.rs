@@ -5579,6 +5579,12 @@ pub enum Effect {
         path: String,
         text: String,
     },
+    /// Set `sets` in the frontmatter of agent file `path` and write it, the rest as it was
+    /// (`front::apply`): a pick of the bar over it, with no editable text to change.
+    AgentFront {
+        path: String,
+        sets: Vec<(crate::front::Field, Option<String>)>,
+    },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
@@ -6153,6 +6159,7 @@ pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
 mod agent;
+pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
@@ -7735,6 +7742,16 @@ impl Model {
                 }) =>
             {
                 Some(chat::USERS_ALONE)
+            }
+            // The bar over an agent's file rewrites it: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Front(..), .. } => Some(agent_front::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Front(..))) =>
+            {
+                Some(agent_front::USERS_ALONE)
             }
             // Snooze's menu puts the task away, as `TaskAwait`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Snooze(_), .. } => Some(finish::USERS_ALONE),
