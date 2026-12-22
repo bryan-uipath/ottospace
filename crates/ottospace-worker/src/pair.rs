@@ -71,7 +71,11 @@ pub(crate) fn pair(home: &Home, addr: &str) -> Result<(), String> {
             Err(why) => return Err(why),
         }
     }
-    Err("the pairing window ran out: the code is spent, pair again".into())
+    // Never reached: why, rather than only that the time ran out.
+    Err(match said.is_empty() {
+        true => "the pairing window ran out: the code is spent, pair again".into(),
+        false => format!("the code ran out, the Mac never reached: {said}"),
+    })
 }
 
 /// Ok(true): paired. Ok(false): the connection ended before the handshake passed (try again).
