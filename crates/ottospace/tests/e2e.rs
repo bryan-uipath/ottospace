@@ -19486,8 +19486,8 @@ fn page_head(o: &Otto) -> Value {
 /// The task header as the page draws it (mockup §7): running, the skill's dot
 /// lit, its station on the line, the stations used before dim, Stop and Done; the native header
 /// not drawn over it. The user's hover on the matrix shows where the time went, by station; a
-/// question turns it to needing you (You's dot amber). Its ⇥ folds the drawer as the native one
-/// does; a client's click does nothing. The state has no word of it.
+/// question turns it to needing you (You's dot amber). In its pane it draws no ⇤ or ⇥. The state
+/// has no word of it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() {
@@ -19511,7 +19511,9 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     // You: the brief the start sent.
     assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
     assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done"]), "{head}");
-    assert_eq!(head["drawer"], true, "in the side drawer: ⇤ and ⇥");
+    // The conversation is a pane: no drawer to pull out or fold.
+    assert_eq!(head["drawer"], false, "{head}");
+    assert!(otto.control_opt("talk:talk-wide").is_none() && otto.control_opt("talk:talk-close").is_none());
     // Done is the page's: drawn inside its header, not a native button over it.
     let (box_, done) = (rect(&head["rects"]["head"]), otto.control("talk:talk-done"));
     assert!(done[1] >= box_[1] && done[1] + done[3] <= box_[1] + box_[3] + 1., "{done:?} in {box_:?}");
@@ -19538,7 +19540,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     otto.user_key("cmd-shift-a");
     let ids = |o: &Otto| o.controls().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let kept = otto
-        .wait_for("the header collapsed", |o| Some(ids(o)).filter(|ids| !ids.iter().any(|id| id == "talk:talk-close")));
+        .wait_for("the header collapsed", |o| Some(ids(o)).filter(|ids| !ids.iter().any(|id| id == "talk:view-chat")));
     let finish = head["controls"].as_array().cloned().unwrap_or_default();
     let finish: Vec<_> =
         finish.iter().filter_map(Value::as_str).filter(|c| matches!(*c, "talk-snooze" | "talk-done")).collect();
@@ -19547,16 +19549,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
         assert!(kept.contains(&format!("talk:{id}")), "{id}: {kept:?}");
     }
     otto.user_key("cmd-shift-a");
-    otto.wait_for("the header open", |o| ids(o).iter().any(|id| id == "talk:talk-close").then_some(()));
-    // A client's click on ⇥ reaches no page; the user's folds the drawer into its rail.
-    let fold = otto.control("talk:talk-close");
-    otto.click(at(fold, 0.5, 0.5), 1);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"], false);
-    otto.user_click(at(fold, 0.5, 0.5));
-    otto.wait_for("the drawer folded", |o| {
-        (o.call(json!({"cmd": "state"}))["drawer"]["collapsed"] == true).then_some(())
-    });
+    otto.wait_for("the header open", |o| ids(o).iter().any(|id| id == "talk:view-chat").then_some(()));
     let said = otto.call(json!({"cmd": "state"}))["drawer"]["page"].to_string();
     for word in ["fix login", "xreview", "cargo", "Keep it", "a.rs"] {
         assert!(!said.contains(word), "{word}: {said}");
@@ -23147,9 +23140,14 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let pass = otto.wait_for("its pass", |_| {
             std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
         });
-        // The page in a web pane: the user's ⌘⇧-click on its address, printed in a terminal.
+        // The page in a web pane: the user's ⌘-click on its address, printed in a terminal.
         let url = format!("http://127.0.0.1:{port}/{name}");
-        let term = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
+        // The task's city closed, and the terminal once clicked: the page is wide enough for its button.
+        let state = otto.call(json!({"cmd": "state"}));
+        let city = state["state"]["panes"].as_array().unwrap().iter().find(|p| p["kind"]["type"] == "city").cloned();
+        otto.call(json!({"cmd": "close", "pane": city.expect("its city")["id"]}));
+        // The newest pane: the conversation keeps the keyboard, so the split's is not focused.
+        let term = pane_ids(&otto.call(json!({"cmd": "split"}))).into_iter().max().unwrap();
         otto.call(json!({"cmd": "type", "pane": term, "text": format!("printf 'see {url} now\\n'\r")}));
         otto.call(json!({"cmd": "wait", "pane": term, "pattern": "^see http"}));
         let state = otto.drawn();
@@ -23160,7 +23158,8 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap()),
         );
         let point = [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)];
-        let page = click_with(&otto, point, &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
+        let page = click_with(&otto, point, &["cmd"], true)["state"]["focused"].as_u64().unwrap();
+        otto.call(json!({"cmd": "close", "pane": term}));
         otto.wait_for("the page asked for", |_| seen.lock().unwrap().iter().any(|p| p.ends_with(name)).then_some(()));
         // Its button and field by their names, once the page is drawn (a read a second).
         let find = |tree: &Value, name: &str| -> Option<u64> {
