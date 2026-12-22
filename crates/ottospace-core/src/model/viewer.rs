@@ -53,6 +53,7 @@ impl Model {
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
                 || (scrolls(key) && view.pending.takes(key))
@@ -78,7 +79,7 @@ impl Model {
         match view.bracket {
             Some(forward) => Some(if forward { "]" } else { "[" }.into()),
             None if view.delete => Some("d".into()),
-            None => view.pending.pending(),
+            None => view.vim.as_ref().and_then(crate::vim_edit::Vim::pending).or_else(|| view.pending.pending()),
         }
     }
 
@@ -380,6 +381,9 @@ impl Model {
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
+            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+                return;
+            }
             if let Some(edit) = crate::caret::edit_key(key) {
                 return self.viewer_edit_key(id, edit, effects);
             }
@@ -610,9 +614,11 @@ impl Model {
             view.opener = view.opener.filter(|opener| panes.contains(opener));
             if keyboard != Some(*id) {
                 (view.pending, view.bracket, view.delete) = (vim::Keys::default(), None, false);
+                view.vim.as_mut().map(crate::vim_edit::Vim::clear);
             }
         }
         self.settle_carets();
+        self.settle_vim();
     }
 
     /// A restored viewer: its file, at its line, read again.

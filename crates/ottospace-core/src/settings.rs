@@ -90,6 +90,10 @@ pub struct Settings {
     /// Terminal font, font_size in points (6 to 72) and cell_width (round_up or round_down).
     #[serde(default)]
     pub terminal: Terminal,
+    /// The file editor's keys (`editor` flag): `{ "vim": true }` opens a file in vim's Normal mode
+    /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
+    #[serde(default)]
+    pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
     /// default). An entry is a path, or `{ "path": …, "pinned": true }`. One that is a folder of
     /// repositories (from when this named folders to look in) lists them as one group. `null`: none.
@@ -468,6 +472,14 @@ impl AgentModels {
 /// What is said of an `agent_models` entry that is not a name.
 fn not_a_model(id: &str) -> String {
     format!("{id} is not a model name: letters, digits, `.`, `-` and `_`, at most {}", crate::agents::MAX_MODEL)
+}
+
+/// `editor`: the file editor's keys.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Editor {
+    #[serde(default)]
+    pub vim: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -1046,6 +1058,8 @@ impl Dictation {
 fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
     let Settings {
         terminal,
+        // Told to the core again on each good read.
+        editor: _,
         // Kept by the app (the Repos section writes it): `started` follows its own writes.
         repos,
         tasks,

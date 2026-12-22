@@ -1,0 +1,531 @@
+//! Vim's keys in an editable viewer (`editor` flag, the `editor.vim` setting): its modes, a count
+//! or `g` typed before a motion, `/` and `?` typed, and where each motion lands in a `Buffer`.
+//! Pure: a key in, a `Command` out; the model moves the caret. `vim.rs` stays the read-only
+//! viewer's. Design: `docs/ai/editor/plan.md`.
+
+use std::ops::Range;
+
+use serde::{Serialize, Serializer};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::buffer::Buffer;
+use crate::vim::MAX_COUNT;
+
+/// Who has the keys: Normal's commands, typing, or a selection grown by motions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Normal,
+    Insert,
+    Visual,
+    VisualLine,
+}
+
+impl Mode {
+    pub fn visual(self) -> bool {
+        matches!(self, Mode::Visual | Mode::VisualLine)
+    }
+
+    /// Its word in the pane's foot.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Normal => "NORMAL",
+            Mode::Insert => "INSERT",
+            Mode::Visual => "VISUAL",
+            Mode::VisualLine => "V-LINE",
+        }
+    }
+}
+
+/// Where a motion goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// `h`, `l`: a character, within the line.
+    Left,
+    Right,
+    /// `j`, `k`: a line, the column kept.
+    Down,
+    Up,
+    /// `w`, `b`, `e`: the next word's start, the previous one's, a word's end.
+    Word,
+    Back,
+    End,
+    /// `0`, `^`, `$`: the line's start, its first non-blank, its last character.
+    LineStart,
+    FirstNonBlank,
+    LineEnd,
+    /// ↵, `+`: the next line's first non-blank.
+    NextLine,
+    /// `gg`, `G`: the first line or the last; with a count, that line.
+    Top,
+    Bottom,
+}
+
+/// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    Before,
+    After,
+    LineFirst,
+    LineEnd,
+    Below,
+    Above,
+}
+
+/// What one key did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// A digit, `g`, or a search being typed: it waits for more.
+    Pending,
+    /// Esc took back what was typed.
+    Cleared,
+    Move {
+        motion: Motion,
+        count: Option<u32>,
+    },
+    Insert(Enter),
+    /// `v`, `V`.
+    Visual {
+        line: bool,
+    },
+    /// `/text↵`, `?text↵`, `n`, `N`: the `count`th match of `text` on from the caret.
+    Search {
+        text: String,
+        forward: bool,
+        count: Option<u32>,
+    },
+    /// None of vim's here: what was typed is dropped.
+    Unbound,
+}
+
+/// A viewer's vim keys (`editor.vim`): its mode, what is typed of a command, the last search.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Vim {
+    pub mode: Mode,
+    count: Option<u32>,
+    g: bool,
+    /// `/` (true) or `?` typed, and what follows it until ↵.
+    typing: Option<(bool, String)>,
+    /// The last search and its way, for `n` and `N`.
+    last: Option<(String, bool)>,
+}
+
+/// In the state: its `mode`, and whether a search is being typed (never its words).
+impl Serialize for Vim {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(None)?;
+        map.serialize_entry("mode", &self.mode)?;
+        map.serialize_entry("searching", &self.typing.is_some())?;
+        map.end()
+    }
+}
+
+impl Vim {
+    /// A key in Normal or Visual mode, named as the shell names it (`j`, `G`, `$`, `escape`).
+    pub fn press(&mut self, key: &str) -> Command {
+        if let Some((forward, text)) = &mut self.typing {
+            match key {
+                "escape" => {
+                    (self.typing, self.count) = (None, None);
+                    return Command::Cleared;
+                }
+                "enter" => {
+                    let (forward, text) = (*forward, std::mem::take(text));
+                    self.typing = None;
+                    // `/↵`: the last search again, this way.
+                    let Some(text) = Some(text).filter(|t| !t.is_empty()).or_else(|| Some(self.last.clone()?.0)) else {
+                        self.count = None;
+                        return Command::Cleared;
+                    };
+                    self.last = Some((text.clone(), forward));
+                    return Command::Search { text, forward, count: self.count.take() };
+                }
+                "backspace" if text.pop().is_none() => {
+                    (self.typing, self.count) = (None, None);
+                    return Command::Cleared;
+                }
+                "space" => text.push(' '),
+                _ if key.chars().count() == 1 => text.push_str(key),
+                _ => {}
+            }
+            return Command::Pending;
+        }
+        let count = self.count;
+        let digit = key.parse::<u32>().ok().filter(|_| key.len() == 1);
+        match (digit, key) {
+            // `0` alone is no count: the line's start.
+            (Some(0), _) if count.is_none() => {}
+            (Some(digit), _) if !self.g => {
+                let typed = count.unwrap_or(0).saturating_mul(10).saturating_add(digit);
+                self.count = Some(typed.min(MAX_COUNT));
+                return Command::Pending;
+            }
+            (_, "escape") if self.count.is_some() || self.g => {
+                (self.count, self.g) = (None, false);
+                return Command::Cleared;
+            }
+            (_, "g") if !self.g => {
+                self.g = true;
+                return Command::Pending;
+            }
+            (_, "/" | "?") if !self.g => {
+                self.typing = Some((key == "/", String::new()));
+                return Command::Pending;
+            }
+            _ => {}
+        }
+        let g = std::mem::take(&mut self.g);
+        self.count = None;
+        let motion = match key {
+            "g" if g => Motion::Top,
+            _ if g => return Command::Unbound,
+            "h" | "left" | "backspace" => Motion::Left,
+            "l" | "right" | " " | "space" => Motion::Right,
+            "j" | "down" => Motion::Down,
+            "k" | "up" => Motion::Up,
+            "w" => Motion::Word,
+            "b" => Motion::Back,
+            "e" => Motion::End,
+            "0" => Motion::LineStart,
+            "^" => Motion::FirstNonBlank,
+            "$" => Motion::LineEnd,
+            "enter" | "+" => Motion::NextLine,
+            "G" => Motion::Bottom,
+            "i" => return Command::Insert(Enter::Before),
+            "a" => return Command::Insert(Enter::After),
+            "I" => return Command::Insert(Enter::LineFirst),
+            "A" => return Command::Insert(Enter::LineEnd),
+            "o" => return Command::Insert(Enter::Below),
+            "O" => return Command::Insert(Enter::Above),
+            "v" | "V" => return Command::Visual { line: key == "V" },
+            "n" | "N" => {
+                let Some((text, forward)) = self.last.clone() else { return Command::Unbound };
+                return Command::Search { text, forward: forward == (key == "n"), count };
+            }
+            _ => return Command::Unbound,
+        };
+        Command::Move { motion, count }
+    }
+
+    /// Drops what is typed of a command (another pane took the keys).
+    pub fn clear(&mut self) {
+        (self.count, self.g, self.typing) = (None, false, None);
+    }
+
+    /// What is typed so far, for the status bar: `12`, `g`, `3g`.
+    pub fn pending(&self) -> Option<String> {
+        let count = self.count.map(|n| n.to_string()).unwrap_or_default();
+        let shown = format!("{count}{}", if self.g { "g" } else { "" });
+        (!shown.is_empty() && self.typing.is_none()).then_some(shown)
+    }
+
+    /// The search being typed, `/` or `?` first, for the pane's foot.
+    pub fn search(&self) -> Option<String> {
+        self.typing.as_ref().map(|(forward, text)| format!("{}{text}", if *forward { '/' } else { '?' }))
+    }
+}
+
+/// The last line vim goes to: not the empty one after a final line break.
+pub fn last_line(buffer: &Buffer) -> usize {
+    let lines = buffer.lines();
+    if lines > 1 && buffer.text().ends_with('\n') { lines - 2 } else { lines - 1 }
+}
+
+/// Where Normal mode's caret may be: on a character, never past a line's last (an empty line's
+/// start is its own).
+pub fn normal_at(buffer: &Buffer, at: usize) -> usize {
+    let line = buffer.line_of(at);
+    let start = buffer.line_start(line);
+    let last = buffer.line(line).grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+    buffer.snap(at.min(start + last))
+}
+
+/// The grapheme after the one at `at`, or the text's end.
+pub fn next(buffer: &Buffer, at: usize) -> usize {
+    let text = buffer.text();
+    text.get(at..).and_then(|rest| rest.graphemes(true).next()).map_or(text.len(), |g| at + g.len())
+}
+
+/// The selection Visual mode shows between its `anchor` and `head`: each end's character in it,
+/// or (`VisualLine`) every line it touches whole, its break too.
+pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Range<usize> {
+    let (from, to) = (anchor.min(head), anchor.max(head));
+    match mode {
+        Mode::VisualLine => buffer.line_start(buffer.line_of(from))..buffer.line_start(buffer.line_of(to) + 1),
+        _ => from..next(buffer, to),
+    }
+}
+
+/// Line `line`'s first character that is no space or tab; on a blank line, its last.
+pub fn first_non_blank(buffer: &Buffer, line: usize) -> usize {
+    let text = buffer.line(line);
+    let blank = text.len() - text.trim_start_matches([' ', '\t']).len();
+    normal_at(buffer, buffer.line_start(line) + blank)
+}
+
+/// Where `motion` takes the caret at `at`, repeated `count` times (or naming a line, `5G`): its
+/// byte, and the column `j` and `k` keep (`goal`; `usize::MAX`: each line's end, after `$`).
+pub fn moved(
+    buffer: &Buffer,
+    at: usize,
+    goal: Option<usize>,
+    motion: Motion,
+    count: Option<u32>,
+) -> (usize, Option<usize>) {
+    let times = count.unwrap_or(1).max(1) as usize;
+    let (line, last) = (buffer.line_of(at), last_line(buffer));
+    let start = buffer.line_start(line);
+    let column = buffer.text()[start..at.max(start)].graphemes(true).count();
+    let repeat = |step: fn(&str, usize) -> usize| (0..times).fold(at, |p, _| step(buffer.text(), p));
+    let to = match motion {
+        Motion::Left => {
+            let before = buffer.text()[start..at].grapheme_indices(true).rev().nth(times - 1);
+            before.map_or(start, |(i, _)| start + i)
+        }
+        Motion::Right => {
+            let after = buffer.text()[at..start + buffer.line(line).len()].grapheme_indices(true).nth(times);
+            after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
+        }
+        Motion::Down | Motion::Up => {
+            let want = goal.unwrap_or(column);
+            let to =
+                if motion == Motion::Down { (line + times).min(last.max(line)) } else { line.saturating_sub(times) };
+            let text = buffer.line(to);
+            let at = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
+            return (normal_at(buffer, buffer.line_start(to) + at), Some(want));
+        }
+        Motion::Word => repeat(word_start),
+        Motion::Back => repeat(word_back),
+        Motion::End => repeat(word_end),
+        Motion::LineStart => start,
+        Motion::FirstNonBlank => first_non_blank(buffer, line),
+        Motion::LineEnd => {
+            let to = (line + times - 1).min(last.max(line));
+            return (normal_at(buffer, buffer.line_start(to) + buffer.line(to).len()), Some(usize::MAX));
+        }
+        Motion::NextLine => first_non_blank(buffer, (line + times).min(last.max(line))),
+        Motion::Top | Motion::Bottom => {
+            let named = count.map(|n| (n as usize).saturating_sub(1));
+            let to = named.unwrap_or(if motion == Motion::Top { 0 } else { last }).min(last);
+            first_non_blank(buffer, to)
+        }
+    };
+    // Never the empty row after a final line break.
+    (normal_at(buffer, to.min(buffer.line_start(last) + buffer.line(last).len())), None)
+}
+
+/// A character's kind for word motions: 0 blank, 1 punctuation, 2 a word's (letters, digits, `_`).
+fn kind(c: char) -> u8 {
+    match c {
+        _ if c.is_whitespace() => 0,
+        _ if c.is_alphanumeric() || c == '_' => 2,
+        _ => 1,
+    }
+}
+
+/// `w`: the next word's start, or an empty line's; none left, the text's end.
+fn word_start(text: &str, at: usize) -> usize {
+    let mut chars = text[at..].char_indices().map(|(i, c)| (at + i, c)).peekable();
+    let Some((_, first)) = chars.next() else { return at };
+    let k = kind(first);
+    if k != 0 {
+        while chars.next_if(|(_, c)| kind(*c) == k).is_some() {}
+    }
+    // Over blanks to the next word; a line with nothing on it is one.
+    let mut broke = first == '\n';
+    for (i, c) in chars {
+        match c {
+            '\n' if broke => return i,
+            '\n' => broke = true,
+            _ if kind(c) == 0 => {}
+            _ => return i,
+        }
+    }
+    text.len()
+}
+
+/// `b`: the start of the word before `at`, or of an empty line; none, the text's start.
+fn word_back(text: &str, at: usize) -> usize {
+    let mut chars = text[..at].char_indices().rev().peekable();
+    while let Some(&(i, c)) = chars.peek() {
+        if kind(c) != 0 {
+            break;
+        }
+        // An empty line's start: a break after a break, or at the text's start.
+        if c == '\n' && i + 1 < at && (i == 0 || text.as_bytes()[i - 1] == b'\n') {
+            return i;
+        }
+        chars.next();
+    }
+    let Some(&(mut start, c)) = chars.peek() else { return 0 };
+    let k = kind(c);
+    while let Some((i, _)) = chars.next_if(|(_, c)| kind(*c) == k) {
+        start = i;
+    }
+    start
+}
+
+/// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end).
+fn word_end(text: &str, at: usize) -> usize {
+    let mut chars = text[at..].char_indices().map(|(i, c)| (at + i, c)).skip(1).skip_while(|(_, c)| kind(*c) == 0);
+    let Some((mut end, c)) = chars.next() else { return at };
+    let k = kind(c);
+    for (i, c) in chars {
+        if kind(c) != k {
+            break;
+        }
+        end = i;
+    }
+    end
+}
+
+/// Where the `count`th match of `text` is from `at` on (`forward`) or back, wrapping past the
+/// text's end: a match's first byte, on a boundary.
+pub fn find(buffer: &Buffer, at: usize, text: &str, forward: bool, count: Option<u32>) -> Option<usize> {
+    let hay = buffer.text();
+    if text.is_empty() {
+        return None;
+    }
+    let one = |at: usize| -> Option<usize> {
+        let found = if forward {
+            let from = next(buffer, at);
+            hay[from..].find(text).map(|i| from + i).or_else(|| hay.find(text))
+        } else {
+            hay[..at].rfind(text).or_else(|| hay.rfind(text))
+        };
+        found.map(|i| buffer.snap(i))
+    };
+    (0..count.unwrap_or(1).max(1)).try_fold(at, |at, _| one(at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = "fn main() {\n    let x_1 = foo(2);\n\n    x_1\n}\n";
+
+    fn press(vim: &mut Vim, keys: &[&str]) -> Vec<Command> {
+        keys.iter().map(|key| vim.press(key)).collect()
+    }
+
+    fn go(b: &Buffer, at: usize, motion: Motion, count: Option<u32>) -> usize {
+        moved(b, at, None, motion, count).0
+    }
+
+    #[test]
+    fn counts_and_g_make_motions_and_letters_enter_modes() {
+        let mut vim = Vim::default();
+        let typed = press(&mut vim, &["1", "2", "g", "g"]);
+        assert_eq!(typed[3], Command::Move { motion: Motion::Top, count: Some(12) });
+        assert_eq!(press(&mut vim, &["3"]), [Command::Pending]);
+        assert_eq!(vim.pending().as_deref(), Some("3"));
+        assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: Some(3) });
+        assert_eq!(vim.press("0"), Command::Move { motion: Motion::LineStart, count: None }, "0 alone: no count");
+        assert_eq!(press(&mut vim, &["5", "G"])[1], Command::Move { motion: Motion::Bottom, count: Some(5) });
+        assert_eq!(vim.press("o"), Command::Insert(Enter::Below));
+        assert_eq!(vim.press("V"), Command::Visual { line: true });
+        // Esc drops a count; `g` then another key drops both.
+        assert_eq!(press(&mut vim, &["4", "escape"]), [Command::Pending, Command::Cleared]);
+        assert_eq!(press(&mut vim, &["g", "x"]), [Command::Pending, Command::Unbound]);
+        assert_eq!((vim.pending(), vim.press("q")), (None, Command::Unbound));
+        assert_eq!(vim.press("n"), Command::Unbound, "no search yet");
+    }
+
+    #[test]
+    fn a_search_is_typed_then_n_and_n_repeat_it_both_ways() {
+        let mut vim = Vim::default();
+        press(&mut vim, &["2", "/", "f", "o"]);
+        assert_eq!(vim.search().as_deref(), Some("/fo"));
+        assert_eq!(vim.pending(), None, "the foot shows it, not the status bar");
+        assert_eq!(vim.press("enter"), Command::Search { text: "fo".into(), forward: true, count: Some(2) });
+        assert_eq!(vim.press("N"), Command::Search { text: "fo".into(), forward: false, count: None });
+        press(&mut vim, &["?", "x", "backspace", "backspace"]);
+        assert_eq!(vim.search(), None, "⌫ past `?` ends it");
+        // `?↵`: the last again, backwards; Esc takes a search back.
+        assert_eq!(
+            press(&mut vim, &["?", "enter"])[1],
+            Command::Search { text: "fo".into(), forward: false, count: None }
+        );
+        assert_eq!(press(&mut vim, &["/", "a", "escape"])[2], Command::Cleared);
+        assert_eq!(vim.press("n"), Command::Search { text: "fo".into(), forward: false, count: None });
+        let json = serde_json::to_value(&vim).unwrap();
+        assert_eq!(json, serde_json::json!({"mode": "normal", "searching": false}));
+    }
+
+    #[test]
+    fn line_motions_stay_on_characters_and_keep_the_column() {
+        let b = Buffer::new(TEXT);
+        let line1 = TEXT.find("    let").unwrap();
+        // `l` stops on the line's last character, `h` on its first.
+        assert_eq!(go(&b, 0, Motion::Right, Some(99)), 10);
+        assert_eq!(go(&b, 5, Motion::Left, Some(99)), 0);
+        assert_eq!(go(&b, line1 + 8, Motion::LineStart, None), line1);
+        assert_eq!(go(&b, line1, Motion::FirstNonBlank, None), line1 + 4);
+        assert_eq!(go(&b, line1, Motion::LineEnd, None), line1 + "    let x_1 = foo(2);".len() - 1);
+        // `j` onto the empty line: its start; on, the column back. Never the empty row after the end.
+        let (on_empty, goal) = moved(&b, line1 + 8, None, Motion::Down, None);
+        assert_eq!(on_empty, TEXT.find("\n\n").unwrap() + 1);
+        let (back, _) = moved(&b, on_empty, goal, Motion::Down, None);
+        assert_eq!(back, TEXT.find("    x_1").unwrap() + 6, "x_1's end: the line is shorter");
+        assert_eq!(go(&b, 0, Motion::Down, Some(99)), TEXT.rfind('}').unwrap());
+        // `$` keeps each line's end through `j`.
+        let (end, goal) = moved(&b, 0, None, Motion::LineEnd, None);
+        assert_eq!((end, moved(&b, end, goal, Motion::Down, None).0), (10, line1 + 20));
+        // `gg`, `G`: a line's first non-blank; a count names it.
+        assert_eq!(go(&b, 0, Motion::Bottom, None), TEXT.rfind('}').unwrap());
+        assert_eq!(go(&b, 0, Motion::Bottom, Some(2)), line1 + 4);
+        assert_eq!(go(&b, 30, Motion::Top, None), 0);
+        assert_eq!(go(&b, 0, Motion::Top, Some(999)), TEXT.rfind('}').unwrap());
+        assert_eq!(go(&b, 0, Motion::NextLine, None), line1 + 4);
+    }
+
+    #[test]
+    fn word_motions_take_words_punctuation_and_empty_lines_as_vim_does() {
+        let b = Buffer::new(TEXT);
+        let at = |s: &str| TEXT.find(s).unwrap();
+        // fn ▸ main ▸ () ▸ { ▸ let (over the break) ▸ x_1 ▸ = ▸ foo ▸ ( ▸ 2 ▸ ); ▸ empty line ▸ x_1
+        let mut stops = vec![0];
+        for _ in 0..12 {
+            stops.push(go(&b, *stops.last().unwrap(), Motion::Word, None));
+        }
+        let want =
+            [0, 3, 7, 10, at("let"), at("x_1"), at("= "), at("foo"), at("(2"), at("2)"), at(");"), at("\n\n") + 1];
+        assert_eq!(stops[..12], want);
+        assert_eq!(stops[12], at("    x_1") + 4);
+        // `b` back over the same stops; `e` to words' ends.
+        assert_eq!(go(&b, at("    x_1") + 4, Motion::Back, None), at("\n\n") + 1);
+        assert_eq!(go(&b, at("\n\n") + 1, Motion::Back, None), at(");"));
+        assert_eq!(go(&b, at("let"), Motion::Back, Some(2)), 7);
+        assert_eq!(go(&b, 0, Motion::End, None), 1);
+        assert_eq!(go(&b, 1, Motion::End, None), 6);
+        assert_eq!(go(&b, 0, Motion::End, Some(3)), 8, "`()`, punctuation, one word");
+        // Past the last word: the last character.
+        assert_eq!(go(&b, at("}"), Motion::Word, None), at("}"));
+        assert_eq!(go(&b, 0, Motion::Back, None), 0);
+    }
+
+    #[test]
+    fn visual_takes_both_ends_and_a_line_takes_whole_lines() {
+        let b = Buffer::new("ab\ncd\n");
+        assert_eq!(selected(&b, 1, 0, Mode::Visual), 0..2);
+        assert_eq!(selected(&b, 1, 4, Mode::Visual), 1..5);
+        assert_eq!(selected(&b, 4, 1, Mode::VisualLine), 0..6);
+        assert_eq!(normal_at(&b, 2), 1, "never on a line's break");
+        let e = Buffer::new("e\u{301}x\n\n");
+        assert_eq!((normal_at(&e, 4), next(&e, 0)), (3, 3), "a cluster is one character");
+        assert_eq!(normal_at(&e, 5), 5, "an empty line's start is its own");
+    }
+
+    #[test]
+    fn search_wraps_and_counts() {
+        let b = Buffer::new("one x two x three x\n");
+        assert_eq!(find(&b, 0, "x", true, None), Some(4));
+        assert_eq!(find(&b, 4, "x", true, Some(2)), Some(18));
+        assert_eq!(find(&b, 18, "x", true, None), Some(4), "past the end: from the top");
+        assert_eq!(find(&b, 4, "x", false, None), Some(18), "before the start: from the end");
+        assert_eq!(find(&b, 0, "zz", true, None), None);
+        assert_eq!(find(&b, 0, "", true, None), None);
+    }
+}

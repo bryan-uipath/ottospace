@@ -1,0 +1,21 @@
+# Vim's keys in the editor (`editor` flag, `editor.vim` on in its settings): Normal mode's block
+# caret after motions, Insert's bar, Visual's selection by characters and by lines, a search typed.
+# Made-up code.
+{"cmd":"open_file","path":"{ROOT}/code/orbit.rs"}
+{"until":"state.viewers.1.most","exists":true}
+{"settle":300}
+{"cmd":"key","keys":"1 4 G w w","as":"user"}
+{"settle":400}
+{"shot":"normal"}
+{"cmd":"key","keys":"i","as":"user"}
+{"settle":400}
+{"shot":"insert"}
+{"cmd":"key","keys":"escape v e e e","as":"user"}
+{"settle":400}
+{"shot":"visual"}
+{"cmd":"key","keys":"escape V j j","as":"user"}
+{"settle":400}
+{"shot":"visual-line"}
+{"cmd":"key","keys":"escape / s p e e d","as":"user"}
+{"settle":400}
+{"shot":"search"}

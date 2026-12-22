@@ -276,6 +276,9 @@ pub struct Viewer {
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
+    /// Vim's keys in it (`editor.vim`, with a caret): its mode, in the state `vim.mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vim: Option<crate::vim_edit::Vim>,
     /// Its file's real path, as the shell found it, links followed (`editor`): every pane on one
     /// file shares its text (`Model::buffers`).
     #[serde(skip)]

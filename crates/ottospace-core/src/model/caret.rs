@@ -22,7 +22,7 @@ impl Model {
     /// What ⌘C copies: the focused viewer's selection, while not empty.
     pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
         let id = self.keyboard_viewer()?;
-        let range = self.viewer(id)?.caret.as_ref()?.selection();
+        let range = self.viewer_selection(id)?;
         let text = self.doc(id)?.buffer.text().get(range)?;
         (!text.is_empty()).then_some((id, text))
     }
@@ -64,6 +64,12 @@ impl Model {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
+        // A click ends Visual mode; a drag from it selects again (`settle_vim`).
+        if let (Pointer::Down { shift: false, .. }, Some(vim)) = (pointer, view.vim.as_mut())
+            && vim.mode.visual()
+        {
+            vim.mode = crate::vim_edit::Mode::Normal;
+        }
         // Past the line's end: its end; past the last line: the last.
         let line = (line as usize).min(buffer.lines() - 1);
         let at = buffer.line_start(line) + (column as usize).min(buffer.line(line).len());

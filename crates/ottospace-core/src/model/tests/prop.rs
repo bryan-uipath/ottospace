@@ -97,6 +97,38 @@ const CARET_KEYS: &[&str] = &[
     "cmd-shift-z",
     "cmd-s",
 ];
+/// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
+const VIM_KEYS: &[&str] = &[
+    "i",
+    "a",
+    "A",
+    "o",
+    "O",
+    "escape",
+    "v",
+    "V",
+    "h",
+    "l",
+    "j",
+    "k",
+    "w",
+    "b",
+    "e",
+    "0",
+    "^",
+    "$",
+    "g",
+    "G",
+    "3",
+    "/",
+    "?",
+    "n",
+    "N",
+    "x",
+    "enter",
+    "backspace",
+    "ctrl-w",
+];
 /// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
 const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
 const CONTROLS: &[&str] = &[
@@ -2355,7 +2387,11 @@ const MAKERS: &[Make] = &[
         tab: g.rng.coin(),
     },
     |g| {
-        let keys = if g.rng.one_in(3) { CARET_KEYS } else { VIEWER_KEYS };
+        let keys = match g.rng.below(6) {
+            0 | 1 => CARET_KEYS,
+            2 => VIM_KEYS,
+            _ => VIEWER_KEYS,
+        };
         Action::ViewerKey { key: g.name(keys) }
     },
     |g| {
@@ -2610,6 +2646,8 @@ const MAKERS: &[Make] = &[
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"editor": {"vim": true}}"#,
+                r#"{"editor": {"vim": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -5668,7 +5706,22 @@ fn check_viewers(m: &Model) -> Result<(), String> {
                 "viewer {id} marks {:?} past its text",
                 c.marked
             );
+            // Vim's keys while `editor.vim` is on; out of Insert the caret is on a character, and
+            // only Visual mode selects.
+            ensure!(view.vim.is_some() == m.vim, "viewer {id}: vim {:?} with the setting {}", view.vim, m.vim);
+            if let Some(mode) =
+                view.vim.as_ref().map(|vim| vim.mode).filter(|mode| *mode != crate::vim_edit::Mode::Insert)
+            {
+                ensure!(
+                    crate::vim_edit::normal_at(b, c.head) == c.head,
+                    "viewer {id} in {mode:?} at {} of {:?}",
+                    c.head,
+                    b.text()
+                );
+                ensure!(mode.visual() || c.anchor == c.head, "viewer {id} selects in Normal mode");
+            }
         }
+        ensure!(view.caret.is_some() || view.vim.is_none(), "viewer {id} keeps vim's keys with no caret");
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
