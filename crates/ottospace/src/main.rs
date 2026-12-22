@@ -41,6 +41,7 @@ use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::marks::{Field, MarkInput, MarkOf, MarkRef, letter};
 use ottospace_core::model::reorder::ReorderItem;
+use ottospace_core::model::repo_dots::Look;
 use ottospace_core::model::zones::RailFocus;
 use ottospace_core::model::{CONFIRM_UP, Glyph, Owner, Space, TabAt, repo_dots};
 use ottospace_core::notice::{self, Notice};
@@ -5261,17 +5262,16 @@ impl Workspace {
     fn repos_bar(&self) -> Vec<serde_json::Value> {
         let marks = self.marks.borrow();
         let drawn = |mark: Mark| marks.get(&mark).copied().map(rect);
-        let (mut index, now) = (0, now_ms());
+        let (mut index, looks) = (0, self.model.repo_looks(now_ms()));
         let group = |(n, repo): (usize, &Repo)| {
             let row = |checkout: Checkout| {
-                let dot = self.model.checkout_dot(&checkout.path, now);
+                let Look { dot, done, .. } = looks[index];
                 // Its pull request by numbers and kinds: no title, name or link.
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
                 row["merged"] = serde_json::json!(self.model.checkout_merged(&checkout.path).map(|pr| pr.number));
                 // Ready to delete (`worktree_done`): × in its dot's place.
-                let done = self.model.worktree_done(&checkout.path);
                 row["done"] = done.into();
                 let drawn = drawn(Mark::Checkout(index));
                 // A folded row draws no dot, nor one with ×: no pulse plays on it.
@@ -9480,16 +9480,18 @@ impl Workspace {
     fn render_repos(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // One checkout, on one line: its dot (what happens there), its branch, cut short before
         // the marks at its end; the path is in the tooltip.
-        let (now, pulsing) = (now_ms(), Rc::new(Cell::new(false)));
+        let pulsing = Rc::new(Cell::new(false));
+        // What each row says, found once for them all.
+        let looks = self.model.repo_looks(now_ms());
         let row = move |this: &Self,
                         index: usize,
                         at: usize,
-                        checkout: Checkout,
+                        (checkout, look): (Checkout, Look),
                         pulsing: &Cell<bool>,
                         cx: &mut Context<Self>| {
             let selected = this.model.list == Some(at);
             // The task working there: its badge; a click selects it, and a word opens a terminal anyway.
-            let task = this.model.repo_task(&checkout.path);
+            let Look { task, dot, done } = look;
             let terminal = task.map(|_| {
                 let path = checkout.path.clone();
                 let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
@@ -9504,10 +9506,8 @@ impl Workspace {
                 ))
             });
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
-            let dot = this.model.checkout_dot(&checkout.path, now);
             let badge = dot.task.or(task).and_then(|id| this.task_badge_plain(id, 16.));
             // Ready to delete: × in the dot's place, so no pulse.
-            let done = this.model.worktree_done(&checkout.path);
             let pulse = dot.pulse.is_some() && !done && !pulsing.replace(true);
             if pulse {
                 this.repo_pulse_frames.set(this.repo_pulse_frames.get() + 1);
@@ -9612,9 +9612,9 @@ impl Workspace {
             let mut group = Vec::new();
             for checkout in checkouts {
                 if !folded {
-                    let pulsing = pulsing.clone();
+                    let (pulsing, look) = (pulsing.clone(), looks[index]);
                     group.push(self.virtual_row(Some(at), Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
-                        row(this, index, at, checkout, &pulsing, cx)
+                        row(this, index, at, (checkout, look), &pulsing, cx)
                     }));
                     at += 1;
                 }

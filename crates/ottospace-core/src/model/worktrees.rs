@@ -92,8 +92,11 @@ pub(crate) struct Swept {
     pub(crate) why: Option<String>,
 }
 
+/// A task and the listed checkout it works in (`Model::placed`).
+pub(super) type Placed<'a> = (&'a crate::tasks::Task, &'a str);
+
 /// A repository's checkouts: its own folder, then its worktrees.
-fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
+pub(super) fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
     std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|worktree| worktree.path.as_str()))
 }
 
@@ -632,6 +635,19 @@ impl Model {
     /// (not done, or its agent runs), as Done keeps one (`KEPT_TASK`): an adopted session's agent
     /// may run with no pane of ottospace's.
     pub fn worktree_busy(&self, path: &str) -> Option<&'static str> {
+        self.busy(path, &self.placed())
+    }
+
+    /// The tasks a checkout's row asks about (not done, or its agent runs), each with its checkout
+    /// (`task_checkout`): found once for every row of a frame, not once a row.
+    pub(super) fn placed(&self) -> Vec<Placed<'_>> {
+        let works = |t: &&crate::tasks::Task| {
+            !t.dismissed && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
+        };
+        self.tasks.list.iter().filter(works).filter_map(|t| Some((t, self.task_checkout(t)?))).collect()
+    }
+
+    fn busy(&self, path: &str, placed: &[Placed]) -> Option<&'static str> {
         // Locked (e.g. by another tool's agent): git refuses to remove it, so never asked.
         if self.linked_worktree(path).is_some_and(|(_, w)| w.locked) {
             return Some(crate::repos::LOCKED);
@@ -639,11 +655,7 @@ impl Model {
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }
-        let works = |t: &&crate::tasks::Task| {
-            !t.dismissed && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
-        };
-        let inside = |t: &crate::tasks::Task| self.task_checkout(t).is_some_and(|w| sessions::below(w, path));
-        self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
+        placed.iter().any(|(_, at)| sessions::below(at, path)).then_some(crate::repos::TASK_IN)
     }
 
     /// A linked worktree ready to delete; Repos draws × in its dot's place. One the new-task box
@@ -653,6 +665,10 @@ impl Model {
     /// request merged at its commit (`prs::merged_at_head`). Either: no session working there;
     /// deletable (not locked, no terminal or live task in it).
     pub fn worktree_done(&self, path: &str) -> bool {
+        self.done(path, &self.placed())
+    }
+
+    pub(super) fn done(&self, path: &str, placed: &[Placed]) -> bool {
         let Some((repo, tree)) = self.linked_worktree(path) else { return false };
         let made = |t: &&crate::tasks::Task| {
             t.made.as_ref().is_some_and(|m| {
@@ -674,15 +690,19 @@ impl Model {
         ready
             && self.checkout_pr(path).is_none()
             && !session
-            && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
-            && self.deletable(path)
+            && self.activity(&[path], placed).0 == super::repo_dots::Activity::Idle
+            && self.free(path, placed)
     }
 
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being
     /// deleted, nor removed by a Done.
     pub(crate) fn deletable(&self, path: &str) -> bool {
+        self.free(path, &self.placed())
+    }
+
+    fn free(&self, path: &str, placed: &[Placed]) -> bool {
         let asked = self.deleting.iter().any(|d| d.path == path) || self.removing(path).is_some();
-        self.linked_worktree(path).is_some() && self.worktree_busy(path).is_none() && !asked
+        self.linked_worktree(path).is_some() && self.busy(path, placed).is_none() && !asked
     }
 
     /// Delete worktree…: the question first. In use: why not, and no question.
@@ -701,7 +721,8 @@ impl Model {
     /// Every listed worktree ready to delete (`worktree_done`), in the Repos list's order.
     pub fn done_worktrees(&self) -> Vec<String> {
         let linked = self.repos.iter().flat_map(|repo| repo.worktrees.iter().map(|w| w.path.as_str()));
-        linked.filter(|path| self.worktree_done(path)).map(str::to_string).collect()
+        let placed = self.placed();
+        linked.filter(|path| self.done(path, &placed)).map(str::to_string).collect()
     }
 
     /// Delete Done Worktrees…: one question for all of them. None: why not, and no question.
