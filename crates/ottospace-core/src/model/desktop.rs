@@ -1,4 +1,4 @@
-//! Desktop tools (`desktop_tools` flag): the desktop's windows as the shell read them, what each
+//! Desktop tools: the desktop's windows as the shell read them, what each
 //! app grants agents (Off, See, Act), the arrange switch, and placing, tiling and undoing.
 //! Design: `docs/ai/desktop-tools.md`.
 
@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
 use crate::agent_mode::Level;
 use crate::ax::Frame;
-use crate::features::Feature;
 use crate::tasks::Caller;
 
 /// Why a client may not say what the desktop's windows are.
@@ -194,6 +193,19 @@ pub(crate) fn columns(display: Frame, n: usize) -> Vec<Frame> {
         .collect()
 }
 
+/// Whether `action` is the desktop's: carried out by `desktop_act`.
+pub(super) fn acts_on(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::DesktopWindows { .. }
+            | Action::DesktopGrant { .. }
+            | Action::WindowPlace { .. }
+            | Action::WindowTile { .. }
+            | Action::AppOpen { .. }
+            | Action::LayoutUndo
+    )
+}
+
 impl Model {
     /// The desktop's windows, the grants and the switch.
     pub fn desktop(&self) -> &Desktop {
@@ -208,9 +220,6 @@ impl Model {
     /// The desktop's windows for `caller`, front to back: a title only to a task's agent, of an
     /// app at See or more; a dead pass nothing.
     pub fn windows_view(&self, caller: Caller) -> Result<Vec<WindowView>, &'static str> {
-        if !self.features.on(Feature::DesktopTools) {
-            return Err(Feature::DesktopTools.off());
-        }
         if caller == Caller::Unknown {
             return Err(STALE_PASS);
         }
@@ -232,10 +241,7 @@ impl Model {
     }
 
     /// The displays, numbered as `window_place` takes them.
-    pub fn displays_view(&self) -> Result<Vec<DisplayView>, &'static str> {
-        if !self.features.on(Feature::DesktopTools) {
-            return Err(Feature::DesktopTools.off());
-        }
+    pub fn displays_view(&self) -> Vec<DisplayView> {
         let main = self.main_display();
         let view = |(index, d): (usize, &crate::model::displays::Display)| DisplayView {
             index,
@@ -243,7 +249,7 @@ impl Model {
             visible: d.usable(),
             main: main == Some(index),
         };
-        Ok(self.displays.iter().enumerate().map(view).collect())
+        self.displays.iter().enumerate().map(view).collect()
     }
 
     /// Whether an app pane holds window `id`: a pane's, not the desktop's.
@@ -459,17 +465,11 @@ impl Model {
             }
         }
     }
-
-    /// The flag went off: no placement waits to come back with it.
-    pub(super) fn desktop_off(&mut self) {
-        self.desktop.pending.clear();
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::Features;
     use crate::model::displays::Display;
 
     fn window(id: u32, name: &str, x: f64, front: bool) -> Window {
@@ -521,14 +521,8 @@ mod tests {
         let windows = vec![window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
         assert_eq!(m.desktop().windows().len(), 1);
-        let displays = m.displays_view().unwrap_or_default();
+        let displays = m.displays_view();
         assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::DesktopTools, false) }
-                .sent_by(Origin::System),
-        );
-        assert_eq!(m.windows_view(Caller::Anyone), Err(Feature::DesktopTools.off()));
-        assert_eq!(m.displays_view(), Err(Feature::DesktopTools.off()));
     }
 
     #[test]
@@ -563,7 +557,7 @@ mod tests {
         let mut displays = m.displays().to_vec();
         displays[0].visible = Some(Frame::new(0., 25., 1600., 900.));
         m.update(Action::SetDisplays { displays, main: Some("a".into()) }.sent_by(Origin::System));
-        assert_eq!(m.displays_view().unwrap_or_default()[0].visible, Frame::new(0., 25., 1600., 900.));
+        assert_eq!(m.displays_view()[0].visible, Frame::new(0., 25., 1600., 900.));
         m.update(Action::WindowPlace { window: 1, display: None, region: Region::Left }.sent_by(Origin::Socket));
         assert_eq!(frame(&m, 1), Frame::new(0., 25., 800., 900.));
         // From the area's top left; too wide or too far: inside it.
@@ -681,18 +675,6 @@ mod tests {
         assert!(m.desktop().grants.is_empty());
         let read = Action::DesktopWindows { windows: Vec::new() };
         assert_eq!(m.refusal(&read, Origin::Socket), Some(SHELLS_ALONE));
-    }
-
-    #[test]
-    fn the_flag_off_refuses_every_desktop_action() {
-        let mut m = model();
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::DesktopTools, false) }
-                .sent_by(Origin::System),
-        );
-        let place = Action::WindowPlace { window: 1, display: None, region: Region::Left };
-        assert_eq!(m.disabled(&place), Some(Feature::DesktopTools));
-        assert_eq!(m.update(place.sent_by(Origin::User)), []);
     }
 
     #[test]

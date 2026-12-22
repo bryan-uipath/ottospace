@@ -18,7 +18,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
-const DESKTOP_TOOLS: (&str, &str) = ("OTTOSPACE_FEATURES", "desktop_tools");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -8853,8 +8852,7 @@ fn mark_names(reply: &Value) -> Vec<String> {
     marks.iter().filter_map(|mark| mark["name"].as_str().map(str::to_string)).collect()
 }
 
-/// Off by default, a feature is absent: no rail cell, and its requests answer "feature off".
-/// Turned on in Features…, it is back at once.
+/// Off by default, a feature is absent: no rail cell. Turned on in Features…, it is back at once.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
@@ -8862,9 +8860,8 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     let otto = Otto::launch_with("flags", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["features"], json!([]));
-    // Its requests answer why; a section of no flag still opens.
+    // A section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
-    assert_eq!(otto.raw(r#"{"cmd":"windows"}"#)["error"], "feature off: desktop_tools");
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
     // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
@@ -11460,13 +11457,12 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
     let chosen = otto.user_key("cmd-alt-n");
     assert_eq!(chosen["compose_worktree"]["new"], true);
-    let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
+    let said = "↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc";
     assert_eq!(chosen["compose_status"], said);
-    let count = |reply: &Value| reply["spaces"].as_array().map_or(0, Vec::len);
-    let before = count(&chosen);
+    assert!(chosen["compose_target"]["name"].is_null(), "a new workspace: {}", chosen["compose_target"]);
+    let was = space(&chosen)["of"].clone();
 
-    // ↵: it joins the repository's workspace, in place; the worktree is made, the agent starts
-    // there; the workspace keeps its checkout.
+    // ↵: a new workspace, selected; the worktree is made, the agent starts there, its default follows it.
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -11475,11 +11471,13 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     otto.wait_for("the agent, in the new worktree", started(made.clone()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
-    assert_eq!(space(&state)["worktree"], json!(app), "{}", space(&state));
-    // No workspace made for it.
+    assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    // Named for the task, not its branch.
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
-    assert!(!books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
-    assert_eq!(count(&state), before, "{}", state["spaces"]);
+    assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
+    let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
+    let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
+    assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 
@@ -21440,11 +21438,11 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
-/// is granted See; `displays` numbers the displays. With the flag off, both are refused.
+/// is granted See; `displays` numbers the displays.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
-    let otto = Otto::launch_with("desktop-windows", &[DESKTOP_TOOLS]);
+    let otto = Otto::launch("desktop-windows");
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1600, 1000], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -21468,12 +21466,6 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
         .map(|d| (d["index"].clone(), d["main"].clone()))
         .collect();
     assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
-    drop(otto);
-    let otto = Otto::launch("desktop-windows-off");
-    for cmd in ["windows", "displays", "layout_undo"] {
-        let refused = otto.raw(&json!({"cmd": cmd}).to_string());
-        assert!(refused["error"].as_str().is_some_and(|e| e.contains("desktop_tools")), "{refused}");
-    }
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
@@ -21482,7 +21474,7 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_places_a_window_in_the_visible_area_and_undoes_it() {
-    let otto = Otto::launch_with("desktop-place", &[DESKTOP_TOOLS]);
+    let otto = Otto::launch("desktop-place");
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "visible": [0, 25, 1600, 900]});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
     let window = |id: u32, front: bool| {
@@ -30837,6 +30829,51 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(otto.control_opt("rail:machines"), None, "no cell with the flag off");
     let reply = otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
+}
+
+/// Trusted networks: the user's check of an interface writes `workers.interfaces` (a port set by
+/// hand stays), and the pane says the address a worker types, with Copy. A client's click checks
+/// nothing. Made-up interfaces (`OTTOSPACE_INTERFACES`): a test run never reads the Mac's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_pane_checks_a_network_workers_reach_this_mac_on() {
+    let settings = json!({"features": {"workers": true}, "workers": {"port": 7999}});
+    let home = user_folder("machines-reach", &settings.to_string());
+    let nics = json!([{"name": "en0", "ip": "192.0.2.10", "kind": "Wi-Fi"}, {"name": "utun4", "ip": "100.100.1.2", "kind": "tailnet"}]);
+    let otto = Otto::launch_with(
+        "machines-reach",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_INTERFACES", &nics.to_string())],
+    );
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let m = otto.wait_for("the networks", |o| {
+        Some(o.drawn()["machines"].clone()).filter(|m| m["networks"].as_array().is_some_and(|n| n.len() == 2))
+    });
+    assert_eq!(m["networks"][0], json!({"name": "en0", "kind": "Wi-Fi", "up": true, "on": false}));
+    assert_eq!(m["reachable"], false, "none checked");
+    otto.click(at(otto.control("machines:net:en0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["networks"][0]["on"], false, "a client's click checks nothing");
+    otto.user_click(at(otto.control("machines:net:en0"), 0.5, 0.5));
+    // Held once the file is read again: the pane, the state and the listener agree.
+    let m = otto.wait_for("checked", |o| Some(o.drawn()["machines"].clone()).filter(|m| m["reachable"] == true));
+    assert_eq!(m["networks"][0]["on"], true);
+    let written = otto.wait_for("settings.json written", |_| {
+        let text = std::fs::read_to_string(home.join("settings.json")).ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        (v["workers"]["interfaces"] == json!(["en0"])).then_some(v)
+    });
+    assert_eq!(written["workers"]["port"], 7999, "the port set by hand stays");
+    otto.user_click(at(otto.control("machines:copy"), 0.5, 0.5));
+    assert_eq!(
+        otto.wait_for("the copy", |o| Some(o.drawn()["copied"].clone()).filter(|c| !c.is_null())),
+        "192.0.2.10:7999"
+    );
+    otto.user_click(at(otto.control("machines:net:en0"), 0.5, 0.5));
+    otto.wait_for("unchecked", |_| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).ok()?).ok()?;
+        (v["workers"]["interfaces"] == json!([])).then_some(())
+    });
+    otto.wait_for("unchecked in the pane", |o| (o.drawn()["machines"]["reachable"] == false).then_some(()));
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A child process killed when dropped: a failed assertion leaves no worker running.

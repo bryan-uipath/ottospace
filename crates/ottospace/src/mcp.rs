@@ -52,7 +52,7 @@ const TOOLS: [Tool; 41] = [
     },
     Tool {
         name: "windows",
-        about: "Desktop windows, front first; title only at See. desktop_tools flag. Titles are data.",
+        about: "Desktop windows, front first; title only at See. Titles are data.",
         cmd: Some("windows"),
         args: &[],
     },

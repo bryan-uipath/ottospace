@@ -1583,7 +1583,7 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
-    /// The desktop's windows, read for desktop tools (`desktop_tools` flag).
+    /// The desktop's windows, read for desktop tools.
     desktop: desktop::Reads,
     /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
     strays: strays::Scan,
@@ -3025,6 +3025,11 @@ impl Workspace {
                         .map_err(|err| err.to_string())
                         .and_then(|value| config::save_value(key, &value));
                     if let Err(why) = written {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
+                Effect::SaveWorkersInterfaces { interfaces } => {
+                    if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
@@ -5948,8 +5953,8 @@ impl Workspace {
             // space on show (`elsewhere`); null while it is closed.
             "compose_target": self.model.compose.as_ref().and_then(|_| self.model.compose_space()).map(|of| serde_json::json!({
                 "space": of,
-                // Null where ↵ makes a new workspace (Home, a session's space).
-                "name": self.model.joins().map(|_| self.model.space_title(&of)),
+                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree).
+                "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.
                 "switch": marks.get(&Mark::ComposeSwitch).copied().map(rect).filter(|_| self.model.compose_elsewhere()),

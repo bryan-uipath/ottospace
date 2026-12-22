@@ -218,7 +218,6 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "cookie_import"
-  | "desktop_tools"
   | "editor"
   | "workers"
   | "change_dots"
@@ -1422,7 +1421,22 @@ export interface Machines {
   pairing: "code" | "mistyped" | "waiting" | "compare" | "allowed" | "confirmed" | "failed" | null;
   /** Characters typed in the code field: a count, never the code. */
   typed: number;
+  /** Trusted networks: this Mac's interfaces, never an address. */
+  networks: MachineNetwork[];
+  /** A checked network is up: a worker has an address to dial. */
+  reachable: boolean;
   workers: MachineRow[];
+}
+
+export interface MachineNetwork {
+  /** The interface: `en0`. */
+  name: string;
+  /** Its hardware port (`Wi-Fi`), `tailnet`, or null. */
+  kind: string | null;
+  /** It has an address now. */
+  up: boolean;
+  /** Checked: workers reach this Mac on it (`workers.interfaces`). */
+  on: boolean;
 }
 
 export interface MachineRow {
@@ -3793,7 +3807,7 @@ export interface AppReadReply {
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string; stopped?: string };
 }
 
-/** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
+/** A window of the desktop (`windows`): its title only at See or more. */
 export interface DesktopWindow {
   id: number;
   app: string;

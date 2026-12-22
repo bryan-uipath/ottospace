@@ -1042,7 +1042,7 @@ impl Model {
         }
         // An ask still waiting: kept, done locally or not at all. One router at a time.
         let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
-        let local = self.features.on(Feature::DesktopTools).then(|| intent(&text)).flatten();
+        let local = intent(&text);
         let done = local.and_then(|intent| self.ask_bar_action(intent));
         let bar = match done {
             Some((action, said)) => {
@@ -1989,14 +1989,6 @@ mod tests {
         routed(&mut m, 1, "prose");
         assert!(dispatched(&submit(&mut m, "notes left"), "notes left"));
         assert_eq!(submit(&mut m, "  "), []);
-    }
-
-    #[test]
-    fn without_desktop_tools_every_ask_is_dispatched() {
-        let mut m = model();
-        let features = Features::all().with(Feature::DesktopTools, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert!(dispatched(&submit(&mut m, "open slack"), "open slack"));
     }
 
     #[test]

@@ -86,7 +86,7 @@ impl Workspace {
         let ghost = |text: &str| ui::Button::Ghost(ui::Face::Label(SharedString::from(text.to_string())));
         let buttons = |children: Vec<gpui::AnyElement>| div().flex().gap_1().pt_1().children(children);
         let body = div().flex().flex_col().gap_1().px_2().py_1();
-        let addr = self.workers.addresses().first().map(|a| a.to_string());
+        let reach = self.workers.reach(&self.model.workers_reach);
         let body = match pairing {
             Pairing::Code { error } => {
                 // Dots, never the characters: the code stays out of the window's pictures too.
@@ -104,8 +104,7 @@ impl Workspace {
                     .when(typed == 0, |d| d.text_color(rgb(theme::MUTED)))
                     .child(if typed == 0 { "Type the code the worker shows".to_string() } else { dots });
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(line("On the worker: Pair, with this Mac's address.".into()))
-                    .children(addr.map(|a| line(format!("This Mac: {a}"))))
+                body.child(self.reach_line("machines:copy-pair", &reach, cx))
                     .child(field)
                     .children(error.clone().map(|e| div().text_xs().text_color(rgb(theme::ERROR)).child(e)))
                     .child(buttons(vec![cancel]))
@@ -113,7 +112,7 @@ impl Workspace {
             Pairing::Waiting { closes } => {
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
                 body.child(line(format!("Waiting for the worker… {} left", left(*closes, now))))
-                    .children(addr.map(|a| line(format!("Its address for this Mac: {a}"))))
+                    .child(self.reach_line("machines:copy-pair", &reach, cx))
                     .child(buttons(vec![cancel]))
             }
             Pairing::Compare { peer, allowed, closes } => {
@@ -158,6 +157,75 @@ impl Workspace {
             }
         };
         ui::well(body).into_any_element()
+    }
+
+    /// The address a worker types, with Copy; none checked, where to check one.
+    fn reach_line(&self, id: &'static str, reach: &[std::net::SocketAddr], cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(addr) = reach.first().map(|a| a.to_string()) else {
+            let why = "No network checked under Trusted networks: a worker can't reach this Mac.";
+            return div().text_xs().text_color(rgb(theme::ERROR)).child(why).into_any_element();
+        };
+        let copy = ui::button(id, ui::Button::Ghost(ui::Face::Label("Copy".into())), ui::State::Rest)
+            .child(self.controls.mark(id))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.copy_text(addr.clone(), None, ottospace_core::clip::Verb::Copied, cx);
+            }));
+        let text = reach.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" or ");
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .child(div().text_xs().child(format!("On the worker, pair with {text}")))
+            .child(copy)
+            .into_any_element()
+    }
+
+    /// Trusted networks: each interface, checked if workers reach this Mac on it (the user's
+    /// click writes `workers.interfaces`), then the address to type on a worker.
+    fn render_networks(&self, children: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+        let chosen = &self.model.workers_reach.interfaces;
+        let nics = crate::workers::nics_listed(self.workers.nics(), chosen);
+        let on = nics.iter().filter(|n| chosen.contains(&n.name)).count();
+        children.push(self.machines_heading("machines:networks", "Trusted networks", on));
+        children.push(hint("Workers reach this Mac on the networks checked."));
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (at, nic) in nics.into_iter().enumerate() {
+            let checked = chosen.contains(&nic.name);
+            let name = match &nic.kind {
+                Some(kind) => format!("{kind} · {}", nic.name),
+                None => nic.name.clone(),
+            };
+            let ip = nic.ip.map_or("down".to_string(), |ip| ip.to_string());
+            let tick = div().w(px(12.)).text_color(rgb(theme::PRIMARY)).child(if checked { "✓" } else { "" });
+            let interface = nic.name.clone();
+            let row = sidebar_row(("machine-net", at), false)
+                .child(self.controls.mark(format!("machines:net:{}", nic.name)))
+                .child(tick)
+                .child(cut_text(name).flex_1())
+                .child(row_meta(ip))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let action = Action::MachinesReach { interface: interface.clone(), on: !checked };
+                    drop(this.dispatch(action, this.input, window, cx));
+                }));
+            rows.push(row.into_any_element());
+        }
+        if rows.is_empty() {
+            children.push(hint("No network is up."));
+        }
+        children.extend(well(rows, 0.));
+        let reach = self.workers.reach(&self.model.workers_reach);
+        children.push(div().px_2().pt_1().child(self.reach_line("machines:copy", &reach, cx)).into_any_element());
+        // An address it could not take (another program holds the port) is said, never shown as open.
+        let shut: Vec<String> =
+            reach.iter().filter(|a| !self.workers.listens(Some(**a))).map(|a| a.to_string()).collect();
+        let open = match (self.workers.listens(None), shut.is_empty()) {
+            (false, _) => "The port opens while a worker is paired or pairing.".to_string(),
+            (true, true) => "Open now.".to_string(),
+            (true, false) => format!("Not open on {}: another program may hold the port.", shut.join(", ")),
+        };
+        children.push(hint(open));
     }
 
     /// Workers, then remote UIs, then trusted networks, each under its heading.
@@ -218,14 +286,7 @@ impl Workspace {
         children.extend(well(rows, 0.));
         children.push(self.machines_heading("machines:remote", "Remote UIs", 0));
         children.push(hint("None yet."));
-        children.push(self.machines_heading("machines:networks", "Trusted networks", 0));
-        let addrs = self.workers.addresses();
-        children.push(match addrs.iter().any(|a| !a.ip().is_loopback()) {
-            true => {
-                hint(format!("Workers reach {}", addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")))
-            }
-            false => hint("None yet: workers.interfaces in settings names them."),
-        });
+        self.render_networks(&mut children, cx);
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(children);
         self.bars.tracked("machines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))

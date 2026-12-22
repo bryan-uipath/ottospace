@@ -222,6 +222,7 @@ import type {
   RoutinesBar,
   SkillsBar,
   Machines,
+  MachineNetwork,
   MachineRow,
   HistoryBar,
   HistoryUsage,
@@ -2342,7 +2343,19 @@ function machines(value: unknown, at: string): Machines {
     listening: bool(o.listening, `${at}.listening`),
     pairing: orNull(oneOf(PAIRING_STEPS, "a pairing step"))(o.pairing, `${at}.pairing`),
     typed: num(o.typed, `${at}.typed`),
+    networks: list(machineNetwork)(o.networks, `${at}.networks`),
+    reachable: bool(o.reachable, `${at}.reachable`),
     workers: list(machineRow)(o.workers, `${at}.workers`),
+  };
+}
+
+function machineNetwork(value: unknown, at: string): MachineNetwork {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    kind: orNull(str)(o.kind, `${at}.kind`),
+    up: bool(o.up, `${at}.up`),
+    on: bool(o.on, `${at}.on`),
   };
 }
 
@@ -2609,7 +2622,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "editor" || value === "workers" || value === "change_dots" || value === "warm_target") return value;
   throw wrong(at, "a feature", value);
 }
 

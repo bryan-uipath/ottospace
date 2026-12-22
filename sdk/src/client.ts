@@ -696,7 +696,7 @@ export class Client {
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
   }
-  /** The desktop's windows (`desktop_tools` flag), front to back; a title only of an app at See. */
+  /** The desktop's windows, front to back; a title only of an app at See. */
   async windows(): Promise<WindowsReply> {
     return windowsReply(await this.send({ cmd: "windows" }));
   }
