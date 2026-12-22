@@ -7025,6 +7025,38 @@ fn a_pinned_sidebar_sits_beside_the_panes_and_stays_open() {
     assert_eq!(otto.bounds(&[1])[0], closed);
 }
 
+/// The sidebar, pinned then unpinned, stays where it is: no frame slides it (it vanished, then slid
+/// in again). Closed while pinned it goes at once; opened floating again, it slides.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_unpinned_sidebar_stays_where_it_is() {
+    let otto = Otto::launch_with("unpin", &[]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let x = |o: &Value| o["overlays"]["sidebar"].as_array().map(|_| rect(&o["overlays"]["sidebar"])[0]);
+    let frames = |o: &Otto| o.drawn()["counts"]["overlay_frames"].clone();
+    // In place, and its slide asks for no more frames.
+    let before = otto.wait_for("it slid in", |o| {
+        let drawn = o.drawn();
+        let count = drawn["counts"]["overlay_frames"].clone();
+        (x(&drawn).is_some_and(|x| (x - 56.).abs() < 1.5) && frames(o) == count).then_some(count)
+    });
+    for pinned in [true, false, true] {
+        let reply = otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+        assert_eq!(reply["state"]["sidebar_pinned"], pinned);
+        assert!(x(&reply).is_some_and(|x| (x - 56.).abs() < 1.5), "moved, pinned {pinned}: {}", reply["overlays"]);
+        assert_eq!(frames(&otto), before, "slid, pinned {pinned}");
+    }
+    assert_eq!(x(&otto.user_key("cmd-shift-l")), None, "closed at once");
+    assert_eq!(frames(&otto), before);
+    // Unpinned while closed: the next opening slides.
+    otto.user_key("cmd-shift-l");
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.user_key("cmd-shift-l");
+    otto.wait_for("it slid back", |o| x(&o.drawn()).is_none().then_some(()));
+    assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
