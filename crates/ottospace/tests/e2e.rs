@@ -21292,6 +21292,77 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
+/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
+/// and shows what was on show before. N leaves the other agent's transcript as it was.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "session_send")];
+    let (root, record, env) = native_setup("session-send", &fixtures, &extra);
+    let otto = launch_env("session-send", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix the login >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "retry policy >app"}));
+    let file = record.join("pass");
+    let idle = |n: u64| {
+        otto.wait_for("its first turn over", |o| {
+            let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][n.to_string()].clone();
+            (chat["replies"].as_array().is_some_and(|r| !r.is_empty()) && chat["transcript"]["turn"].is_null())
+                .then_some(())
+        })
+    };
+    // Task 1's agent last: the pass file is its own.
+    for n in [2, 1] {
+        let _ = std::fs::remove_file(&file);
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(n);
+        idle(n);
+    }
+    let pass = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send =
+        |text: &str| json!({"cmd": "session_send", "to": {"task": 2}, "text": text, "why": "it adds that retry"});
+    assert_eq!(otto.raw(&send("made-up").to_string())["ok"], false, "no pass");
+    let own = json!({"cmd": "session_send", "to": {"task": 1}, "text": "x", "why": "w"});
+    assert!(ask(own)["error"].as_str().is_some_and(|e| e.contains("your own task")));
+    assert_eq!(ask(send("the made-up cause")), json!({"ok": true, "status": "pending", "draft": 1}));
+
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let before = otto.call(json!({"cmd": "state"}));
+    assert!(!before.to_string().contains("made-up cause"), "its words are in the state");
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(opened["state"]["decisions"]["week"], json!({"draft": 1}), "{}", opened["state"]["decisions"]);
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert!(!prompts().contains("from-agent"), "a client's ↵ sent it");
+    let sent = otto.user_key("enter");
+    assert_eq!(sent["state"]["decisions"], Value::Null);
+    assert_eq!(sent["state"]["active"], before["state"]["active"], "the tab on show moved");
+    assert_eq!(sent["state"]["talk"]["task"], before["state"]["talk"]["task"], "the drawer moved");
+    let prompt =
+        otto.wait_for("the message", |_| prompts().lines().find(|l| l.contains("from-agent")).map(str::to_string));
+    assert!(prompt.contains("The agent of task 1 sent you") && prompt.contains("the made-up cause"), "{prompt}");
+    let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
+    assert_eq!(status(0), "delivered");
+
+    // Its agent answered: idle again. N: nothing goes.
+    otto.wait_for("its second turn over", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["2"].clone();
+        (chat["replies"].as_array().is_some_and(|r| r.len() > 1) && chat["transcript"]["turn"].is_null()).then_some(())
+    });
+    assert_eq!(ask(send("unwanted"))["draft"], 2);
+    otto.user_key("cmd-j");
+    otto.user_key("n");
+    assert_eq!(status(1), "declined");
+    assert!(!prompts().contains("unwanted"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The same pass in the terminal view: the TUI's environment has it, and its end kills it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
