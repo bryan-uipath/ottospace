@@ -23294,6 +23294,11 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
         let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
         assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
+        // Its conversation's page draws the uses as rows of their own kind (`transcript::uses`).
+        otto.wait_for("the uses' row", |o| {
+            let rows = o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+            rows["uses"].as_u64().filter(|n| *n > 0)
+        });
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
