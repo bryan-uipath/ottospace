@@ -83,7 +83,10 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     let up = worker.link == ottospace_core::workers::Link::Up;
     // Up, but no folder shared: it can run nothing yet.
     if up && worker.folders == 0 {
-        return format!("{os} · no folder shared yet: on {}, Add folder…", worker.name);
+        return match worker.host {
+            Some(_) => format!("{os} · no repository there yet: clone one in its home folder, then Set up again"),
+            None => format!("{os} · no folder shared yet: on {}, Add folder…", worker.name),
+        };
     }
     match worker.vitals.filter(|_| up) {
         Some(v) => {
@@ -445,7 +448,11 @@ impl Workspace {
         }
         children.extend(well(rows, 0.));
         let reach = self.workers.reach(&self.model.workers_reach);
-        children.push(div().px_2().pt_1().child(self.reach_line("machines:copy", &reach, cx)).into_any_element());
+        // Every worker comes over SSH: none needs an address, so none missing is no fault.
+        let workers = &self.model.workers;
+        if !reach.is_empty() || workers.is_empty() || workers.iter().any(|w| w.host.is_none()) {
+            children.push(div().px_2().pt_1().child(self.reach_line("machines:copy", &reach, cx)).into_any_element());
+        }
         // An address it could not take (another program holds the port) is said, never shown as open.
         let shut: Vec<String> =
             reach.iter().filter(|a| !self.workers.listens(Some(**a))).map(|a| a.to_string()).collect();
@@ -455,6 +462,93 @@ impl Workspace {
             (true, false) => format!("Not open on {}: another program may hold the port.", shut.join(", ")),
         };
         children.push(hint(open));
+    }
+
+    /// The user's Janus agents: listed on their word, each one set up as a worker on their confirm.
+    fn render_janus(&self, children: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+        let hosts = &self.model.hosts;
+        let list = hosts.list.as_deref().unwrap_or_default();
+        let label = match (hosts.reading, &hosts.list) {
+            (true, _) => "Listing…",
+            (false, None) => "Show my agents",
+            (false, Some(_)) => "Refresh",
+        };
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(self.machines_heading("machines:janus", "Janus agents", list.len()))
+            .child(self.machines_button("janus:list", ghost_label(label), Action::HostsRead, cx));
+        children.push(heading.into_any_element());
+        if hosts.list.is_none() {
+            children.push(hint("Your cloud VMs: connect one over SSH and tasks can run there."));
+        }
+        let failed = |why: &str| {
+            let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
+            line.child(why.to_string()).into_any_element()
+        };
+        children.extend(hosts.why.as_deref().map(failed));
+        if hosts.list.as_ref().is_some_and(Vec::is_empty) {
+            children.push(hint("None yet: janus agents create makes one."));
+        }
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (at, host) in list.iter().enumerate() {
+            let worker = self.model.host_worker(&host.id);
+            let under = hosts.connecting.as_ref().filter(|(id, _)| *id == host.id).map(|(_, stage)| *stage);
+            let asked = hosts.asked.as_ref() == Some(&host.id);
+            let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
+            let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
+                ui::button((kind, at), look, ui::State::Rest)
+                    .child(self.controls.mark(format!("{kind}:{at}")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        drop(this.dispatch(action.clone(), this.input, window, cx));
+                    }))
+                    .into_any_element()
+            };
+            let id = Some(host.id.clone());
+            let ends = match (under, asked) {
+                (Some(_), _) => Vec::new(),
+                (None, true) => vec![
+                    button("janus-cancel", ghost_label("Cancel"), Action::HostAsk { host: None }, cx),
+                    button(
+                        "janus-connect",
+                        ui::Button::Primary("Connect".into()),
+                        Action::HostConnect { host: host.id.clone() },
+                        cx,
+                    ),
+                ],
+                (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
+                    let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
+                    vec![button("janus-ask", ghost_label(label), Action::HostAsk { host: id }, cx)]
+                }
+                _ => Vec::new(),
+            };
+            let row = sidebar_row(("janus", at), false)
+                .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
+                .child(cut_text(host.name.clone()).flex_1())
+                .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
+                .children(ends);
+            rows.push(row.into_any_element());
+            let said = match (under, asked) {
+                (Some(stage), _) => Some(stage.words().to_string()),
+                (None, true) => Some(format!(
+                    "Installs the ottospace worker on {} over SSH and shares the repositories in its home folder. \
+                     Tasks run there as you, with the sign-ins it holds.",
+                    host.name
+                )),
+                (None, false) => match (worker, unfit) {
+                    (Some(w), _) => Some(format!("Set up: a task tagged %{} runs there.", w.name)),
+                    // Its state says it already.
+                    (None, Some("not running")) => None,
+                    (None, unfit) => unfit.map(str::to_string),
+                },
+            };
+            rows.extend(said.map(hint));
+            let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
+            rows.extend(why.map(|(_, why)| failed(&format!("Not connected: {why}"))));
+        }
+        children.extend(well(rows, 0.));
     }
 
     /// Workers, then remote UIs, then trusted networks, each under its heading.
@@ -512,6 +606,12 @@ impl Workspace {
                 }));
             rows.push(row.into_any_element());
             rows.push(hint(detail_line(worker, now)));
+            // Its SSH forward down: why, not only that it is offline.
+            let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
+            rows.extend(
+                down.and_then(|host| self.workers.janus.why(host))
+                    .map(|why| hint(format!("SSH: {}", why.trim_start_matches("ssh: ")))),
+            );
             if self.model.machines_open.contains(&id) {
                 let tasks = self.model.worker_tasks(id);
                 if tasks.is_empty() {
@@ -574,6 +674,9 @@ impl Workspace {
                 children.push(heading.into_any_element());
                 children.extend(well(rows, 0.));
             }
+        }
+        if self.workers.janus.there() {
+            self.render_janus(&mut children, cx);
         }
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);

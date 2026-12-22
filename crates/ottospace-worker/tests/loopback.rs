@@ -921,7 +921,9 @@ fn no_sign_in_no_job() {
     w.run();
     let mut conn = w.accept();
     w.start(&mut conn, "j1");
-    conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    let why = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains("sign-in"));
+    assert!(seen.iter().any(why), "the main is told why: {seen:?}");
     assert!(!w.dir.0.join("fake/argv").exists(), "the CLI never ran a job");
 }
 
@@ -1057,4 +1059,62 @@ fn a_main_forgotten_and_paired_again_while_running_is_dialed() {
     let keys = w.keys.clone();
     let pin = w.pair_as(&keys, "test-main");
     let _again = w.accept_as(&keys, vec![pin]);
+}
+
+/// A main that reaches the worker over SSH (plan §9): `join` pins both with no code and shares the
+/// user's repositories; the running worker then dials where `carry` says, and again where the next
+/// one does.
+#[test]
+fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
+    let mut w = World::new("join");
+    std::fs::create_dir_all(w.dir.0.join("nohome/workspace/app/.git")).unwrap();
+    let say = |w: &World, args: &[&str], line: &serde_json::Value| {
+        let mut child = w.command(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        (child, stdin)
+    };
+    let (main, pairing) = (w.keys.public(), random32(7));
+    let join = serde_json::json!({"main": main, "name": "test-main", "pairing": pairing});
+    let (child, _) = say(&w, &["join"], &join);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&said["os"], &said["folders"]),
+        (&serde_json::json!(std::env::consts::OS), &serde_json::json!(["app"]))
+    );
+    let peer = serde_json::from_value(said["key"].clone()).unwrap();
+    let pins = vec![Pin { peer, pairing, state: PinState::Active, written: now() }];
+    w.run();
+    // Not this machine's own address: refused.
+    let (mut away, _) = say(&w, &["carry"], &serde_json::json!({"main": main, "addr": "192.0.2.1:7879"}));
+    assert!(!away.wait().unwrap().success());
+    let (mut child, stdin) = say(&w, &["carry"], &serde_json::json!({"main": main, "addr": w.addr()}));
+    let conn = w.accept_as(&w.keys, pins.clone());
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "it ends with its SSH session");
+    // Another forward, another port: dialed there.
+    let next = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (mut child, stdin) =
+        say(&w, &["carry"], &serde_json::json!({"main": main, "addr": next.local_addr().unwrap().to_string()}));
+    next.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Known before the old link ends: the old listener, still open here, would take the next dial.
+    while !w.status().contains(&next.local_addr().unwrap().to_string()) {
+        assert!(Instant::now() < deadline, "the address never read again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(conn);
+    while next.accept().is_err() {
+        assert!(Instant::now() < deadline, "never dialed at its new address");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    // Joined again with the worker running: a repository made since is shared too.
+    std::fs::create_dir_all(w.dir.0.join("nohome/web/.git")).unwrap();
+    let (child, _) = say(&w, &["join"], &join);
+    let said: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(said["folders"], serde_json::json!(["app", "web"]));
 }

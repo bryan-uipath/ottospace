@@ -1,0 +1,483 @@
+//! Janus's agents as workers (`docs/ai/remote-workers/plan.md` §9): the user's own `janus` lists them,
+//! sets one up over its SSH, and carries its link: a reverse forward from a port of the agent's own
+//! loopback to this Mac's listener, kept up while it is paired. A fixed argv (the agent's checked id
+//! its one word), each script a constant; what is said to the agent goes by stdin. Never runs by
+//! itself but for the forward of an agent the user set up. A test run's `janus` is `OTTOSPACE_JANUS`'s
+//! stand-in, never the user's.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ottospace_core::hosts::{self, Host, Stage};
+use ottospace_link::Key;
+
+use super::keys;
+
+/// How long one SSH command may take, its connection made; the upload has longer.
+const TIMEOUT: Duration = Duration::from_secs(60);
+const UPLOAD: Duration = Duration::from_secs(5 * 60);
+/// How often `janus` is looked for again while the pane shows.
+const LOOK_EVERY: Duration = Duration::from_secs(10);
+/// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
+/// start again.
+const RETRY: Duration = Duration::from_secs(2);
+const RETRY_MOST: Duration = Duration::from_secs(60);
+const HELD: Duration = Duration::from_secs(60);
+/// A forward dropped stays this long: a removed worker is told over it first.
+const LINGER: Duration = Duration::from_secs(3);
+/// What is kept of a program's words.
+const MOST: u64 = 64 * 1024;
+
+/// The agent's worker, where it is kept there; and the user's service manager, which SSH may not name.
+const THERE: &str = r#"d="$HOME/.local/share/ottospace"; b="$d/ottospace-worker"; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; "#;
+/// What it is, and the checksum of the worker it has (none: an empty line).
+const CHECK: &str = r#"uname -sm; sha256sum "$b" 2>/dev/null | cut -c1-64; echo"#;
+/// The worker from stdin, whole or not at all: `SUM` is this build's checksum.
+const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 755 "$n" && [ "$(sha256sum < "$n" | cut -c1-64)" = SUM ] && mv "$n" "$b" || { rm -f "$n"; echo "the worker did not arrive whole" >&2; exit 1; }"#;
+const JOIN: &str = r#""$b" join"#;
+const START: &str = r#""$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
+const CARRY: &str = r#"exec "$b" carry"#;
+
+pub(crate) enum News {
+    Listed(Result<Vec<Host>, String>),
+    At(String, Stage),
+    Joined(Box<Joined>),
+    Failed(String, String),
+}
+
+/// An agent set up: what its worker said of itself, and the pairing both sides now hold.
+pub(crate) struct Joined {
+    pub host: Host,
+    pub key: Key,
+    pub pairing: Key,
+    pub os: String,
+    pub arch: String,
+}
+
+/// What a set-up needs from this Mac.
+pub(crate) struct Setup {
+    pub host: Host,
+    pub main: Key,
+    pub name: String,
+}
+
+/// The user's `janus`, what it is doing, and the forwards up.
+pub(crate) struct Janus {
+    tx: Sender<News>,
+    rx: Receiver<News>,
+    program: Option<PathBuf>,
+    looked: Option<Instant>,
+    forwards: Vec<Forward>,
+}
+
+impl Default for Janus {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Self { tx, rx, program: None, looked: None, forwards: Vec::new() }
+    }
+}
+
+impl Janus {
+    /// Whether this Mac has `janus`: the pane shows its agents only then.
+    pub(crate) fn there(&self) -> bool {
+        self.program.is_some()
+    }
+
+    /// Looked for now and then, while the pane shows or a forward is wanted.
+    pub(crate) fn look(&mut self) {
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+            (self.looked, self.program) = (Some(Instant::now()), find());
+        }
+    }
+
+    pub(crate) fn news(&self) -> Vec<News> {
+        self.rx.try_iter().collect()
+    }
+
+    pub(crate) fn list(&self) {
+        let (tx, program) = (self.tx.clone(), self.program.clone());
+        std::thread::spawn(move || {
+            let listed = program.ok_or_else(|| "janus is not installed".to_string()).and_then(|program| {
+                let mut list = command(&program);
+                list.args(["agents", "list", "--json"]);
+                hosts::parse(&run(list, &[], TIMEOUT)?)
+            });
+            let _ = tx.send(News::Listed(listed));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// Sets an agent up on a thread of its own, each step said.
+    pub(crate) fn connect(&self, setup: Setup) {
+        let (tx, program) = (self.tx.clone(), self.program.clone());
+        std::thread::spawn(move || {
+            let id = setup.host.id.clone();
+            let at = |stage| {
+                let _ = tx.send(News::At(id.clone(), stage));
+                ottospace_mac::wake::post();
+            };
+            let done = program.ok_or_else(|| "janus is not installed".to_string()).and_then(|p| set_up(&p, setup, at));
+            let _ = tx.send(match done {
+                Ok(joined) => News::Joined(Box::new(joined)),
+                Err(why) => News::Failed(id, why),
+            });
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// One forward for each of `wanted` (agent ids), to `port` here for the main `main`; the rest end.
+    pub(crate) fn keep(&mut self, wanted: &[String], port: u16, main: Key) {
+        self.forwards.retain(|f| f.port == port && f.main == main && wanted.contains(&f.host));
+        let Some(program) = self.program.clone() else { return };
+        for host in wanted {
+            if !self.forwards.iter().any(|f| f.host == *host) {
+                self.forwards.push(Forward::start(&program, host, port, main));
+            }
+        }
+    }
+
+    pub(crate) fn drop_forwards(&mut self) {
+        self.forwards.clear();
+    }
+
+    /// Why `host`'s forward is down, once it failed.
+    pub(crate) fn why(&self, host: &str) -> Option<String> {
+        let forward = self.forwards.iter().find(|f| f.host == host)?;
+        forward.why.lock().ok()?.clone()
+    }
+}
+
+/// `janus` on `PATH`, else where npm's global programs are: an app started from the Dock has a short
+/// `PATH`. A test run: `OTTOSPACE_JANUS` alone.
+fn find() -> Option<PathBuf> {
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        return std::env::var_os("OTTOSPACE_JANUS").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
+    }
+    let mut dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    if let Some(home) = std::env::home_dir() {
+        dirs.push(home.join(".local/bin"));
+        let versions = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
+        dirs.extend(versions.map(|v| v.path().join("bin")));
+    }
+    dirs.into_iter().filter(|dir| dir.is_absolute()).map(|dir| dir.join("janus")).find(|p| p.is_file())
+}
+
+/// `janus` with its own folder first on `PATH`: npm's `node` is beside it.
+fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = program.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&path));
+    if let Ok(path) = std::env::join_paths(dirs) {
+        command.env("PATH", path);
+    }
+    command.env("NO_COLOR", "1");
+    command
+}
+
+/// `janus agents <id> ssh`: refused at once when the agent is not up; its own options first.
+fn ssh(program: &Path, host: &str, options: &[&str], script: &str) -> Command {
+    let mut command = command(program);
+    command.args(["agents", host, "ssh", "--no-animation", "--no-wait"]);
+    command.args(options).arg(format!("{THERE}{script}"));
+    command
+}
+
+/// The Linux worker this build carries: in the app's Resources; a dev build's, where
+/// `cargo build --release --target x86_64-unknown-linux-musl` leaves it. A test run: `OTTOSPACE_WORKER_LINUX`.
+fn worker() -> Result<PathBuf, String> {
+    let found = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        std::env::var_os("OTTOSPACE_WORKER_LINUX").map(PathBuf::from).filter(|p| p.is_file())
+    } else {
+        let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).map_err(|e| e.to_string())?;
+        let up = |n: usize| exe.ancestors().nth(n).map(Path::to_path_buf);
+        let app = up(2).map(|contents| contents.join("Resources/ottospace-worker-x86_64-linux"));
+        let dev = up(2).map(|target| target.join("x86_64-unknown-linux-musl/release/ottospace-worker"));
+        app.into_iter().chain(dev).find(|p| p.is_file())
+    };
+    found.ok_or_else(|| "this build of ottospace carries no Linux worker: install the app (osi install)".into())
+}
+
+/// Checked, installed if it has another build's, paired, started.
+fn set_up(program: &Path, setup: Setup, at: impl Fn(Stage)) -> Result<Joined, String> {
+    let Setup { host, main, name } = setup;
+    let there = |script: &str, input: &[u8], within| run(ssh(program, &host.id, &[], script), input, within);
+    let worker = std::fs::read(worker()?).map_err(|e| format!("the Linux worker: {e}"))?;
+    let sum = sha256(&worker);
+    at(Stage::Checking);
+    let said = there(CHECK, &[], TIMEOUT)?;
+    let mut lines = said.lines().map(str::trim);
+    let what = lines.next().unwrap_or_default();
+    // A test run's agent is this Mac.
+    if what != "Linux x86_64" && std::env::var_os("OTTOSPACE_E2E").is_none() {
+        return Err(format!("it is {}: the worker is for Linux x86_64", hosts::plain(what, 40)));
+    }
+    if lines.next() != Some(&sum) {
+        at(Stage::Installing);
+        there(&INSTALL.replace("SUM", &sum), &worker, UPLOAD)?;
+    }
+    at(Stage::Pairing);
+    let pairing = keys::random().ok_or("no random bytes for a pairing")?;
+    let ask = serde_json::json!({ "main": main, "name": name, "pairing": pairing });
+    let said = there(JOIN, format!("{ask}\n").as_bytes(), TIMEOUT)?;
+    #[derive(serde::Deserialize)]
+    struct Said {
+        key: Key,
+        os: String,
+        arch: String,
+    }
+    // Its last line: a login shell may have said something first.
+    let said: Said = (said.lines().next_back())
+        .and_then(|line| serde_json::from_str(line).ok())
+        .ok_or("its worker said something this ottospace does not read")?;
+    at(Stage::Starting);
+    there(START, &[], TIMEOUT)?;
+    let (os, arch) = (hosts::plain(&said.os, 16), hosts::plain(&said.arch, 16));
+    Ok(Joined { host, key: said.key, pairing, os, arch })
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The line of `err` that says why: the last that is no warning of `janus`'s own.
+fn reason(err: &str) -> Option<String> {
+    let lines = err.lines().map(|l| hosts::plain(l, 200));
+    lines.filter(|l| !l.is_empty() && !l.starts_with("Warning: ")).last()
+}
+
+/// A child and all it started (`janus` runs `ssh`), ended when dropped.
+struct Group(Child);
+
+impl Group {
+    fn spawn(mut command: Command) -> Result<Self, String> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+        command.spawn().map(Self).map_err(|e| format!("janus: {e}"))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            // SAFETY: its own group, its leader not yet reaped.
+            unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
+        }
+        let _ = self.0.wait();
+    }
+}
+
+/// `command` given `input`, to its end within `within`: what it printed, or why not.
+fn run(command: Command, input: &[u8], within: Duration) -> Result<String, String> {
+    let mut child = Group::spawn(command)?;
+    if let Some(mut stdin) = child.0.stdin.take() {
+        let input = input.to_vec();
+        std::thread::spawn(move || drop(stdin.write_all(&input)));
+    }
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.map(|pipe| pipe.take(MOST).read_to_end(&mut bytes));
+            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        rx
+    };
+    let out = read(child.0.stdout.take().map(|p| Box::new(p) as _));
+    let err = read(child.0.stderr.take().map(|p| Box::new(p) as _));
+    let deadline = Instant::now() + within;
+    let status = loop {
+        match child.0.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            None => return Err(format!("no answer in {} seconds", within.as_secs())),
+        }
+    };
+    let said = |rx: Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    match status.success() {
+        true => Ok(said(out)),
+        false => Err(reason(&said(err)).unwrap_or_else(|| format!("janus ended with {status}"))),
+    }
+}
+
+/// An agent's forward, kept up on a thread of its own until dropped.
+struct Forward {
+    host: String,
+    port: u16,
+    main: Key,
+    stop: Arc<AtomicBool>,
+    why: Arc<Mutex<Option<String>>>,
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Forward {
+    fn start(program: &Path, host: &str, port: u16, main: Key) -> Self {
+        let (stop, why) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
+        let (program, id, stopped, says) = (program.to_path_buf(), host.to_string(), stop.clone(), why.clone());
+        std::thread::spawn(move || {
+            let mut wait = RETRY;
+            while !stopped.load(Ordering::Relaxed) {
+                let began = Instant::now();
+                let ended = carry(&program, &id, port, &main, &stopped, &says);
+                if let Ok(mut why) = says.lock() {
+                    *why = Some(ended);
+                }
+                ottospace_mac::wake::post();
+                if began.elapsed() >= HELD {
+                    wait = RETRY;
+                }
+                let until = Instant::now() + wait;
+                while Instant::now() < until && !stopped.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                wait = (wait * 2).min(RETRY_MOST);
+            }
+        });
+        Self { host: host.into(), port, main, stop, why }
+    }
+}
+
+/// A port of the agent's for this forward: another each time, as its SSH server may hold a dead
+/// session's for minutes. Below Linux's own (32768 on).
+fn forward_port() -> Option<u16> {
+    let random = keys::random()?;
+    Some(20_000 + u16::from_le_bytes([random[0], random[1]]) % 12_000)
+}
+
+/// One SSH session: the forward, and `carry`, which has the worker dial it. Its stdin stays open
+/// here: this app gone, however, it ends there, and the forward with it. Returns why it ended.
+fn carry(
+    program: &Path,
+    host: &str,
+    port: u16,
+    main: &Key,
+    stop: &AtomicBool,
+    why: &Arc<Mutex<Option<String>>>,
+) -> String {
+    // Signed out, `ssh` would open a browser to sign in, uninvited: `whoami` only says so.
+    let mut signed_in = command(program);
+    signed_in.arg("whoami");
+    if let Err(why) = run(signed_in, &[], TIMEOUT) {
+        return why;
+    }
+    let Some(there) = forward_port() else { return "no random bytes for a port".into() };
+    let forward = format!("127.0.0.1:{there}:127.0.0.1:{port}");
+    let options = [
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-R",
+        &forward,
+    ];
+    let mut ssh = ssh(program, host, &options, CARRY);
+    // Signed out since: `janus` opens no browser under `CI`.
+    ssh.env("CI", "1");
+    let mut child = match Group::spawn(ssh) {
+        Ok(child) => child,
+        Err(why) => return why,
+    };
+    let ask = serde_json::json!({ "main": main, "addr": format!("127.0.0.1:{there}") });
+    let stdin: Option<ChildStdin> = child.0.stdin.take().and_then(|mut stdin| {
+        writeln!(stdin, "{ask}").ok()?;
+        Some(stdin)
+    });
+    if let Some(out) = child.0.stdout.take() {
+        let why = why.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if let (true, Ok(mut why)) = (line == "carrying", why.lock()) {
+                    *why = None;
+                }
+            }
+        });
+    }
+    let last = Arc::new(Mutex::new(String::new()));
+    if let Some(err) = child.0.stderr.take() {
+        let last = last.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if let (Some(line), Ok(mut last)) = (reason(&line), last.lock()) {
+                    *last = line;
+                }
+            }
+        });
+    }
+    let mut until: Option<Instant> = None;
+    while until.is_none_or(|until| Instant::now() < until) {
+        if until.is_none() && stop.load(Ordering::Relaxed) {
+            until = Some(Instant::now() + LINGER);
+        }
+        match child.0.try_wait() {
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            _ => break,
+        }
+    }
+    drop(stdin);
+    let said = last.lock().map(|last| last.clone()).unwrap_or_default();
+    if said.is_empty() { "the SSH session ended".into() } else { said }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_says_its_own_last_line_never_januss_warning() {
+        let err = "Warning: agent has no setup yet\nremote port forwarding failed\u{7}\n\n";
+        assert_eq!(reason(err).as_deref(), Some("remote port forwarding failed"));
+        assert_eq!(reason("Warning: x\n"), None);
+    }
+
+    #[test]
+    fn a_command_is_given_its_input_and_a_slow_one_is_ended() {
+        let sh = |script: &str| {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", script]);
+            c
+        };
+        assert_eq!(run(sh("cat; echo no >&2"), b"hello", TIMEOUT).as_deref(), Ok("hello"));
+        assert_eq!(run(sh("echo why >&2; exit 3"), b"", TIMEOUT), Err("why".into()));
+        assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
+    }
+
+    /// The upload: whole, or nothing left behind.
+    #[test]
+    fn a_worker_cut_short_is_not_installed() {
+        let home = std::env::temp_dir().join(format!("ottospace-janus-{}", std::process::id()));
+        struct Gone(PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        std::fs::create_dir_all(&home).unwrap();
+        let home = Gone(home);
+        let install = |bytes: &[u8]| {
+            let mut c = Command::new("/bin/sh");
+            // macOS has no `sha256sum` everywhere.
+            let sum = "sha256sum() { shasum -a 256 \"$@\"; }; ";
+            c.args(["-c", &format!("{sum}{THERE}{}", INSTALL.replace("SUM", &sha256(b"worker")))]).env("HOME", &home.0);
+            run(c, bytes, TIMEOUT)
+        };
+        let dir = home.0.join(".local/share/ottospace");
+        assert_eq!(install(b"work"), Err("the worker did not arrive whole".into()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(install(b"worker").as_deref(), Ok(""));
+        assert_eq!(std::fs::read(dir.join("ottospace-worker")).unwrap(), b"worker");
+    }
+}

@@ -407,6 +407,15 @@ impl Workspace {
                     _ => Action::WorkerRemove { worker },
                 })
             }
+            ("janus", "list") => Some(Action::HostsRead),
+            ("janus-cancel", _) => Some(Action::HostAsk { host: None }),
+            ("janus-ask" | "janus-connect", _) => {
+                let host = number.and_then(|at| self.model.hosts.list.as_ref()?.get(at as usize)).map(|h| h.id.clone());
+                host.map(|host| match kind {
+                    "janus-ask" => Action::HostAsk { host: Some(host) },
+                    _ => Action::HostConnect { host },
+                })
+            }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
             ("zoom-tidy", _) => Some(Action::ZoomTidy),

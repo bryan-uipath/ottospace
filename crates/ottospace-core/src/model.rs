@@ -1580,6 +1580,25 @@ pub enum Action {
         interface: String,
         on: bool,
     },
+    /// The user's Show my agents (or Refresh): the provider's machines listed (`hosts`).
+    HostsRead,
+    /// What the listing said. The shell's alone.
+    HostsSaid {
+        result: Result<Vec<crate::hosts::Host>, String>,
+    },
+    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    HostAsk {
+        host: Option<String>,
+    },
+    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
+    HostConnect {
+        host: String,
+    },
+    /// How that goes (`hosts::Step`). The shell's alone.
+    HostStepped {
+        host: String,
+        step: crate::hosts::Step,
+    },
     /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
     /// (`workers/jobs.json`). The shell's alone.
     WorkersRestore {
@@ -4331,6 +4350,11 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -4647,6 +4671,11 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -5365,6 +5394,12 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
+    /// The user asked for the provider's machines: list them (`Action::HostsSaid`).
+    HostsRead,
+    /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
+    HostConnect {
+        host: crate::hosts::Host,
+    },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
     WorkerJobDrop(TaskId),
@@ -6702,6 +6737,9 @@ pub struct Model {
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
+    /// The provider's machines (Janus's agents) as listed, and the one being set up.
+    #[serde(skip)]
+    pub hosts: crate::hosts::Hosts,
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
@@ -7211,6 +7249,7 @@ impl Default for Model {
             cookie_import: None,
             workers: Vec::new(),
             pairing: None,
+            hosts: Default::default(),
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
             next_route: 0,
@@ -11670,6 +11709,11 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostConnect { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -11858,6 +11902,7 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
+            self.hosts = Default::default();
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -17312,6 +17357,11 @@ mod tests {
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
+        Action::HostsRead,
+        Action::HostsSaid { .. },
+        Action::HostAsk { .. },
+        Action::HostConnect { .. },
+        Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
         Action::TaskSuggest { .. },
@@ -17508,6 +17558,7 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: None,
         }
     }
 
@@ -18003,6 +18054,11 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
+            Action::HostsRead,
+            Action::HostsSaid { result: Ok(Vec::new()) },
+            Action::HostAsk { host: None },
+            Action::HostConnect { host: "h".into() },
+            Action::HostStepped { host: "h".into(), step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
@@ -18791,11 +18847,16 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead
+                    | Action::HostAsk { .. }
+                    | Action::HostConnect { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }
@@ -29346,11 +29407,16 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead
+                    | Action::HostAsk { .. }
+                    | Action::HostConnect { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }

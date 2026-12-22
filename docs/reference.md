@@ -2125,6 +2125,16 @@ offline, and under it its CPU, memory and free disk (its shared folders' volume 
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
 row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
 tells it, if connected).
+
+Janus agents shows while `janus` (UiPath's cloud agents) is installed: Show my agents lists them. A running
+Linux one has Connect…, then Connect: ottospace installs its worker there over your Janus SSH, pairs
+it with no code, shares the git repositories in its home folder (and one folder down), and starts it at
+boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when
+it drops (`janus` signed out: the row says so, and no browser opens until you ask). Set up again…
+updates the worker and shares new repositories; not while a task runs there.
+Tasks there run as you, with the sign-ins the agent holds (`claude` signed in there first): the VM is
+the boundary, not the worker's policy. Remove forgets the worker; the agent itself stays, Janus's to delete.
+
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open` and `tasks` (a count):

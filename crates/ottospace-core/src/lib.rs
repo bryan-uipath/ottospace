@@ -64,6 +64,7 @@ pub mod handoff;
 pub mod history;
 pub mod home;
 pub mod hosted;
+pub mod hosts;
 pub mod ics;
 pub mod inspect;
 pub mod key_use;

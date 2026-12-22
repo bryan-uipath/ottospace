@@ -242,8 +242,10 @@ Two seams, kept apart:
   Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
   approvals or stop, so at most a "send to cloud" that ends in a branch.
 
-**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:7879:127.0.0.1:7879`, so the
-worker dials its own loopback. SSH has authenticated both ends: the provider installs both pins over
+**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:<there>:127.0.0.1:7879`, so the
+worker dials its own loopback. `<there>` is a new random port each session: Janus's SSH server
+(Tailscale's) held a frozen session's port for the 58 s watched. `ottospace-worker join` pins the main
+and shares the user's repositories; `carry`, alive as long as the session, says the new port. SSH has authenticated both ends: the provider installs both pins over
 it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
 there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
 
@@ -255,8 +257,7 @@ Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener
 | 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
 | Again after the SSH client is killed | 4.5 s, the same port |
 
-Not measured: a network drop, where the VM may hold the port a while. Open: a repository cloned and its
-branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a repository cloned and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
 for agents.
 
 ## Tests
@@ -291,7 +292,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
-6c. **Machine providers** (§9): Janus listed and connected, then created and deleted.
+6c. **Machine providers** (§9): Janus listed and connected (`workers/janus.rs`), then created and deleted.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

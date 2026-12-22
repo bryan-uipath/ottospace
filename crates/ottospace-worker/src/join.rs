@@ -1,0 +1,175 @@
+//! `join` and `carry`: a main that made this machine (a Janus VM, plan §9) and reaches it over SSH as
+//! its user. SSH proved both ends, so no code or digits: `join` writes the main's pin and prints this
+//! worker's key; `carry` says where that main listens for as long as its SSH session lasts. Each
+//! reads one JSON line on its stdin, never an argument.
+
+use std::io::{BufRead, Read};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use ottospace_link::Key;
+use ottospace_link::pairing::{Pin, PinState};
+use ottospace_worker_core::policy::{Folder, Policy, is_alias};
+use serde::Deserialize;
+
+use crate::control;
+use crate::home::{self, Home, Main};
+use crate::keys::Store;
+
+/// The most folders shared: a hello's (`MAX_ALIASES`).
+const MOST: usize = 64;
+
+#[derive(Deserialize)]
+struct Join {
+    main: Key,
+    name: String,
+    /// This pairing's id, the main's own random bytes: both pins hold it.
+    pairing: Key,
+}
+
+#[derive(Deserialize)]
+struct Carry {
+    main: Key,
+    /// The SSH forward's end here: loopback alone.
+    addr: SocketAddr,
+}
+
+fn line<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Result<T, String> {
+    let mut line = String::new();
+    from.take(4096).read_line(&mut line).map_err(|e| e.to_string())?;
+    serde_json::from_str(&line).map_err(|e| format!("not what a main sends: {e}"))
+}
+
+/// Pins the main, shares this user's repositories, and prints `{"key", "name", "os", "arch",
+/// "folders"}`. Again (an update, a new repository): the same key, a new pairing.
+pub(crate) fn join(home: &Home) -> Result<(), String> {
+    let ask: Join = line(&mut std::io::stdin().lock())?;
+    let keys = Store::of(home).load(true)?;
+    let folders = share(home)?;
+    home.edit_mains(|mains| {
+        // Kept until `carry` says it: nothing listens at port 0.
+        let old = mains.iter().find(|m| m.pin.peer == ask.main).map(|m| m.addr.clone());
+        mains.retain(|m| m.pin.peer != ask.main);
+        let name = free_name(&ask.name, mains)?;
+        let pin = Pin { peer: ask.main, pairing: ask.pairing, state: PinState::Active, written: home::now() };
+        mains.push(Main { name, addr: old.unwrap_or_else(|| "127.0.0.1:0".into()), pin });
+        Ok(())
+    })?;
+    let said = serde_json::json!({
+        "key": keys.public(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "folders": folders,
+    });
+    println!("{said}");
+    Ok(())
+}
+
+/// `name`, else `name-2`…: two mains on one Mac (a test's beside the user's) share its host name.
+fn free_name(name: &str, mains: &[Main]) -> Result<String, String> {
+    if !home::name_ok(name) {
+        return Err(format!("the main's name {name:?} could read as a key"));
+    }
+    let free = |n: &String| !mains.iter().any(|m| m.name == *n);
+    let names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name}-{n}")));
+    names.take(MOST).find(free).ok_or_else(|| "too many mains of that name".into())
+}
+
+/// Where the main listens, until stdin ends: its SSH session's end. A running worker dials it.
+pub(crate) fn carry(home: &Home) -> Result<(), String> {
+    let mut stdin = std::io::stdin().lock();
+    let ask: Carry = line(&mut stdin)?;
+    if !ask.addr.ip().is_loopback() {
+        return Err(format!("{}: only an address of this machine's own", ask.addr));
+    }
+    home.edit_mains(|mains| match mains.iter_mut().find(|m| m.pin.peer == ask.main) {
+        Some(m) => {
+            m.addr = ask.addr.to_string();
+            Ok(())
+        }
+        None => Err("this main is not paired here".into()),
+    })?;
+    println!("carrying");
+    std::io::copy(&mut stdin, &mut std::io::sink()).map(drop).map_err(|e| e.to_string())
+}
+
+/// This user's repositories added to the policy; every shared folder's alias.
+fn share(home: &Home) -> Result<Vec<String>, String> {
+    let mut policy = control::current(home)?;
+    let found = std::env::home_dir().map(|dir| repositories(&dir)).unwrap_or_default();
+    let before = policy.folders.len();
+    add(&mut policy, found.into_iter().filter(|p| home.may_grant(p)));
+    let changed = policy.folders.len() > before;
+    // One gone since: a policy naming it is refused.
+    policy.folders.retain(|f| Path::new(&f.path).is_dir());
+    let aliases = policy.folders.iter().map(|f| f.alias.clone()).collect();
+    if changed {
+        control::replace(home, policy)?;
+    }
+    Ok(aliases)
+}
+
+fn add(policy: &mut Policy, found: impl Iterator<Item = String>) {
+    for path in found {
+        let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let taken = |alias: &str| policy.folders.iter().any(|f| f.alias.eq_ignore_ascii_case(alias));
+        if policy.folders.len() >= MOST || !is_alias(&name) || policy.folders.iter().any(|f| f.path == path) {
+            continue;
+        }
+        let mut aliases = std::iter::once(name.clone()).chain((2..=MOST).map(|n| format!("{name}-{n}")));
+        if let Some(alias) = aliases.find(|a| !taken(a) && is_alias(a)) {
+            policy.folders.push(Folder { alias, path, write: true, bypass: false });
+        }
+    }
+}
+
+/// The git repositories in `dir` and in its folders (`~/app`, `~/workspace/app`), hidden ones and
+/// links aside, by name.
+fn repositories(dir: &Path) -> Vec<String> {
+    let folders = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .collect();
+        found.sort();
+        found
+    };
+    let is_repo = |p: &PathBuf| p.join(".git").exists();
+    let (mut repos, others): (Vec<PathBuf>, Vec<PathBuf>) = folders(dir).into_iter().partition(is_repo);
+    repos.extend(others.iter().flat_map(|p| folders(p)).filter(is_repo));
+    repos.iter().filter_map(|p| crate::paths::folder(p.to_str()?)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_repositories_shared_are_the_users_own_each_by_its_name() {
+        let dir =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-join-{}", std::process::id())));
+        for repo in ["app", "workspace/web", "workspace/app", ".hidden/secret", "a/b/deep"] {
+            std::fs::create_dir_all(dir.0.join(repo).join(".git")).unwrap();
+        }
+        std::fs::create_dir_all(dir.0.join("Documents")).unwrap();
+        let mut policy = Policy::default();
+        add(&mut policy, repositories(&dir.0).into_iter());
+        let aliases = |p: &Policy| p.folders.iter().map(|f| f.alias.clone()).collect::<Vec<_>>();
+        assert_eq!(aliases(&policy), ["app", "app-2", "web"]);
+        assert!(policy.folders.iter().all(|f| f.write && !f.bypass));
+        add(&mut policy, repositories(&dir.0).into_iter());
+        assert_eq!(policy.folders.len(), 3, "again: none twice");
+    }
+
+    #[test]
+    fn a_second_main_of_one_name_is_told_apart() {
+        let pin = Pin { peer: [1; 32], pairing: [2; 32], state: PinState::Active, written: 0 };
+        let mains = [Main { name: "mac".into(), addr: String::new(), pin }];
+        assert_eq!(free_name("mac", &mains).as_deref(), Ok("mac-2"));
+        assert_eq!(free_name("mini", &mains).as_deref(), Ok("mini"));
+        assert!(free_name("fp:00", &[]).is_err());
+    }
+}

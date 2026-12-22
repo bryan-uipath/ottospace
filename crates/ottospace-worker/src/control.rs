@@ -151,13 +151,27 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
+    print(Reply::ok(replace(home, new)?))
+}
+
+/// The policy in force: a running worker's, else the file's.
+pub(crate) fn current(home: &Home) -> Result<Policy, String> {
+    match ask(home, &Req::Policy { policy: None, base: None }) {
+        Some(reply) if reply.ok => serde_json::from_str(&reply.text).map_err(|e| e.to_string()),
+        Some(reply) => Err(reply.text),
+        None => home.policy(),
+    }
+}
+
+/// `new` in force, its folders already canonical: by the running worker, else in the file.
+pub(crate) fn replace(home: &Home, new: Policy) -> Result<String, String> {
     if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())), base: None }) {
-        return print(reply);
+        return if reply.ok { Ok(reply.text) } else { Err(reply.text) };
     }
     let _held = home.lock()?;
     let mut policy = home.policy()?;
     let host = Host { sandbox: false, locked: false, local_ui: false };
     let rev = policy.change(new, Origin::Local, host, &home.data()).map_err(|why| why.text().to_string())?;
     home.save_policy(&policy)?;
-    print(Reply::ok(format!("policy revision {rev}")))
+    Ok(format!("policy revision {rev}"))
 }

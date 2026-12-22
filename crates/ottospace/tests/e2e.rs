@@ -32241,6 +32241,126 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A Janus agent (`OTTOSPACE_JANUS`'s stand-in, its SSH a shell here) set up from the Machines pane: the
+/// user lists, confirms, and the real worker is installed there, paired with no code and online. Its
+/// forward gone, another from a new port; set up again, the same worker, not installed again; removed, told.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_pane_sets_a_janus_agent_up_as_a_worker_over_ssh() {
+    use std::os::unix::fs::PermissionsExt;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
+    let home = user_folder("machines-janus", &settings.to_string());
+    // Short: the worker's control socket is in it.
+    let vm = support::temp(&format!("ottospace-e2e-j-{}", std::process::id()));
+    std::fs::create_dir_all(vm.join("bin")).unwrap();
+    fake_repo(&vm.join("vm/workspace/app"));
+    let agents = json!({"agents": [
+        {"id": "a-1", "name": "atlas", "status": "Running", "os": "linux"},
+        {"id": "a-2", "name": "old", "status": "Terminated", "os": "linux"},
+    ]});
+    std::fs::write(vm.join("agents.json"), agents.to_string()).unwrap();
+    let script = |name: &str, body: &str| {
+        let path = vm.join(name);
+        std::fs::write(&path, format!("#!/bin/bash\nD={}\n{body}", vm.display())).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    // Its last argument runs here; the forward is `carry`'s address changed to this Mac's port.
+    let janus = script(
+        "janus",
+        r#"[ "$2" = list ] && exec cat "$D/agents.json"
+[ "$1" = whoami ] && exit 0
+[ "$2" = a-1 ] || { echo "no such agent" >&2; exit 1; }
+export HOME="$D/vm" OTTOSPACE_HOME="$D/w" OTTOSPACE_E2E=1 PATH="$D/bin:/usr/bin:/bin"
+script="${!#}"; prev=
+for a in "$@"; do [ "$prev" = -R ] && forward="$a"; prev="$a"; done
+case "$script" in *'cat >'*) echo x >> "$D/installs" ;; esac
+[ -n "$forward" ] || exec /bin/sh -c "$script"
+echo "$$ $forward" >> "$D/forwards"
+IFS=: read -r _ there _ port <<< "$forward"
+{ read -r line; echo "${line/127.0.0.1:$there/127.0.0.1:$port}"; cat; } | /bin/sh -c "$script"
+"#,
+    );
+    script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
+    script(
+        "bin/systemctl",
+        r#"[ "$2" = restart ] || exit 0
+if [ -f "$D/run" ]; then old="$(cat "$D/run")"; kill "$old"; while kill -0 "$old" 2>/dev/null; do sleep 0.05; done; fi
+nohup "$HOME/.local/share/ottospace/ottospace-worker" run </dev/null >/dev/null 2>&1 &
+echo $! > "$D/run"
+"#,
+    );
+    /// The worker the stand-in started, ended with the test.
+    struct Run(PathBuf);
+    impl Drop for Run {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(self.0.join("run")) {
+                let _ = Command::new("/bin/kill").args(["-9", pid.trim()]).status();
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let vm = Run(vm.to_path_buf());
+    let forwards = || -> Vec<(String, String)> {
+        let text = std::fs::read_to_string(vm.0.join("forwards")).unwrap_or_default();
+        text.lines().filter_map(|l| l.split_once(' ')).map(|(p, f)| (p.into(), f.into())).collect()
+    };
+    let bin = worker_bin();
+    let otto = Otto::launch_with(
+        "machines-janus",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_JANUS", janus.to_str().unwrap()),
+            ("OTTOSPACE_WORKER_LINUX", bin.to_str().unwrap()),
+        ],
+    );
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let list = otto.wait_for("janus found", |o| o.control_opt("janus:list"));
+    otto.click(at(list, 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["janus"]["reading"], false, "a client's click lists nothing");
+    otto.user_click(at(list, 0.5, 0.5));
+    let listed = otto.wait_for("the agents", |o| {
+        Some(o.drawn()["machines"]["janus"]["hosts"].clone()).filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
+    });
+    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null}));
+    assert_eq!(otto.control_opt("janus-ask:1"), None, "not running: no Connect");
+    otto.user_click(at(otto.control("janus-ask:0"), 0.5, 0.5));
+    otto.click(at(otto.control("janus-connect:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["janus"]["connecting"], Value::Null, "a client's click sets none up");
+    otto.user_click(at(otto.control("janus-connect:0"), 0.5, 0.5));
+    let online = |o: &Otto| {
+        let m = o.drawn()["machines"].clone();
+        assert_eq!(m["janus"]["failed"], Value::Null, "{m}");
+        (m["workers"][0]["state"] == "online" && m["janus"]["connecting"].is_null()).then_some(m)
+    };
+    let m = otto.wait_for("online", online);
+    assert_eq!((&m["workers"][0]["name"], &m["janus"]["hosts"][0]["worker"]), (&json!("atlas"), &json!("atlas")));
+    let listed = otto.call(json!({"cmd": "machines"}));
+    assert_eq!(listed["machines"][1]["folders"], json!(["app"]), "its repository shared: {listed}");
+    // The SSH session gone: another, from another port.
+    let first = otto.wait_for("a forward", |_| forwards().first().cloned());
+    assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());
+    let second = otto.wait_for("another forward", |_| forwards().get(1).cloned());
+    assert_ne!(first.1, second.1, "a port of its own");
+    // Set up again: the same worker.
+    otto.user_click(at(otto.control("janus-ask:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("janus-connect:0"), 0.5, 0.5));
+    let m = otto.wait_for("online again", online);
+    assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
+    assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
+    // Removed: told over its link.
+    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
+    otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
+    otto.wait_for("the worker told", |_| {
+        let mains = std::fs::read_to_string(vm.0.join("w/mains.json")).unwrap_or_default();
+        (!mains.contains("127.0.0.1")).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A worker paired with a test run of the app by its code (as
 /// `the_machines_pane_pairs_a_real_worker_by_its_code…` checks step by step), then running: the
 /// real `ottospace-worker` over loopback, its folder `app` granted, the fake `claude` on its

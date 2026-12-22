@@ -1,0 +1,15 @@
+{"env": {"OTTOSPACE_JANUS": "{ROOT}/janus"}}
+# Machines (`workers` flag) with a made-up `janus`: its agents before they are listed, listed (one
+# set up already, its SSH down), and the confirm before one is set up.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"until": "machines.workers", "len": 1}
+{"settle": 1500}
+{"shot": "unlisted"}
+{"click": "janus:list"}
+{"until": "machines.janus.hosts", "len": 4}
+{"settle": 300}
+{"shot": "listed"}
+{"click": "janus-ask:1"}
+{"settle": 300}
+{"shot": "confirm"}
