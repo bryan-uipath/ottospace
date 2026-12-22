@@ -211,7 +211,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Choosing:** this Mac by default. A `%name` tag; `>name` also names a folder only a worker
   grants. `route` filters (online, runner, alias) then ranks: the tag, the only worker with the
   repository, a declared `os:`, the last choice, OS words. The chip shows the reason before ↵.
-- **Routines:** `machine:` in frontmatter; offline, a fire is skipped as missed; the worker
+- **Routines:** `machine:` in frontmatter (§10); offline, a fire is skipped as missed; the worker
   returns bounded `Artifacts`, validated on the main.
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
@@ -259,6 +259,27 @@ Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener
 
 Open: a repository cloned and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
 for agents.
+
+## 10. Where a routine runs (proposed)
+
+`machine:` in a routine's frontmatter (the owner, 2026-12-22), one or a list as `model:` is, the first that can take it:
+
+| Value | Runs on |
+|---|---|
+| none, `local` | this Mac, as today |
+| `atlas` | that worker |
+| `linux`, `windows`, `macos` | any of that OS (`macos`: this Mac too) |
+| `any` | any, this Mac included |
+
+- **Can take it:** online, has the runner, shares the routine's repository, its policy allows the mode.
+  Among several: the fewest jobs, then this Mac, then the list's order.
+- **None can:** the fire is missed and its row says why. Never this Mac instead, unless the list says so:
+  `machine: [linux, local]`.
+- **Arming covers it:** it is in the file's hash, so a changed `machine:` asks again; the confirm names the
+  machines it means now. A repository's own routine never picks a worker the user did not see there.
+- **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
+- **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
+  held by the worker) is what changes that, and a Janus VM is always on: the better first case than a Mac Mini.
 
 ## Tests
 
