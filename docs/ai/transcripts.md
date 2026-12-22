@@ -271,11 +271,12 @@ for `SFSpeechRecognizer`). The shell reads the OS version once and sends `Listen
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).
 
-A transcript's recogniser, and the status and install before it, run in a child: the same
+A transcript's recognisers (the app's and the mic's) and dictation's, and the status and install before it, run in a child: the same
 binary, `ottospace speech-helper` (`speech_helper.rs`), Float32 LE on its stdin, JSON lines on its
 stdout. A process up for hours can read the model as not installed while a new one reads it
 installed (2026-12-03 and 12-14, after macOS re-targeted its model catalog); a child per start
-reads it fresh, so no restart is needed. Dictation's recogniser still runs in the app.
+reads it fresh, so no restart is needed. A dictation's child starts at the press, the mic heard
+meanwhile: no words are lost.
 
 ## 3a. Whisper (built, `whisper` flag)
 

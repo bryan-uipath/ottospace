@@ -13128,7 +13128,7 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "city-replay") {
         city_replay::main(&args[2..]);
     }
-    // Hidden: Apple's recogniser in a child of its own, one per transcript (`speech_helper`).
+    // Hidden: Apple's recogniser in a child of its own, one per start (`speech_helper`).
     if args.get(1).is_some_and(|a| a == "speech-helper") {
         speech_helper::main(&args[2..]);
     }
