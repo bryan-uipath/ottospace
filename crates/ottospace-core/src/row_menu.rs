@@ -245,7 +245,7 @@ impl Item {
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
-            Item::Grant(level) => level.word(),
+            Item::Grant(level) => level.label(),
         }
     }
 }
@@ -406,8 +406,7 @@ impl Model {
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
-            // No desktop act exists yet (stage 3): Act is not offered.
-            MenuOf::DesktopApp(_) => return vec![Item::Grant(Level::Off), Item::Grant(Level::See)],
+            MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
@@ -544,7 +543,9 @@ impl Model {
             Item::Grant(level) => {
                 let MenuOf::DesktopApp(app) = &menu.row else { return String::new() };
                 let check = if self.desktop_level(app) == level { "✓ " } else { "" };
-                format!("{check}{}", item.label())
+                // No desktop act exists yet (stage 3): Act says so.
+                let note = if level == Level::Act { crate::model::desktop::ACT_LATER } else { "" };
+                format!("{check}{}{note}", item.label())
             }
             // Its title, the one in front checked, its worktree where the space's are apart:
             // `✓ Fix the zoom · swift-robin`.

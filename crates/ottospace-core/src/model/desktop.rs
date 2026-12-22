@@ -15,6 +15,8 @@ use crate::tasks::Caller;
 pub const SHELLS_ALONE: &str = "only ottospace reads the desktop's windows";
 /// Why anyone but the user may not grant an app.
 pub const USERS_ALONE: &str = "only the user grants an app";
+/// After See and act in an app's menu: no tool acts on the desktop's apps yet.
+pub(crate) const ACT_LATER: &str = " (only sees, for now)";
 /// Why an agent may not arrange: `desktop_arrange` is off.
 pub const ARRANGE_OFF: &str = "arranging windows is off in settings (desktop_arrange)";
 /// Why an agent may not move the window the user is in.
@@ -599,7 +601,7 @@ mod tests {
         // Slack: its levels, then See.
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
-        assert_eq!(labels(&m), ["✓ Off", "See"], "no Act: no desktop act exists yet");
+        assert_eq!(labels(&m), ["✓ Off", "See", "See and act (only sees, for now)"]);
         assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::See }));
@@ -607,6 +609,10 @@ mod tests {
         let again = Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See };
         assert!(m.update(again.sent_by(Origin::User)).is_empty());
         assert_eq!(m.desktop_level("com.example.slack"), Level::See);
+        let act = Action::RowMenu { row: MenuOf::DesktopApp("com.example.slack".into()), dots: None, keys: false };
+        m.update(act.sent_by(Origin::User));
+        let effects = m.update(Action::RowMenuChoose { index: Some(2) }.sent_by(Origin::User));
+        assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::Act }));
         // Read back from the settings: an Off one is none; a granted app not running is listed.
         let text = r#"{"desktop_grants": {"com.example.notes": "act", "com.example.zoom": "off"}}"#;
         m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
