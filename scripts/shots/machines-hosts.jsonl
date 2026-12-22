@@ -1,5 +1,6 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
-# set up already, its SSH down), and the confirm before one is set up.
+# set up already, its SSH down), and the confirms before one is set up,
+# made and deleted (none is).
 {"cmd": "split", "kind": "empty"}
 {"section": "machines"}
 {"until": "machines.workers", "len": 1}
@@ -12,3 +13,9 @@
 {"click": "host-ask:1"}
 {"settle": 300}
 {"shot": "confirm"}
+{"click": "host-new:0"}
+{"settle": 300}
+{"shot": "create"}
+{"click": "host-more:1"}
+{"settle": 300}
+{"shot": "delete"}

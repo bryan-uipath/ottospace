@@ -1183,6 +1183,48 @@ mod tests {
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
     }
 
+    /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its
+    /// composer takes the keys. Its Undo stays offered, and it stays put away.
+    #[test]
+    fn a_click_in_a_done_tasks_pane_keeps_its_undo_and_gives_the_composer_the_keys() {
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::Focus { pane });
+        assert!(!m.talk_typing(), "its agent stops still");
+        events(&mut m, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing());
+        assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
+        m.update(Action::DoneUndo);
+        assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::NeedsYou), false));
+    }
+
+    /// From a done task's pane to a terminal beside it: the keys are the terminal's, never those of
+    /// the workspace's other task, whose agent runs.
+    #[test]
+    fn leaving_a_done_tasks_pane_for_a_terminal_gives_its_neighbour_no_keys() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::AgentStarted { task: Subject::Task(2), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.members(m.space()), [1, 2]);
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let terminal = m.focused.expect("a terminal");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing() && m.put_away(1));
+        let panes = m.panes.len();
+        m.update(Action::Focus { pane: terminal });
+        assert_eq!(m.panes.len(), panes, "nothing opens");
+        assert_eq!((m.focused, m.talk.as_ref().is_some_and(|talk| talk.keys)), (Some(terminal), false));
+    }
+
     /// A state anyone reports since is news: the task is back on the rail.
     #[test]
     fn a_task_put_away_whose_state_is_reported_comes_back() {

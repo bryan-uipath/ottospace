@@ -30,6 +30,7 @@ use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
 use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, Who};
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
 use ottospace_core::settings::expand_home;
 use ottospace_core::stats::rank;
@@ -40,6 +41,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
+use crate::motion::Clock;
 use crate::{Workspace, rect};
 
 /// A drag of a city's camera: the place, the button, where it began and was last, and whether
@@ -759,30 +761,32 @@ enum Hold {
     At([u32; 7]),
 }
 
-/// A place's first city's rise: forward only, so it plays once a folder.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Rise {
-    /// Its first frame asked for, not made: a slow layout or a glide's hold uses up none of it.
-    Waits,
-    Since(Instant),
-    /// Played, or a frame of it was too slow or failed (then its city fades in).
-    Over,
+/// The next frame of a place's first city's rise, in thousandths: forward only, so it plays once a
+/// folder. It waits at its start until a frame of it can show (`ready`): a slow layout or a glide's
+/// hold uses up none of it. Over at once with its city already `standing` (it would fall to rise), or `calm`.
+fn rise_next(rise: &mut Clock, ready: bool, standing: bool, calm: bool, now: Instant) -> u16 {
+    if !rise.playing() && !rise.done() {
+        if standing {
+            rise.stop(Why::Shown);
+        } else if ready {
+            rise.begin(now);
+        }
+    }
+    rise.step(now, calm).map_or(1000, |share| (share * 100.) as u16 * 10)
 }
 
-impl Rise {
-    /// The next frame's, `ready` once a frame of it can show; and how far through, in thousandths.
-    /// Over at once with its city already `standing` (it would fall to rise), or `calm`.
-    fn next(self, ready: bool, standing: bool, calm: bool, now: Instant) -> (Rise, u16) {
-        let since = match self {
-            _ if calm => return (Rise::Over, 1000),
-            Rise::Waits if standing => return (Rise::Over, 1000),
-            Rise::Waits if !ready => return (Rise::Waits, 0),
-            Rise::Waits => now,
-            Rise::Since(since) => since,
-            Rise::Over => return (Rise::Over, 1000),
-        };
-        let share = now.duration_since(since).as_secs_f32() / RISE.as_secs_f32();
-        if share < 1. { (Rise::Since(since), (share * 100.) as u16 * 10) } else { (Rise::Over, 1000) }
+/// A city's camera on its way to the model's: whose, and the view it eases from.
+pub(crate) struct Ease {
+    at: At,
+    from: View,
+    clock: Clock,
+}
+
+/// The pane a floor is.
+fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
+    match floor {
+        Floor::Pane(pane) => Some(pane),
+        Floor::Main => None,
     }
 }
 
@@ -836,9 +840,9 @@ struct Place {
     newest: Option<Key>,
     first_ms: Option<u64>,
     waited: bool,
-    fade: Option<Instant>,
+    fade: Option<Clock>,
     /// Its first city's rise: none before its folder is read.
-    rise: Option<Rise>,
+    rise: Option<Clock>,
     /// The folder its first show (timed, faded, risen) is of: another starts it again.
     of: Option<String>,
     /// Its lattice shown for a failed picture: kept until a picture paints, never a blank place
@@ -856,6 +860,12 @@ struct Place {
 }
 
 impl Place {
+    /// A frame of its rise was too slow or failed: its city's standing picture fades in instead.
+    fn no_rise(&mut self, floor: Floor, why: Why) {
+        self.rise.get_or_insert_with(|| Clock::new(Anim::CityRise, pane_of(floor), RISE)).stop(why);
+        self.newest = None;
+    }
+
     /// `at` is on the picture and not over the new-task box's room.
     fn hit(&self, at: Point<Pixels>) -> bool {
         self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
@@ -1904,7 +1914,7 @@ impl Workspace {
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
                 // Not a frame of a rise turned off (too slow, or failed): its lattice waits instead.
-                if key.rise == 1000 || place.rise != Some(Rise::Over) {
+                if key.rise == 1000 || !place.rise.as_ref().is_some_and(Clock::done) {
                     place.newest = Some(key.clone());
                 }
             }
@@ -1941,7 +1951,7 @@ impl Workspace {
                 // A frame of a rise failed: no rise, its standing picture is tried instead.
                 Err(_) if key.rise < 1000 => {
                     if let Some(place) = drawn.places.get_mut(&floor) {
-                        (place.rise, place.newest) = (Some(Rise::Over), None);
+                        place.no_rise(floor, Why::Failed);
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
@@ -1952,6 +1962,9 @@ impl Workspace {
         }
         // Places gone are forgotten; a picture or failure no place asks for or shows is dropped.
         drawn.places.retain(|floor, _| floors.contains(floor));
+        // So is its camera's ease, cut now: nothing steps it, and it would be said to end much later.
+        let places = self.city_places();
+        self.city_ease.borrow_mut().take_if(|on| !places.contains(&on.at));
         // A live layer of a place gone (its tab switched away, a pane over it) goes with it, and
         // the window is drawn again without its rectangle.
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
@@ -2030,7 +2043,7 @@ impl Workspace {
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
-        let easing = self.city_ease.get().is_some_and(|(of, ..)| of == at);
+        let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
         let wheeled = self.city_wheeled.get().is_some_and(|(of, when)| of == at && when.elapsed() < WHEELING);
@@ -2336,16 +2349,15 @@ impl Workspace {
                 // Motion, nor after a frame of it was too slow).
                 let first = place.waited && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
-                    place.rise = Some(Rise::Waits);
+                    place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
                 let ready = (held.places.get(&floor).and_then(|place| held.picture(place)))
                     .is_some_and(|made| made.key.rise < 1000);
                 let place = held.places.entry(floor).or_default();
-                if let (Some(rise), Some(key)) = (place.rise, key.as_mut()) {
-                    let standing = place.first_ms.is_some();
-                    let (next, share) = rise.next(ready, standing, crate::dial::calm(), Instant::now());
-                    (place.rise, key.rise) = (Some(next), share);
-                    held.rises += u64::from(rise == Rise::Waits && matches!(next, Rise::Since(_)));
+                if let (Some(rise), Some(key)) = (place.rise.as_mut(), key.as_mut()) {
+                    let (standing, played) = (place.first_ms.is_some(), rise.playing());
+                    key.rise = rise_next(rise, ready, standing, crate::dial::calm(), Instant::now());
+                    held.rises += u64::from(!played && rise.playing());
                 }
                 let place = held.places.entry(floor).or_default();
                 place.asked = key.clone();
@@ -2470,7 +2482,7 @@ impl Workspace {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         let from = this.eased_view(at, this.model.city_view(at));
-                        this.city_ease.set(Some((at, from, Instant::now(), EASE)));
+                        this.city_ease_from(at, from);
                         this.city_step(at, CameraStep::Reset, window, cx);
                     }),
                 ),
@@ -2505,7 +2517,16 @@ impl Workspace {
     fn city_glide_start(&self, floor: Floor, at: At) {
         let city = ottospace_core::Kind::City;
         (self.city_glide.borrow_mut()).retain(|(pane, since)| {
-            since.elapsed() < GLIDE_WAIT && self.model.pane(*pane).is_some_and(|p| p.kind == city)
+            let why = match self.model.pane(*pane) {
+                Some(p) if p.kind == city => (since.elapsed() >= GLIDE_WAIT).then_some(Why::Late),
+                _ => Some(Why::Gone),
+            };
+            // Held at its start already, it plays all the same: not given up.
+            let held = self.city_easing(At::Pane(*pane)) && why == Some(Why::Late);
+            if let Some(why) = why.filter(|_| !held) {
+                crate::motion::gave_up(Anim::CityGlide, Some(*pane), why);
+            }
+            why.is_none()
         });
         let hold = |glide| {
             if let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&floor) {
@@ -2530,7 +2551,7 @@ impl Workspace {
         hold(Some(Hold::At(bits(&from))));
         // Its clock not started (`eased_view` at `from` exactly: one picture, not one a frame).
         let soon = std::time::Instant::now() + GLIDE_HOLD;
-        self.city_ease.set(Some((at, from, soon, GLIDE_IN)));
+        self.city_ease_on(Anim::CityGlide, at, from, soon, GLIDE_IN);
         let painted = (self.city_drawn.borrow().places.get(&floor))
             .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
         if painted {
@@ -2564,14 +2585,37 @@ impl Workspace {
     /// The view a place's picture is made from: the model's, or on the way back to it after a
     /// reset or a glide in (eased, frames asked and counted; none under Reduce Motion).
     fn eased_view(&self, at: At, to: View) -> View {
-        let Some((_, from, since, over)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
-        let t = since.elapsed().as_secs_f32() / over.as_secs_f32();
-        if t >= 1. || crate::dial::calm() {
-            self.city_ease.set(None);
+        let mut ease = self.city_ease.borrow_mut();
+        let Some(on) = ease.as_mut().filter(|on| on.at == at) else { return to };
+        let Some(t) = on.clock.step(Instant::now(), crate::dial::calm()) else {
+            *ease = None;
             return to;
-        }
+        };
         self.city_frames.set(self.city_frames.get() + 1);
-        from.towards(to, t)
+        on.from.towards(to, t)
+    }
+
+    /// Whether `at`'s camera is on its way to the model's.
+    fn city_easing(&self, at: At) -> bool {
+        self.city_ease.borrow().as_ref().is_some_and(|on| on.at == at)
+    }
+
+    /// `at`'s camera eases to the model's from `from`, now.
+    fn city_ease_from(&self, at: At, from: View) {
+        self.city_ease_on(Anim::CityCamera, at, from, Instant::now(), EASE);
+    }
+
+    /// `at`'s camera eases from `from`, starting at `since`: the same ease begun again, else a new
+    /// one in place of any other (one at a time).
+    fn city_ease_on(&self, anim: Anim, at: At, from: View, since: Instant, over: Duration) {
+        let mut ease = self.city_ease.borrow_mut();
+        if ease.as_ref().is_none_or(|on| on.at != at || on.clock.anim() != anim) {
+            *ease = Some(Ease { at, from, clock: Clock::new(anim, pane_of(self.floor_of(at)), over) });
+        }
+        if let Some(on) = ease.as_mut() {
+            on.from = from;
+            on.clock.begin(since);
+        }
     }
 
     /// The camera a place's picture shows, and where it is: for the ground under the pointer.
@@ -2648,7 +2692,7 @@ impl Workspace {
         }
         self.dispatch(action, Origin::Socket, window, cx);
         if self.model.city_view(at) != was {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            self.city_ease_from(at, from);
             cx.notify();
         }
         Ok(())
@@ -2678,7 +2722,7 @@ impl Workspace {
         let from = self.eased_view(at, was);
         self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
         if self.model.city_view(at) != was {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            self.city_ease_from(at, from);
             cx.notify();
         }
     }
@@ -2687,10 +2731,10 @@ impl Workspace {
         if matches!(
             step,
             CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
-        ) && self.city_ease.get().is_some_and(|(of, ..)| of == at)
+        ) && self.city_easing(at)
         {
             let view = self.eased_view(at, self.model.city_view(at));
-            self.city_ease.set(None);
+            *self.city_ease.borrow_mut() = None;
             self.dispatch(Action::CityCamera { at, step: CameraStep::Frame(view) }, self.input, window, cx);
         }
         if matches!(step, CameraStep::Reset | CameraStep::Follow | CameraStep::Tour)
@@ -3039,10 +3083,7 @@ impl Workspace {
     pub(crate) fn sync_city_small(&mut self, window: &Window, cx: &mut Context<Self>) {
         let mut panes: Vec<ottospace_core::PaneId> = (self.city_drawn.borrow().places.iter())
             .filter(|(_, place)| place.measured && place.small)
-            .filter_map(|(floor, _)| match floor {
-                Floor::Pane(id) => Some(*id),
-                Floor::Main => None,
-            })
+            .filter_map(|(floor, _)| pane_of(*floor))
             .collect();
         panes.sort_unstable();
         if panes != self.model.city_small() {
@@ -3541,7 +3582,7 @@ fn paint(
     let asked_view = place.asked.as_ref().map(|key| key.view);
     let was = std::mem::take(&mut place.icons);
     let mut glimmer = std::mem::take(&mut place.glimmer);
-    let (waited, fade, first_ms, laid) = (place.waited, place.fade, place.first_ms, place.since);
+    let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
     let drawn = &mut *drawn;
     let made = drawn.places.get(&floor).and_then(|place| drawn.picture(place));
     // A frame of the rise rendered too slowly: no rise for this city, its standing picture fades in.
@@ -3553,16 +3594,16 @@ fn paint(
     if made.is_some_and(|made| made.live && !slow) && !drawn.live_shown.contains_key(&floor) {
         if let Some(place) = drawn.places.get_mut(&floor) {
             // No icons: the last folder's are not to be clicked on this one's empty rectangle.
-            place.glimmer = glimmer;
+            (place.glimmer, place.fade) = (glimmer, fade);
         }
         return;
     }
     let Some(made) = made.filter(|_| !slow) else {
         // Its lattice shows while it waits: its first picture will rise, or fade in.
         if let Some(place) = drawn.places.get_mut(&floor) {
-            place.waited = true;
+            (place.waited, place.fade) = (true, fade);
             if slow {
-                (place.rise, place.newest) = (Some(Rise::Over), None);
+                place.no_rise(floor, Why::Slow);
                 window.refresh();
             }
         }
@@ -3589,15 +3630,15 @@ fn paint(
 
     // A first picture after the lattice waited fades in from the background; one made already
     // (a tab come back) shows at once, as under Reduce Motion.
-    let fade = fade.or_else(|| (waited && first_ms.is_none() && !rising).then(Instant::now));
-    let faded = match fade {
-        Some(at) if !crate::dial::calm() => (at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.),
-        _ => 1.,
-    };
+    if fade.is_none() && waited && first_ms.is_none() && !rising {
+        let mut clock = Clock::new(Anim::CityFade, pane_of(floor), FADE_IN);
+        clock.begin(Instant::now());
+        fade = Some(clock);
+    }
+    let faded = fade.as_mut().and_then(|fade| fade.frame(window)).unwrap_or(1.);
     let fading_in = faded < 1.;
     if fading_in {
         window.paint_quad(fill(bounds, Hsla::from(rgb(theme::BACKGROUND)).opacity(1. - faded * faded)));
-        window.request_animation_frame();
     }
     // The grid alone is no first picture: its city's, rising from it, is.
     let grid = shown.grid();
@@ -4842,19 +4883,21 @@ mod tests {
     #[test]
     fn a_rise_starts_at_its_first_frame_and_plays_once() {
         let (t, ms) = (Instant::now(), Duration::from_millis);
-        let next = |rise: Rise, ready, at| rise.next(ready, false, false, at);
-        let over = (Rise::Over, 1000);
-        assert_eq!(next(Rise::Waits, false, t), (Rise::Waits, 0));
-        assert_eq!(next(Rise::Waits, false, t + RISE * 3), (Rise::Waits, 0), "a slow layout uses up none of it");
-        let (rise, share) = next(Rise::Waits, true, t);
-        assert_eq!((rise, share), (Rise::Since(t), 0));
-        assert_eq!(next(rise, false, t + ms(200)), (rise, 500), "started, it waits for nothing");
-        assert_eq!(next(rise, true, t + RISE), over);
-        assert_eq!(next(Rise::Over, true, t + RISE * 2), over);
-        assert_eq!(next(Rise::Over, false, t + RISE * 2), over);
-        assert_eq!(Rise::Waits.next(true, true, false, t), over, "a city standing never falls to rise");
-        assert_eq!(rise.next(true, true, false, t + ms(200)), (rise, 500), "its own frames shown do not end it");
-        assert_eq!(rise.next(true, true, true, t + ms(200)), over, "Reduce Motion turned on");
+        let new = || Clock::new(Anim::CityRise, None, RISE);
+        let next = |rise: &mut Clock, ready, at| rise_next(rise, ready, false, false, at);
+        let mut rise = new();
+        assert_eq!(next(&mut rise, false, t), 0);
+        assert_eq!(next(&mut rise, false, t + RISE * 3), 0, "a slow layout uses up none of it");
+        assert_eq!((next(&mut rise, true, t), rise.playing()), (0, true));
+        assert_eq!(next(&mut rise, false, t + ms(200)), 500, "started, it waits for nothing");
+        assert_eq!(rise_next(&mut rise, true, true, false, t + ms(200)), 500, "its own frames shown do not end it");
+        assert_eq!((next(&mut rise, true, t + RISE), rise.done()), (1000, true));
+        assert_eq!(next(&mut rise, true, t + RISE * 2), 1000);
+        assert_eq!(next(&mut rise, false, t + RISE * 2), 1000);
+        assert_eq!(rise_next(&mut new(), true, true, false, t), 1000, "a city standing never falls to rise");
+        let mut rise = new();
+        next(&mut rise, true, t);
+        assert_eq!(rise_next(&mut rise, true, true, true, t + ms(200)), 1000, "Reduce Motion turned on");
     }
 
     /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays

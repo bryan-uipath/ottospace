@@ -20,6 +20,7 @@ impl Model {
         size: [f64; 2],
         (controls, panes): (Vec<(String, [f64; 4])>, Vec<(PaneId, [f64; 4])>),
         picture: bool,
+        motion: Vec<crate::motion::Moment>,
         effects: &mut Vec<Effect>,
     ) {
         if self.bug.is_some() || self.bug_repo.is_none() || crate::tasks::materials_dir(0, &word).is_none() {
@@ -31,7 +32,7 @@ impl Model {
         let kind = |id: PaneId| Some(self.pane(id)?.kind.name().to_string());
         let panes = panes.into_iter().filter_map(|(id, rect)| Some((id, kind(id)?, rect))).collect();
         let mut report = Report::new(word, size, controls, panes);
-        report.picture = picture;
+        (report.picture, report.motion) = (picture, motion);
         self.bug = Some(report);
     }
 
@@ -184,6 +185,7 @@ mod tests {
             controls,
             panes: vec![(1, [300.0, 40.0, 350.0, 400.0])],
             picture: true,
+            motion: vec![],
         }
     }
 
@@ -427,6 +429,7 @@ mod tests {
             controls: vec![],
             panes,
             picture: false,
+            motion: vec![],
         });
         m.update(Action::BugWhole);
         let blank = |effects: Vec<Effect>| {
