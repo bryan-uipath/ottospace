@@ -120,6 +120,11 @@ impl SettingAsks {
         Proposed::Pending
     }
 
+    /// Whether the proposal waiting sets `key` to `value` (JSON text).
+    pub fn waits(&self, key: &str, value: &str) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.key == key && p.value == canonical(value))
+    }
+
     /// The user's ↵ or N on the proposal of `revision`, the one they were shown: it leaves.
     /// Another revision (a newer one came meanwhile) takes nothing.
     pub fn take(&mut self, revision: u32) -> Option<Proposal> {

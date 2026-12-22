@@ -7,6 +7,10 @@ cd "$root"
 
 cargo build --release --locked -p ottospace --bin ottospace
 
+# The Linux worker, static, for the agents Machines sets up (`workers/janus.rs`).
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
+
 # Package ID ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
@@ -19,6 +23,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$target/release/ottospace" "$app/Contents/MacOS/ottospace"
 cp crates/ottospace/assets/ottospace.icns "$app/Contents/Resources/ottospace.icns"
+cp "$target/x86_64-unknown-linux-musl/release/ottospace-worker" "$app/Contents/Resources/ottospace-worker-x86_64-linux"
 
 # Accessibility and Screen Recording have no usage key. These cover programs run in terminal panes.
 cat > "$app/Contents/Info.plist" <<EOF

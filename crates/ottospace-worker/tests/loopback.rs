@@ -5,7 +5,6 @@
 //! revocation; and Stop, lease expiry and a worker crash each end the job's every process the
 //! worker can find (`tree.rs` says which those are; on Windows the Job Object ends them all, and
 //! the fake is the native `ottospace-worker-fake`, as `claude.exe`).
-#![cfg(any(target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -32,18 +31,21 @@ use client::Asked;
 const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
 
 /// The fake's processes left behind (`tests/fakes`), and those no stop can find: on macOS the one
-/// that shed every mark; on Windows none, as none leaves its job (`breakaway` is refused).
-#[cfg(target_os = "macos")]
+/// that shed every mark; on Linux none, as the guard is given it; on Windows none, as none leaves
+/// its job (`breakaway` is refused).
+#[cfg(unix)]
 const KIDS: [&str; 6] = ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"];
 #[cfg(target_os = "macos")]
 const SURVIVE: &[&str] = &["shed"];
+#[cfg(target_os = "linux")]
+const SURVIVE: &[&str] = &[];
 #[cfg(windows)]
 const KIDS: [&str; 4] = ["child", "detached", "orphan", "breakaway"];
 #[cfg(windows)]
 const SURVIVE: &[&str] = &[];
 
 /// A file outside the job's folder.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const OUTSIDE: &str = "/etc/hosts";
 #[cfg(windows)]
 const OUTSIDE: &str = r"C:\Windows\win.ini";
@@ -172,9 +174,9 @@ impl World {
         let mut c = Command::new(env!("CARGO_BIN_EXE_ottospace-worker"));
         let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fakes");
         let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         let path = format!("{}:/usr/bin:/bin", fakes.display());
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
         // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
         #[cfg(windows)]
@@ -432,7 +434,14 @@ fn alive(pid: i32) -> bool {
     got == size && info.pbi_status != 5
 }
 
-#[cfg(target_os = "macos")]
+/// Alive and not a zombie: the state after the name's `)`.
+#[cfg(target_os = "linux")]
+fn alive(pid: i32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    stat.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
+}
+
+#[cfg(unix)]
 fn kill(pid: i32) {
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }
@@ -912,7 +921,9 @@ fn no_sign_in_no_job() {
     w.run();
     let mut conn = w.accept();
     w.start(&mut conn, "j1");
-    conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    let why = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains("sign-in"));
+    assert!(seen.iter().any(why), "the main is told why: {seen:?}");
     assert!(!w.dir.0.join("fake/argv").exists(), "the CLI never ran a job");
 }
 
@@ -994,7 +1005,7 @@ fn window_demo() {
 }
 
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
-/// LaunchAgent; Windows: a Run value; a test run's either in its home); off removes it.
+/// LaunchAgent; Linux: an enabled systemd user unit; Windows: a Run value; a test run's in its home); off removes it.
 #[test]
 fn start_at_login_on_and_off() {
     let w = World::new("login");
@@ -1013,6 +1024,16 @@ fn start_at_login_on_and_off() {
         let plist = std::fs::read_to_string(&agent).unwrap();
         let exe = env!("CARGO_BIN_EXE_ottospace-worker");
         assert!(plist.contains(&format!("<string>{exe}</string><string>run</string>")), "{plist}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let units = w.home().join("worker/systemd");
+        assert_eq!(Path::new(&entry), units.join("ottospace-worker.service"));
+        let link = units.join("default.target.wants/ottospace-worker.service");
+        let unit = std::fs::read_to_string(&link).expect("enabled: the link leads to the unit");
+        let exe = env!("CARGO_BIN_EXE_ottospace-worker");
+        assert!(unit.contains(&format!("ExecStart=\"{exe}\" run\n")), "{unit}");
+        assert!(unit.contains(&format!("\"OTTOSPACE_HOME={}\"", w.home().display())), "{unit}");
     }
     // A test run's Run value is a file in its home: the window beside the worker, `--start-worker`.
     #[cfg(windows)]
@@ -1038,4 +1059,85 @@ fn a_main_forgotten_and_paired_again_while_running_is_dialed() {
     let keys = w.keys.clone();
     let pin = w.pair_as(&keys, "test-main");
     let _again = w.accept_as(&keys, vec![pin]);
+}
+
+/// A main that reaches the worker over SSH (plan §9): `join` pins both with no code and shares the
+/// user's repositories; the running worker then dials where `carry` says, and again where the next
+/// one does.
+#[test]
+fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
+    let mut w = World::new("join");
+    std::fs::create_dir_all(w.dir.0.join("nohome/workspace/app/.git")).unwrap();
+    let say = |w: &World, args: &[&str], line: &serde_json::Value| {
+        let mut child = w.command(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        (child, stdin)
+    };
+    let (main, pairing) = (w.keys.public(), random32(7));
+    let join = serde_json::json!({"main": main, "name": "test-main", "pairing": pairing});
+    let (child, _) = say(&w, &["join"], &join);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let folders = |w: &World| -> Vec<String> {
+        let policy = w.command(&["policy"]).output().unwrap().stdout;
+        let policy: serde_json::Value = serde_json::from_slice(&policy).unwrap();
+        policy["folders"].as_array().unwrap().iter().map(|f| f["alias"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!((&said["os"], folders(&w)), (&serde_json::json!(std::env::consts::OS), vec!["app".to_string()]));
+    let peer = serde_json::from_value(said["key"].clone()).unwrap();
+    let pins = vec![Pin { peer, pairing, state: PinState::Active, written: now() }];
+    w.run();
+    // Not this machine's own address: refused.
+    let (mut away, _) = say(&w, &["carry"], &serde_json::json!({"main": main, "addr": "192.0.2.1:7879"}));
+    assert!(!away.wait().unwrap().success());
+    let (mut child, stdin) = say(&w, &["carry"], &serde_json::json!({"main": main, "addr": w.addr()}));
+    let conn = w.accept_as(&w.keys, pins.clone());
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "it ends with its SSH session");
+    // Another forward, another port: dialed there.
+    let next = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (mut child, stdin) =
+        say(&w, &["carry"], &serde_json::json!({"main": main, "addr": next.local_addr().unwrap().to_string()}));
+    next.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Known before the old link ends: the old listener, still open here, would take the next dial.
+    while !w.status().contains(&next.local_addr().unwrap().to_string()) {
+        assert!(Instant::now() < deadline, "the address never read again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(conn);
+    while next.accept().is_err() {
+        assert!(Instant::now() < deadline, "never dialed at its new address");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    // Joined again with the worker running: a repository made since is shared, one gone is not, and the
+    // pairing stays, whatever the main offers: the worker may dial with it before the main hears.
+    std::fs::create_dir_all(w.dir.0.join("nohome/web/.git")).unwrap();
+    std::fs::remove_dir_all(w.dir.0.join("nohome/workspace/app")).unwrap();
+    let again = serde_json::json!({"main": main, "name": "test-main", "pairing": random32(8)});
+    let (child, _) = say(&w, &["join"], &again);
+    let said: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(said["pairing"], serde_json::json!(pairing));
+    assert_eq!(folders(&w), ["web"]);
+}
+
+/// Joined again, its service would be started again: not while a job runs.
+#[test]
+fn no_join_while_a_job_runs() {
+    let mut w = World::new("joinbusy");
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    let mut child = w.command(&["join"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let join = serde_json::json!({"main": w.keys.public(), "name": "test-main", "pairing": random32(7)});
+    writeln!(child.stdin.take().unwrap(), "{join}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let why = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && why.contains("a task runs there"), "{why}");
 }

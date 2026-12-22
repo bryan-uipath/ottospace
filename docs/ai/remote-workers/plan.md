@@ -72,9 +72,10 @@ deferred. Chosen: Noise over TCP, any carrier.
   `Snapshot`.
 - **Leases:** `Renew` keeps a job; disconnected past `offline_limit` it is interrupted, then
   killed. A waiting approval is never answered by time.
-- **Stop** ends the job's tree: a Job Object on Windows, a cgroup on Linux. macOS: every process
+- **Stop** ends the job's tree: a Job Object on Windows. macOS and Linux: every process
   carries the job's mark and each found is ended; one that shed it is listed as a survivor, never
-  "stopped". A crashed worker sweeps its jobs at its next start.
+  "stopped". On Linux the guard is the job's subreaper, so one that shed it is the guard's child and
+  is found too (no cgroup to delegate). A crashed worker sweeps its jobs at its next start.
 
 | Crate | Role |
 |---|---|
@@ -100,9 +101,11 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux Secret Service or `systemd-creds`.
+- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+  server has no Secret Service).
   No secure store: offline, and it says why.
-- **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value.
+- **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
+  unit (at boot where the user lingers).
 - **Logins:** a job's CLI uses a config folder of the worker's (no user settings, hooks, skills or
   MCP). Signed in there (`ottospace-worker login claude`), else seeded with the user's Claude
   access token alone, read at each start (macOS Keychain; elsewhere `.credentials.json`): never in
@@ -172,6 +175,9 @@ write while `main_approves_shell` is on.
 | Shell `allowed`, `bypass`, network off | Seatbelt | The sandbox | Refused |
 | App control | The allowed app | Same | Same |
 
+The sandboxes are slice 8: until then macOS and Linux have the path checks and the main's approval
+of each command, and refuse what needs a sandbox.
+
 A restriction the OS cannot enforce is refused, never shown as on. `AskMain` is the drawer's card;
 `AskLocal` is Later, so refused. A request is decided by its station (a command is the shell's)
 and by each path it names; the strictest stands. The main is shown the whole request it approves
@@ -205,7 +211,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Choosing:** this Mac by default. A `%name` tag; `>name` also names a folder only a worker
   grants. `route` filters (online, runner, alias) then ranks: the tag, the only worker with the
   repository, a declared `os:`, the last choice, OS words. The chip shows the reason before ↵.
-- **Routines:** `machine:` in frontmatter; offline, a fire is skipped as missed; the worker
+- **Routines:** `machine:` in frontmatter (§10); offline, a fire is skipped as missed; the worker
   returns bounded `Artifacts`, validated on the main.
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
@@ -223,6 +229,57 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 | A compromised main, or an injected agent | The policy's ceiling; with `main_approves_shell` on, an approved command has the account's reach |
 | An approved command | Reads and changes what the account can: the user's own sign-in (Windows: `.credentials.json` with its refresh token), `gh`/`git` credentials, the worker's key, pins and policy. A copied worker key lasts until *Remove* on the main; a pin it adds, until *Remove* on the worker |
 | A stolen SSH forwarding key | A local forward to the listener's port only; still needs a pinned Noise key |
+
+## 9. Machine providers
+
+A provider makes machines; it never sees a job (the owner, 2026-12-22: SSH over T3 Code's protocol).
+Two seams, kept apart:
+
+- **Machine provider:** `list`, `create`, `connect`, `delete`. It gives a machine and a byte stream to
+  it; our worker runs there, the wire unchanged. Built in, a fixed argv, as `gh` is; a plugin API
+  once there is a second. Each act is the user's.
+- **Remote runner:** a `Process` for a service that owns the agent's loop (Claude Managed Agents).
+  Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
+  approvals or stop, so at most a "send to cloud" that ends in a branch.
+
+**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:<there>:127.0.0.1:7879`, so the
+worker dials its own loopback. `<there>` is a new random port each session: Janus's SSH server
+(Tailscale's) held a frozen session's port for the 58 s watched. `ottospace-worker join` pins the main
+and shares the user's repositories; `carry`, alive as long as the session, says the new port. SSH has authenticated both ends: the provider installs both pins over
+it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
+there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
+
+Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener):
+
+| | |
+|---|---|
+| Round trip | 225 ms |
+| 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
+| Again after the SSH client is killed | 4.5 s, the same port |
+
+Open: a repository cloned and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+for agents.
+
+## 10. Where a routine runs (proposed)
+
+`machine:` in a routine's frontmatter (the owner, 2026-12-22), one or a list as `model:` is, the first that can take it:
+
+| Value | Runs on |
+|---|---|
+| none, `local` | this Mac, as today |
+| `atlas` | that worker |
+| `linux`, `windows`, `macos` | any of that OS (`macos`: this Mac too) |
+| `any` | any, this Mac included |
+
+- **Can take it:** online, has the runner, shares the routine's repository, its policy allows the mode.
+  Among several: the fewest jobs, then this Mac, then the list's order.
+- **None can:** the fire is missed and its row says why. Never this Mac instead, unless the list says so:
+  `machine: [linux, local]`.
+- **Arming covers it:** it is in the file's hash, so a changed `machine:` asks again; the confirm names the
+  machines it means now. A repository's own routine never picks a worker the user did not see there.
+- **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
+- **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
+  held by the worker) is what changes that, and a Janus VM is always on: the better first case than a Mac Mini.
 
 ## Tests
 
@@ -255,6 +312,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    no Rust or cargo. It opens to the pairing code; folders are granted in its window (no
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
+6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
+6c. **Machine providers** (§9): Janus listed and connected (`workers/janus.rs`), then created and deleted.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

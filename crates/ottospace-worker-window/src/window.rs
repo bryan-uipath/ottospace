@@ -16,7 +16,7 @@ use gpui::{
 };
 use ottospace_link::pairing::WINDOW_MS;
 use ottospace_worker_core::control::{Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, folds, is_alias};
+use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
 
 use crate::window::client::Asked;
 use crate::window::look::Kind;
@@ -50,18 +50,6 @@ fn login_command(args: &[&str]) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     command.output()
-}
-
-/// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
-/// `config`, `my app` → `my-app`, a second `app` → `app-2`.
-fn alias_for(path: &Path, taken: &[Folder]) -> String {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let base: String =
-        name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
-    let base: String = base.trim_start_matches(['.', '-']).chars().take(56).collect();
-    let base = if is_alias(&base) { base } else { "folder".to_string() };
-    let free = |a: &str| !taken.iter().any(|f| f.alias == a);
-    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
 }
 
 const LIMITS: [u64; 4] = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 8 * 60 * 60_000];
@@ -1017,18 +1005,6 @@ pub(crate) fn lines_of(child: &mut Child) -> (Option<ChildStdin>, Lines) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_folders_alias_is_one_the_policy_takes() {
-        let taken = [Folder { alias: "app".into(), path: "/a".into(), write: false, bypass: false }];
-        let long = "x".repeat(80);
-        for (name, want) in
-            [(".config", "config"), ("-tmp", "tmp"), ("my app", "my-app"), ("app", "app-2"), ("...", "folder")]
-        {
-            assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
-        }
-        assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
-    }
 
     #[test]
     fn a_pasted_address_is_read_plain() {

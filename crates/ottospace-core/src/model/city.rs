@@ -197,7 +197,7 @@ pub enum CameraStep {
         stamp: u64,
         view: Option<View>,
     },
-    /// Turned round the point looked at, in degrees.
+    /// Turned, in degrees (`View::orbited`).
     Orbit {
         yaw: f32,
         pitch: f32,
@@ -209,7 +209,8 @@ pub enum CameraStep {
         dz: f32,
         up: f32,
     },
-    /// Nearer by `factor` (under 1: in), keeping `about` (plan units from the city's middle).
+    /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
+    /// 1: out, back to that middle).
     Zoom {
         factor: f32,
         about: [f32; 2],

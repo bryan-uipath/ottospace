@@ -1,0 +1,21 @@
+# ✓ Done on a task whose workspace closes with it: the ✓ and confetti play over what is next.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"write":"home/settings.json","text":"{\"conversation_view\": \"native\", \"restore_layout\": false}","first":true}
+{"tree":"repos/app","files":40}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"p l a n space t h e space w e e k space > a p p space","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.native.chats.1"}
+{"sleep_ms":3000}
+{"shot":"before"}
+{"record":"start"}
+{"sleep_ms":300}
+{"click":"talk:talk-done"}
+{"shot":"seal"}
+{"sleep_ms":1300}
+{"record":"stop"}
+{"print":"spaces"}
+{"print":"counts.seal_frames"}
+{"shot":"after"}

@@ -235,7 +235,9 @@ pub(crate) fn in_reply<T>(
             _ => None,
         }
     }
-    find(&serde_json::from_str(output).ok()?, 0, named)
+    // Codex's file heads it: `Wall time: 0.01 seconds\nOutput:\n{…}`.
+    let headed = output.strip_prefix("Wall time: ").and_then(|rest| rest.split_once("\nOutput:\n"));
+    find(&serde_json::from_str(headed.map_or(output, |(_, reply)| reply)).ok()?, 0, named)
 }
 
 /// What a `task_evidence` call's detail names, to find the piece it attached when its reply is not
@@ -480,6 +482,8 @@ pub(crate) mod tests {
         assert_eq!(reply_n(r#"{"ok":false,"error":"the summary is empty"}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":4294967297}}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evid"#), None, "cut");
+        let headed = "Wall time: 0.0100 seconds\nOutput:\n{\"ok\":true,\"evidence\":{\"n\":3}}";
+        assert_eq!(reply_n(headed), Some(3), "Codex's file");
     }
 
     /// With no reply kept, a call's detail names its piece: Claude Code's path, Codex's

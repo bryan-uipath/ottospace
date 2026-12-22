@@ -61,6 +61,9 @@ pub(crate) struct Paired {
     pub pin: Pin,
     #[serde(default)]
     pub revoked: bool,
+    /// The Janus agent it is (its id), reached over SSH this Mac keeps up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// The paired workers' file.

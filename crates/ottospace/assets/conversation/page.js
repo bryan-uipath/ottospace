@@ -201,6 +201,19 @@
     return r;
   }
 
+  // A call whose row leads somewhere (`call_rows::Link`): what it did, how it stands; a click goes there.
+  function link(c) {
+    const l = c.link, r = el("div", "call proof" + (c.sub ? " sub" : ""));
+    r.dataset.row = c.id;
+    ctl(r, "chat-row:" + key + ":" + c.id);
+    r.appendChild(el("span", "plead", l.mark));
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words", l.label));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur" + (l.lit ? " lit" : ""), l.said));
+    return r;
+  }
+
   // A proof row's lead becomes its picture once the app sent it.
   function pictured(root) {
     for (const s of root.querySelectorAll(".plead[data-proof]")) {
@@ -213,6 +226,7 @@
 
   function call(c) {
     if (c.proof) return proof(c);
+    if (c.link) return link(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);

@@ -1372,7 +1372,7 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
-    /// The seal, fold and land of the user's Done, while it plays.
+    /// The seal of the user's Done, or of an answered decision, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
     ghosts: ghost::Ghosts,
@@ -3162,6 +3162,8 @@ impl Workspace {
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
+                Effect::HostsRead => self.workers.janus.list(),
+                Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
@@ -3243,7 +3245,7 @@ impl Workspace {
                     worktree::start_lock(repo.clone(), path.clone(), *lock, self.locks.0.clone())
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
-                Effect::Seal { task } => self.seal_start(*task),
+                Effect::Seal { task, closed } => self.seal_start(*task, *closed),
                 Effect::ListenWrite { .. }
                 | Effect::ListenOpen { .. }
                 | Effect::ListenPauseStreams { .. }
@@ -4429,14 +4431,7 @@ impl Workspace {
                         // HTML in a web pane on its `file:///` address, in a build that draws pages, a
                         // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
                         // takes (`/a\b.html`: none); else its source.
-                        Ok(owner)
-                            if line.is_none()
-                                && ottospace_core::viewer::lang_of(&path)
-                                    == Some(ottospace_core::viewer::Lang::Html)
-                                && self.web.running()
-                                && ottospace_core::model::web::address(&path).is_some()
-                                && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
-                        {
+                        Ok(owner) if line.is_none() && self.draws_as_page(&path) => {
                             Some(Action::OpenPage { path, beside, owner, tab })
                         }
                         Ok(owner) => {
@@ -6273,7 +6268,7 @@ impl Workspace {
                 "band_frames": self.timeline.band_frames.get(),
                 // Frames that drew the Calendar section's day: none at rest, its now line moves on the minute.
                 "calendar_frames": self.timeline.day_frames.get(),
-                // The frames the seal of a Done asked for, and those with its sparks: none under Reduce Motion.
+                // The frames the seal of a Done asked for, and those with its confetti: none under Reduce Motion.
                 "seal_frames": self.seals.frames,
                 // Frames the centred new-task box's grow or fade asked for: none at rest or under Reduce Motion.
                 "fly_frames": self.fly.frames,
@@ -6282,7 +6277,7 @@ impl Workspace {
                 "overlay_frames": self.slides.frames,
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
-                "seal_spark_frames": self.seals.spark_frames,
+                "seal_confetti_frames": self.seals.confetti_frames,
                 // Frames the ghost cursors asked for as they glided: none at rest, none under Reduce Motion.
                 "ghost_frames": self.ghosts.frames.get(),
                 // Commits that pulsed a checkout's dot, and the frames the pulses asked for: none
@@ -12664,8 +12659,7 @@ impl Render for Workspace {
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
-        let seal = self.render_seal(window, cx);
-        let card_seal = self.render_card_seal(window);
+        let seal = self.render_seal(window);
         let fly = self.render_fly(window, cx);
         self.bars.begin();
         self.move_toast(window);
@@ -12954,7 +12948,6 @@ impl Render for Workspace {
             .children(self.render_curtain_lift())
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
-            .children(card_seal)
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root
