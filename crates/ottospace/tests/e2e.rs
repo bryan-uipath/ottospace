@@ -28258,8 +28258,7 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn bug_the_brief_names_the_animations_just_before_its_key() {
     let (_repo, home) = bug_setup("motion");
-    let app = home.parent().unwrap().join(format!("ottospace-e2e-secretplan-{}", std::process::id()));
-    let app = support::temp(app.file_name().unwrap().to_str().unwrap());
+    let app = support::temp(&format!("ottospace-e2e-secretplan-{}", std::process::id()));
     std::fs::create_dir_all(&app).unwrap();
     git(&app, &["init", "-q"]);
     std::fs::write(app.join("main.rs"), "x".repeat(900)).unwrap();
@@ -28283,7 +28282,7 @@ fn bug_the_brief_names_the_animations_just_before_its_key() {
     otto.user_key("cmd-ctrl-b");
     let state = bug_report(&otto);
     let size = state["bug"]["report"]["size"].clone();
-    let point = |x: f64, y: f64| (size[0].as_f64().unwrap() * x, size[1].as_f64().unwrap() * y);
+    let point = |x: f64, y: f64| [size[0].as_f64().unwrap() * x, size[1].as_f64().unwrap() * y];
     otto.user_drag(point(0.3, 0.3), point(0.6, 0.6));
     otto.user_key("j u m p s enter");
     let later = at(rect(&otto.call(json!({"cmd": "state"}))["bug"]["controls"]["bug:later"]), 0.5, 0.5);
