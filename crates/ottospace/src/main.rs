@@ -1535,7 +1535,7 @@ struct Workspace {
     /// A city's camera easing to the model's.
     city_ease: RefCell<Option<city::Ease>>,
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
-    city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
+    city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
@@ -2931,7 +2931,7 @@ impl Workspace {
                 // Starts at its first picture (`render_city`); under Reduce Motion it is in place at once.
                 Effect::CityGlide(pane) => {
                     if !dial::calm() {
-                        self.city_glide.borrow_mut().push((*pane, std::time::Instant::now()));
+                        self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
@@ -12562,6 +12562,7 @@ impl Render for Workspace {
         let start = Instant::now();
         self.sidebar_build.set((None, 0));
         self.renders += 1;
+        self.city_glide_waits();
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
             let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;

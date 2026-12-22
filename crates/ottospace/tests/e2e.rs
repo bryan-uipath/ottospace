@@ -28659,6 +28659,45 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A worktree that takes longer than the glide's wait to make (a slow hook): its city still glides in.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_worktrees_city_still_glides_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-city-slow-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for i in 0..20 {
+        std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
+    }
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    let hook = app.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nsleep 6\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let home = user_folder("city-slow", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1100x740"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("city-slow", &env);
+    otto.user_key("cmd-n");
+    let typed = otto.user_key("s l o w space > a p p space");
+    assert!(typed["compose_worktree"]["branch"].is_string(), "a worktree offered: {typed}");
+    let asked = Instant::now();
+    otto.user_key("enter");
+    otto.wait_for("its glide", |o| (o.call(json!({"cmd": "state"}))["counts"]["city_glides"] == 1).then_some(()));
+    assert!(asked.elapsed() > Duration::from_secs(5), "the hook was slow: {:?}", asked.elapsed());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Home has no folder: no city.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
