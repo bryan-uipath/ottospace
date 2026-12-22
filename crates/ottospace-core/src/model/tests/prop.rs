@@ -2850,6 +2850,17 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
+    |g| {
+        let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
+        let given = crate::drafts::Given { to: g.task(), text, why: "it helps".into() };
+        let from = g.task();
+        let dirs = g.m.draft_dirs(from, given.to).filter(|_| !g.rng.one_in(4));
+        Action::SessionSendDraft { from, given: Box::new(given), dirs, at: g.time() }
+    },
+    |g| {
+        let waiting = g.m.drafts.pending().next().map(|d| d.id).filter(|_| !g.rng.one_in(4));
+        Action::SessionSendDecide { draft: waiting.unwrap_or(1), send: g.rng.coin() }
+    },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -6509,6 +6520,7 @@ impl Run {
         };
         let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
         let setting_before_card = m.setting_asks.pending.clone();
+        let drafts_before = m.drafts.clone();
         let effects = m.update(sent);
         check(m)?;
         // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
@@ -6547,12 +6559,24 @@ impl Run {
                 {
                     Some((On::Setting, *revision))
                 }
+                Action::SessionSendDecide { draft, .. } if m.drafts != drafts_before => Some((On::Draft(*draft), 0)),
                 Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
                 _ => None,
             };
             ensure!(
                 target.is_none() || target == on_show_before,
                 "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
+            );
+        }
+        // No draft is sent or declined but by the user's key on it.
+        for was in drafts_before.pending() {
+            use crate::drafts::Status;
+            let now = m.drafts.get(was.id).map(|d| d.status);
+            let named = matches!(action, Action::SessionSendDecide { draft, .. } if draft == was.id);
+            ensure!(
+                matches!(now, Some(Status::Pending | Status::Expired)) || (named && origin == Origin::User),
+                "{origin:?}'s {action:?} took draft {} to {now:?}",
+                was.id
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
@@ -8421,6 +8445,10 @@ impl Run {
                     let shown = open_on(&m.talk) || (decisions_before && open_on(&talk_before));
                     // Or the Decisions card's, answered there.
                     let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
+                    // Or ↵ on the card of an agent's message to it.
+                    let decided = decided
+                        || matches!(&action, Action::SessionSendDecide { draft, send: true }
+                            if drafts_before.get(*draft).is_some_and(|d| Subject::Task(d.given.to) == *task));
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
                     // Or its stop of the turn, or its queue sent now.
@@ -9899,6 +9927,16 @@ fn code(sent: &Envelope) -> String {
         return format!(
             "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
             memories.join(", "),
+            sent.origin
+        );
+    }
+    if let Action::SessionSendDraft { from, given, dirs, at } = &sent.action {
+        return format!(
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, at: {at} }}.sent_by(Origin::{:?})",
+            given.to,
+            given.text,
+            given.why,
+            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
             sent.origin
         );
     }

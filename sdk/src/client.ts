@@ -42,7 +42,9 @@ import {
   taskNewReply,
   taskHandoffReply,
   agentMemoryReply,
+  sessionDraftsReply,
   sessionSearchReply,
+  sessionSendReply,
   handoffReply,
   evidenceAttachReply,
   evidenceListReply,
@@ -132,7 +134,9 @@ import type {
   TaskHandoffReply,
   AgentMemoryReply,
   HandoffReply,
+  SessionDraftsReply,
   SessionSearchReply,
+  SessionSendReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -506,6 +510,17 @@ export class Client {
     return sessionSearchReply(await this.send({ cmd: "session_search", ...args }));
   }
   /**
+   * Drafts a message to another task's agent (`session_send` flag; the caller's pass). It sends
+   * nothing: the user sends or declines it on its card.
+   */
+  async sessionSend(args: { to: { task: TaskId }; text: string; why: string }): Promise<SessionSendReply> {
+    return sessionSendReply(await this.send({ cmd: "session_send", ...args }));
+  }
+  /** The caller's own drafts and where each is, never their words. Read-only. */
+  async sessionDrafts(): Promise<SessionDraftsReply> {
+    return sessionDraftsReply(await this.send({ cmd: "session_drafts" }));
+  }
+  /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
    * tabs; the reply's `opened` is false if something held the keyboard and the task was only added.
    * `body`: details its agent is asked after the title; no tags read.
@@ -781,7 +796,7 @@ export class Client {
   /**
    * At See and act on a web pane (`web_devtools` flag): the requests its page made while a task
    * held it, the last `limit` (default 50, at most 200) whose address has `pattern`, oldest first.
-   * No headers or bodies; addresses without their query.
+   * No headers; what each sent (`body`, at most 8 KB; `body_cut`) only under Develop; addresses without their query.
    */
   async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
     return webNetworkReply(await this.send({ cmd: "web_network", ...args }));

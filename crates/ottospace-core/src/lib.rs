@@ -42,6 +42,7 @@ pub mod curtain;
 pub mod dictation;
 pub mod diff;
 pub mod double_cmd;
+pub mod drafts;
 pub mod edit;
 pub mod empty;
 pub mod escape;

@@ -17367,6 +17367,58 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let all = otto.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
     let rows = all["captured"]["requests"].as_array().cloned().unwrap_or_default();
     assert!(rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200), "{all}");
+    // Under Develop (the default profile, a page on this Mac): what a request sent, until the page goes elsewhere.
+    let eval = |expression: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        otto.raw(&json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression}).to_string())
+    };
+    let posts = |o: &Otto| {
+        std::thread::sleep(Duration::from_millis(1100));
+        o.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass, "pattern": "/api/post"}).to_string())
+    };
+    let post = |body: &str| format!("await fetch('/api/post', {{method: 'POST', body: {body}}}).then(r => r.status)");
+    assert_eq!(eval(&post("JSON.stringify({name: 'made-up'})"))["captured"]["value"], 404);
+    eval(&post("'x'.repeat(9000)"));
+    eval(&post("'x'.repeat(70000)"));
+    let pushed = eval("history.pushState({}, '', '/pushed'); location.pathname");
+    assert_eq!(pushed["captured"]["value"], "/pushed", "{pushed}");
+    let sent = posts(&otto)["captured"]["requests"].clone();
+    assert_eq!((&sent[0]["body"], &sent[0]["body_cut"]), (&json!(r#"{"name":"made-up"}"#), &Value::Null), "{sent}");
+    assert_eq!((sent[1]["body"].as_str().map(str::len), &sent[1]["body_cut"]), (Some(8192), &json!(true)));
+    assert_eq!((&sent[2]["body"], &sent[2]["body_cut"]), (&Value::Null, &json!(true)), "over 64 KB");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": plain}).to_string());
+    let gone = otto.wait_for("the bodies forgotten", |o| {
+        Some(posts(o)["captured"]["requests"].clone()).filter(|r| r[0]["status"] == 404 && r[0]["body"].is_null())
+    });
+    assert!(gone.as_array().is_some_and(|r| r.len() == 3 && r.iter().all(|r| r["body"].is_null())), "{gone}");
+    // A frame within the page forgets nothing; a load that fails (its error page) does.
+    let framed = "await new Promise(done => { const f = document.createElement('iframe'); f.onload = done; \
+                  f.src = '/plain'; document.body.append(f); }), 'framed'";
+    assert_eq!(eval(&post("'made-up still'"))["captured"]["value"], 404);
+    assert_eq!(eval(framed)["captured"]["value"], "framed");
+    assert_eq!(posts(&otto)["captured"]["requests"][3]["body"], "made-up still");
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead = format!("http://127.0.0.1:{closed}/");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": dead}).to_string());
+    let failed = otto.wait_for("the body forgotten", |o| {
+        Some(posts(o)["captured"]["requests"][3].clone()).filter(|r| r["status"] == 404 && r["body"].is_null())
+    });
+    assert_eq!(failed["body_cut"], true, "it had one: {failed}");
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": plain}).to_string());
+    otto.wait_for("the plain page again", |_| {
+        (eval("document.body.innerText")["captured"]["value"] == "made-up plain page").then_some(())
+    });
+    // A grant taken away forgets them too, given back or not.
+    assert_eq!(eval(&post("'made-up again'"))["captured"]["value"], 404);
+    assert_eq!(posts(&otto)["captured"]["requests"][4]["body"], "made-up again");
+    let robot = otto.control(&format!("agent:{page}"));
+    for item in ["agent-item:1", "agent-item:2"] {
+        otto.user_click(at(robot, 0.5, 0.5));
+        otto.user_click(at(otto.control(item), 0.5, 0.5));
+    }
+    let back = posts(&otto);
+    assert_eq!(back["captured"]["requests"][4]["status"], 404, "{back}");
+    assert!(back["captured"]["requests"][4]["body"].is_null(), "{back}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21364,6 +21416,77 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
         let excerpt = hit["excerpt"].as_str().unwrap();
         assert!(!["tool output", "exec output", "grep", "cut"].iter().any(|n| excerpt.contains(n)), "{hit}");
     }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
+/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
+/// and shows what was on show before. N leaves the other agent's transcript as it was.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "session_send")];
+    let (root, record, env) = native_setup("session-send", &fixtures, &extra);
+    let otto = launch_env("session-send", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix the login >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "retry policy >app"}));
+    let file = record.join("pass");
+    let idle = |n: u64| {
+        otto.wait_for("its first turn over", |o| {
+            let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][n.to_string()].clone();
+            (chat["replies"].as_array().is_some_and(|r| !r.is_empty()) && chat["transcript"]["turn"].is_null())
+                .then_some(())
+        })
+    };
+    // Task 1's agent last: the pass file is its own.
+    for n in [2, 1] {
+        let _ = std::fs::remove_file(&file);
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(n);
+        idle(n);
+    }
+    let pass = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send =
+        |text: &str| json!({"cmd": "session_send", "to": {"task": 2}, "text": text, "why": "it adds that retry"});
+    assert_eq!(otto.raw(&send("made-up").to_string())["ok"], false, "no pass");
+    let own = json!({"cmd": "session_send", "to": {"task": 1}, "text": "x", "why": "w"});
+    assert!(ask(own)["error"].as_str().is_some_and(|e| e.contains("your own task")));
+    assert_eq!(ask(send("the made-up cause")), json!({"ok": true, "status": "pending", "draft": 1}));
+
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let before = otto.call(json!({"cmd": "state"}));
+    assert!(!before.to_string().contains("made-up cause"), "its words are in the state");
+    let opened = otto.user_key("cmd-j");
+    assert_eq!(opened["state"]["decisions"]["week"], json!({"draft": 1}), "{}", opened["state"]["decisions"]);
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert!(!prompts().contains("from-agent"), "a client's ↵ sent it");
+    let sent = otto.user_key("enter");
+    assert_eq!(sent["state"]["decisions"], Value::Null);
+    assert_eq!(sent["state"]["active"], before["state"]["active"], "the tab on show moved");
+    assert_eq!(sent["state"]["talk"]["task"], before["state"]["talk"]["task"], "the drawer moved");
+    let prompt =
+        otto.wait_for("the message", |_| prompts().lines().find(|l| l.contains("from-agent")).map(str::to_string));
+    assert!(prompt.contains("The agent of task 1 sent you") && prompt.contains("the made-up cause"), "{prompt}");
+    let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
+    assert_eq!(status(0), "delivered");
+
+    // Its agent answered: idle again. N: nothing goes.
+    otto.wait_for("its second turn over", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["2"].clone();
+        (chat["replies"].as_array().is_some_and(|r| r.len() > 1) && chat["transcript"]["turn"].is_null()).then_some(())
+    });
+    assert_eq!(ask(send("unwanted"))["draft"], 2);
+    otto.user_key("cmd-j");
+    otto.user_key("n");
+    assert_eq!(status(1), "declined");
+    assert!(!prompts().contains("unwanted"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -4632,6 +4632,45 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::SessionSend { to, text, why } => {
+                    let Caller::Task(from) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_send requires a live task pass"));
+                        continue;
+                    };
+                    let given = ottospace_core::drafts::Given { to: to.task, text, why };
+                    let one =
+                        |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
+                    let dirs = self.model.draft_dirs(from, given.to).filter(one);
+                    let refused = match self.model.features.on(Feature::SessionSend) {
+                        false => Some(Feature::SessionSend.off().to_string()),
+                        true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+                    };
+                    let message = match refused {
+                        Some(why) => control::error(&why),
+                        None => {
+                            let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
+                            self.dispatch(draft, Origin::Socket, window, cx);
+                            let id = self.model.drafts.of(from).last().map(|d| d.id);
+                            serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
+                        }
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
+                Request::SessionDrafts => {
+                    let message = match self.caller(pass.as_ref()) {
+                        _ if !self.model.features.on(Feature::SessionSend) => {
+                            control::error(Feature::SessionSend.off())
+                        }
+                        Caller::Task(from) => {
+                            let drafts: Vec<_> = self.model.drafts.of(from).map(|d| d.seen()).collect();
+                            serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
+                        }
+                        _ => control::error("session_drafts requires a live task pass"),
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));
@@ -12468,7 +12507,12 @@ impl Render for Workspace {
         }
         // A held page's responses checked where they came from; its requests kept for `web_network`.
         let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        let webs = webs.map(|p| (p.id, self.model.web_guard(p.id).is_some(), self.model.web_records(p.id)));
+        let webs = webs.map(|p| web::Recorded {
+            pane: p.id,
+            on: self.model.web_guard(p.id).is_some(),
+            record: self.model.web_records(p.id),
+            bodies: self.model.web_bodies(p.id),
+        });
         self.web.records(webs.collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a

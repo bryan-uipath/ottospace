@@ -2707,6 +2707,19 @@ pub enum Action {
     SettingDecline {
         revision: u32,
     },
+    /// Task `from`'s agent drafts a message to another task's (`session_send`): a card for the user.
+    SessionSendDraft {
+        from: TaskId,
+        given: Box<crate::drafts::Given>,
+        /// The two tasks' folders (`Model::draft_dirs`), if the shell found one repository holds both.
+        dirs: Option<[String; 2]>,
+        at: u64,
+    },
+    /// ↵ (`send`) or N on draft `draft`'s card. Only the user's.
+    SessionSendDecide {
+        draft: u64,
+        send: bool,
+    },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
     ZoomOut,
@@ -4549,6 +4562,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::SessionSendDraft { .. }
+            | Action::SessionSendDecide { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
@@ -4618,6 +4633,7 @@ impl Action {
             | Action::TaskJob { .. }
             | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -6151,6 +6167,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
+mod drafts;
 mod evidence;
 mod filed;
 pub mod focus;
@@ -6889,6 +6906,10 @@ pub struct Model {
     /// state: its words are an agent's (the card's `week` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
+    /// Agents' messages to other tasks' agents (`session_send`). Not in the state: their words are
+    /// an agent's, on their cards alone.
+    #[serde(skip)]
+    pub drafts: crate::drafts::Drafts,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7244,6 +7265,7 @@ impl Default for Model {
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
+            drafts: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
@@ -7992,6 +8014,7 @@ impl Model {
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+            Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
             }
@@ -8540,6 +8563,7 @@ impl Model {
         self.drop_stranded();
         // What expired is closed before Decisions picks what it shows.
         self.settle_filed(&mut effects);
+        self.settle_drafts();
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
@@ -11190,6 +11214,9 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
+                self.drafts_act(action, effects)
+            }
             Action::ZoomOut => self.zoom_toggle(effects),
             Action::ZoomMove { dir } => self.zoom_move(dir),
             Action::ZoomCamera { step } => self.zoom_camera(step),
@@ -17288,6 +17315,8 @@ mod tests {
         Action::SettingPropose { .. },
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
+        Action::SessionSendDraft { .. },
+        Action::SessionSendDecide { .. },
         Action::ZoomOut,
         Action::ZoomMove { .. },
         Action::ZoomEnter { .. },
@@ -17977,6 +18006,13 @@ mod tests {
             Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
+            Action::SessionSendDraft {
+                from: 1,
+                given: Box::new(crate::drafts::Given { to: 2, text: text(), why: text() }),
+                dirs: None,
+                at: 0,
+            },
+            Action::SessionSendDecide { draft: 1, send: true },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -18924,6 +18960,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }
@@ -19983,8 +20020,11 @@ mod tests {
         let dev = open(&mut m, "https://localhost:5174/");
         assert_eq!(m.app_access(dev, Caller::Task(task), AppUse::Eval, 0), Ok(task));
         assert_eq!(m.develops(dev, "https://localhost:5174"), Ok(()));
+        assert_eq!((m.web_bodies(dev), m.web_bodies(site)), (Some(Devtools::Local), Some(Devtools::Local)));
+        assert!(m.develops_now(dev).is_ok() && m.develops_now(site).is_err(), "and none given of a site's page");
         assert_eq!(m.develops(dev, "https://made-up.example"), Err(DEVTOOLS_LOCAL.into()), "its document's own origin");
         m.update(Action::AgentLevel { pane: Some(dev), level: Level::See });
+        assert_eq!(m.web_bodies(dev), None);
         assert!(
             m.develops(dev, "https://localhost:5174").is_err(),
             "lowered while a script ran: its result is dropped"
@@ -29414,6 +29454,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
                     }

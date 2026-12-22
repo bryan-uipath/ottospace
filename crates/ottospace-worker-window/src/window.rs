@@ -459,6 +459,9 @@ impl Panel {
             }
             None => out = out.child("Making the code…"),
         }
+        if let Some(why) = &p.waiting {
+            out = out.child(div().pt_1().text_color(rgb(0xfcd34d)).child(format!("Waiting: {why}")));
+        }
         if let (Some(main), Some(digits), false) = (&p.main, &p.digits, p.answered) {
             out = out
                 .child(div().pt_2().child(format!("Main: {main}")))

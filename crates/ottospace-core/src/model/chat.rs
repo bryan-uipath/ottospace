@@ -516,7 +516,7 @@ impl Model {
 
     /// True if `subject`'s queue waits for a handover: a message sent since the pick, or a switch
     /// under way (the outgoing agent gets none of it).
-    fn handover_holds(&self, subject: &Subject) -> bool {
+    pub(super) fn handover_holds(&self, subject: &Subject) -> bool {
         let Some(id) = subject.task() else { return false };
         self.handing(id).is_some_and(|handing| handing.armed)
             || self.switching.contains(subject)
@@ -1917,6 +1917,7 @@ impl Model {
             // (its row says so; no notice: the shell's news interrupts nobody).
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
+                self.draft_failed(&subject, &text);
                 if subject.task().is_some() {
                     let queued = self.queued(text, images);
                     if let Some(queue) = self.queue_mut(&subject) {
