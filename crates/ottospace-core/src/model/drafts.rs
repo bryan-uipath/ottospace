@@ -180,9 +180,16 @@ impl Model {
     /// Draft `id` (none: a message of the user's) goes to `status`.
     pub(super) fn draft_set(&mut self, id: Option<u64>, status: Status, effects: &mut Vec<Effect>) {
         let Some(id) = id else { return };
+        let owed = self.message_draft(id).is_some_and(|d| {
+            d.given.to.task().and_then(|to| self.tasks.get(to)).is_some_and(|task| task.to_answer.contains(&d.from))
+        });
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
         let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) else { return };
-        let was = task.drafts.remove(at);
+        let mut was = task.drafts.remove(at);
+        if status == Status::Delivered {
+            was.again = owed;
+        }
+        let again = was.again;
         let (from, to, answers) = (was.from, was.given.to.clone(), was.answers);
         let failed = (was.status, status) == (Status::Delivered, Status::Failed);
         task.drafts.push(Draft { status, ..was });
@@ -191,7 +198,7 @@ impl Model {
         if let Some(to) = to.task().filter(|_| failed || status == Status::Delivered) {
             for task in &mut self.tasks.list {
                 let (other, owes) = match task.id {
-                    id if id == to => (from, !failed),
+                    id if id == to => (from, !failed || again),
                     id if id == from => (to, failed && answers.is_some()),
                     _ => continue,
                 };
@@ -227,6 +234,7 @@ impl Model {
                         name,
                         title,
                         answers,
+                        again: false,
                         dirs,
                         given: *given,
                         at,
@@ -818,6 +826,11 @@ mod tests {
         assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![b], vec![]));
         m.draft_set(Some(2), Status::Failed, &mut Vec::new());
         assert_eq!((owes(&m, 0), owes(&m, 1)), (vec![], vec![a]));
+        // A second to a task that owes the first an answer: failed, the first is still unanswered.
+        draft(&mut m, a, b, "y");
+        m.draft_set(Some(3), Status::Delivered, &mut Vec::new());
+        m.draft_set(Some(3), Status::Failed, &mut Vec::new());
+        assert_eq!(owes(&m, 1), vec![a]);
     }
 
     /// In both transcripts it is a message, never a call nor the user's words: the sender's has its
