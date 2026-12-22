@@ -3318,9 +3318,9 @@ impl Workspace {
                     }
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
-                Effect::HostSignCheck { host } => {
+                Effect::HostSignCheck { host, ask } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.signed(host.clone(), provider.clone());
+                        self.workers.hosts.signed(host.clone(), *ask, provider.clone());
                     }
                 }
                 Effect::History { .. }

@@ -2041,7 +2041,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
     |g| Action::HostSignIn { host: g.host_id() },
-    |g| Action::HostSigned { host: g.host_id(), signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -8008,7 +8008,7 @@ impl Run {
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
                 }
-                Effect::HostSignCheck { host } => {
+                Effect::HostSignCheck { host, .. } => {
                     ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
                 }
                 Effect::HostCreate { provider, .. } => {

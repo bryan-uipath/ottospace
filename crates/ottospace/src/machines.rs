@@ -553,7 +553,7 @@ impl Workspace {
                     }))
                     .into_any_element()
             };
-            let unsigned = hosts.signed.get(&host.id) == Some(&false) && self.model.host_signs_in(&host.id);
+            let unsigned = worker.is_some() && hosts.signed.get(&host.id).is_some_and(|s| s.yes == Some(false));
             let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
             // ⋯, then Delete to confirm, as a worker's Remove.
             let more = self.model.host_may(&delete);
@@ -611,7 +611,7 @@ impl Workspace {
                 },
             };
             rows.extend(said.map(hint));
-            if unsigned && !signing && !asked && !ending && under.is_none() {
+            if unsigned && self.model.host_signs_in(&host.id) && !asked && !ending && under.is_none() {
                 let look = ui::Button::Primary("Sign in to Claude…".into());
                 let sign_in = button("host-sign-in", look, Action::HostSignIn { host: host.id.clone() }, cx);
                 rows.push(div().flex().justify_end().px_2().pb_1().child(sign_in).into_any_element());

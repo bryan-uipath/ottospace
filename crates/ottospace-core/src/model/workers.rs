@@ -84,7 +84,8 @@ impl Model {
                 // Asked again at each Refresh: a sign-in ends (Claude's in about four weeks).
                 let listed = self.hosts.of.get(&provider).and_then(|l| l.list.as_ref()).into_iter().flatten();
                 let set_up = listed.filter(|h| h.ready && self.host_worker(&h.id).is_some());
-                effects.extend(set_up.map(|h| Effect::HostSignCheck { host: h.id.clone() }));
+                let set_up: Vec<HostId> = set_up.map(|h| h.id.clone()).collect();
+                set_up.into_iter().for_each(|host| self.ask_signed(host, effects));
             }
             Action::HostAsk { ask } => {
                 self.hosts.asked = ask.filter(|ask| self.host_may(ask));
@@ -120,15 +121,16 @@ impl Model {
                 }
             }
             Action::HostSignIn { host } => self.sign_in(host, effects),
-            Action::HostSigned { host, signed } => match signed.filter(|_| self.host_worker(&host).is_some()) {
-                Some(signed) => {
-                    // Its terminal is gone: the user hears that it worked.
-                    if self.hosts.signed.insert(host, signed) == Some(false) && signed {
-                        effects.push(Effect::Told { text: "Claude is signed in there: tasks can run".into() });
-                    }
+            Action::HostSigned { host, ask, signed } => {
+                // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
+                // what is known stays.
+                let last = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask);
+                let Some((last, signed)) = last.zip(signed) else { return };
+                // Its terminal is gone: the user hears that it worked.
+                if last.yes.replace(signed) == Some(false) && signed {
+                    effects.push(Effect::Told { text: "Claude is signed in there: tasks can run".into() });
                 }
-                None => drop(self.hosts.signed.remove(&host)),
-            },
+            }
             Action::HostStepped { host, step } => {
                 if self.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host) {
                     return;
@@ -147,7 +149,7 @@ impl Model {
                             Some(w) => w.host = worker.host,
                             None => self.add_worker(worker),
                         }
-                        effects.push(Effect::HostSignCheck { host });
+                        self.ask_signed(host, effects);
                         self.prune_open();
                     }
                 }
@@ -489,20 +491,27 @@ impl Model {
         tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
     }
 
-    /// Whether the user can sign Claude in on `host` now: set up, running, not being deleted.
+    fn ask_signed(&mut self, host: HostId, effects: &mut Vec<Effect>) {
+        let on = self.features.on(crate::features::Feature::Workers);
+        if on && self.workers_reach.providers.contains_key(&host.provider) {
+            self.hosts.sign_asks += 1;
+            let ask = self.hosts.sign_asks;
+            self.hosts.signed.entry(host.clone()).or_default().ask = ask;
+            effects.push(Effect::HostSignCheck { host, ask });
+        }
+    }
+
+    /// Whether the user can sign Claude in on `host` now: set up, running, not being deleted, no other
+    /// sign-in open.
     pub fn host_signs_in(&self, host: &HostId) -> bool {
-        self.workers_reach.providers.contains_key(&host.provider)
+        self.hosts.signing.is_none()
+            && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
     }
 
-    /// A terminal at the sign-in on `host`; the one open for it already, again. One at a time.
+    /// A terminal at the sign-in on `host`: one at a time.
     fn sign_in(&mut self, host: HostId, effects: &mut Vec<Effect>) {
-        if let Some((pane, at)) = self.hosts.signing.clone() {
-            return if at == host {
-                self.focus(pane, effects)
-            };
-        }
         if self.host_signs_in(&host) {
             let pane = self.home_terminal("Sign in to Claude", effects);
             self.hosts.signing = Some((pane, host.clone()));
@@ -513,7 +522,7 @@ impl Model {
     /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
     pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
         if let Some((_, host)) = self.hosts.signing.take_if(|(pane, _)| !self.panes.iter().any(|p| p.id == *pane)) {
-            effects.push(Effect::HostSignCheck { host });
+            self.ask_signed(host, effects);
         }
     }
 
@@ -1245,10 +1254,12 @@ mod tests {
         user(&mut m, ask("up"));
         user(&mut m, connect("up"));
         m.update(Action::SettingsRead { text: lab.replace("\"ssh\", ", "\"other\", "), written: false });
-        assert_eq!(m.hosts, crate::hosts::Hosts::default());
+        let none = crate::hosts::Hosts { sign_asks: m.hosts.sign_asks, ..Default::default() };
+        assert_eq!(m.hosts, none);
         let off = Features::all().with(Feature::Workers, false);
         shell(&mut m, Action::SetFeatures { features: off });
-        assert_eq!(m.hosts, crate::hosts::Hosts::default());
+        let none = crate::hosts::Hosts { sign_asks: m.hosts.sign_asks, ..Default::default() };
+        assert_eq!(m.hosts, none);
     }
 
     /// A machine made, then deleted with its worker: each on the user's yes to its confirm, never as a
@@ -1380,14 +1391,16 @@ mod tests {
         let read = Action::HostsRead { provider: "lab".into() };
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
         let sign = Action::HostSignIn { host: id.clone() };
-        let check = [Effect::HostSignCheck { host: id.clone() }];
+        let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
+        let answer = |ask, signed| Action::HostSigned { host: id.clone(), ask, signed };
         user(&mut m, read.clone());
         assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         user(&mut m, read);
-        assert_eq!(shell(&mut m, said), check, "asked at each list");
-        shell(&mut m, Action::HostSigned { host: id.clone(), signed: Some(false) });
-        assert_eq!(m.hosts.signed.get(&id), Some(&false));
+        assert_eq!(shell(&mut m, said), check(1), "asked at each list");
+        shell(&mut m, answer(1, Some(false)));
+        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.yes);
+        assert_eq!(yes(&m), Some(false));
         assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
         let opened = user(&mut m, sign.clone());
         let (pane, _) = m.hosts.signing.clone().unwrap();
@@ -1395,13 +1408,37 @@ mod tests {
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone() }), "{opened:?}");
         user(&mut m, sign);
         assert_eq!(m.panes.iter().filter(|p| p.kind == crate::model::Kind::Terminal).count(), 1, "one terminal");
-        assert!(shell(&mut m, Action::Close { pane: Some(pane) }).contains(&check[0]));
+        // Its text (a link, a code) is in no file, nor its tab.
+        let history = crate::workbook::History { lines: vec!["s3cret".into()], ..Default::default() };
+        let file = m.layout_file(&[], &[(pane, history)], 100);
+        assert!(!format!("{file:?}").contains("s3cret") && !format!("{file:?}").contains("Sign in to Claude"));
+        assert!(shell(&mut m, Action::Close { pane: Some(pane) }).contains(&check(2)[0]));
         assert_eq!(m.hosts.signing, None);
-        let signed = Action::HostSigned { host: id.clone(), signed: Some(true) };
-        assert!(matches!(shell(&mut m, signed.clone())[..], [Effect::Told { .. }]));
-        assert!(shell(&mut m, signed).is_empty(), "said once");
-        shell(&mut m, Action::HostSigned { host: id.clone(), signed: None });
-        assert_eq!(m.hosts.signed.get(&id), None, "not known");
+        assert!(matches!(shell(&mut m, answer(2, Some(true)))[..], [Effect::Told { .. }]));
+        assert!(shell(&mut m, answer(2, Some(true))).is_empty(), "said once");
+        shell(&mut m, answer(1, Some(false)));
+        shell(&mut m, answer(2, None));
+        assert_eq!(yes(&m), Some(true), "not an older ask's answer, nor none");
+        m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
+        shell(&mut m, answer(2, Some(false)));
+        assert_eq!(yes(&m), None, "another machine's now");
+    }
+
+    #[test]
+    fn an_open_sign_in_outlives_its_feature() {
+        let mut m = Model::default();
+        let pane = m.home_terminal("Sign in to Claude", &mut Vec::new());
+        let signing = Some((pane, HostId { provider: "lab".into(), id: "up".into() }));
+        m.hosts.signing = signing.clone();
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.hosts.signing, signing, "its text is still in no file");
+        assert!(
+            m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System))
+                .iter()
+                .all(|e| { !matches!(e, Effect::HostSignCheck { .. }) })
+        );
+        assert_eq!(m.hosts.signing, None);
     }
 
     #[test]

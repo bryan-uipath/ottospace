@@ -90,6 +90,13 @@ pub struct Listing {
     pub why: Option<String>,
 }
 
+/// Whether Claude is signed in on a machine: the last ask, and the last answer (`None`: none yet).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignedIn {
+    pub ask: u64,
+    pub yes: Option<bool>,
+}
+
 /// The providers' machines as the Machines pane shows them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hosts {
@@ -106,8 +113,10 @@ pub struct Hosts {
     pub deleting: Option<HostId>,
     /// How that deletion's command ended: the list read now says whether the machine is gone.
     pub ended: Option<Result<(), String>>,
-    /// Whether Claude is signed in on one set up, once asked there.
-    pub signed: BTreeMap<HostId, bool>,
+    /// Whether Claude is signed in on one set up, by its last ask: an older one's answer is not taken.
+    pub signed: BTreeMap<HostId, SignedIn>,
+    /// How many asks so far.
+    pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<(crate::model::PaneId, HostId)>,
     /// The one last tried, and what failed of it.

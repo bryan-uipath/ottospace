@@ -1465,7 +1465,7 @@ pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
 /// `signed-in claude`: whether a job started now finds a sign-in, as a job looks for it.
 pub(crate) fn signed_in(home: &Home, name: &str) -> Result<(), String> {
     let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
-    let yes = signin::config(home, r, home::now(), None).is_ok();
+    let yes = signin::ready(home, r, home::now())?;
     println!("signed-in:{}", if yes { "yes" } else { "no" });
     Ok(())
 }

@@ -1611,6 +1611,7 @@ pub enum Action {
     /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
+        ask: u64,
         signed: Option<bool>,
     },
     /// How a making or a deletion ended. The shell's alone.
@@ -3969,6 +3970,7 @@ impl Action {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::ViewerTab { .. }
@@ -5445,6 +5447,7 @@ pub enum Effect {
     /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
     HostSignCheck {
         host: crate::hosts::HostId,
+        ask: u64,
     },
     /// The user's Create: the provider's `create` run (`Action::HostDone`).
     HostCreate {
@@ -8589,7 +8592,8 @@ impl Model {
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
-            | Action::EditSettings => Some(true),
+            | Action::EditSettings
+            | Action::HostSignIn { .. } => Some(true),
             _ => None,
         }
     }
@@ -9019,6 +9023,7 @@ impl Model {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -11970,6 +11975,8 @@ impl Model {
             // A making or a deletion goes on: its end is still told.
             let was = std::mem::take(&mut self.hosts);
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
+            // An open sign-in's terminal stays: its text is still in no file.
+            (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -18140,7 +18147,7 @@ mod tests {
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone() },
-            Action::HostSigned { host: host.clone(), signed: Some(true) },
+            Action::HostSigned { host: host.clone(), ask: 1, signed: Some(true) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
