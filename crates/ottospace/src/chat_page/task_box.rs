@@ -143,7 +143,7 @@ impl Workspace {
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
                 lines: lines.into_iter().collect(),
                 picks,
-                worktree: m.compose_worktree().map(|choice| choice.new),
+                place: m.compose_where(),
                 chips: folder.into_iter().collect(),
                 tools: tools(),
                 note: m.compose_note().map(str::to_string),

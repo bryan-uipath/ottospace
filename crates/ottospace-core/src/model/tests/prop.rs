@@ -12518,18 +12518,15 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
-    let line = |line: &str| Action::TaskFromLine {
-        line: line.into(),
-        known: Known::default(),
-        open: true,
-        body: None,
-        by: None,
-    };
     let mut run = Run::default();
     for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
-        line("first").into(),
-        line("second").into(),
+        Action::OpenCompose { text: "first".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
+        Action::OpenCompose { text: "second".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
     ] {
         run.step(sent).unwrap();
     }

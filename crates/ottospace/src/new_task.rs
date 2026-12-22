@@ -539,8 +539,7 @@ impl Workspace {
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
         let place = choices.place.unwrap_or_else(|| "no repository".into());
-        let worktree = self.model.compose_worktree().map(|choice| {
-            let label = if choice.new { "new worktree" } else { "this checkout" };
+        let worktree = self.model.compose_where().map(|label| {
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
                 .child(self.controls.mark("pick:worktree"))
                 .on_mouse_down(
@@ -885,7 +884,7 @@ impl Workspace {
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
                 );
-            // From Home or a session's space, or with a new worktree, ↵ makes a workspace: no name to give it yet.
+            // From Home or a session's space, or with a new worktree or workspace, ↵ makes a workspace: no name to give it yet.
             let name = if self.model.compose_joined().is_some() {
                 self.model.space_title(&of)
             } else {

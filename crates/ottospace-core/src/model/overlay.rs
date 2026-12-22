@@ -296,6 +296,7 @@ mod tests {
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::Focus { pane: 1 });
         m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!(m.talk_pane(&crate::talk::Subject::Task(1)), Some(3));
         m.update(Action::Focus { pane: 2 });

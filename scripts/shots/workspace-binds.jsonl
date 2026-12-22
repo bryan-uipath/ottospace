@@ -1,4 +1,4 @@
-# A task started in a workspace of no task: the box says ↵ will take it, then the workspace is
+# A task started in "this workspace" (⌥⌘N), one of no task: the box says ↵ will take it, then the workspace is
 # the task's, where it was on the top row, with its tabs.
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
@@ -7,6 +7,7 @@
 {"shot":"a-workspace"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
 {"shot":"the-box-says"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":700}
