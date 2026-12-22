@@ -113,7 +113,7 @@ pub(crate) struct Link {
     pub(crate) digits: Option<String>,
     /// When the user pressed Pair: the worker finishes within `COMMIT_WAIT`.
     confirmed: Option<Instant>,
-    /// The pane last redrawn for its clocks: a pairing's, a lease's.
+    /// The pane last redrawn for its clocks: a lost worker's age, a lease's.
     drawn: Option<Instant>,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
@@ -455,12 +455,8 @@ impl Workspace {
         if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
             self.workers.code.clear();
         }
-        // Its clocks count down in the pane: once a second while one runs and it shows.
-        let counting = matches!(
-            self.model.pairing,
-            Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
-        );
-        let clocks = counting || self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
+        // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
+        let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
         if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             self.workers.drawn = Some(Instant::now());
             cx.notify();
@@ -810,20 +806,21 @@ impl Workspace {
 
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let code = std::mem::take(&mut self.workers.code);
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
             let step = PairStep::Failed { why: format!("This Mac's key: {e}") };
             return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
         }
-        let step = match PairingCode::parse(&code) {
+        // A typo keeps what was typed, to mend.
+        let step = match PairingCode::parse(&self.workers.code) {
             Ok(code) => {
+                self.workers.code.clear();
                 let now = now_ms();
                 (self.workers.window, self.workers.held) = (Some(PairingWindow::open(&code, now)), None);
                 PairStep::Waiting { closes: now + WINDOW_MS }
             }
-            Err(_) => PairStep::Mistyped { why: "That is not the code: check each character.".into() },
+            Err(_) => PairStep::Mistyped { why: "That code has a typo: check the 21 characters.".into() },
         };
         self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
     }
@@ -940,6 +937,10 @@ impl Workspace {
             return false;
         }
         let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
+        // A paste is the whole code: it replaces what was typed (a typo kept).
+        if pasted.is_some() {
+            self.workers.code.clear();
+        }
         let ch = pasted.as_deref().or(ch);
         match key {
             "enter" => self.pair_code_enter(window, cx),
@@ -1015,9 +1016,10 @@ fn restored(p: &Paired, now: u64) -> Worker {
         name: p.name.clone(),
         os: os_of(&p.os),
         arch: p.arch.clone(),
-        link: WorkerLink::Lost { since: now },
+        link: WorkerLink::New { since: now },
         runners: Vec::new(),
         aliases: Vec::new(),
+        folders: 0,
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,

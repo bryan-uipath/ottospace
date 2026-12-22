@@ -1442,7 +1442,7 @@ export interface MachineNetwork {
 export interface MachineRow {
   /** The worker's `%` tag name. */
   name: string;
-  state: "online" | "busy" | "reconnecting" | "offline";
+  state: "online" | "busy" | "reconnecting" | "connecting" | "offline";
   /** Percent, while up and once it said. */
   cpu: number | null;
   memory: number | null;

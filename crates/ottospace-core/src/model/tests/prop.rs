@@ -512,7 +512,8 @@ impl Gen<'_> {
     }
 
     fn worker(&mut self) -> Worker {
-        let link = if self.rng.coin() { WorkerLink::Up } else { WorkerLink::Lost { since: self.time() } };
+        let since = self.time();
+        let link = self.rng.pick(&[WorkerLink::Up, WorkerLink::Lost { since }, WorkerLink::New { since }]);
         let (id, name, os) = (self.worker_id(), self.name(&["atlas", "mini", "Atlas"]), self.os());
         let mut worker = Worker {
             id,
@@ -522,6 +523,7 @@ impl Gen<'_> {
             link,
             runners: vec![],
             aliases: vec![],
+            folders: 0,
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,

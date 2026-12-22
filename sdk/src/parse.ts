@@ -2335,7 +2335,7 @@ function routineRow(value: unknown, at: string): RoutineRow {
 }
 
 const PAIRING_STEPS = ["code", "mistyped", "waiting", "compare", "allowed", "confirmed", "failed"] as const;
-const MACHINE_STATES = ["online", "busy", "reconnecting", "offline"] as const;
+const MACHINE_STATES = ["online", "busy", "reconnecting", "connecting", "offline"] as const;
 
 function machines(value: unknown, at: string): Machines {
   const o = fields(value, at);
