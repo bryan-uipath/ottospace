@@ -1584,23 +1584,26 @@ pub enum Action {
         interface: String,
         on: bool,
     },
-    /// The user's Show my agents (or Refresh): the provider's machines listed (`hosts`).
-    HostsRead,
+    /// The user's Show machines (or Refresh): that provider's listed (`hosts`).
+    HostsRead {
+        provider: String,
+    },
     /// What the listing said. The shell's alone.
     HostsSaid {
+        provider: String,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
     /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
     HostAsk {
-        host: Option<String>,
+        host: Option<crate::hosts::HostId>,
     },
     /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
     HostConnect {
-        host: String,
+        host: crate::hosts::HostId,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
     HostStepped {
-        host: String,
+        host: crate::hosts::HostId,
         step: crate::hosts::Step,
     },
     /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
@@ -4355,7 +4358,7 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostConnect { .. }
@@ -4676,7 +4679,7 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostConnect { .. }
@@ -5400,8 +5403,10 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
-    /// The user asked for the provider's machines: list them (`Action::HostsSaid`).
-    HostsRead,
+    /// The user asked for a provider's machines: list them (`Action::HostsSaid`).
+    HostsRead {
+        provider: String,
+    },
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
@@ -6744,7 +6749,7 @@ pub struct Model {
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
-    /// The provider's machines (Janus's agents) as listed, and the one being set up.
+    /// The providers' machines as listed, and the one being set up.
     #[serde(skip)]
     pub hosts: crate::hosts::Hosts,
     /// The workers whose rows show their tasks: the user's clicks.
@@ -11718,7 +11723,7 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostConnect { .. }
@@ -15941,7 +15946,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
-            self.workers_reach = started.workers.clone().unwrap_or_default();
+            self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
@@ -15974,7 +15979,7 @@ impl Model {
         self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
-        self.workers_reach = settings.workers.clone().unwrap_or_default();
+        self.set_reach(settings.workers.clone().unwrap_or_default());
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -17367,7 +17372,7 @@ mod tests {
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
-        Action::HostsRead,
+        Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
         Action::HostConnect { .. },
@@ -17575,6 +17580,7 @@ mod tests {
     /// One of each action.
     fn samples() -> Vec<Action> {
         let text = String::new;
+        let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
@@ -18065,11 +18071,11 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
-            Action::HostsRead,
-            Action::HostsSaid { result: Ok(Vec::new()) },
+            Action::HostsRead { provider: "p".into() },
+            Action::HostsSaid { provider: "p".into(), result: Ok(Vec::new()) },
             Action::HostAsk { host: None },
-            Action::HostConnect { host: "h".into() },
-            Action::HostStepped { host: "h".into(), step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
+            Action::HostConnect { host: host.clone() },
+            Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
@@ -18858,7 +18864,7 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
-                    | Action::HostsRead
+                    | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostConnect { .. }
                         if origin != Origin::User =>
@@ -29419,7 +29425,7 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
-                    | Action::HostsRead
+                    | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostConnect { .. }
                         if origin != Origin::User =>

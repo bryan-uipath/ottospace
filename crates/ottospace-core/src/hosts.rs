@@ -1,24 +1,36 @@
-//! Machines a provider makes for the user (`workers` flag; `docs/ai/remote-workers/plan.md` §9): Janus's
-//! agents, listed by the user's own `janus`, one of them set up as a worker over SSH on the user's word.
-//! Pure: the shell runs `janus` and says what came of it.
+//! Machines a provider of the user's makes (`workers` flag; `docs/ai/remote-workers/plan.md` §9): listed by
+//! a command their settings name (`workers.providers`), one of them set up as a worker over the SSH
+//! command beside it, on the user's word. Pure: the shell runs both and says what came of it.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::settings::Provider;
 use crate::workers::{Os, State, Worker};
 
-/// The most agents listed, and the longest name or status kept of one.
+/// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
 const LONGEST: usize = 64;
 
-/// A Janus agent, as `janus agents list` says it.
+/// Which machine: its provider's key in the settings, and the provider's id for it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct HostId {
+    pub provider: String,
+    /// Checked (`is_id`): the one word of a listing ever in an argv.
+    pub id: String,
+}
+
+/// A machine, as its provider lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
-    /// Its id, checked (`is_id`): the one word of it ever in an argv.
-    pub id: String,
+    pub id: HostId,
     pub name: String,
     pub os: Os,
-    /// `Running`: SSH reaches it.
+    /// Its status is the provider's `ready`: SSH reaches it.
     pub ready: bool,
-    /// Its state in Janus's word, lower case: `running`, `terminated`.
+    /// Its state in its provider's word, lower case: `running`, `terminated`.
     pub status: String,
 }
 
@@ -55,31 +67,50 @@ pub enum Step {
     },
 }
 
-/// The provider's agents as the Machines pane shows them.
+/// One provider's listing.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Hosts {
+pub struct Listing {
     /// `None`: never listed; the user asks (`Action::HostsRead`).
     pub list: Option<Vec<Host>>,
     pub reading: bool,
     /// Why the last listing failed.
     pub why: Option<String>,
+}
+
+/// The providers' machines as the Machines pane shows them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hosts {
+    /// By provider; one never listed has none.
+    pub of: BTreeMap<String, Listing>,
     /// The one whose Connect… asks to confirm.
-    pub asked: Option<String>,
-    pub connecting: Option<(String, Stage)>,
+    pub asked: Option<HostId>,
+    pub connecting: Option<(HostId, Stage)>,
     /// The one last tried, and why it failed.
-    pub failed: Option<(String, String)>,
+    pub failed: Option<(HostId, String)>,
 }
 
 impl Hosts {
-    pub fn find(&self, id: &str) -> Option<&Host> {
-        self.list.iter().flatten().find(|h| h.id == id)
+    /// Every machine listed, provider by provider: a row's number is its place here.
+    pub fn all(&self) -> impl Iterator<Item = &Host> {
+        self.of.values().flat_map(|l| l.list.iter().flatten())
+    }
+
+    pub fn find(&self, id: &HostId) -> Option<&Host> {
+        self.all().find(|h| h.id == *id)
+    }
+
+    /// The settings read again: what a provider gone or changed had listed goes.
+    pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>) {
+        self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
+        self.asked = self.asked.take().filter(|id| self.find(id).is_some());
+        self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some());
     }
 }
 
 /// Why `host` cannot be set up now; `None`: it can. `worker`: the one it is already.
 pub fn unfit(host: &Host, worker: Option<&Worker>, now: u64) -> Option<&'static str> {
     if host.os != Os::Linux {
-        return Some("Linux agents only for now");
+        return Some("Linux machines only for now");
     }
     if !host.ready {
         return Some("not running");
@@ -92,47 +123,85 @@ pub fn unfit(host: &Host, worker: Option<&Worker>, now: u64) -> Option<&'static 
 fn is_id(id: &str) -> bool {
     (1..=LONGEST).contains(&id.len())
         && id.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// `janus agents list --json`: `{"agents": [{"id", "name", "status", "os", ..}]}`.
-pub fn parse(json: &str) -> Result<Vec<Host>, String> {
-    let unread = || "janus said something ottospace does not read: is it up to date?".to_string();
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| unread())?;
-    let agents = v["agents"].as_array().ok_or_else(unread)?;
+/// What `provider`'s `list` printed: an array of objects, or an object with one under `items`. A
+/// machine with no plain id, name, status or system is left out.
+pub fn parse(key: &str, provider: &Provider, json: &str) -> Result<Vec<Host>, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "its list is not JSON".to_string())?;
+    let items = provider.items.as_ref().map_or(&v, |items| &v[items.as_str()]);
+    let items = items.as_array().ok_or_else(|| match &provider.items {
+        Some(items) => format!("its list has no array {items:?} (`items`)"),
+        None => "its list is no array: name the key it is under (`items`)".to_string(),
+    })?;
+    let fields = &provider.fields;
     let host = |a: &serde_json::Value| {
         let text = |key: &str| a[key].as_str().map(|t| plain(t, LONGEST)).filter(|t| !t.is_empty());
-        let status = text("status")?.to_lowercase();
-        let os = match text("os")?.to_lowercase().as_str() {
+        let status = text(&fields.status)?.to_lowercase();
+        let os = match text(&fields.os)?.to_lowercase().as_str() {
             "linux" => Os::Linux,
             "windows" => Os::Windows,
             "macos" => Os::Mac,
             _ => return None,
         };
-        let id = a["id"].as_str().filter(|id| is_id(id))?.to_string();
-        Some(Host { id, name: text("name")?, os, ready: status == "running", status })
+        let id = a[fields.id.as_str()].as_str().filter(|id| is_id(id))?.to_string();
+        let ready = status == provider.ready.to_lowercase();
+        Some(Host { id: HostId { provider: key.into(), id }, name: text(&fields.name)?, os, ready, status })
     };
-    Ok(agents.iter().filter_map(host).take(MOST).collect())
+    Ok(items.iter().filter_map(host).take(MOST).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn provider(json: &str) -> Provider {
+        serde_json::from_str(json).unwrap()
+    }
+
     #[test]
-    fn the_agents_are_read_and_no_id_is_an_option() {
-        let json = r#"{"agents": [
-            {"id": "ce22-1", "name": "janus-agent-2", "status": "Running", "os": "linux", "cpuCores": 4},
+    fn the_machines_are_read_and_no_id_is_an_option() {
+        let vms = provider(r#"{"list": ["vms"], "items": "vms", "ssh": []}"#);
+        let json = r#"{"vms": [
+            {"id": "ce22-1", "name": "atlas", "status": "Running", "os": "linux", "cores": 4},
             {"id": "ce22-2", "name": "old\u001b[1m", "status": "Terminated", "os": "Windows"},
             {"id": "-oProxyCommand=x", "name": "bad", "status": "Running", "os": "linux"},
             {"id": "a b", "name": "bad", "status": "Running", "os": "linux"},
             {"id": "ce22-3", "status": "Running", "os": "linux"}
         ]}"#;
-        let hosts = parse(json).unwrap();
-        assert_eq!(hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["janus-agent-2", "old[1m"]);
+        let hosts = parse("lab", &vms, json).unwrap();
+        assert_eq!(hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["atlas", "old[1m"]);
+        assert_eq!(hosts[0].id, HostId { provider: "lab".into(), id: "ce22-1".into() });
         assert_eq!((hosts[0].ready, hosts[0].os, unfit(&hosts[0], None, 0)), (true, Os::Linux, None));
-        assert_eq!(unfit(&hosts[1], None, 0), Some("Linux agents only for now"));
+        assert_eq!(unfit(&hosts[1], None, 0), Some("Linux machines only for now"));
         assert_eq!(unfit(&Host { ready: false, ..hosts[0].clone() }, None, 0), Some("not running"));
-        assert!(parse("Sign in first").is_err() && parse("{}").is_err());
+        assert!(parse("lab", &vms, "Sign in first").is_err());
+        assert!(parse("lab", &vms, "{}").is_err_and(|why| why.contains("\"vms\"")));
+    }
+
+    #[test]
+    fn a_provider_names_its_own_fields_and_ready_word() {
+        let own = r#"{"list": ["x"], "ssh": [], "ready": "UP",
+            "fields": {"id": "key", "name": "label", "status": "state", "os": "platform"}}"#;
+        let json = r#"[{"key": "i-0a.b_c", "label": "birch", "state": "up", "platform": "linux"}]"#;
+        let hosts = parse("own", &provider(own), json).unwrap();
+        assert_eq!((hosts[0].id.id.as_str(), hosts[0].name.as_str(), hosts[0].ready), ("i-0a.b_c", "birch", true));
+        assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
+    }
+
+    #[test]
+    fn a_provider_changed_or_gone_loses_its_listing() {
+        let (a, b) = (provider(r#"{"list": ["a"], "ssh": []}"#), provider(r#"{"list": ["b"], "ssh": []}"#));
+        let map = |all: &[(&str, &Provider)]| -> BTreeMap<String, Provider> {
+            all.iter().map(|(k, p)| (k.to_string(), (*p).clone())).collect()
+        };
+        let mut hosts = Hosts::default();
+        for key in ["kept", "changed", "gone"] {
+            hosts.of.insert(key.into(), Listing::default());
+        }
+        hosts.asked = Some(HostId { provider: "gone".into(), id: "h".into() });
+        hosts.retain(&map(&[("kept", &a), ("changed", &a), ("gone", &a)]), &map(&[("kept", &a), ("changed", &b)]));
+        assert!(hosts.of.keys().eq(["kept"]) && hosts.asked.is_none(), "{hosts:?}");
     }
 }

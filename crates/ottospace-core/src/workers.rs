@@ -125,8 +125,8 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
-    /// The provider's machine it is (`hosts::Host::id`), reached over SSH this Mac keeps up.
-    pub host: Option<String>,
+    /// The provider's machine it is, reached over SSH this Mac keeps up.
+    pub host: Option<crate::hosts::HostId>,
 }
 
 impl Worker {
@@ -300,7 +300,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostConnect { .. },
             Origin::User,
@@ -311,7 +311,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostConnect { .. },
             _,

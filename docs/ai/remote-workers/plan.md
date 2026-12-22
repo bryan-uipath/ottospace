@@ -236,20 +236,24 @@ A provider makes machines; it never sees a job (the owner, 2026-12-22: SSH over 
 Two seams, kept apart:
 
 - **Machine provider:** `list`, `create`, `connect`, `delete`. It gives a machine and a byte stream to
-  it; our worker runs there, the wire unchanged. Built in, a fixed argv, as `gh` is; a plugin API
-  once there is a second. Each act is the user's.
+  it; our worker runs there, the wire unchanged. The user's settings name its commands (below). Each act is the user's.
 - **Remote runner:** a `Process` for a service that owns the agent's loop (Claude Managed Agents).
   Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
   approvals or stop, so at most a "send to cloud" that ends in a branch.
 
-**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:<there>:127.0.0.1:7879`, so the
-worker dials its own loopback. `<there>` is a new random port each session: Janus's SSH server
-(Tailscale's) held a frozen session's port for the 58 s watched. `ottospace-worker join` pins the main
-and shares the user's repositories; `carry`, alive as long as the session, says the new port. SSH has authenticated both ends: the provider installs both pins over
+**A provider is settings, never code** (the owner, 2026-12-22): `workers.providers` in the user's `settings.json`
+names the commands that list its machines and open SSH to one, and which JSON fields to read
+(`docs/reference.md`). ottospace names none. Its key is kept with each worker it made. Nothing new is trusted: only
+the user writes that file, each command is an argv run by no shell, and a listing gives it one checked word, an id.
+
+The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
+new random port each session: an SSH server held a frozen session's port for the 58 s watched.
+`ottospace-worker join` pins the main and shares the user's repositories; `carry`, alive as long as the session, says
+the new port. SSH has authenticated both ends: the provider installs both pins over
 it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
 there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
 
-Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener):
+Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener):
 
 | | |
 |---|---|
@@ -279,7 +283,7 @@ for agents.
   machines it means now. A repository's own routine never picks a worker the user did not see there.
 - **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
 - **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
-  held by the worker) is what changes that, and a Janus VM is always on: the better first case than a Mac Mini.
+  held by the worker) is what changes that, and a cloud VM is always on: the better first case than a Mac Mini.
 
 ## Tests
 
@@ -313,7 +317,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
-6c. **Machine providers** (§9): Janus listed and connected (`workers/janus.rs`), then created and deleted.
+6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

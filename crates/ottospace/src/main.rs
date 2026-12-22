@@ -3162,7 +3162,11 @@ impl Workspace {
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
-                Effect::HostsRead => self.workers.janus.list(),
+                Effect::HostsRead { provider } => {
+                    if let Some(commands) = self.model.workers_reach.providers.get(provider) {
+                        self.workers.hosts.list(provider.clone(), commands.clone());
+                    }
+                }
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {

@@ -105,25 +105,21 @@ pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
 
 impl Workspace {
     /// A heading, marked for tests (`machines:workers`), its count after it.
-    fn machines_heading(&self, id: &'static str, label: &'static str, n: usize) -> gpui::AnyElement {
+    fn machines_heading(&self, id: &str, label: &str, n: usize) -> gpui::AnyElement {
         // None: the label alone, never `· 0`.
         let heading = match n {
-            0 => div().px_2().pt_1().text_xs().text_color(rgb(theme::MUTED)).child(label).into_any_element(),
+            0 => {
+                div().px_2().pt_1().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()).into_any_element()
+            }
             n => sub_heading(label, n).into_any_element(),
         };
-        div().child(heading).child(self.controls.mark(id)).into_any_element()
+        div().child(heading).child(self.controls.mark(id.to_string())).into_any_element()
     }
 
     /// A button of the pane: its click is the user's act, refused in the core from anyone else.
-    fn machines_button(
-        &self,
-        id: &'static str,
-        kind: ui::Button,
-        action: Action,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        ui::button(id, kind, ui::State::Rest)
-            .child(self.controls.mark(id))
+    fn machines_button(&self, id: &str, kind: ui::Button, action: Action, cx: &mut Context<Self>) -> gpui::AnyElement {
+        ui::button(gpui::SharedString::from(id.to_string()), kind, ui::State::Rest)
+            .child(self.controls.mark(id.to_string()))
             .on_click(
                 cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
             )
@@ -464,35 +460,44 @@ impl Workspace {
         children.push(hint(open));
     }
 
-    /// The user's Janus agents: listed on their word, each one set up as a worker on their confirm.
-    fn render_janus(&self, children: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+    /// Provider `nth`'s machines: listed on the user's word, each one set up as a worker on their
+    /// confirm. A row is numbered from `first`, over every provider's (`Hosts::all`).
+    fn render_hosts(
+        &self,
+        (nth, key, provider): (usize, &str, &ottospace_core::settings::Provider),
+        first: usize,
+        children: &mut Vec<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
         let hosts = &self.model.hosts;
-        let list = hosts.list.as_deref().unwrap_or_default();
-        let label = match (hosts.reading, &hosts.list) {
+        let listing = hosts.of.get(key).cloned().unwrap_or_default();
+        let list = listing.list.as_deref().unwrap_or_default();
+        let label = match (listing.reading, &listing.list) {
             (true, _) => "Listing…",
-            (false, None) => "Show my agents",
+            (false, None) => "Show machines",
             (false, Some(_)) => "Refresh",
         };
+        let read = Action::HostsRead { provider: key.to_string() };
         let heading = div()
             .flex()
             .items_center()
             .justify_between()
-            .child(self.machines_heading("machines:janus", "Janus agents", list.len()))
-            .child(self.machines_button("janus:list", ghost_label(label), Action::HostsRead, cx));
+            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), list.len()))
+            .child(self.machines_button(&format!("host-list:{nth}"), ghost_label(label), read, cx));
         children.push(heading.into_any_element());
-        if hosts.list.is_none() {
-            children.push(hint("Your cloud VMs: connect one over SSH and tasks can run there."));
+        if listing.list.is_none() {
+            children.push(hint("Connect one over SSH and tasks can run there."));
         }
         let failed = |why: &str| {
             let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
             line.child(why.to_string()).into_any_element()
         };
-        children.extend(hosts.why.as_deref().map(failed));
-        if hosts.list.as_ref().is_some_and(Vec::is_empty) {
-            children.push(hint("None yet: janus agents create makes one."));
+        children.extend(listing.why.as_deref().map(failed));
+        if listing.list.as_ref().is_some_and(Vec::is_empty) {
+            children.push(hint("None listed."));
         }
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for (at, host) in list.iter().enumerate() {
+        for (at, host) in (first..).zip(list) {
             let worker = self.model.host_worker(&host.id);
             let under = hosts.connecting.as_ref().filter(|(id, _)| *id == host.id).map(|(_, stage)| *stage);
             let asked = hosts.asked.as_ref() == Some(&host.id);
@@ -510,9 +515,9 @@ impl Workspace {
             let ends = match (under, asked) {
                 (Some(_), _) => Vec::new(),
                 (None, true) => vec![
-                    button("janus-cancel", ghost_label("Cancel"), Action::HostAsk { host: None }, cx),
+                    button("host-cancel", ghost_label("Cancel"), Action::HostAsk { host: None }, cx),
                     button(
-                        "janus-connect",
+                        "host-connect",
                         ui::Button::Primary("Connect".into()),
                         Action::HostConnect { host: host.id.clone() },
                         cx,
@@ -520,11 +525,11 @@ impl Workspace {
                 ],
                 (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
                     let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
-                    vec![button("janus-ask", ghost_label(label), Action::HostAsk { host: id }, cx)]
+                    vec![button("host-ask", ghost_label(label), Action::HostAsk { host: id }, cx)]
                 }
                 _ => Vec::new(),
             };
-            let row = sidebar_row(("janus", at), false)
+            let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
                 .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
@@ -609,11 +614,13 @@ impl Workspace {
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
-            if down.is_some() && !self.workers.listens(Some(crate::workers::loopback(port))) {
+            if let Some(host) = down.filter(|h| !self.model.workers_reach.providers.contains_key(&h.provider)) {
+                rows.push(hint(format!("SSH: no {:?} in the settings' workers.providers.", host.provider)));
+            } else if down.is_some() && !self.workers.listens(Some(crate::workers::loopback(port))) {
                 rows.push(hint(format!("SSH: port {port} is not open on this Mac: another program may hold it.")));
             }
             rows.extend(
-                down.and_then(|host| self.workers.janus.why(host))
+                down.and_then(|host| self.workers.hosts.why(host))
                     .map(|why| hint(format!("SSH: {}", why.trim_start_matches("ssh: ")))),
             );
             if self.model.machines_open.contains(&id) {
@@ -679,8 +686,10 @@ impl Workspace {
                 children.extend(well(rows, 0.));
             }
         }
-        if self.workers.janus.there() {
-            self.render_janus(&mut children, cx);
+        let mut first = 0;
+        for (nth, (key, provider)) in self.model.workers_reach.providers.iter().enumerate() {
+            self.render_hosts((nth, key, provider), first, &mut children, cx);
+            first += self.model.hosts.of.get(key).and_then(|l| l.list.as_ref()).map_or(0, Vec::len);
         }
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);

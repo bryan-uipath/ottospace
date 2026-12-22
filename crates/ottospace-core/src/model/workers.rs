@@ -2,7 +2,7 @@
 
 use super::{Action, Effect, Model};
 use crate::compose::Draft;
-use crate::hosts::{Stage, Step};
+use crate::hosts::{HostId, Stage, Step};
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{
@@ -56,16 +56,23 @@ impl Model {
                     effects.push(Effect::SaveWorkersInterfaces { interfaces });
                 }
             }
-            Action::HostsRead if !self.hosts.reading => {
-                (self.hosts.reading, self.hosts.why) = (true, None);
-                effects.push(Effect::HostsRead);
+            Action::HostsRead { provider } => {
+                if !self.workers_reach.providers.contains_key(&provider) {
+                    return;
+                }
+                let listing = self.hosts.of.entry(provider.clone()).or_default();
+                if !listing.reading {
+                    (listing.reading, listing.why) = (true, None);
+                    effects.push(Effect::HostsRead { provider });
+                }
             }
-            Action::HostsRead => {}
-            Action::HostsSaid { result } => {
-                self.hosts.reading = false;
+            Action::HostsSaid { provider, result } => {
+                // Its provider changed or gone meanwhile: not asked for any more.
+                let Some(listing) = self.hosts.of.get_mut(&provider).filter(|l| l.reading) else { return };
+                listing.reading = false;
                 match result {
-                    Ok(list) => (self.hosts.list, self.hosts.why) = (Some(list), None),
-                    Err(why) => self.hosts.why = Some(why),
+                    Ok(list) => (listing.list, listing.why) = (Some(list), None),
+                    Err(why) => listing.why = Some(why),
                 }
                 self.hosts.asked = self.hosts.asked.take().filter(|id| self.hosts.find(id).is_some());
             }
@@ -329,12 +336,18 @@ impl Model {
     }
 
     /// The worker that the provider's machine `host` is, once set up.
-    pub fn host_worker(&self, host: &str) -> Option<&Worker> {
-        self.workers.iter().find(|w| w.host.as_deref() == Some(host))
+    pub fn host_worker(&self, host: &HostId) -> Option<&Worker> {
+        self.workers.iter().find(|w| w.host.as_ref() == Some(host))
+    }
+
+    /// `workers` as the settings say it now.
+    pub(super) fn set_reach(&mut self, reach: crate::settings::Workers) {
+        self.hosts.retain(&self.workers_reach.providers, &reach.providers);
+        self.workers_reach = reach;
     }
 
     /// The listed machine `id`, if it can be set up now (`hosts::unfit`).
-    fn host_fits(&self, id: &str) -> Option<&crate::hosts::Host> {
+    fn host_fits(&self, id: &HostId) -> Option<&crate::hosts::Host> {
         self.hosts.find(id).filter(|h| crate::hosts::unfit(h, self.host_worker(id), self.now).is_none())
     }
 
@@ -983,30 +996,37 @@ mod tests {
     /// Listed, confirmed and set up on the user's word alone, one that can be; its worker joins from
     /// the shell, and set up again takes its old row.
     #[test]
-    fn a_janus_agent_is_set_up_on_the_users_word_and_joins_the_workers() {
+    fn a_providers_machine_is_set_up_on_the_users_word_and_joins_the_workers() {
         use crate::hosts::Host;
-        let host = |id: &str, ready| Host { id: id.into(), name: id.into(), os: Os::Linux, ready, status: "x".into() };
+        let at = |id: &str| HostId { provider: "lab".into(), id: id.into() };
+        let host = |id: &str, ready| Host { id: at(id), name: id.into(), os: Os::Linux, ready, status: "x".into() };
         let mut m = Model::default();
         let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
         let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
-        let connect = |id: &str| Action::HostConnect { host: id.into() };
-        let ask = |id: &str| Action::HostAsk { host: Some(id.into()) };
-        assert!(m.update(Action::HostsRead.sent_by(Origin::Socket)).is_empty(), "never an agent's");
-        assert_eq!(user(&mut m, Action::HostsRead), [Effect::HostsRead]);
-        assert!(user(&mut m, Action::HostsRead).is_empty(), "one listing at a time");
-        shell(&mut m, Action::HostsSaid { result: Ok(vec![host("up", true), host("down", false)]) });
+        let connect = |id: &str| Action::HostConnect { host: at(id) };
+        let ask = |id: &str| Action::HostAsk { host: Some(at(id)) };
+        let read = || Action::HostsRead { provider: "lab".into() };
+        assert!(user(&mut m, read()).is_empty(), "no such provider in the settings");
+        let lab = r#"{"workers": {"providers": {"lab":
+            {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        assert!(m.update(read().sent_by(Origin::Socket)).is_empty(), "never an agent's");
+        assert_eq!(user(&mut m, read()), [Effect::HostsRead { provider: "lab".into() }]);
+        assert!(user(&mut m, read()).is_empty(), "one listing at a time");
+        let said = Ok(vec![host("up", true), host("down", false)]);
+        shell(&mut m, Action::HostsSaid { provider: "lab".into(), result: said });
         assert!(user(&mut m, connect("up")).is_empty(), "not before its confirm shows");
         user(&mut m, ask("down"));
         assert_eq!(m.hosts.asked, None, "not running");
         user(&mut m, ask("up"));
         assert!(m.update(connect("up").sent_by(Origin::Socket)).is_empty());
         assert_eq!(user(&mut m, connect("up")), [Effect::HostConnect { host: host("up", true) }]);
-        let worker = Worker { host: Some("up".into()), ..atlas() };
-        let step = |id: &str, step| Action::HostStepped { host: id.into(), step };
+        let worker = Worker { host: Some(at("up")), ..atlas() };
+        let step = |id: &str, step| Action::HostStepped { host: at(id), step };
         shell(&mut m, step("down", Step::Joined { worker: worker.clone() }));
         assert!(m.workers.is_empty(), "not the one under way");
         shell(&mut m, step("up", Step::At(Stage::Pairing)));
-        assert_eq!(m.hosts.connecting, Some(("up".into(), Stage::Pairing)));
+        assert_eq!(m.hosts.connecting, Some((at("up"), Stage::Pairing)));
         shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
         assert_eq!((m.workers.len(), m.hosts.connecting.clone()), (1, None));
         // Busy: setting it up again would end its task.
@@ -1018,7 +1038,7 @@ mod tests {
         user(&mut m, ask("up"));
         user(&mut m, connect("up"));
         shell(&mut m, step("up", Step::Failed { why: "no".into() }));
-        assert_eq!((m.hosts.failed.clone(), m.workers.len()), (Some(("up".into(), "no".into())), 1));
+        assert_eq!((m.hosts.failed.clone(), m.workers.len()), (Some((at("up"), "no".into())), 1));
         user(&mut m, ask("up"));
         user(&mut m, connect("up"));
         shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));

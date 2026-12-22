@@ -1783,7 +1783,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `summarize` | The briefer's names and briefs, each sending your tasks' text to it (your claude): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes); a saved agent `briefer` (`~/.ottospace/agents/briefer.md`, `runner: claude`) wins over it for names, needs lines and briefs; `dispatcher.md`, else `briefer.md`, for a remote device's say and over `dictation.translate_model`. A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its title, last exchanges and pull request): where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`). With `suggested_reply` too, a brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes; never sent, typing hides it. `task_names` (names and needs lines), `task_summaries` and `suggested_reply`: `false` stops what each sends (until one is set here, its retired flag under `features` holds) | `claude`, `haiku`, `[]`, each `true` |
 | `dispatcher` | The dispatcher's calls (a remote device's say, dictation's commands): `permission_mode`, its Claude Code `--permission-mode`: `default` (your allow and deny lists; anything they would ask about refused), `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent; its row in Agents then says `your Claude mode`). Yours alone: never in `dispatcher.md` | `{"permission_mode": "default"}` |
 | `remote` | Remote devices (`remote` flag): `port`, `interfaces` (names besides loopback: `en0` for Wi-Fi, a tailnet's `utun4`) and `control` (a device may type into a task's terminals). The token is in `~/.ottospace/remote/token` (0600); `ottospace remote` prints it and the URLs, each the phone's page. See [the dev transport](ai/remote-devices/plan.md#dev-transport-2026-12-10) | `7878`, `[]`, `false` |
-| `workers` | Remote workers (`workers` flag): `port` and `interfaces` (names besides loopback: `en0`, a tailnet's `utun4`) the worker listener takes while a worker is paired or pairing. This Mac's key is in the login Keychain (`ottospace-main`); paired workers' pins in `~/.ottospace/workers/paired.json` (0600) | `7879`, `[]` |
+| `workers` | Remote workers (`workers` flag): `port` and `interfaces` (names besides loopback: `en0`, a tailnet's `utun4`) the worker listener takes while a worker is paired or pairing; `providers`, what makes your machines (see [Machines](#machines)). This Mac's key is in the login Keychain (`ottospace-main`); paired workers' pins in `~/.ottospace/workers/paired.json` (0600) | `7879`, `[]`, none |
 | `conversation_view` | How the drawer shows a Claude Code or Codex conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick | `native` |
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
@@ -2126,14 +2126,40 @@ lost with jobs running, how long they go on before it stops them (its offline li
 row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
 tells it, if connected).
 
-Janus agents shows while `janus` (UiPath's cloud agents) is installed: Show my agents lists them. A running
-Linux one has Connect…, then Connect: ottospace installs its worker there over your Janus SSH, pairs
-it with no code, shares the git repositories in its home folder (and one folder down), and starts it at
-boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when
-it drops (`janus` signed out: the row says so, and no browser opens until you ask). Set up again…
-updates the worker and shares new repositories; not while a task runs there.
-Tasks there run as you, with the sign-ins the agent holds (`claude` signed in there first): the VM is
-the boundary, not the worker's policy. Remove forgets the worker; the agent itself stays, Janus's to delete.
+**Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
+`workers.providers` in `settings.json` says how to run it, by a key of yours:
+
+```json
+"workers": {"providers": {"lab": {
+  "name": "Lab machines",
+  "list": ["vms", "list", "--json"],
+  "items": "vms",
+  "fields": {"id": "id", "name": "name", "status": "status", "os": "os"},
+  "ready": "running",
+  "check": ["vms", "whoami"],
+  "ssh": ["vms", "ssh", "{id}", "{options}", "{command}"]
+}}}
+```
+
+| Key | |
+|---|---|
+| `name` | its heading; default, its key |
+| `list` | prints its machines as JSON: an array of objects, or an object with one under `items` |
+| `fields` | what each field is called there; these are the defaults. `os` is `linux`, `windows` or `macos`; an id is letters, digits, `-`, `_` and `.` |
+| `ready` | the status of a machine SSH reaches; default `running` |
+| `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
+| `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
+
+Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
+folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
+
+Show machines lists them. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
+that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
+at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
+(the row says why while it is down). Set up again… updates the worker and shares new repositories; not while a task
+runs there. Tasks there run as you, with the sign-ins the machine holds (`claude` signed in there first): the machine
+is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays. A worker keeps its
+provider's key: rename the key, and Connect it again.
 
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and

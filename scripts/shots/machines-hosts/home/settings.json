@@ -1,0 +1,1 @@
+{"features": {"workers": true}, "workers": {"port": 7981, "providers": {"lab": {"name": "Lab machines", "list": ["{ROOT}/vms", "list"], "items": "vms", "ssh": ["{ROOT}/vms", "ssh", "{id}", "{options}", "{command}"]}}}}

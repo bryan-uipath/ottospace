@@ -17,6 +17,7 @@ use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::history::{ModelTokens, Tokens};
+use crate::hosts::HostId;
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -533,13 +534,14 @@ impl Gen<'_> {
         }
     }
 
-    fn host_id(&mut self) -> String {
-        self.rng.pick(&["h1", "h2", "gone"]).into()
+    fn host_id(&mut self) -> HostId {
+        let id = self.rng.pick(&["h1", "h2", "gone"]).into();
+        HostId { provider: "lab".into(), id }
     }
 
     fn hosts(&mut self) -> Vec<crate::hosts::Host> {
         let host = |g: &mut Self, id: &str| crate::hosts::Host {
-            id: id.into(),
+            id: HostId { provider: "lab".into(), id: id.into() },
             name: id.into(),
             os: g.rng.pick(&[Os::Linux, Os::Linux, Os::Windows]),
             ready: g.rng.below(4) > 0,
@@ -573,7 +575,7 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
-            host: self.rng.coin().then(|| self.rng.pick(&["h1", "h2"]).to_string()),
+            host: self.rng.coin().then(|| self.host_id()),
         };
         if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
@@ -2016,8 +2018,11 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
-    |_| Action::HostsRead,
-    |g| Action::HostsSaid { result: if g.rng.coin() { Ok(g.hosts()) } else { Err("janus: no".into()) } },
+    |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
+    |g| Action::HostsSaid {
+        provider: "lab".into(),
+        result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
+    },
     |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
     |g| Action::HostConnect { host: g.host_id() },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -2639,7 +2644,8 @@ const MAKERS: &[Make] = &[
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
     },
-    |g| Action::SettingsRead {
+    |g| {
+        Action::SettingsRead {
         text: g
             .rng
             .pick(&[
@@ -2648,6 +2654,7 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
+                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
@@ -2657,6 +2664,7 @@ const MAKERS: &[Make] = &[
             ])
             .into(),
         written: g.rng.coin(),
+    }
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -7525,8 +7533,9 @@ impl Run {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
         // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
-        // again from their files are as their files say.
-        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
+        // again from their files are as their files say. One started here with the flag off is this Mac's.
+        let flag_off = matches!(action, Action::AgentStarted { .. }) && !m.features.on(Feature::Workers);
+        let moves = flag_off || matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
         for (id, machine) in started.iter().filter(|_| !moves) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
@@ -7960,9 +7969,12 @@ impl Run {
                     let flag = matches!(action, Action::SetFeatures { .. });
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
                 }
-                // The user's own `janus` runs on the user's word alone; one set up at a time, one that can be.
-                Effect::HostsRead => {
-                    ensure!(user && matches!(action, Action::HostsRead) && m.hosts.reading, "{origin:?} listed hosts")
+                // A provider's command runs on the user's word alone, as the settings name it; one set up at a time, one that can be.
+                Effect::HostsRead { provider } => {
+                    let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
+                    let known = m.workers_reach.providers.contains_key(provider);
+                    let asked = matches!(action, Action::HostsRead { .. });
+                    ensure!(user && asked && reading && known, "{origin:?} listed {provider}'s hosts")
                 }
                 Effect::HostConnect { host, .. } => {
                     let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
@@ -9891,6 +9903,7 @@ fn code(sent: &Envelope) -> String {
         "Tokens",
         "ModelTokens",
         "Worker",
+        "HostId",
         "Vitals",
         "Job",
         "Rect",
@@ -15803,6 +15816,21 @@ fn seed_196_a_hidden_tabs_chat_pane_closed_keeps_the_keys() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::TalkToggle.sent_by(Origin::User),
         Action::CloseTab { index: Some(0) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A worker's task read again as its agent starts here with the flag off is this Mac's (seed 38, with the
+/// providers' makers).
+#[test]
+fn seed_38_a_task_started_here_with_the_flag_off_is_this_macs() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom".into() }.sent_by(Origin::User),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":1,\"title\":\"deploy\",\"state\":\"done\",\"priority\":2,\"machine\":1}]", 0)
+            .sent_by(Origin::System),
+        set_features(&["whisper"]).sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 61 }.sent_by(Origin::System),
     ])
     .unwrap();
 }
