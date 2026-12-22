@@ -8097,7 +8097,7 @@ impl Run {
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
-                Effect::OpenApp { app } => {
+                Effect::OpenApp { app, .. } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}")

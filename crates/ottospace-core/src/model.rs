@@ -5738,9 +5738,11 @@ pub enum Effect {
     MoveWindows {
         moves: Vec<desktop::Move>,
     },
-    /// Open `app` (a bundle id or a name) as it opens itself.
+    /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
+    /// asked, so it comes to the front; an agent's opens behind the window the user is in.
     OpenApp {
         app: String,
+        front: bool,
     },
     /// The user's words from Ask that no local match knew: the dispatcher's (`ask`), with what the
     /// user looked at. The shell writes the router's input (`Model::remote_say_input`, its passes
