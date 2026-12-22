@@ -846,7 +846,7 @@
     },
     {
       "name": "session_drafts",
-      "description": "Your drafts' statuses: pending, declined, expired, delivered, failed.",
+      "description": "Your drafts' statuses: pending, declined, expired, queued, delivered, failed.",
       "inputSchema": {
         "type": "object",
         "properties": {},

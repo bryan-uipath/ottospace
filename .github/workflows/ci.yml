@@ -78,17 +78,6 @@ jobs:
       # The pure crates. The shell's and ottospace-mac's tests run in macos.yml.
       - name: Unit tests
         run: cargo test -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core --locked
-      # The SDK without the app: its types, and that it has a method for every request.
-      # Node, not bun: Node 22.18+ runs TypeScript as it is, and setup-node is GitHub's own action.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - name: SDK types and request fixture
-        working-directory: sdk
-        run: |
-          npm ci --ignore-scripts
-          npm run typecheck
-          node --test test/requests.test.ts test/parse.test.ts test/socket.test.ts
 
   # Main only: every suite on macOS. Not after `check`: main's macOS result is wanted even when
   # its formatting fails, and the queue for a Mac is the long wait.

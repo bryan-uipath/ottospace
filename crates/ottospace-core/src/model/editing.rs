@@ -593,6 +593,8 @@ mod tests {
         assert_eq!(text(&m, id), "a\r\n    let x = 1;\r\n", "over `\\r\\n` at once");
         keys(&mut m, &["alt-backspace"]);
         assert_eq!(text(&m, id), "a\r\n    let x = \r\n", "⌥⌫: the word and what follows it");
+        keys(&mut m, &["cmd-z", "ctrl-w"]);
+        assert_eq!(text(&m, id), "a\r\n    let x = \r\n", "⌃W: as ⌥⌫");
         // ⌦ a space, ⌥⌦ to `let`'s end; Tab indents as the file does (its least indent, 1: two spaces).
         keys(&mut m, &["cmd-left", "delete", "alt-delete", "tab"]);
         assert_eq!(text(&m, id), "a\r\n   x = \r\n");

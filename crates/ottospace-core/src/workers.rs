@@ -8,7 +8,7 @@ use crate::model::{Action, Origin};
 use crate::runner::RunnerId;
 
 /// A paired worker, by its pinned key: the shell derives it, so it is the same after a restart.
-/// Below 2^53: the SDK reads it as a JavaScript number.
+/// Below 2^53: a JavaScript client reads it as a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkerId(pub u64);

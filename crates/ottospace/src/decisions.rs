@@ -5,6 +5,7 @@
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use ottospace_core::model::chat::Key;
 use ottospace_core::model::decisions::{LATER_MS, Sorting};
+use ottospace_core::model::drafts::Way;
 use ottospace_core::model::focus::WeekCard;
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, theme};
@@ -325,9 +326,9 @@ impl Workspace {
     /// An agent's message to another task's agent (`session_send`): from, to, why, the words in
     /// full as a quote in the sender's colour, and what ↵ does. Plain text: data, never followed.
     fn draft_body(&self, id: u64, place: (usize, usize), cx: &mut Context<Self>) -> AnyElement {
-        let Some(draft) = self.model.drafts.get(id) else { return div().into_any_element() };
+        let Some(draft) = self.model.message_draft(id) else { return div().into_any_element() };
         let (from, to) = (draft.from, draft.given.to);
-        let stopped = self.model.not_idle(to);
+        let way = self.model.draft_way(draft);
         let who = |label: &'static str, id, name: String| {
             let runner = self.model.runner_of(&Subject::Task(id)).map(|r| r.spec().display).unwrap_or_default();
             div()
@@ -356,10 +357,14 @@ impl Workspace {
         let more = (count > 14 || draft.given.text.len() > 900).then(|| {
             format!("{count} lines, {} characters: scroll to read them all", draft.given.text.trim().chars().count())
         });
-        let advice = match stopped {
-            None => format!("Send: task {to} is idle, it reads this as its next turn"),
-            Some(why) => format!("Not now: task {to} {why}. ↵ sends nothing; Esc leaves it waiting"),
+        let advice = match way {
+            Ok(Way::Now) => format!("Send: task {to} is idle, it reads this as its next turn"),
+            Ok(Way::Queue) => format!("Send: task {to} is working, it will be queued"),
+            Ok(Way::Held) => format!("Send: task {to} was stopped, it waits in its queue for you to go on there"),
+            Err(why) => format!("Not now: task {to} {why}. ↵ sends nothing; Esc leaves it waiting"),
         };
+        let after = self.model.drafts_after(id);
+        let after = (after > 0).then(|| format!("{after} more for task {to} after this one"));
         let body = div()
             .children(self.changed_line())
             .child(div().flex().flex_col().gap_1().child(who("From", from, draft.name.clone())).child(who(
@@ -370,7 +375,8 @@ impl Workspace {
             .child(div().text_color(rgb(theme::MUTED)).child(format!("“{}”", draft.given.why)))
             .child(quote)
             .children(more.map(|more| div().text_xs().text_color(rgb(theme::SNEAK)).child(more)))
-            .child(div().text_xs().child(advice));
+            .child(div().text_xs().child(advice))
+            .children(after.map(|after| div().text_xs().text_color(rgb(theme::MUTED)).child(after)));
         let keys = vec![("draft-send", "Send", "↵", "enter"), ("draft-decline", "Decline", "N", "n")];
         self.week_panel(
             "A message from one agent to another",

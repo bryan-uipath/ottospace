@@ -9,6 +9,7 @@
 //! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss); another row gets one by naming its
 //! items in `row_items`.
 
+use crate::agent_mode::Level;
 use serde::Serialize;
 
 use crate::layout::Rect;
@@ -106,6 +107,11 @@ pub enum Item {
     Back(u8),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
     Priority(u8),
+    /// An app of the status bar's apps, at this place of `Model::desktop_apps`:
+    /// its levels' menu.
+    DesktopApp(u16),
+    /// A level of an app's menu: what it grants agents on the desktop.
+    Grant(crate::agent_mode::Level),
 }
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
@@ -184,6 +190,8 @@ impl Item {
             Item::Front(_) => "front",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
+            Item::DesktopApp(_) => "desktop_app",
+            Item::Grant(_) => "grant",
         }
     }
 
@@ -236,6 +244,8 @@ impl Item {
             Item::Front(_) => "Front",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
+            Item::DesktopApp(_) => "App",
+            Item::Grant(level) => level.word(),
         }
     }
 }
@@ -280,6 +290,10 @@ pub enum MenuOf {
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
     Back,
+    /// The status bar's apps: what each app grants agents on the desktop.
+    DesktopApps,
+    /// An app's levels, by its `app` (bundle id, else name), chosen from `DesktopApps`.
+    DesktopApp(String),
     /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
     Front(crate::model::PaneId, crate::front::Field),
 }
@@ -391,6 +405,9 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
+            // No desktop act exists yet (stage 3): Act is not offered.
+            MenuOf::DesktopApp(_) => return vec![Item::Grant(Level::Off), Item::Grant(Level::See)],
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
@@ -514,6 +531,19 @@ impl Model {
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            // Its name and level: `Slack · See`.
+            Item::DesktopApp(at) => self
+                .desktop
+                .listed
+                .get(usize::from(at))
+                .map(|(app, name)| format!("{name} · {}", self.desktop_level(app).word()))
+                .unwrap_or_default(),
+            // The app's own checked: `✓ See`.
+            Item::Grant(level) => {
+                let MenuOf::DesktopApp(app) = &menu.row else { return String::new() };
+                let check = if self.desktop_level(app) == level { "✓ " } else { "" };
+                format!("{check}{}", item.label())
+            }
             // Its title, the one in front checked, its worktree where the space's are apart:
             // `✓ Fix the zoom · swift-robin`.
             Item::Task(id) => {
@@ -575,6 +605,7 @@ impl Model {
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
+            MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -604,6 +635,9 @@ impl Model {
     /// takes Local folder…, as the + did). On the row whose menu is open: closed. `dots`: where the … is drawn.
     pub(crate) fn row_menu_open(&mut self, row: MenuOf, dots: Option<Rect>, keys: bool) {
         let open = self.row_menu.take().is_some_and(|menu| menu.row == row);
+        if row == MenuOf::DesktopApps {
+            self.desktop.listed = self.desktop_apps();
+        }
         let listed = self.menu_there(&row);
         let selected = (keys || row == MenuOf::ReposAdd).then_some(0);
         let items = self.menu_items(&row);
@@ -694,6 +728,15 @@ impl Model {
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            // The app's levels, in the same place, the keys on them if they were here.
+            (MenuOf::DesktopApps, Item::DesktopApp(at)) => {
+                let app = self.desktop.listed.get(usize::from(*at))?.0.clone();
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::DesktopApp(app), dots: menu.dots, keys });
+            }
+            (MenuOf::DesktopApp(app), Item::Grant(level)) => {
+                return Some(Action::DesktopGrant { app: app.clone(), level: *level });
+            }
             // In front, as the rail's click: the picker is the selected space's only (`menu_there`).
             (MenuOf::SpaceTasks(_), Item::Task(id)) => {
                 return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
@@ -850,6 +893,9 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
+            Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
+            // The menu is the user's alone (`Model::refusal`).
+            action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             _ => {}

@@ -3002,6 +3002,11 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::SaveDesktopGrant { app, level } => {
+                    if let Err(why) = config::save_desktop_grant(app, *level) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3137,6 +3142,10 @@ impl Workspace {
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
                     agents.push(Action::RoutineVerdict { task: *task, text, report });
                 }
+                Effect::DraftStatus { draft, from, to, status } => event_log::event(
+                    "session_send",
+                    serde_json::json!({ "draft": draft, "from": from, "to": to, "status": status }),
+                ),
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
@@ -4645,7 +4654,7 @@ impl Workspace {
                         None => {
                             let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, at: now_ms() };
                             self.dispatch(draft, Origin::Socket, window, cx);
-                            let id = self.model.drafts.of(from).last().map(|d| d.id);
+                            let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
                             serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
                         }
                     };
@@ -4658,7 +4667,8 @@ impl Workspace {
                             control::error(Feature::SessionSend.off())
                         }
                         Caller::Task(from) => {
-                            let drafts: Vec<_> = self.model.drafts.of(from).map(|d| d.seen()).collect();
+                            let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
+                            let drafts = ottospace_core::drafts::listed(drafts);
                             serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
                         }
                         _ => control::error("session_drafts requires a live task pass"),
@@ -11493,6 +11503,7 @@ Open the conversation (⌘⇧R)"
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
+            .child(segments.apps)
     }
 }
 
@@ -12825,6 +12836,7 @@ impl Render for Workspace {
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
+            .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
             .children(self.model.sneak.as_ref().map(sneak::labels))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
@@ -13326,21 +13338,6 @@ mod tests {
         assert!(TESTS_ONLY.iter().all(|name| !word(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
             assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
-        }
-    }
-
-    /// The TypeScript client (`sdk/`) writes one line per method to this file, as it sends it. Each
-    /// must parse, and every request must be there: a new `Request` variant with no client method
-    /// fails here, and so does a field the client names wrongly.
-    #[test]
-    fn the_sdk_fixture_holds_every_request() {
-        let fixture = include_str!("../../../sdk/test/requests.jsonl");
-        for json in fixture.lines() {
-            assert_parses(json, "the SDK sends");
-        }
-        for name in request_names() {
-            let sent = fixture.lines().any(|line| line.starts_with(&format!(r#"{{"cmd":"{name}""#)));
-            assert!(sent, "the SDK has no method for `{name}`: add one to sdk/src/client.ts (see sdk/README.md)");
         }
     }
 

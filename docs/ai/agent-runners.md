@@ -290,8 +290,7 @@ session at work elsewhere is watched read-only, `Model::watch_target`) and
    and `config::session_dirs` for its default folder.
 3. A `SessionReader` in `ottospace-sessions` and its arm in `reader`; fixtures for it.
 4. If it has a structured mode: a `Wire` in `ottospace-agents` and its arm in `structured`.
-5. The table above (the test prints the rows to paste), `sdk/src/types.ts` `SessionRunner`
-   and `sdk/src/parse.ts`, and the guide's list of runners.
+5. The table above (the test prints the rows to paste), and the guide's list of runners.
 
 ## The common model (`crates/ottospace-agents`)
 

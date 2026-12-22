@@ -209,7 +209,7 @@ impl Feature {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
             Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to an idle task (design: docs/ai/session-send.md)"
+                "A task's agent drafts a message to another task's agent in the same repository; Command-J shows it, and only your Return sends it. Unfinished: only to a task whose agent runs in ottospace (design: docs/ai/session-send.md)"
             }
         }
     }

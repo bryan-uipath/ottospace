@@ -21455,16 +21455,12 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
-/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
-/// and shows what was on show before. N leaves the other agent's transcript as it was.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
-    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+/// Two tasks of one repository, their agents (the fake `claude`) idle after a first turn: its
+/// folders, the app, and task 1's pass.
+fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Otto, String) {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "session_send")];
-    let (root, record, env) = native_setup("session-send", &fixtures, &extra);
-    let otto = launch_env("session-send", &env);
+    let (root, record, env) = native_setup(name, fixtures, &extra);
+    let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix the login >app"}));
     otto.call(json!({"cmd": "task_new", "line": "retry policy >app"}));
@@ -21484,6 +21480,17 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
         idle(n);
     }
     let pass = std::fs::read_to_string(&file).unwrap().trim().to_string();
+    (root, record, otto, pass)
+}
+
+/// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
+/// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
+/// and shows what was on show before. N leaves the other agent's transcript as it was.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, record, otto, pass) = two_agents("session-send", &fixtures);
     let ask = |mut line: Value| {
         line["pass"] = json!(pass);
         otto.raw(&line.to_string())
@@ -21522,6 +21529,57 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     otto.user_key("n");
     assert_eq!(status(1), "declined");
     assert!(!prompts().contains("unwanted"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Its recipient works: the user's ↵ queues it, and the turn's end writes it. A second one the user
+/// takes off the queue failed, and never reaches it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_waits_in_a_working_agents_queue() {
+    let busy = format!("{}\n{}", r#"{"_sleep":4}"#, said("Noted."));
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", busy), ("turn3.jsonl", said("Read it."))];
+    let (root, record, otto, pass) = two_agents("session-send-queue", &fixtures);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let send = |text: &str| {
+        let to = json!({"task": 2});
+        assert_eq!(ask(json!({"cmd": "session_send", "to": to, "text": text, "why": "w"}))["ok"], true);
+        otto.user_key("cmd-j");
+        otto.user_key("enter");
+    };
+    let status = |n: usize| ask(json!({"cmd": "session_drafts"}))["drafts"][n]["status"].clone();
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    // The first starts a long turn; the other two come while it runs.
+    send("made-up one");
+    send("made-up two");
+    send("made-up three");
+    assert_eq!([status(0), status(1), status(2)], ["delivered", "queued", "queued"]);
+    let state = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert!(!state.to_string().contains("made-up"), "its words are in the state");
+    otto.user_click(at(otto.control("task:2"), 0.3, 0.3));
+    let rows = |o: &Otto, kind: &str| -> Vec<u64> {
+        let ids = o.controls().into_iter().filter_map(|(id, _)| id.strip_prefix(kind)?.parse().ok());
+        let mut ids: Vec<u64> = ids.collect();
+        ids.sort_unstable();
+        ids
+    };
+    let ids = otto.wait_for("both queued rows", |o| {
+        let ids = rows(o, "talk:queue-remove:");
+        (ids.len() == 2).then_some(ids)
+    });
+    assert!(rows(&otto, "talk:queue-edit:").is_empty(), "an agent's words to edit");
+    // Its × shows under the pointer alone.
+    let x = at(otto.control(&format!("talk:queue-remove:{}", ids[1])), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x[0], "y": x[1], "as": "user"}));
+    otto.user_click(x);
+    assert_eq!(status(2), "failed");
+    otto.wait_for("the queued one written", |_| prompts().contains("made-up two").then_some(()));
+    assert_eq!(status(1), "delivered");
+    assert!(!prompts().contains("made-up three"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21839,6 +21897,45 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
         .map(|d| (d["index"].clone(), d["main"].clone()))
         .collect();
     assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
+}
+
+/// The status bar's robot lists the desktop's apps; the user's pick of See is that app's level in
+/// `windows`, and is kept in `settings.json`. A client's click opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_user_grants_an_app_from_the_status_bars_robot() {
+    let home = user_folder("desktop-grants", r#"{"repos": []}"#);
+    let otto = Otto::launch_with("desktop-grants", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let frame = json!({"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0});
+    let window = |id: u32, name: &str| {
+        let app = format!("com.example.{}", name.to_lowercase());
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "Made-up title", "front": false})
+    };
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, "Notes"), window(2, "Mail")]}));
+    let robot =
+        otto.wait_for("the robot", |o| Some(o.drawn()["status_bar"]["apps"].clone()).filter(|r| r["rect"].is_array()));
+    assert_eq!(robot["granted"], 0, "{robot}");
+    let p = at(rect(&robot["rect"]), 0.5, 0.5);
+    otto.click(p, 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client's click opened it");
+    otto.user_click(p);
+    let labels = |o: &Otto| {
+        let menu = o.drawn()["row_menu"].clone();
+        (menu["items"].as_array().unwrap().iter())
+            .filter_map(|i| i["label"].as_str().map(String::from))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
+    let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    otto.user_click(item(&otto, 1));
+    assert_eq!(labels(&otto), ["✓ Off", "See"]);
+    otto.user_click(item(&otto, 1));
+    otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
+    let listed = otto.call(json!({"cmd": "windows"}));
+    let notes = listed["windows"].as_array().unwrap().iter().find(|w| w["id"] == 1).cloned().unwrap_or_default();
+    assert_eq!(notes["level"], "see", "{listed}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved["desktop_grants"], json!({"com.example.notes": "see"}), "{saved}");
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
@@ -26143,8 +26240,13 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert_eq!(view(&otto.user_key("cmd-z"), 2)["dirty"], Value::Null);
     assert_eq!(title(&otto).as_deref(), Some("link.rs"));
     assert_eq!(view(&otto.user_key("cmd-shift-z"), 2)["dirty"], true);
+    // ⌃W deletes the word before the caret; ⌘Z puts it back.
+    assert_eq!(view(&otto.user_key("ctrl-w"), 2)["cursor"], 10);
+    assert_eq!(view(&otto.user_key("cmd-z"), 2)["cursor"], 12);
     // A client's ⌘S is refused; the user's writes through the link.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-s"}).to_string());
+    assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "ctrl-w"}).to_string());
     assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
     // Nor does a client's letter type into it.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "q"}).to_string());
@@ -31374,7 +31476,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Machines section (`workers` flag): a tool at the left rail's foot, its three headings; off,
+/// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
 /// neither its cell nor the section.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31384,7 +31486,7 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert!(cell[0] < 56. && cell[1] > tasks[1], "at the left rail's foot: {cell:?}");
     otto.user_click(at(cell, 0.5, 0.5));
     assert_eq!(otto.drawn()["state"]["sidebar"], "machines");
-    for heading in ["machines:workers", "machines:remote", "machines:networks"] {
+    for heading in ["machines:workers", "machines:networks"] {
         assert!(otto.control_opt(heading).is_some(), "{heading} drawn");
     }
     otto.user_click(at(otto.control("rail:machines"), 0.5, 0.5));
@@ -31493,8 +31595,21 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     };
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["listening"], false, "nothing paired or pairing: closed");
+    // The dialog: esc closes it; Pair a worker… opens it again.
     otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
     assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert_eq!(otto.drawn()["machines"]["pairing"], Value::Null, "esc: closed");
+    // The keyboard gone to a pane, the section pinned open: no dialog over it (the code would be
+    // typed there); Pairing… brings it back.
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    otto.user_key("cmd-ctrl-e");
+    assert_eq!(otto.drawn()["state"]["sidebar"], "machines", "pinned");
+    assert_eq!(otto.control_opt("machines:continue"), None, "no dialog without the keys");
+    otto.user_click(at(otto.control("machines:resume"), 0.5, 0.5));
+    assert!(otto.control_opt("machines:continue").is_some(), "back");
     let addr = format!("127.0.0.1:{port}");
     let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
     let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
@@ -31509,6 +31624,18 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
     assert_eq!(otto.drawn()["machines"]["typed"], 0);
     otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
+    // Continue ↵: a client's click sends nothing, nor its sneak (a label, or the key it shows); the
+    // user's enter does.
+    let before = otto.drawn()["machines"].clone();
+    otto.click(at(otto.control("machines:continue"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"], before, "a client's click");
+    let reply = otto.call(json!({"cmd": "sneak"}));
+    let keys = match sneak_labels(&reply).get("machines:continue") {
+        Some(label) => letters(label),
+        None => sneak_keys(&reply).get("machines:continue").expect("continue in sneak").clone(),
+    };
+    otto.call(json!({"cmd": "key", "keys": keys}));
+    assert_eq!(otto.drawn()["machines"], before, "a client's sneak enters no code");
     let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert!(
         !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
@@ -31547,7 +31674,15 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     assert_eq!(otto.drawn()["machines"]["workers"][0]["lease_left"], Value::Null);
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("back", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
-    // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
+    // Remove, behind ⋯ (Keep backs out): the worker is told and forgets this Mac; the list is
+    // empty, the port closed.
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "behind ⋯");
+    sneak_to(&otto, "machine-more:0");
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "a client's sneak opens no Remove");
+    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
+    assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
+    otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {
         let m = o.drawn()["machines"].clone();

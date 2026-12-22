@@ -21,6 +21,8 @@ ottospace-core = { path = "../ottospace-core" }
 ottospace-remote = { path = "../ottospace-remote" }
 # Remote workers' link (`workers` flag): the listener's frames, handshakes and messages.
 ottospace-link = { path = "../ottospace-link" }
+# A worker's policy lines: which the pairing's summary may fold (`policy::folds`).
+ottospace-worker-core = { path = "../ottospace-worker-core" }
 # The main's static key in the Keychain (`workers/keys.rs`): the version the worker uses, in the lock already.
 security-framework = "3"
 ottospace-mac = { path = "../ottospace-mac" }
