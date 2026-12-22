@@ -10,12 +10,12 @@
 {"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
-{"until":"drawer.native.chats.2.replies","len":1}
+{"until":"drawer.native.chats.2.replies","len":2}
 {"remove":"agent-record/pass"}
 {"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
-{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.native.chats.1.replies","len":2}
 {"keep_file":"agent-record/pass","as":"PASS"}
 {"settle":500}
 {"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there. The guard is in src/auth/refresh.ts, line 48.","why":"Your retry policy is about to retry 401; that causes this loop."}
@@ -29,6 +29,6 @@
 {"until":"state.decisions","is":null}
 {"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
-{"until":"drawer.native.chats.2.replies","len":2}
+{"until":"drawer.native.chats.2.replies","len":3}
 {"settle":800}
 {"shot":"delivered"}
