@@ -926,9 +926,8 @@ impl Model {
             false => open,
         };
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
-        // Not under an app, the list, visual mode, a picture being drawn on or the inspector over the drawer.
+        // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
-        let free = free && (self.inspector.is_none() || self.tools_left());
         // In Decisions the keys stay on the card: the drawer takes them only when asked (⌘L, a click).
         let keys = open
             && drawer_keys

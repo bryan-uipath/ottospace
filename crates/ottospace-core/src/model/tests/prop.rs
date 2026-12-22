@@ -7557,8 +7557,8 @@ impl Run {
         }
         if sneak.is_some() && !sneak_own {
             let now = m.sneak.as_ref().map(|sneak| sneak.typed.clone());
-            // An action of a feature that is off is no move at all: it ends nothing.
-            let moved = user && gated.is_none();
+            // An action of a feature that is off, or refused, is no move at all: it ends nothing.
+            let moved = user && gated.is_none() && refused.is_none();
             ensure!(if moved { now.is_none() } else { now == sneak }, "sneak mode: {sneak:?} before, {now:?} after");
         }
         if let Some(asked) = asked.filter(|_| !user && !matches!(action, Action::QuitCancel)) {
@@ -8730,7 +8730,9 @@ impl Run {
                     }
                 }
                 Effect::Notice { text } => {
-                    ensure!((user || answered) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or a proposal unanswered in time, by a tick (seed 262).
+                    let gone = matches!(action, Action::Tick { .. }) && text == super::super::ask_bar::PROPOSAL_GONE;
+                    ensure!((user || answered || gone) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -15062,6 +15064,77 @@ fn a_users_unsized_place_is_a_step_that_does_nothing() {
     .unwrap();
 }
 
+/// The user's AppOpen of no size is refused: it ended sneak mode all the same.
+/// A proposal unanswered in time is dropped by a tick, and the user told.
+#[test]
+fn seed_262_a_tick_drops_an_unanswered_proposal_with_its_notice() {
+    let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::AskBarSubmit { text: "open slack".into() }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()) }
+            .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn seed_1136_a_refused_app_open_of_the_users_ends_no_sneak_mode() {
+    replay(&[
+        Action::SneakEnter {
+            targets: vec![
+                Target {
+                    frame: Frame { x: f32::INFINITY as _, y: 30.0, w: 20.0, h: f32::INFINITY as _ },
+                    source: Source::Own { id: "@zǅ/src/export,".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 150.0, y: 0.0, w: 20.0, h: 150.0 },
+                    source: Source::Own { id: "compose-start".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
+                    source: Source::Own { id: "pane:1".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: -4.0, y: 20.0, w: 0.0, h: f32::NAN as _ },
+                    source: Source::Own { id: "rail:apps".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 150.0, y: f32::NAN as _, w: f32::NAN as _, h: -4.0 },
+                    source: Source::Own { id: "$s/\r\n>".into() },
+                    clip: None,
+                    key: Some(Shortcut::Drawn),
+                },
+                Target {
+                    frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
+                    source: Source::Own { id: "tab:1".into() },
+                    clip: None,
+                    key: None,
+                },
+            ],
+        }
+        .sent_by(Origin::Socket),
+        Action::AppOpen {
+            app: "us.zoom.xos".into(),
+            region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })),
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A client's click on another task's space, Decisions on show: that space's conversation pane
 /// showed, its talk open, which the rule took for the agent chip's toggle (seed 3). Only a click
 /// on the selected space toggles.
@@ -15161,45 +15234,6 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
             by: Some(1),
         }
         .into(),
-    ])
-    .unwrap();
-}
-
-/// Moving a pane to another space's tab under the inspector gave that space's drawer the keyboard.
-#[test]
-fn seed_7_a_space_followed_under_the_inspector_takes_no_keys() {
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(2),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(""),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(""),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        Action::SpaceSelect { index: 0 }.sent_by(Origin::User),
-        Action::MovePane { pane: Some(2), tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

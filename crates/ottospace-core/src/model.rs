@@ -8570,6 +8570,8 @@ impl Model {
             Action::RecheckModels { .. } => Action::RecheckModels { told: user },
             action => action,
         };
+        // A refused move of the user's is no move: it ends no mode (seed 1136).
+        let user = user && self.refusal(&action, origin).is_none();
         let mut effects = Vec::new();
         // An edit is for the field that has the keyboard now. With none (a mark waits for a
         // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
