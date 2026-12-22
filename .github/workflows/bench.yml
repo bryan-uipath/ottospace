@@ -18,6 +18,8 @@ on:
       # The sessions it copies into its fixture.
       - 'scripts/shots/restart/sessions/**'
       - 'scripts/shots/tasks/codex/**'
+      # The long GIF it plays.
+      - 'scripts/shots/viewer-long-gif/**'
       - '.github/workflows/bench.yml'
   schedule:
     - cron: '41 4 * * *'

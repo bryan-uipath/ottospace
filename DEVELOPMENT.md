@@ -213,6 +213,7 @@ scripts/bench                        # this tree: .bench/bench.json and bench.md
 scripts/bench --compare origin/main  # the base and this tree, alternating; prints the deltas
 scripts/bench --release --runs 20    # release builds, more launches
 scripts/bench --panes --release      # the side panes alone (about 40 s with --bin)
+scripts/bench --gif --release        # the long GIF alone (about 45 s with --bin)
 ```
 
 It builds the dev profile by default, as CI does: CI's Rust cache holds the dev build's
@@ -231,12 +232,14 @@ than a user's; compare them with each other, not with a release build.
 | CPU, idle | the app's CPU over 30 s with nothing moving, 100 = one core; with its wakeups a second, frames drawn ( 0 at rest), and the tick's runs (`counts.ticks`: each frame for a second after the first request, then about one a second) |
 | CPU, streaming | over 10 s while one terminal prints about 2500 lines a second: a fixed load |
 | side panes | a frame (render to paint, on the main thread) with each side pane open, over 114 checkouts, 307 tasks and 50 sessions, p50 and p95, by stage. A release build's p95 stays under 10 ms |
+| a long GIF | one too long to keep decoded (160 frames, 535 MB) in a viewer: CPU until it plays, CPU a frame shown, and the footprint it adds (held to thresholds: load moves them little); opened to playing, frames missed and a frame's p95 on the main thread (reported) |
 
 The hot spots, and what times each:
 
 | Hot spot | Command |
 |---|---|
 | the side panes | `scripts/bench --panes` |
+| a GIF in the file viewer | `scripts/bench --gif` |
 | the code city | `scripts/bench` (its picture, motion and spin) |
 | a terminal's typing, the editor's | `scripts/bench` |
 | the task's conversation (web) | `scripts/chat-latency --bin <web bundle>` |
@@ -246,7 +249,7 @@ Memory and CPU come from `proc_pid_rusage` of the app's own pid, never its termi
 
 Thresholds (`THRESHOLDS` in the script), past which `--compare` exits 1 and CI's job is red: a
 startup median +20% and +50 ms, RSS +25% and +10 MB, idle CPU above 2% of a core and a point more
-than the base, a side pane's frame p50 +25% and +2 ms (in release, its p95 above 10 ms). A startup past its threshold runs a second round of launches and fails only if it
+than the base, a side pane's frame p50 +25% and +2 ms (in release, its p95 above 10 ms), a long GIF's CPU until it plays +50% and +1 s, per frame +25% and +10 ms, the footprint it adds +50% and +100 MB. A startup past its threshold runs a second round of launches and fails only if it
 is past it in each round. Exit 2: the bench itself failed (a build, a timeout), not a regression.
 
 Noise. Both sides run on one machine, alternating, so drift falls on both. On an M-series Mac, two
