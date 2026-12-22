@@ -19513,9 +19513,12 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done"]), "{head}");
     // The conversation is a pane: no drawer to pull out or fold.
     assert_eq!(head["drawer"], false, "{head}");
-    assert!(otto.control_opt("talk:talk-wide").is_none() && otto.control_opt("talk:talk-close").is_none());
+    // Read once: each read takes requests, and the skill runs for 6 s.
+    let drawn = otto.controls();
+    let at_id = |id: &str| drawn.iter().find(|(drawn, _)| drawn == id).map(|(_, rect)| *rect);
+    assert!(at_id("talk:talk-wide").is_none() && at_id("talk:talk-close").is_none(), "{drawn:?}");
     // Done is the page's: drawn inside its header, not a native button over it.
-    let (box_, done) = (rect(&head["rects"]["head"]), otto.control("talk:talk-done"));
+    let (box_, done) = (rect(&head["rects"]["head"]), at_id("talk:talk-done").expect("Done"));
     assert!(done[1] >= box_[1] && done[1] + done[3] <= box_[1] + box_[3] + 1., "{done:?} in {box_:?}");
     // The user's pointer on the matrix: its hover, by station: the skill's running time counts.
     let matrix = rect(&head["rects"]["matrix"]);
@@ -19539,8 +19542,9 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     // Collapsed (⌘⇧A), the header keeps Snooze and Done, their only place; the rest goes.
     otto.user_key("cmd-shift-a");
     let ids = |o: &Otto| o.controls().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
-    let kept = otto
-        .wait_for("the header collapsed", |o| Some(ids(o)).filter(|ids| !ids.iter().any(|id| id == "talk:view-chat")));
+    otto.wait_for("the header collapsed", |o| page_head(o)["rects"]["matrix"].is_null().then_some(()));
+    let kept = ids(&otto);
+    assert!(!kept.iter().any(|id| id == "talk:view-chat"), "{kept:?}");
     let finish = head["controls"].as_array().cloned().unwrap_or_default();
     let finish: Vec<_> =
         finish.iter().filter_map(Value::as_str).filter(|c| matches!(*c, "talk-snooze" | "talk-done")).collect();
@@ -19549,7 +19553,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
         assert!(kept.contains(&format!("talk:{id}")), "{id}: {kept:?}");
     }
     otto.user_key("cmd-shift-a");
-    otto.wait_for("the header open", |o| ids(o).iter().any(|id| id == "talk:view-chat").then_some(()));
+    otto.wait_for("the header open", |o| (!page_head(o)["rects"]["matrix"].is_null()).then_some(()));
     let said = otto.call(json!({"cmd": "state"}))["drawer"]["page"].to_string();
     for word in ["fix login", "xreview", "cargo", "Keep it", "a.rs"] {
         assert!(!said.contains(word), "{word}: {said}");
