@@ -15,7 +15,7 @@
 {"settle":800}
 {"print":"city.view"}
 {"shot":"out-again"}
-{"drag":{"rect":"city.bounds"},"at":[0.3,0.9],"by":[300,0]}
+{"drag":{"rect":"city.bounds"},"at":[0.3,0.7],"by":[300,0]}
 {"settle":800}
 {"print":"city.view"}
 {"shot":"turned"}

@@ -174,8 +174,8 @@ pub const PITCH_RANGE: (f32, f32) = (12., 80.);
 /// the fitted view (the whole city with its margin).
 pub const ZOOM_RANGE: (f32, f32) = (0.05, 1.);
 /// From this zoom out the whole city is in view: it turns about its own middle, wherever it was
-/// panned. Nearer, about the point looked at (e.g. a building the user went to).
-const WHOLE: f32 = 0.8;
+/// panned. Nearer, about the point looked at (e.g. a folder gone to: a large one frames at 0.9).
+const WHOLE: f32 = 0.95;
 /// Lift is kept up to this: the point looked at stays in the picture.
 pub const LIFT_MAX: f32 = 0.5;
 /// And down no further than the camera's shift goes (`Fit::camera`): past it a drag down moved
@@ -190,15 +190,26 @@ impl Default for View {
 
 impl View {
     /// Inside its clamps: yaw from 0 to 360, pitch and zoom in their ranges, the point looked
-    /// at over the plan. Not finite: the fitted view's.
+    /// at over the plan (the whole city in view: as far as the plan's corner, any way round, so a
+    /// turn keeps its pan). Not finite: the fitted view's.
     pub fn clamped(self) -> View {
         let fitted = View::default();
         let or = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        let zoom = or(self.zoom, 1.).clamp(self.nearest(), ZOOM_RANGE.1);
+        let [x, z] = self.pan.map(|v| or(v, 0.));
+        let pan = if zoom >= WHOLE {
+            let (far, most) = (x.hypot(z), (WIDE / 2.).hypot(0.5));
+            // A hair of slack: clamped again, it stays the same.
+            let k = if far > most * 1.0001 { most / far } else { 1. };
+            [x * k, z * k]
+        } else {
+            [x.clamp(-WIDE / 2., WIDE / 2.), z.clamp(-0.5, 0.5)]
+        };
         View {
             yaw: or(self.yaw, fitted.yaw).rem_euclid(360.),
             pitch: or(self.pitch, fitted.pitch).clamp(PITCH_RANGE.0, PITCH_RANGE.1),
-            zoom: or(self.zoom, 1.).clamp(self.nearest(), ZOOM_RANGE.1),
-            pan: [or(self.pan[0], 0.).clamp(-WIDE / 2., WIDE / 2.), or(self.pan[1], 0.).clamp(-0.5, 0.5)],
+            zoom,
+            pan,
             elevation: or(self.elevation, 0.).clamp(0., 8.),
             lift: or(self.lift, 0.).clamp(LIFT_LOWEST, LIFT_MAX),
         }
@@ -835,11 +846,8 @@ impl Scene {
         let over: Vec<_> = at.iter().map(|i| i.and_then(|i| Some((i, self.agent_tip(i)?)))).collect();
         let hover = self.camera.filter(|_| over.contains(&None)).map(|camera| {
             let away = sub(camera.eye, camera.target);
-            let middle = self.fit.filter(|fit| dot(away, away).sqrt() >= fit.distance * WHOLE * 0.999);
-            let seen = |p: &[f32; 3]| {
-                let within = MARGIN..=1. - MARGIN;
-                camera.project(*p).is_some_and(|(x, y)| within.contains(&x) && within.contains(&y))
-            };
+            let middle = self.fit.filter(|fit| dot(away, away).sqrt() >= fit.distance * WHOLE);
+            let seen = |p: &[f32; 3]| camera.project(*p).is_some_and(|(x, _)| (0. ..=1.).contains(&x));
             let m = middle.map(|fit| fit.target).filter(seen).unwrap_or(camera.target);
             let up = |h: f32| [m[0], m[1] + h, m[2]];
             let inside = |h: f32| camera.project(up(h)).is_some_and(|(_, y)| y >= MARGIN);
@@ -1581,13 +1589,15 @@ mod tests {
         assert_eq!(View::default().orbited(0., -500.).pitch, PITCH_RANGE.0);
         assert_eq!(View::default().zoomed(1e-6, [0., 0.]).zoom, ZOOM_RANGE.0);
         assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
-        assert_eq!(View::default().panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
+        let far = View::default().panned(9., -9., 9.).pan;
+        assert!((far[0].hypot(far[1]) - (WIDE / 2.).hypot(0.5)).abs() < 1e-3, "{far:?}");
+        assert_eq!(View { zoom: 0.5, ..View::default() }.panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
         assert_eq!(View::default().panned(0., 0., -9.).lift, LIFT_LOWEST);
         let nan = View {
             yaw: f32::NAN,
             pitch: f32::INFINITY,
             zoom: f32::NAN,
-            pan: [f32::NAN, 1.],
+            pan: [f32::NAN, 0.5],
             elevation: f32::NAN,
             lift: f32::NAN,
         };
@@ -1644,6 +1654,14 @@ mod tests {
             let agent = scene(&many(), &[], 1.6, &turned).marks(&[None])[0].at;
             assert_eq!([agent[0], agent[2]], [fit.target[0], fit.target[2]], "{yaw}");
         }
+        // Panned as far as it goes: there and back, in a drag's small steps, it keeps its pan.
+        let far = View::default().panned(WIDE / 2., 0., 0.);
+        let there = (0..90).fold(far, |v, _| v.orbited(1., 0.));
+        let back = (0..90).fold(there, |v, _| v.orbited(-1., 0.));
+        assert!(
+            (there.pan[1] + WIDE / 2.).abs() < 1e-3 && (back.pan[0] - WIDE / 2.).abs() < 1e-3,
+            "{there:?} {back:?}"
+        );
         let near = View::default().zoomed(0.4, [0.3, 0.2]);
         assert_eq!(near.orbited(90., 0.).pan, near.pan);
     }
