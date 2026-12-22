@@ -717,6 +717,60 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     out
 }
 
+/// A run of the task's uses of one app pane (`Notice::AppUsed`), drawn as one row: `items`, their
+/// places. Refused: alone, with why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uses {
+    pub items: std::ops::Range<usize>,
+    pub app: String,
+    pub pane: crate::model::PaneId,
+    pub steps: Vec<Step>,
+    pub refused: Option<String>,
+}
+
+/// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Step {
+    pub words: &'static str,
+    pub times: usize,
+    pub acts: bool,
+}
+
+impl Step {
+    pub fn said(&self) -> String {
+        if self.times > 1 { format!("{} ×{}", self.words, self.times) } else { self.words.to_string() }
+    }
+}
+
+/// Each run of uses of one pane with nothing between them, one row: a line for each buried the
+/// conversation. E.g. click, click, read of pane 3: `Clicked ×2`, `Read`.
+pub fn uses(items: &[&Item]) -> Vec<Uses> {
+    let mut out: Vec<Uses> = Vec::new();
+    for (n, item) in items.iter().enumerate() {
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused }) = &item.entry else { continue };
+        // The model's own words for a pane with no name (`Model::app_used`), as a row's name.
+        let app = match app.as_str() {
+            "a web page" => "Web page",
+            "an app" => "App",
+            name => name,
+        };
+        let step = Step { words: what.step(), times: 1, acts: what.acts() };
+        let joins = |run: &&mut Uses| {
+            run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
+        };
+        if let Some(run) = out.last_mut().filter(joins) {
+            run.items.end = n + 1;
+            match run.steps.last_mut().filter(|last| last.words == step.words) {
+                Some(last) => last.times += 1,
+                None => run.steps.push(step),
+            }
+            continue;
+        }
+        out.push(Uses { items: n..n + 1, app: app.into(), pane: *pane, steps: vec![step], refused: refused.clone() });
+    }
+    out
+}
+
 /// The most characters of a group's title taken from prose.
 const MAX_LEAD: usize = 72;
 
@@ -2020,6 +2074,49 @@ mod tests {
         assert_eq!(grouped("ccc"), [(0..3, 3)]);
         assert_eq!(grouped("tcxtrct"), [(1..3, 2), (4..6, 2)]);
         assert!(grouped("tctct").is_empty());
+    }
+
+    #[test]
+    fn a_run_of_uses_of_one_pane_is_one_row_and_a_refused_one_its_own() {
+        use crate::agent_mode::AppUse::{self, Click, Look, Read};
+        let used = |what: AppUse, pane, refused: Option<&str>| {
+            let (app, refused) = ("a web page".into(), refused.map(String::from));
+            Entry::Notice(Notice::AppUsed { what, app, pane, refused })
+        };
+        let said = Entry::Assistant { text: Text::new("said"), streaming: false };
+        let entries = [
+            used(Click, 3, None),
+            used(Click, 3, None),
+            used(Look, 3, None),
+            used(Click, 3, None),
+            used(Read, 4, None),
+            used(Read, 4, Some("off")),
+            used(Read, 4, None),
+            said,
+            used(Read, 4, None),
+        ];
+        let items: Vec<Item> =
+            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let runs = uses(&items.iter().collect::<Vec<_>>());
+        let drawn: Vec<_> = runs
+            .iter()
+            .map(|run| {
+                let steps = run.steps.iter().map(Step::said).collect::<Vec<_>>().join(", ");
+                (run.items.clone(), run.pane, steps, run.refused.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (0..4, 3, "Clicked ×2, Looked, Clicked".into(), None),
+                (4..5, 4, "Read".into(), None),
+                (5..6, 4, "Read".into(), Some("off")),
+                (6..7, 4, "Read".into(), None),
+                (8..9, 4, "Read".into(), None),
+            ]
+        );
+        assert_eq!(runs[0].app, "Web page");
+        assert_eq!(runs[0].steps.iter().map(|step| step.acts).collect::<Vec<_>>(), [true, false, true]);
     }
 
     #[test]

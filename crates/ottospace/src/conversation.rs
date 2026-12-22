@@ -32,7 +32,7 @@ use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, TaskId};
-use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, Uses, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -1485,10 +1485,14 @@ impl Workspace {
             None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
         };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
+        // A run of uses of an app pane is one row, at its first.
+        let uses = ottospace_core::transcript::uses(&all);
+        let used = |n: usize| uses.iter().find(|run| run.items.contains(&n));
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()
             .enumerate()
             .filter(|(n, _)| in_group(*n).is_none_or(|group| group.open))
+            .filter(|(n, _)| used(*n).is_none_or(|run| run.items.start == *n))
             .map(|(n, i)| (n, *i))
             .unzip();
         let mut heads = groups.iter().peekable();
@@ -1552,7 +1556,10 @@ impl Workspace {
                 Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
                 None => {
                     children.push(self.drawer.texts.row(subject, item.id));
-                    children.push(self.chat_item(subject, &key, item, cx));
+                    children.push(match used(*n) {
+                        Some(run) => self.uses_row(subject, item.id, run),
+                        None => self.chat_item(subject, &key, item, cx),
+                    });
                 }
             }
         }
@@ -2066,6 +2073,34 @@ impl Workspace {
                     .into_any_element(),
             },
         }
+    }
+
+    /// A run of the task's uses of an app pane: the robot, the app, what it did there in order
+    /// (what only read is dimmer), the pane; refused, why, in red.
+    fn uses_row(&self, subject: &Subject, id: u64, run: &Uses) -> AnyElement {
+        let text = |part: &str, words: &str| self.picked_text(Some(subject), &format!("{part}:{id}"), words);
+        let refused = run.refused.is_some();
+        let steps = run.steps.iter().enumerate().map(|(n, step)| {
+            let color = if refused || !step.acts { theme::MUTED } else { theme::TEXT };
+            let chip = text(&format!("use-step-{n}"), &step.said()).flex_none().px_1p5().rounded(px(4.));
+            chip.border_1().border_color(rgb(theme::BORDER)).text_color(rgb(color))
+        });
+        let robot = if refused { theme::ERROR } else { theme::PRIMARY };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(gpui::svg().path("icons/robot.svg").flex_none().size(px(14.)).text_color(rgb(robot)))
+            .child(text("use-app", &run.app).flex_none().text_color(rgb(theme::TEXT)))
+            .child(div().flex().flex_1().min_w_0().flex_wrap().gap_1().children(steps))
+            .child(text("use-pane", &format!("pane {}", run.pane)).flex_none());
+        let why = run
+            .refused
+            .as_ref()
+            .map(|why| text("use-why", &format!("Refused: {why}")).pl(px(22.)).text_color(rgb(theme::ERROR)));
+        let row = div().flex().flex_col().gap_1().min_w_0().px_3().text_xs().text_color(rgb(theme::MUTED));
+        row.child(head).children(why).into_any_element()
     }
 
     /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.

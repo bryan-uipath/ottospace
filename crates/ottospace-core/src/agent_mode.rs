@@ -134,6 +134,26 @@ impl AppUse {
         }
     }
 
+    /// Its step's word in a conversation's row (`transcript::uses`), e.g. `Clicked`.
+    pub fn step(self) -> &'static str {
+        match self {
+            AppUse::Read => "Read",
+            AppUse::Look => "Looked",
+            AppUse::Click => "Clicked",
+            AppUse::Type => "Typed",
+            AppUse::Key => "Pressed a key",
+            AppUse::Scroll => "Scrolled",
+            AppUse::Go => "Went to an address",
+            AppUse::Press => "Pressed a control",
+            AppUse::Set => "Set a field",
+            AppUse::Console => "Read the console",
+            AppUse::Wait => "Waited",
+            AppUse::Open => "Opened",
+            AppUse::Network => "Listed requests",
+            AppUse::Eval => "Ran script",
+        }
+    }
+
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
         !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait | AppUse::Network)
