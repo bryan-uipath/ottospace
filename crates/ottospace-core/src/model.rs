@@ -1375,6 +1375,10 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
+    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    CallGo {
+        go: call_rows::Go,
+    },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
     SetHeads {
@@ -4149,6 +4153,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
@@ -4996,6 +5001,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -6226,6 +6232,7 @@ pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
+pub mod call_rows;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -7929,6 +7936,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
             | Action::WebProfile { .. }
@@ -9311,6 +9319,7 @@ impl Model {
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -17005,6 +17014,7 @@ mod tests {
         Action::PageReload { .. },
         Action::WebAt { .. },
         Action::LinkOpen { .. },
+        Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
@@ -17643,6 +17653,7 @@ mod tests {
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -18974,6 +18985,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }
@@ -29529,6 +29541,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }

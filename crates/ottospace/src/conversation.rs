@@ -1868,6 +1868,9 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
+        if let Some(row) = self.model.call_link(item, self.repo_of(subject).as_deref()) {
+            return self.link_call(subject, key, id, row, cx);
+        }
         // An agent's message, sent or received: neither a call nor the user's words.
         if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
             return self.message(subject, key, message);
@@ -3179,6 +3182,71 @@ impl Workspace {
                 }
             }))
             .into_any_element()
+    }
+
+    /// A call whose row leads somewhere: what it did, how it stands. The user's click goes there.
+    fn link_call(
+        &self,
+        subject: &Subject,
+        key: &str,
+        id: u64,
+        row: ottospace_core::model::call_rows::Link,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (who, control) = (subject.clone(), format!("chat-row:{key}:{id}"));
+        let said = if row.lit { theme::TEXT } else { theme::MUTED };
+        div()
+            .id(ElementId::Name(control.clone().into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .text_xs()
+            .cursor_pointer()
+            .child(self.controls.mark(control))
+            .child(div().flex_none().mr_1().text_color(rgb(theme::MUTED)).child(row.mark))
+            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
+            .child(div().flex_none().ml_auto().text_color(rgb(said)).child(row.said))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if !crate::chat_select::dragged(e) {
+                    this.call_go(&who, id, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Where row `id` leads, as the user's click. False: nowhere.
+    pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
+        use ottospace_core::model::call_rows::{Go, Opened, go};
+        let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
+        let Some(mut go) = item.and_then(go) else { return false };
+        // No pane left on it: the file is read again.
+        let Go::Pane(opened) = &mut go;
+        if self.model.opened_pane(opened).is_none()
+            && let Opened::File { path, page } = opened
+        {
+            *page = self.draws_as_page(path);
+            // Gone since: said, not an empty viewer.
+            if let Some(why) = crate::viewer::open_refusal(path) {
+                self.error = Some(why.into());
+                cx.notify();
+                return true;
+            }
+        }
+        self.dispatch(Action::CallGo { go }, self.input, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
+    pub(crate) fn draws_as_page(&self, path: &str) -> bool {
+        ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)
+            && self.web.running()
+            && ottospace_core::model::web::address(path).is_some()
+            && crate::collect::read_plain(std::path::Path::new(path), crate::web::MAX_PAGE).is_some()
     }
 
     /// The user's `act` on task `id`'s summary row.

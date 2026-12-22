@@ -34090,6 +34090,74 @@ fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
     assert_eq!(keys(&otto), true, "the keyboard stays");
 }
 
+/// A call that opened a pane (`open_file`) is a row of its own among other calls: the user's click
+/// opens its pane, goes to it while it is there, and opens it again once closed. In the web bundle
+/// too (`OTTOSPACE_E2E_WEB_BIN`; without it, this build alone), where an HTML file is a page.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_a_call_opened_opens_again_from_its_row() {
+    let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
+    for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
+        let name = if bin.is_some() { "reopen-web" } else { "reopen" };
+        let dir = support::temp(&format!("ottospace-e2e-{name}-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::fs::canonicalize(&dir).unwrap().join("made-up.html");
+        std::fs::write(&file, "<p>A made-up report.</p>").unwrap();
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130008";
+        let line = |kind: &str, content: Value| {
+            json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
+                .to_string()
+        };
+        let call = |id: &str, tool: &str, input: Value| {
+            let end = json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": "made-up"});
+            let start = json!({"type": "tool_use", "id": id, "name": tool, "input": input});
+            [line("assistant", start), line("user", end)].join("\n")
+        };
+        let turn = [
+            call("toolu_a", "Bash", json!({"command": "ls"})),
+            call("toolu_b", "mcp__ottospace_task__open_file", json!({"path": file})),
+            call("toolu_c", "Bash", json!({"command": "pwd"})),
+            json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+        ]
+        .join("\n");
+        let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
+        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let otto = match &bin {
+            Some(bin) => launch_web(bin, name, &env_refs),
+            None => launch_env(name, &env),
+        };
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.call(json!({"cmd": "task_new", "line": "show the report >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(1);
+        // Three rows: one group of the three would draw none.
+        let rows =
+            otto.wait_for("the calls' rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 3));
+        let row = rows[1].0.clone();
+        let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+        let shown = |o: &Otto| -> Vec<Value> {
+            let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+            let kind = if bin.is_some() { "web" } else { "file" };
+            panes.into_iter().filter(|p| p["kind"]["type"] == kind).map(|p| p["id"].clone()).collect()
+        };
+        otto.click(middle(otto.control(&row)), 1);
+        assert!(shown(&otto).is_empty(), "a client's click");
+        otto.user_click(middle(otto.control(&row)));
+        let first = otto.wait_for("its pane", |o| Some(shown(o)).filter(|p| p.len() == 1));
+        // Still there: no second one.
+        otto.user_click(middle(otto.control(&row)));
+        otto.wait_for("its pane focused", |o| {
+            (o.call(json!({"cmd": "state"}))["state"]["focused"] == first[0]).then_some(())
+        });
+        assert_eq!(shown(&otto), first);
+        // Closed, then opened again.
+        otto.call(json!({"cmd": "close", "pane": first[0]}));
+        otto.wait_for("it closed", |o| shown(o).is_empty().then_some(()));
+        otto.user_click(middle(otto.control(&row)));
+        otto.wait_for("its pane again", |o| (shown(o).len() == 1).then_some(()));
+    }
+}
+
 /// An agent's `agent_memory` calls in its transcript: each a quiet row of its own, a save's and a
 /// forget's, never their words in the state. Its Agents row's Memory opens its memory's file.
 #[test]

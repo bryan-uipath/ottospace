@@ -325,6 +325,9 @@ impl Model {
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
         {
+            if !was.is_empty() && !url.is_empty() {
+                self.agent.landed.entry(pane).or_insert_with(|| (was.clone(), url.clone()));
+            }
             *was = url;
         }
     }
@@ -433,10 +436,7 @@ impl Model {
 
     /// The pane showing `page`: one on show first. Not a closing workspace's.
     pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
-        let on = |p: &&super::Pane| matches!(&p.kind, Kind::Page { page: of } if of == page) && !self.in_closing(p.id);
-        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-        let shown = self.shown_panes();
-        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+        self.pane_where(|p| matches!(&p.kind, Kind::Page { page: of } if of == page))
     }
 
     /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
@@ -522,10 +522,12 @@ impl Model {
 
     /// The web pane whose address passes `on`: one on show first. Not a closing workspace's.
     pub(crate) fn web_pane(&self, on: impl Fn(&str) -> bool) -> Option<PaneId> {
-        let open: Vec<PaneId> = (self.panes.iter())
-            .filter(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)) && !self.in_closing(p.id))
-            .map(|p| p.id)
-            .collect();
+        self.pane_where(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)))
+    }
+
+    /// The pane that passes `on`: one on show first. Not a closing workspace's.
+    pub(crate) fn pane_where(&self, on: impl Fn(&super::Pane) -> bool) -> Option<PaneId> {
+        let open: Vec<PaneId> = self.panes.iter().filter(|p| on(p) && !self.in_closing(p.id)).map(|p| p.id).collect();
         let shown = self.shown_panes();
         open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
     }

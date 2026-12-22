@@ -961,6 +961,8 @@ impl Workspace {
             if let Some(message) = chat_page::message_row(&self.model, subject, item) {
                 (message.who, message.colour, message.status).hash(&mut hasher);
             }
+            // A call's row says how what it leads to stands.
+            self.model.call_link(item, None).hash(&mut hasher);
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
@@ -1064,6 +1066,11 @@ impl Workspace {
                 let message = |item| chat_page::message_row(&self.model, subject, item);
                 let mut messages: Vec<_> = transcript.items().filter_map(message).collect();
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
+                // Each call whose row leads somewhere.
+                let row = |item: &ottospace_core::transcript::Item| {
+                    Some((item.id, self.model.call_link(item, repo.as_deref())?))
+                };
+                let links: Vec<_> = transcript.items().filter_map(row).collect();
                 for row in &mut rows {
                     // An agent's message, sent or received: its row is the message.
                     let id = row_id(row);
@@ -1073,6 +1080,7 @@ impl Workspace {
                     if let Row::Call(call) = row {
                         let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
                         call.proof = proof.map(|(_, proof)| proof.clone());
+                        call.link = links.iter().find(|(id, _)| *id == call.id).map(|(_, row)| row.clone());
                     }
                 }
                 rows
@@ -1686,6 +1694,7 @@ impl Workspace {
                 Some(row) => {
                     self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                 }
+                None if self.call_go(subject, id, window, cx) => {}
                 None => self.toggle_row(subject, id, cx),
             },
             Ask::Link { id, n, rev, cmd } => {
