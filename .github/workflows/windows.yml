@@ -8,7 +8,7 @@ name: Windows
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   workflow_dispatch:
 
 permissions:
@@ -116,7 +116,7 @@ jobs:
         with:
           name: worker-window
           path: shots
-      # The download (docs/development.md, "The worker on Windows"): both programs side by side,
+      # The download (DEVELOPMENT.md, "The worker on Windows"): both programs side by side,
       # the window finds the worker beside it. Unsigned. The C runtime linked in: a PC without the
       # Visual C++ Redistributable runs them too (`--target`: the flag not on build scripts and macros).
       - name: Package
@@ -163,7 +163,7 @@ jobs:
           TAG: worker-windows-latest
         run: |
           set -euo pipefail
-          notes="The remote worker for Windows, built from main at $GITHUB_SHA: unzip, run ottospace-worker-window.exe. Unsigned. See docs/development.md (The worker on Windows)."
+          notes="The remote worker for Windows, built from main at $GITHUB_SHA: unzip, run ottospace-worker-window.exe. Unsigned. See DEVELOPMENT.md (The worker on Windows)."
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Only a commit ahead of the published one (or a re-run of it) replaces it; after a
             # rewrite of main, only main's tip.

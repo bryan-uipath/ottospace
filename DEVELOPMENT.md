@@ -1,7 +1,7 @@
 # Developing ottospace
 
-Front page: [README](../README.md). What the app does: [reference.md](reference.md).
-Architecture rules and the test loops in full: [AGENTS.md](../AGENTS.md).
+Front page: [README](README.md). What the app does: [reference.md](docs/reference.md).
+How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). The rules and the test loops in full: [AGENTS.md](AGENTS.md).
 
 ## Build from source
 
@@ -9,7 +9,7 @@ Requirements:
 
 - macOS 15 or later.
 - Rust 1.100 or later: `rust-version` checks rustc; Cargo before 1.100 ignores the dependency cooldown.
-- The two permissions in [the reference](reference.md#requirements-and-permissions).
+- The two permissions in [the reference](docs/reference.md#requirements-and-permissions).
 - Xcode 26 (Swift 6.2) for Parakeet: its first build fetches FluidAudio (pinned in
   `crates/ottospace-mac/swift/listen/Package.resolved`) and a 94 MB binary it never links. An older
   Swift builds without Parakeet.
@@ -96,7 +96,7 @@ sets `OTTOSPACE_E2E`, which turns window hosting off, so tests never touch your 
 
 ### When an e2e test fails or is flaky
 
-Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
+Design: [docs/ai/e2e-reliability.md](docs/ai/e2e-reliability.md).
 
 - In a test run, a reply that carries the state waits until a frame has drawn what the request
   did, so its `bounds` are never of the layout before. `frame` in the state has the numbers.
@@ -284,12 +284,12 @@ isolate list costs. Also try `--changes`, `--tasks`, `--agents` and `--skills`.
   falls behind or misses echoes, repeat under lighter load before comparing tails.
 * A fast render can still arrive late. For web fields check DOM to animation callback,
   callback to Chromium paint, then the wait for GPUI. A page acknowledgement alone
-  cannot identify the displayed pixels. See the [investigation](ai/typing-latency.md).
-* If captured echoes lag despite fast renders, run the [paired Metal probe](ai/typing-latency.md#comparing-display-sync)
+  cannot identify the displayed pixels. See the [investigation](docs/ai/typing-latency.md).
+* If captured echoes lag despite fast renders, run the [paired Metal probe](docs/ai/typing-latency.md#comparing-display-sync)
   in both orders. It isolates presentation with a simple color change. Compare it
-  against its own baseline, separately from the [loaded app results](ai/typing-latency.md#display-sync-under-load).
+  against its own baseline, separately from the [loaded app results](docs/ai/typing-latency.md#display-sync-under-load).
 
-For a regression in everyday use, compare [log batches](reference.md#the-log) across
+For a regression in everyday use, compare [log batches](docs/reference.md#the-log) across
 builds. Group `typing_frames` by surface and check sample counts and missing timestamps
 alongside p95. The next frame can contain unrelated animation. Use `workspace_frames`
 by sidebar to see if layout or another stage grew on the slowest frame. The stage
@@ -302,20 +302,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 
 ## Crates
 
-| Path | Role |
-|---|---|
-| `crates/ottospace-core` | State and rules: `Model::update(Envelope { action, origin }) -> Vec<Effect>`. Split tree, key encoding. No I/O |
-| `crates/ottospace-mac` | macOS calls: AX window control, SCK lookup, display geometry, HID clicks, crash recovery |
-| `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
-| `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events. Not wired into the app yet. See `docs/ai/agent-runners.md` |
-| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
-| `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; not wired into the app yet. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; `ottospace-worker` runs on it. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
-| `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
-| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
-| `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
-| `docs/` | Design notes |
+What each crate does and may use: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## CI
 
@@ -389,7 +376,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/pages.yml`, on pushes to `main` that change `site/`: deploys `site/` to
   GitHub Pages. Pages must be on for the repository, with GitHub Actions as its source.
 
-What each job runs, and what is not in CI: [AGENTS.md](../AGENTS.md).
+What each job runs, and what is not in CI: [AGENTS.md](AGENTS.md).
 
 ## The worker on Windows
 
@@ -404,7 +391,7 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    the network the PC shares with it (Wi-Fi, or a tailnet), Copy the address under it, then Pair a
    worker…. On the PC: type the address, Pair. Type the code the PC shows on the Mac, ↵; when both
    show the same six digits, Allow on the PC, then Pair on the Mac
-   ([the reference](reference.md#machines)).
+   ([the reference](docs/reference.md#machines)).
 4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
    folder the Mac's tasks may work in.
 
