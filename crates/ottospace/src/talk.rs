@@ -1143,8 +1143,8 @@ impl Workspace {
         // Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(subject, cx);
         let done = finish.pop_if(|_| self.model.finish(subject).is_some_and(|b| b.done));
-        // The agent goes on, its rail item with it.
-        let close = self.drawer_collapse("talk:talk-close", cx);
+        // The drawer's own arrows: none in a pane, as the page's header (`HeadView::drawer`).
+        let drawer = self.model.talk_pane(subject).is_none();
         // One line, the rest on hover with the facts.
         let tip: gpui::SharedString = match facts.is_empty() {
             true => title.clone().into(),
@@ -1175,8 +1175,8 @@ impl Workspace {
                     .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
-            .child(self.drawer_pull_button(cx))
-            .child(close);
+            .children(drawer.then(|| self.drawer_pull_button(cx)))
+            .children(drawer.then(|| self.drawer_collapse("talk:talk-close", cx)));
         let prompt = prompt.map(|prompt| {
             let line = div().flex_1().min_w_0().truncate().child(prompt);
             div()
@@ -1250,6 +1250,7 @@ impl Workspace {
             .on_click(Self::in_drawer(Action::TalkBack, cx));
         let muted = |text: String| div().flex_none().text_color(rgb(theme::MUTED)).child(text);
         let kind = div().id("talk-title").flex_1().min_w_0().text_sm().truncate().child(face.kind.clone());
+        let drawer = self.model.talk_pane(subject).is_none();
         let title_row = div()
             .h(px(28.))
             .flex()
@@ -1258,8 +1259,8 @@ impl Workspace {
             .child(back)
             .child(muted("›".into()))
             .child(kind)
-            .child(self.drawer_pull_button(cx))
-            .child(self.drawer_collapse("talk:talk-close", cx));
+            .children(drawer.then(|| self.drawer_pull_button(cx)))
+            .children(drawer.then(|| self.drawer_collapse("talk:talk-close", cx)));
         let task = div().flex_1().min_w_0().truncate().child(format!("Task: {}", face.about));
         let task = div().h(px(18.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(task);
         let status = transcript.and_then(|t| t.sub_status(&face.id)).unwrap_or_default();

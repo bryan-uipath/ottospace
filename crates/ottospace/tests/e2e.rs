@@ -4669,7 +4669,9 @@ esac
         otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
     assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
     assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
-    // Its row folds it, the user's click alone.
+    // Its row folds it, the user's click alone; first in the scroll, which stays at its foot.
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": body[0] + body[2] / 2., "y": body[1] + body[3] / 2., "dy": 3000., "precise": true, "as": "user"}));
     let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
     otto.click(at(fold, 0.5, 0.5), 1);
     assert_eq!(page(&otto)["dispatched"]["open"], true);
@@ -16962,7 +16964,7 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
         assert!(reply["ok"] == false && error.contains(part), "{reply} has no {part:?}");
     };
     let last = format!("127.0.0.1:{port}");
-    refused(go("http://10.0.0.1/"), "not on the internet or this Mac");
+    refused(go("http://10.0.0.1/"), "on the local network");
     // The setting off, as the user saves it: this Mac is refused as the local network is.
     let mut settings: Value =
         serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
@@ -16973,8 +16975,8 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     otto.wait_for("the setting applied", |o| {
         (o.call(json!({"cmd": "state"}))["tasks_progress"]["view"] == "project").then_some(())
     });
-    refused(go(&format!("http://127.0.0.1:{port}/off")), "this Mac or the local network");
-    refused(go(&format!("http://localhost:{port}/off")), "this Mac or the local network");
+    refused(go(&format!("http://127.0.0.1:{port}/off")), "not on the internet");
+    refused(go(&format!("http://localhost:{port}/off")), "not on the internet");
     std::thread::sleep(Duration::from_millis(500));
     let pages: Vec<String> =
         seen.lock().unwrap().iter().filter(|p| *p != "/favicon.ico" && !p.starts_with("/loaded")).cloned().collect();
@@ -18631,10 +18633,13 @@ fn said(words: &str) -> String {
     )
 }
 
-/// The drawer's stopped page (`state.page_stops`, pane null), once there is one.
+/// The open conversation's stopped page (`state.page_stops`), once there is one: its pane's, or
+/// the drawer's (pane null).
 fn talk_stop(o: &Otto) -> Option<Value> {
-    let stops = o.call(json!({"cmd": "state"}))["page_stops"].clone();
-    stops.as_array()?.iter().find(|stop| stop["pane"].is_null()).cloned()
+    let state = o.call(json!({"cmd": "state"}));
+    let panes = state["state"]["panes"].as_array()?;
+    let talks = |id: &Value| panes.iter().any(|p| p["id"] == *id && p["kind"]["type"] == "conversation");
+    state["page_stops"].as_array()?.iter().find(|stop| stop["pane"].is_null() || talks(&stop["pane"])).cloned()
 }
 
 /// The `page_stopped` lines of the event log in `root`'s home.
@@ -18662,6 +18667,9 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["drawer"]["page"]["ready"], false, "it never ran");
     assert!(otto.control_opt("page-reload:talk").is_none(), "no Reload: it would stop again");
+    // Its header is the native one: in a pane, without the drawer's arrows.
+    let arrows = ["talk:talk-wide", "talk:talk-close"].map(|id| otto.control_opt(id));
+    assert_eq!(arrows, [None, None], "a pane is no drawer");
     // The stop in the transcript's place; the native composer stays, the user's to type in.
     otto.wait_for("the native composer", |o| o.control_opt("talk:chat-btw"));
     let lines = stopped_lines(&root);
@@ -19025,7 +19033,7 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     let draft = |o: &Otto| now(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     let foot = otto.wait_for("the ghost", |o| Some(page_foot(o)).filter(|f| f["ghost"] == true));
-    assert_eq!(foot["brief"], json!({"state": "ready", "open": true, "needs": true}), "{foot}");
+    assert_eq!(foot["brief"], json!({"state": "ready", "open": true, "needs": true, "shelf": null}), "{foot}");
     // ⇥ takes the ghost text; emptied, it shows again.
     page_field(&otto);
     otto.user_key("tab");
@@ -19433,8 +19441,9 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
     wheel(3000.);
     otto.user_click([body[0] + 16., page_top(&otto, body) + 40.]);
     wheel(-3000.);
-    let composer = otto.control("talk:composer");
-    let end = [composer[0] + composer[2] - 16., composer[1] - 30.];
+    // Over the brief's row, which is over the composer.
+    let foot = otto.control("talk:brief-refresh");
+    let end = [body[0] + body[2] - 40., foot[1] - 30.];
     for action in ["down", "up"] {
         let shift =
             json!({"cmd": "mouse", "action": action, "x": end[0], "y": end[1], "modifiers": ["shift"], "as": "user"});
