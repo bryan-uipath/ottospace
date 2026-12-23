@@ -7057,8 +7057,8 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
 }
 
-/// The sidebar, zoom-out and the drawer's width each play once a toggle, by the clock's own log: no restart, no cut, none
-/// for a pin or an unpin. Under Reduce Motion none starts.
+/// The sidebar, zoom-out and the drawer's width each play once a toggle, by the clock's own log: no
+/// restart, no cut, none for a pin or an unpin. Under Reduce Motion none starts.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn each_slide_plays_once_a_toggle() {
@@ -7090,11 +7090,15 @@ fn each_slide_plays_once_a_toggle() {
         ["left_slide", "zoom", "drawer_width"].map(|anim| otto.motions(anim))
     };
     let [left, zoom, drawer] = toggles(&Otto::launch("slides-once"), "end");
-    assert_eq!((left, zoom), (["start", "end"].repeat(2), ["start", "end"].repeat(2)));
+    let twice = ["start", "end", "start", "end"];
+    assert_eq!(left, twice);
+    assert_eq!(zoom, twice);
     assert_eq!(drawer, ["start", "end"]);
     let calm = Otto::launch_with("slides-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
     let [left, zoom, drawer] = toggles(&calm, "gave_up");
-    assert_eq!((left, zoom, drawer), (vec!["gave_up"; 2], vec!["gave_up"; 2], vec!["gave_up"]));
+    assert_eq!(left, ["gave_up"; 2]);
+    assert_eq!(zoom, ["gave_up"; 2]);
+    assert_eq!(drawer, ["gave_up"]);
 }
 
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
