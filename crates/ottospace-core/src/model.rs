@@ -5845,6 +5845,10 @@ pub enum Effect {
         path: String,
         sets: Vec<(crate::front::Field, Option<String>)>,
     },
+    /// Diff view `pane`'s change read again, its line at the top kept there (`gw`).
+    DiffAgain {
+        pane: PaneId,
+    },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
@@ -7195,6 +7199,11 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
+    /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
+    #[serde(skip)]
+    pub(crate) ignore_whitespace: bool,
+    #[serde(skip)]
+    pub(crate) whitespace_turned: Option<bool>,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7572,6 +7581,8 @@ impl Default for Model {
             buffers: Default::default(),
             vim: false,
             relative_numbers: false,
+            ignore_whitespace: false,
+            whitespace_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -16268,6 +16279,7 @@ impl Model {
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
+            self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16304,6 +16316,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
+        self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());

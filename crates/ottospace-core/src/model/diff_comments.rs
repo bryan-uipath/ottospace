@@ -148,7 +148,7 @@ pub fn anchor_alone(quote: &[String], rows: &[String]) -> Option<[u32; 2]> {
 }
 
 /// A row as a comment quotes it: at most a comment's length.
-fn quoted(row: &str) -> String {
+pub fn quoted(row: &str) -> String {
     row.chars().take(MAX_COMMENT).collect()
 }
 
@@ -831,7 +831,9 @@ impl Model {
     /// (while discarded, or while one was written).
     pub(crate) fn comments_anchor_all(&self, effects: &mut Vec<Effect>) {
         for (&pane, view) in &self.viewers {
-            if view.selectable() && self.anchors(pane) {
+            // Also a diff with no rows: its comments may be on white space it hides.
+            let hides = view.diff && view.read == crate::viewer::Read::NoChange;
+            if (view.selectable() || hides) && self.anchors(pane) {
                 effects.push(Effect::CommentsAnchor { pane });
             }
         }
