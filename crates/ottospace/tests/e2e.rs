@@ -7187,6 +7187,51 @@ fn each_slide_plays_once_a_toggle() {
     assert_eq!(drawer, ["gave_up"]);
 }
 
+/// A pane opened or closed slides the edge once, each at its final size from the first frame; a resize,
+/// a swap or another tab slides nothing. Under Reduce Motion it is at once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_opened_or_closed_slides_its_edge_once() {
+    let otto = Otto::launch("pane-slide");
+    let ended = |o: &Otto, times: usize| {
+        o.wait_for("the edge at rest", |o| {
+            (o.motions("pane_slide").iter().filter(|phase| *phase == "end").count() == times).then_some(())
+        });
+    };
+    // A terminal takes its columns as it is painted: the state says them a frame later.
+    let wide = |o: &Otto| {
+        o.drawn();
+        o.call(json!({"cmd": "state"}))["terminals"]["1"]["cols"].as_u64()
+    };
+    otto.call(json!({"cmd": "split"}));
+    let whole = wide(&otto);
+    assert_eq!(otto.motions("pane_slide"), Vec::<String>::new(), "a tab's first pane has no edge to slide");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let half = wide(&otto);
+    assert!(half < whole, "wrapped at its new width at once: {half:?} of {whole:?}");
+    ended(&otto, 1);
+    otto.call(json!({"cmd": "split", "axis": "down"}));
+    ended(&otto, 2);
+    // Another tab (a task's own, with no pane), and back.
+    let active = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    let here = active(&otto);
+    otto.call(json!({"cmd": "task_new", "line": "write docs"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
+    otto.drawn();
+    assert_ne!(active(&otto), here);
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.drawn();
+    assert_eq!(otto.motions("pane_slide").len(), 4, "another tab slides nothing");
+    otto.call(json!({"cmd": "close", "pane": 1}));
+    ended(&otto, 3);
+    assert_eq!(otto.motions("pane_slide"), ["start", "end"].repeat(3));
+
+    let calm = Otto::launch_with("pane-slide-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
+    calm.call(json!({"cmd": "split"}));
+    calm.call(json!({"cmd": "split", "axis": "right"}));
+    calm.wait_for("no slide", |o| (o.motions("pane_slide") == ["gave_up"]).then_some(()));
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
