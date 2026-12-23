@@ -16,6 +16,7 @@ use gpui::{
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
+use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
 use ottospace_core::model::{Kind, PaneId, chat};
@@ -108,6 +109,8 @@ pub(crate) struct Sent {
     head: String,
     /// The permission card's JSON as sent (`CardView`).
     card: String,
+    /// The first push of the card on show, and the card: drawn once that push is.
+    carded: (u64, Option<crate::conversation::Seen>),
     /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
     pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
@@ -209,6 +212,11 @@ impl Sent {
     /// The page drew this conversation's view.
     fn shown(&self) -> bool {
         self.ready && self.painted >= self.began && self.painted > 0
+    }
+
+    /// The card on show, once the page said it drew it: a key answers only a card the user can see.
+    pub(crate) fn drawn_card(&self) -> Option<&crate::conversation::Seen> {
+        self.carded.1.as_ref().filter(|_| self.drawn >= self.carded.0)
     }
 
     /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
@@ -371,6 +379,7 @@ fn row_id(row: &Row) -> u64 {
         Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
         Row::Message(message) => message.id,
+        Row::Board { id, .. } | Row::Rule { id, .. } => *id,
     }
 }
 
@@ -572,15 +581,15 @@ impl Workspace {
         self.web.running()
     }
 
-    /// The conversation the drawer draws natively now, if the page should show it.
+    /// The conversation the drawer draws natively now, if the page should show it: a call's picked tab.
     pub(crate) fn chat_page_subject(&self) -> Option<Subject> {
-        let subject = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone())?;
+        let subject = self.model.talk_lane()?;
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
     /// The conversation the page holds, warm while the drawer is closed: the drawer's, open or not.
     pub(crate) fn chat_page_held(&self) -> Option<Subject> {
-        let subject = self.model.talk.as_ref().map(|talk| talk.task.clone())?;
+        let subject = self.model.lane(&self.model.talk.as_ref()?.task);
         (self.chat_page_on() && self.is_native(&subject)).then_some(subject)
     }
 
@@ -647,7 +656,7 @@ impl Workspace {
         }
         let held = self.chat_page_held();
         let read: Vec<Subject> = self.model.talks_kept_read().into_iter().map(|(subject, ..)| subject).collect();
-        let kept = self.model.talks_kept().into_iter();
+        let kept = self.model.talks_kept().into_iter().map(|(pane, subject)| (pane, self.model.lane(&subject)));
         // Read only while sessions are (`session_dirs`): else a page that never fills.
         let reads = crate::config::session_dirs().is_some();
         let drawn = |subject: &Subject| self.is_native(subject) || (reads && read.contains(subject));
@@ -809,17 +818,21 @@ impl Workspace {
             return None;
         }
         let (t, chat) = self.page_transcript(subject)?;
-        let title = match subject {
+        // A call's tabs keep their task's title and buttons, without its line: the board is under it.
+        let place = &self.model.hosted(subject);
+        let lanes = self.model.lanes(place);
+        let title = match place {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
             Subject::Session { runner, id } => self.model.session_title(runner, id),
         };
-        let (title, prompt) = self.head_name(subject, &title);
+        let (title, prompt) = self.head_name(place, &title);
+        let prompt = prompt.filter(|_| lanes.is_empty());
         let line = self.agent_line(subject);
         // Not its running time: the line shows it, and a tip that changes each second is a push each second.
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
         let tip = [vec![prompt.clone().unwrap_or_else(|| title.clone())], facts].concat().join("\n");
-        let badge = self.mono_of(subject).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
+        let badge = self.mono_of(place).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
         let mut controls = Vec::new();
         let control = |id, label: &str, kbd, tip: String, look| Control { id, label: label.into(), kbd, tip, look };
         if let Subject::Session { runner, id } = subject
@@ -828,25 +841,43 @@ impl Workspace {
             controls.push(control("talk-adopt", "Track", None, "Track as a task".into(), ControlLook::Plain));
             controls.push(control("talk-hide", "Hide", None, "Until it asks again".into(), ControlLook::Plain));
         }
-        let buttons = self.model.finish(subject).filter(|_| subject.task().is_some());
+        let buttons = self.model.finish(place).filter(|_| subject.task().is_some());
         if buttons.is_some_and(|b| b.snooze) {
             let tip = crate::finish::SNOOZE_TIP.into();
             controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));
         }
         // Stop while a turn runs (esc), as the native header's.
-        let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
+        if self.model.call_stops(subject).is_some() {
+            let tip = "Stop every agent in the call".into();
+            controls.push(control("call-stop", "Stop", None, tip, ControlLook::Stop));
+        }
+        let open = self.model.talk_addressed().as_ref() == Some(subject);
         if open && self.model.composer_button() == Some(chat::Primary::Stop) {
             let tip = "Stop this turn; the session goes on (esc)".into();
             controls.push(control("chat-stop", "Stop", Some("esc"), tip, ControlLook::Stop));
         }
-        if let (Some(id), true) = (subject.task(), buttons.is_some_and(|b| b.done)) {
+        if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
             controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
         }
         // To the second: its times and shares move once a second, so the head does too.
         let now = crate::now_ms() / 1000 * 1000;
         let collapsed = self.model.dial_collapsed(subject);
+        let mut readout = chat_page::readout(t, now, self.model.watched_ended(subject));
+        // The mediator waits: what a member does, or asks. `bob: cargo test -p auth`.
+        if let Some((of, name)) = self.model.call_at_work(subject)
+            && let Some((t, _)) = self.page_transcript(&of)
+        {
+            let theirs = chat_page::readout(t, now, None);
+            let status = chat_page::StatusLine {
+                text: format!("{name}: {}", theirs.status.text),
+                key: format!("{name}:{}", theirs.status.key),
+                ..theirs.status
+            };
+            (readout.state, readout.dots, readout.status) = (theirs.state, theirs.dots, status);
+        }
         Some(chat_page::Head {
-            readout: chat_page::readout(t, now, self.model.watched_ended(subject)),
+            readout,
+            lanes,
             badge,
             title,
             prompt,
@@ -884,11 +915,12 @@ impl Workspace {
     /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
     /// parts, decided as it decides them; the queue and the brief, the core's. A kept pane's
     /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
+    /// `subject`: who it writes to (`Model::addressed`), the shown conversation's agent but for a call's card.
     fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
         let talk = host == ChatHost::Talk;
         let chat = if talk {
-            self.model.chat(subject).filter(|_| self.chat_page_foots(subject))?
+            self.model.chat(subject).filter(|_| self.chat_page_foots(&self.model.lane(&self.model.hosted(subject))))?
         } else {
             self.page_transcript(subject)?.1?
         };
@@ -935,6 +967,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let to = self.model.addressed_words(subject);
         Some(chat_page::Foot {
             draft,
             placeholder: placeholder.to_string(),
@@ -946,10 +979,14 @@ impl Workspace {
             brief,
             handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
-            model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
+            // To everyone: no one model is its.
+            model: fact("Model")
+                .filter(|_| self.model.everyone(subject).is_none())
+                .map(|on| self.model.model_chip(subject, &on)),
             switch: talk && self.model.talk_switch(subject),
-            effort: self.model.effort_chip(subject).filter(|_| talk),
+            effort: self.model.effort_chip(subject).filter(|_| talk && self.model.everyone(subject).is_none()),
             picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
+            to,
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -1008,6 +1045,7 @@ impl Workspace {
             self.model.can_deny_note(subject),
             self.repo_of(subject).as_deref(),
         )
+        .map(|card| chat_page::CardView { who: self.model.asker(subject), ..card })
     }
 
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,
@@ -1034,6 +1072,9 @@ impl Workspace {
         }
         // One that waits is docked, not a row (`held_at_foot`).
         chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
+        // A call's board: its posts, its clock.
+        subject.task().and_then(|task| self.model.call_board(task)).hash(&mut hasher);
+        look.is_some_and(|look| look.opened(BOARD)).hash(&mut hasher);
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
@@ -1072,26 +1113,29 @@ impl Workspace {
         // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
         let quiet =
             host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
-        let foot = self.chat_page_foot(host, subject);
+        // Whose composer and card dock: a call's member that asks shows on every tab.
+        let to = &self.model.addressed(&self.model.hosted(subject));
+        let foot = self.chat_page_foot(host, to);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let head = self.chat_page_head(host, subject);
         let head_json = serde_json::to_value(&head).unwrap_or(Value::Null);
         let head_text = head_json.to_string();
         let talk = host == ChatHost::Talk;
-        let card = self.chat_page_card(subject, foot.is_some(), talk);
+        let card = self.chat_page_card(to, foot.is_some(), talk);
         let card_json = serde_json::to_value(&card).unwrap_or(Value::Null);
         let ask = self
             .model
-            .chat(subject)
+            .chat(to)
             .filter(|_| foot.is_some())
             .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed && talk)))
             .map(|ask| chat_page::AskView {
-                proof: subject.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
+                proof: to.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
+                who: self.model.asker(to),
                 ..ask
             });
         let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
-        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
+        let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, to));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.
@@ -1157,6 +1201,7 @@ impl Workspace {
                     |item: &&ottospace_core::transcript::Item| chat_page::held_at_foot(&self.model, subject, item);
                 let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
                 rows.retain(|row| !held.contains(&row_id(row)));
+                self.model.lane_rows(subject, look.is_some_and(|look| look.opened(BOARD)), &mut rows);
                 rows
             }
         };
@@ -1237,7 +1282,7 @@ impl Workspace {
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
         // No composer (a kept pane's page): the page forgets them all, so they are sent again with one.
-        let images = match chat {
+        let images = match self.model.chat(to).filter(|_| chat.is_some()) {
             Some(chat) if !foot_json.is_null() => &chat.images[..],
             _ => &[][..],
         };
@@ -1272,6 +1317,11 @@ impl Workspace {
         if sent.asks != asks_text {
             patch["asks"] = asks_json;
             sent.asks = asks_text;
+        }
+        let card = view.card.as_ref().map(|c| (c.by.clone(), c.run, c.ticket));
+        let card = card.or_else(|| view.ask.as_ref().map(|a| (a.by.clone(), a.run, a.ticket)));
+        if sent.carded.1 != card {
+            sent.carded = (sent.serial, card);
         }
         if sent.card != card_text {
             patch["card"] = card_json;
@@ -1382,6 +1432,18 @@ impl Workspace {
                     })
                     .collect();
                 value["pics"] = json!(pics);
+            }
+            // Each post's words as a reply's: their links numbered over the whole board.
+            Row::Board { id, board, .. } => {
+                let mut targets = Vec::new();
+                for (n, post) in board.posts.iter().enumerate() {
+                    let blocks = markdown::parse(&post.text, None);
+                    value["posts"][n]["blocks"] = blocks_json(&blocks, &mut targets, &|_| None);
+                    // The page shows its start, and Show all.
+                    value["posts"][n]["long"] = json!(post.text.len() > 900 || post.text.lines().count() > 12);
+                    value["posts"][n].as_object_mut().map(|post| post.remove("text"));
+                }
+                links.insert(*id, targets);
             }
             // Whether each look's picture is read: the row is drawn again as it comes (`new_looks`).
             Row::Uses { looks, .. } => {
@@ -1695,7 +1757,7 @@ impl Workspace {
             let head_press = serde_json::from_str::<Value>(&message).is_ok_and(|m| m["t"] == "head");
             let was_kept = head_press.then(|| self.drawer.page.borrow_mut().kept_head.take()).flatten();
             // Done still on offer (not while its agent stops).
-            let done = self.model.finish(&subject).is_some_and(|buttons| buttons.done);
+            let done = self.model.finish(&self.model.hosted(&subject)).is_some_and(|buttons| buttons.done);
             let asked = match (asked, was_kept.filter(|_| done)) {
                 (Err(_), Some(head)) => {
                     let view = View { head: Some(head), ..View::default() };
@@ -1834,8 +1896,10 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let task = subject.task();
-        let byte = |this: &Self, at: usize| this.model.chat(subject).map_or(0, |chat| chat.draft.byte(at));
+        // Its composer, card and what docks on them: whom it writes to (a call's member that asks).
+        let to = self.model.addressed(&self.model.hosted(subject));
+        let task = to.task();
+        let byte = |this: &Self, at: usize| this.model.chat(&to).map_or(0, |chat| chat.draft.byte(at));
         match ask {
             Ask::Ready => {}
             Ask::Group(id) => {
@@ -1897,8 +1961,8 @@ impl Workspace {
             }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
-            Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
-            Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
+            Ask::Model => self.open_row_menu(MenuOf::Model(to.clone()), false, window, cx),
+            Ask::Effort => self.open_row_menu(MenuOf::Effort(to.clone()), false, window, cx),
             Ask::StartPick(pick) => {
                 if let Some(id) = task {
                     self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
@@ -1916,7 +1980,7 @@ impl Workspace {
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
             Ask::Unread => {
-                let look = self.drawer.looks.entry(subject.clone()).or_default();
+                let look = self.drawer.looks.entry(to.clone()).or_default();
                 look.unread = !look.unread;
             }
             Ask::Picture { id, n, cmd } => {
@@ -2029,24 +2093,26 @@ impl Workspace {
             Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
-            Ask::Card { ticket, act } => {
+            // Of an earlier run of its agent: that card is gone, this ticket another's.
+            Ask::Card { of, run, .. } | Ask::Question { of, run, .. } if !self.model.runs_as(&of, run) => {}
+            Ask::Card { of, ticket, act, .. } => {
                 let action = match act {
-                    CardAct::Allow => Action::TalkAnswer { allow: true, ticket },
-                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { allow: false, ticket },
-                    CardAct::All => Action::TalkExpand { ticket },
+                    CardAct::Allow => Action::TalkAnswer { of, allow: true, ticket },
+                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { of, allow: false, ticket },
+                    CardAct::All => Action::TalkExpand { of, ticket },
                     CardAct::Note => {
                         // Its words are typed: the keyboard to the drawer first.
                         self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                        Action::TalkDenyNote
+                        Action::TalkDenyNote { of, ticket }
                     }
                 };
                 drop(self.dispatch(action, Origin::User, window, cx));
             }
             // A question card's control as its key: the core refuses it if another card is first.
-            Ask::Question { ticket, act } => {
+            Ask::Question { of, ticket, act, .. } => {
                 // Its "Other…" words are typed: the keyboard to the drawer first.
                 self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                drop(self.dispatch(Action::TalkAsk { ticket, act }, Origin::User, window, cx));
+                drop(self.dispatch(Action::TalkAsk { of, ticket, act }, Origin::User, window, cx));
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
@@ -2115,6 +2181,14 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "working": view.working.as_ref().is_some_and(|working| !working.waits),
             // Its turn over, a background task runs; never the task's words.
             "waiting": view.working.as_ref().is_some_and(|working| working.waits),
+            // A call's board: open, its posts numbered and not; never a word.
+            "board": view.rows.iter().find_map(|row| match row {
+                Row::Board { open, board, .. } => {
+                    let said = board.posts.iter().filter(|post| post.n.is_some()).count();
+                    Some(json!({ "open": open, "posts": said, "others": board.posts.len() - said }))
+                }
+                _ => None,
+            }),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
@@ -2145,6 +2219,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
+            // Whom a call's composer writes to: said, by its member's name.
+            "to": foot.to.is_some(),
             "mic": foot.mic,
             "comment": foot.comment,
             "comments": foot.comments.len(),
@@ -2185,6 +2261,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "context": head.readout.context.as_ref().map(|c| c.used),
             "controls": head.controls.iter().map(|c| c.id).collect::<Vec<_>>(),
             "drawer": head.drawer,
+            // A call's tabs: whose, how each stands, the one shown.
+            "lanes": head.lanes.iter().map(|l| json!({ "task": l.task, "state": l.state, "on": l.on })).collect::<Vec<_>>(),
             // The faces drawn, how many more, the list open; never their words.
             "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
             "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
@@ -2195,6 +2273,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     // The permission card over the composer: its state, where it is; never its words.
     let card = sent.view.as_ref().and_then(|view| view.card.as_ref()).map(|card| {
         json!({
+            // Whose it is, and that the page said it drew it.
+            "task": card.by.task(),
+            "drawn": sent.drawn_card().is_some(),
             "ticket": card.ticket,
             "icon": card.icon,
             "allowable": card.allowable,
@@ -2213,6 +2294,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let ask = sent.view.as_ref().and_then(|view| view.ask.as_ref()).map(|ask| {
         let other = ask.rows.last().and_then(|row| row.other.as_ref());
         json!({
+            // Whose it is, and that the page said it drew it.
+            "task": ask.by.task(),
+            "drawn": sent.drawn_card().is_some(),
             "ticket": ask.ticket,
             "tabs": ask.tabs.len(),
             "answered": ask.answers,

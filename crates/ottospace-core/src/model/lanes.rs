@@ -1,0 +1,694 @@
+//! A call as its task's conversation draws it: a tab per agent (`lanes`), the board in its
+//! mediator's, whose conversation a tab shows (`lane`) and who the composer writes to (`addressed`).
+//! Everything else (panes, spaces, Done) knows the task alone (`Talk::task`).
+
+use super::chat::{Chat, Handover};
+use super::mention::tagged;
+use super::{Action, Effect, Model};
+use crate::activity::clock;
+use crate::board::{Board, Lane, LaneState, Post, Step, StepState};
+use crate::call::{Call, Member, Phase, Seat};
+use crate::chat_page::Row;
+use crate::talk::Subject;
+use crate::tasks::{Pasted, TaskId};
+use crate::transcript::Notice;
+
+/// The board's row, and a member's first one: ids no transcript's entry reaches, and JS keeps whole.
+pub const BOARD: u64 = 1 << 52;
+const RULE: u64 = BOARD + 1;
+
+pub const NOBODY: &str = "nobody in the call takes a message now: not sent";
+
+impl Model {
+    /// The conversation `subject`'s place is: a member's is its task's.
+    pub fn hosted(&self, subject: &Subject) -> Subject {
+        match subject {
+            Subject::Task(id) => Subject::Task(self.tasks.host(*id)),
+            other => other.clone(),
+        }
+    }
+
+    fn call_of(&self, subject: &Subject) -> Option<(TaskId, &Call)> {
+        let host = self.tasks.host(subject.task()?);
+        let call = self.tasks.get(host)?.board.as_ref()?;
+        call.members.iter().any(|member| member.task.is_some()).then_some((host, call))
+    }
+
+    /// The agents of `subject`'s call: its mediator, then each member called.
+    pub(crate) fn call_agents(&self, subject: &Subject) -> Vec<Subject> {
+        let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
+        std::iter::once(host).chain(call.members.iter().filter_map(|m| m.task)).map(Subject::Task).collect()
+    }
+
+    /// The conversation shown at `subject`'s place: the picked tab's, else its own.
+    pub fn lane(&self, subject: &Subject) -> Subject {
+        let picked = subject.task().and_then(|id| self.lanes.iter().find(|(host, _)| *host == id));
+        let picked = picked.map(|(_, member)| Subject::Task(*member));
+        picked.filter(|member| self.call_agents(subject).contains(member)).unwrap_or_else(|| subject.clone())
+    }
+
+    /// Who the composer at `subject`'s place writes to: the tab's agent; while nothing is written to
+    /// it and it asks nothing, the first agent of the call that asks, whose card shows on every tab.
+    /// That one stays (`carded`): a card another raises meanwhile takes no click or word meant for it.
+    pub fn addressed(&self, subject: &Subject) -> Subject {
+        let lane = self.lane(subject);
+        let agents = self.call_agents(subject);
+        let held = self.carded.filter(|(host, _)| subject.task() == Some(*host)).map(|(_, id)| Subject::Task(id));
+        if let Some(held) = held.filter(|of| agents.contains(of) && (self.cards_wait(of) || self.written_to(of))) {
+            return held;
+        }
+        if self.written_to(&lane) || self.cards_wait(&lane) {
+            return lane;
+        }
+        agents.into_iter().find(|of| self.cards_wait(of)).unwrap_or(lane)
+    }
+
+    /// `of`'s agent is still its `run`th start: a card drawn in an earlier one is gone.
+    pub fn runs_as(&self, of: &Subject, run: u64) -> bool {
+        self.chat(of).is_some_and(|chat| chat.run == run)
+    }
+
+    fn cards_wait(&self, of: &Subject) -> bool {
+        self.chat(of).is_some_and(|chat| chat.transcript.live && !chat.transcript.cards.is_empty())
+    }
+
+    /// The user is writing to `of`: a draft, images, a side question.
+    fn written_to(&self, of: &Subject) -> bool {
+        let words = |chat: &Chat| {
+            !chat.draft.text().is_empty() || !chat.images.is_empty() || chat.commenting > 0 || chat.btw.is_some()
+        };
+        self.edits(of) || self.chat(of).is_some_and(words)
+    }
+
+    /// Keeps whose card is on show, once every step: `addressed` stays on it.
+    pub(super) fn settle_carded(&mut self) {
+        let Some(host) = self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task()) else { return };
+        let to = self.addressed(&Subject::Task(host));
+        let held = self.carded.is_some_and(|(_, id)| to == Subject::Task(id));
+        self.carded = to.task().filter(|_| self.cards_wait(&to) || (held && self.written_to(&to))).map(|id| (host, id));
+    }
+
+    /// The open drawer's conversation: its picked tab's.
+    pub fn talk_lane(&self) -> Option<Subject> {
+        self.talk.as_ref().filter(|talk| talk.open).map(|talk| self.lane(&talk.task))
+    }
+
+    /// Who the open drawer's composer and card are of.
+    pub fn talk_addressed(&self) -> Option<Subject> {
+        self.talk.as_ref().filter(|talk| talk.open).map(|talk| self.addressed(&talk.task))
+    }
+
+    /// `Action::TalkLane`: the shown conversation's tab.
+    pub(super) fn lane_show(&mut self, task: TaskId) {
+        let Some(host) = self.talk.as_ref().and_then(|talk| talk.task.task()) else { return };
+        if self.tasks.host(task) == host {
+            self.lane_pick(task);
+        }
+    }
+
+    pub(super) fn lane_pick(&mut self, task: TaskId) {
+        let host = self.tasks.host(task);
+        let there = &self.tasks;
+        self.carded = None;
+        self.lanes.retain(|(of, _)| *of != host && there.get(*of).is_some());
+        if task != host {
+            self.lanes.push((host, task));
+        }
+    }
+
+    /// The agent `name`'s colour, as its persona's; one with none, muted.
+    fn agent_hex(&self, name: &str) -> String {
+        let personas = self.personas();
+        let own = personas.iter().find(|p| self.is_saved(name) && p.name.eq_ignore_ascii_case(name));
+        let worker = || personas.iter().find(|p| p.kind == super::personas::Kind::Worker);
+        let colour = own.or_else(|| worker().filter(|_| name.eq_ignore_ascii_case(self.default_agent())));
+        format!("#{:06x}", crate::theme::identity(colour.map(|p| p.colour)))
+    }
+
+    fn mediator(&self, host: TaskId) -> String {
+        self.tasks.get(host).and_then(|task| task.who()).unwrap_or(self.default_agent()).to_string()
+    }
+
+    /// The tabs over the conversation at `subject`'s place; none with no call.
+    pub fn lanes(&self, subject: &Subject) -> Vec<Lane> {
+        let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
+        let shown = self.lane(subject);
+        let lane = |task: TaskId, name: String, (state, line, tip): (LaneState, String, String)| {
+            let on = shown == Subject::Task(task);
+            Lane { task, colour: self.agent_hex(&name), name, line, state, on, tip }
+        };
+        let own = self.host_line(host, call);
+        let mediator = lane(host, self.mediator(host), own);
+        let members =
+            call.members.iter().filter_map(|m| Some(lane(m.task?, m.name.clone(), self.member_line(call, m))));
+        std::iter::once(mediator).chain(members).collect()
+    }
+
+    fn asks_now(&self, id: TaskId) -> bool {
+        let chat = self.chat(&Subject::Task(id));
+        self.tasks.get(id).is_some_and(|task| task.asks)
+            || chat.is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+    }
+
+    fn turn_time(&self, id: TaskId) -> Option<u64> {
+        let turn = self.chat(&Subject::Task(id)).filter(|c| c.transcript.live)?.transcript.turn.as_ref()?;
+        Some(self.now.saturating_sub(turn.since))
+    }
+
+    fn host_line(&self, host: TaskId, call: &Call) -> (LaneState, String, String) {
+        let tip = "The task: the call's posts, then the answer".to_string();
+        let (state, line) = match call.phase {
+            _ if self.asks_now(host) => (LaneState::Need, "needs you".to_string()),
+            _ if let Some(ms) = self.turn_time(host) => (LaneState::Run, format!("working {}", clock(ms))),
+            Phase::Paused => (LaneState::Idle, "paused".into()),
+            Phase::Over if self.tasks.get(host).is_some_and(|task| task.session.is_some()) => {
+                (LaneState::Done, "answered".into())
+            }
+            Phase::Over => (LaneState::Idle, "not started".into()),
+            Phase::Answer => (LaneState::Run, "starting".into()),
+            _ => (LaneState::Idle, "waiting".into()),
+        };
+        (state, line, tip)
+    }
+
+    fn member_line(&self, call: &Call, member: &Member) -> (LaneState, String, String) {
+        let name = &member.name;
+        let tip = format!("{name}'s own conversation");
+        let Some(id) = member.task else { return (LaneState::Idle, String::new(), tip) };
+        let spent = clock(member.spent);
+        let (state, line) = match &member.seat {
+            _ if self.asks_now(id) => (LaneState::Need, "needs you".to_string()),
+            Seat::Working if call.phase == Phase::Apart => (LaneState::Run, format!("working {spent}")),
+            _ if let Some(ms) = self.turn_time(id) => (LaneState::Run, format!("working {}", clock(ms))),
+            Seat::Out(why) => return (LaneState::Fail, "out".into(), format!("{tip}\nOut: {why}")),
+            Seat::Through => (LaneState::Done, format!("answered {spent}")),
+            _ if call.phase == Phase::Paused => (LaneState::Idle, "paused".into()),
+            _ => (LaneState::Run, "getting its worktree".into()),
+        };
+        (state, line, tip)
+    }
+
+    /// The call of task `host` as its board; none before it begins.
+    pub fn call_board(&self, host: TaskId) -> Option<Board> {
+        let (_, call) = self.call_of(&Subject::Task(host)).filter(|(id, _)| *id == host)?;
+        let mediator = self.mediator(host);
+        let names: Vec<(String, String)> =
+            call.members.iter().map(|m| (m.name.clone(), self.agent_hex(&m.name))).collect();
+        let mut what = vec![("Call with ".to_string(), None)];
+        for (at, (name, colour)) in names.iter().enumerate() {
+            let gap = if at == 0 {
+                ""
+            } else if at + 1 == names.len() {
+                " and "
+            } else {
+                ", "
+            };
+            what.extend((!gap.is_empty()).then(|| (gap.to_string(), None)));
+            what.push((name.clone(), Some(colour.clone())));
+        }
+        let answered = self.tasks.get(host).is_some_and(|task| task.session.is_some());
+        let (apart, answer) = match call.phase {
+            Phase::Answer => (StepState::Done, StepState::On),
+            Phase::Over if answered => (StepState::Done, StepState::Done),
+            // Stopped, or cut by a quit as the mediator answered.
+            Phase::Over => (StepState::Done, StepState::Todo),
+            Phase::Paused if answered => (StepState::Done, StepState::Todo),
+            _ => (StepState::On, StepState::Todo),
+        };
+        let time = clock(call.ended.unwrap_or(self.now).saturating_sub(call.began));
+        let said = call.said().count();
+        let meta = match call.phase.waits() {
+            true => {
+                let of = call.members.iter().filter(|m| m.seat == Seat::Through).count();
+                format!("{of} of {} answered", names.len())
+            }
+            false => format!("{said} {}", if said == 1 { "post" } else { "posts" }),
+        };
+        let step = |name: String, state| Step { name, state };
+        Some(Board {
+            what,
+            meta,
+            time,
+            steps: vec![step("Apart".into(), apart), step(format!("{mediator} answers"), answer)],
+            posts: self.call_posts(call, &mediator),
+            note: self.call_note(call, &mediator, answered),
+        })
+    }
+
+    fn call_posts(&self, call: &Call, mediator: &str) -> Vec<Post> {
+        let given = matches!(call.phase, Phase::Answer | Phase::Over);
+        let mut posts: Vec<Post> = (call.posts.iter())
+            .map(|post| {
+                let member = |id: TaskId| call.member(id).map_or("a member", |m| m.name.as_str());
+                let others: Vec<&str> =
+                    call.members.iter().filter(|m| m.task != post.by).map(|m| m.name.as_str()).collect();
+                let status = match post.by {
+                    None => String::new(),
+                    _ if given => format!("for {mediator}"),
+                    _ if others.is_empty() => String::new(),
+                    _ => format!("hidden from {}", super::rounds::and(&others)),
+                };
+                Post {
+                    n: post.by.map(|_| post.n),
+                    who: post.by.map_or("you", member).to_string(),
+                    to: post.by.is_none().then(|| post.to.map_or("everyone", member).to_string()),
+                    colour: post.by.map_or(self.muted(), |id| self.agent_hex(member(id))),
+                    status,
+                    text: post.text.clone(),
+                }
+            })
+            .collect();
+        // Each with no post says what it does, or why it is out.
+        for member in &call.members {
+            if member.task.is_some_and(|id| call.said().any(|post| post.by == Some(id))) && !call.phase.waits() {
+                continue;
+            }
+            let doing = || {
+                let chat = member.task.and_then(|id| self.chat(&Subject::Task(id)));
+                chat.and_then(|chat| chat.transcript.live_label()).unwrap_or("Working").to_string()
+            };
+            let (status, text) = match &member.seat {
+                Seat::Through => continue,
+                Seat::Out(why) => ("out", why.clone()),
+                _ if !call.phase.waits() => ("no answer", "Stopped before it answered".into()),
+                Seat::Making => ("no answer yet", "Getting its worktree".into()),
+                Seat::Working => ("no answer yet", doing()),
+            };
+            posts.push(Post {
+                n: None,
+                who: member.name.clone(),
+                to: None,
+                colour: self.agent_hex(&member.name),
+                status: status.into(),
+                text,
+            });
+        }
+        posts
+    }
+
+    fn muted(&self) -> String {
+        format!("#{:06x}", crate::theme::identity(None))
+    }
+
+    fn call_note(&self, call: &Call, mediator: &str, answered: bool) -> Option<String> {
+        let both = if call.members.len() == 2 { "both are" } else { "all are" };
+        let builds = if call.no_builds { " No builds: the disk is nearly full." } else { "" };
+        match call.phase {
+            Phase::Apart if call.members.len() == 1 => Some(format!("{mediator} takes it from there.{builds}")),
+            Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
+            Phase::Closing => Some(format!("{mediator} starts now.")),
+            Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
+            Phase::Over if !answered => Some(format!("Stopped before {mediator} started.")),
+            _ => None,
+        }
+    }
+
+    /// The board on `subject`'s own tab, and whether it is open: by itself until the mediator has
+    /// answered; `toggled`: the user's click on it.
+    pub fn board_on_show(&self, subject: &Subject, toggled: bool) -> Option<(bool, Board)> {
+        let (_, call) = self.call_of(subject)?;
+        Some(((call.phase != Phase::Over) != toggled, self.call_board(subject.task()?)?))
+    }
+
+    /// Not started is not paused in a call: its members work, or this one never came up.
+    pub fn lane_unpaused(&self, subject: &Subject) -> bool {
+        self.call_of(subject).is_some_and(|(host, call)| subject.task() != Some(host) || call.phase.waits())
+    }
+
+    /// What a call adds to the rows of `subject`'s conversation: the board under the mediator's
+    /// first message, a line naming a member's worktree. `toggled`: the user's click on the board.
+    pub fn lane_rows(&self, subject: &Subject, toggled: bool, rows: &mut Vec<Row>) {
+        let Some((host, call)) = self.call_of(subject) else { return };
+        let Some(id) = subject.task() else { return };
+        if self.lane_unpaused(subject) {
+            rows.retain(|row| !matches!(row, Row::Notice { notice: Notice::Paused, .. }));
+        }
+        if id == host {
+            let Some((open, board)) = self.board_on_show(subject, toggled) else { return };
+            let first = rows.iter().take(2).position(|row| matches!(row, Row::You { .. })).map_or(0, |at| at + 1);
+            rows.insert(first, Row::Board { id: BOARD, open, board });
+            return;
+        }
+        let made = self.tasks.get(id).and_then(|task| task.made.as_ref());
+        if let Some((member, made)) = call.member(id).zip(made) {
+            let gone = if made.removed { " · gone, its branch kept" } else { "" };
+            rows.insert(
+                0,
+                Row::Rule { id: RULE, text: format!("{}'s own worktree · {}{gone}", member.name, made.branch) },
+            );
+        }
+    }
+
+    /// The composer's chip at `subject`'s place while its call goes on: `to everyone`, `to bob`.
+    pub fn addressed_words(&self, to: &Subject) -> Option<String> {
+        let (host, call) = self.call_of(to)?;
+        let id = to.task()?;
+        match call.member(id) {
+            Some(member) => Some(format!("to {}", member.name)),
+            None => (id == host && call.phase.waits()).then(|| "to everyone".into()),
+        }
+    }
+
+    /// Whose card or question `of` is, on a call's conversation: `bob`, in its colour.
+    pub fn asker(&self, of: &Subject) -> Option<(String, String)> {
+        let (_, call) = self.call_of(of)?;
+        let member = call.member(of.task()?)?;
+        Some((member.name.clone(), self.agent_hex(&member.name)))
+    }
+
+    /// Whom a message at the mediator's tab names: `bob`, or `bob and alice`; none of a call at work.
+    pub fn everyone(&self, subject: &Subject) -> Option<String> {
+        let (_, call) = self.call_of(subject).filter(|(host, c)| subject.task() == Some(*host) && c.phase.waits())?;
+        let names: Vec<&str> = call.members.iter().map(|m| m.name.as_str()).collect();
+        Some(super::rounds::and(&names))
+    }
+
+    /// The members the mediator's composer may name with `@`, while they work.
+    pub(super) fn call_tags(&self, subject: &Subject) -> Vec<Handover> {
+        let Some((host, call)) = self.call_of(subject).filter(|(_, call)| call.phase.waits()) else {
+            return Vec::new();
+        };
+        if subject.task() != Some(host) {
+            return Vec::new();
+        }
+        let personas = self.personas();
+        let colour = |name: &str| personas.iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.colour);
+        let tag = |m: &Member| Handover {
+            key: m.name.clone(),
+            tag: m.name.clone(),
+            name: m.name.clone(),
+            colour: colour(&m.name),
+        };
+        call.members.iter().map(tag).collect()
+    }
+
+    /// ↵ at the mediator's tab while the members work: the words to each of them, or to those `@`
+    /// names; kept on the board, for the mediator too. False: nobody took them, the draft stays.
+    pub(super) fn call_say(
+        &mut self,
+        host: TaskId,
+        text: &str,
+        images: Vec<Pasted>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let subject = Subject::Task(host);
+        let tags: Vec<String> = tagged(text, &self.call_tags(&subject)).into_iter().map(|to| to.tag.clone()).collect();
+        let Some((_, call)) = self.call_of(&subject).filter(|(_, call)| call.phase == Phase::Apart) else {
+            effects.push(Effect::Notice { text: NOBODY.into() });
+            return false;
+        };
+        let named = |m: &&Member| tags.is_empty() || tags.contains(&m.name);
+        // One that is out takes no more, unless its agent still runs.
+        let takes = |id: &TaskId| {
+            let working = call.member(*id).is_some_and(|m| matches!(m.seat, Seat::Making | Seat::Working));
+            working || self.chat(&Subject::Task(*id)).is_some_and(|chat| chat.transcript.live)
+        };
+        let to: Vec<TaskId> = call.members.iter().filter(named).filter_map(|m| m.task).filter(takes).collect();
+        // All or none: a full queue keeps the words where they are.
+        let room = to.iter().all(|id| self.queue_room(&Subject::Task(*id), text));
+        if to.is_empty() || !room {
+            let why = if to.is_empty() { NOBODY } else { super::chat::QUEUE_FULL };
+            effects.push(Effect::Notice { text: why.into() });
+            return false;
+        }
+        for id in &to {
+            let member = Subject::Task(*id);
+            self.call_send(&member, text.to_string(), images.clone(), effects);
+        }
+        let (now, one) = (self.now, to.first().copied().filter(|_| to.len() == 1));
+        if let Some(call) = self.tasks.get_mut(host).and_then(|task| task.board.as_mut()) {
+            call.post(None, one, text, now);
+        }
+        true
+    }
+
+    /// While the members work, whose work the mediator's header says: one that asks, else one at work.
+    pub fn call_at_work(&self, subject: &Subject) -> Option<(Subject, String)> {
+        let (_, call) = self.call_of(subject).filter(|(host, c)| subject.task() == Some(*host) && c.phase.waits())?;
+        let members = || call.members.iter().filter_map(|m| Some((m.task?, &m.name)));
+        let asks = members().find(|(id, _)| self.asks_now(*id));
+        let (id, name) = asks.or_else(|| members().find(|(id, _)| self.turn_time(*id).is_some()))?;
+        Some((Subject::Task(id), name.clone()))
+    }
+
+    /// The mediator's header's Stop: every agent of the call.
+    pub fn call_stops(&self, subject: &Subject) -> Option<Action> {
+        let (host, call) = self.call_of(subject).filter(|(host, _)| subject.task() == Some(*host))?;
+        call.phase.waits().then(|| Action::TaskStop { id: Subject::Task(host) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Origin;
+    use super::super::chat::tests::{card as ask, typed};
+    use super::super::rounds::tests::{ALICE, BOB, HOST, begun, filed, gone, says, system, up, working};
+    use super::*;
+    use crate::transcript::{Event, Transcript};
+
+    fn show(m: &mut Model, task: TaskId) {
+        m.update(Action::TalkLane { task });
+    }
+
+    /// `text` written and sent; what went to an agent, and what was said instead.
+    fn send(m: &mut Model, text: &str) -> Vec<Effect> {
+        typed(m, text);
+        m.update(Action::TalkSend)
+    }
+
+    fn sent(effects: &[Effect]) -> Vec<&Subject> {
+        let to = effects.iter().filter_map(|e| if let Effect::AgentSend { task, .. } = e { Some(task) } else { None });
+        to.collect()
+    }
+
+    fn queued(m: &Model, of: &Subject) -> usize {
+        m.queue_of(of).len()
+    }
+
+    fn card(m: &mut Model, task: Subject, ticket: u64) {
+        system(m, Action::AgentEvents { task, events: vec![Event::TurnStarted, ask(ticket, false)], at: 1_500 });
+    }
+
+    fn board(m: &Model, toggled: bool) -> (bool, Board, usize) {
+        let mut rows = m.chat(&HOST).map(|chat| crate::chat_page::rows(&chat.transcript, &look())).unwrap_or_default();
+        m.lane_rows(&HOST, toggled, &mut rows);
+        assert!(!rows.iter().any(|row| matches!(row, Row::Notice { notice: Notice::Paused, .. })), "not paused");
+        let found = rows.iter().enumerate().find_map(|(at, row)| match row {
+            Row::Board { open, board, .. } => Some((*open, board.clone(), at)),
+            _ => None,
+        });
+        found.expect("a board")
+    }
+
+    fn look() -> crate::chat_page::Look<'static> {
+        crate::chat_page::Look {
+            group_open: &|_| false,
+            row_open: &|_| false,
+            drilled: None,
+            repo: None,
+            place: None,
+            now: 2_000,
+            calm: false,
+            still: true,
+        }
+    }
+
+    #[test]
+    fn a_tab_shows_a_members_conversation_at_its_tasks_place() {
+        let (mut m, _) = working();
+        let names = |m: &Model| m.lanes(&HOST).into_iter().map(|l| (l.name, l.on)).collect::<Vec<_>>();
+        let of = |on| {
+            ["claude", "bob", "alice"].iter().enumerate().map(|(at, n)| (n.to_string(), at == on)).collect::<Vec<_>>()
+        };
+        assert_eq!((names(&m), m.talk_lane()), (of(0), Some(HOST)));
+        show(&mut m, 2);
+        assert_eq!((names(&m), m.talk_lane(), m.talk_addressed()), (of(1), Some(BOB), Some(BOB)));
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(HOST), "the place stays its task's");
+        // Only the user's click, and only a tab of this call.
+        assert!(m.refusal(&Action::TalkLane { task: 3 }, Origin::Socket).is_some());
+        show(&mut m, 9);
+        assert_eq!(m.talk_lane(), Some(BOB));
+        // The task's own row shows the task; a member's brings its tab.
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!(m.talk_lane(), Some(HOST));
+        m.update(Action::TaskTalk { id: 3 });
+        assert_eq!((m.talk_lane(), m.talk.as_ref().map(|talk| talk.task.clone())), (Some(ALICE), Some(HOST)));
+    }
+
+    #[test]
+    fn the_composer_writes_to_the_tabs_agent_and_the_mediators_to_everyone_or_the_one_named() {
+        let (mut m, _) = working();
+        assert_eq!(m.addressed_words(&HOST).as_deref(), Some("to everyone"));
+        let effects = send(&mut m, "skip the tests");
+        assert_eq!(
+            (queued(&m, &BOB) + queued(&m, &ALICE) + sent(&effects).len(), queued(&m, &HOST)),
+            (2, 0),
+            "{effects:?}"
+        );
+        assert!(m.chat(&HOST).is_none_or(|chat| chat.draft.text().is_empty()));
+        // One named: it alone.
+        let before = queued(&m, &ALICE);
+        let effects = send(&mut m, "@bob look at the cache");
+        assert_eq!((queued(&m, &ALICE), sent(&effects).contains(&&ALICE)), (before, false));
+        let (_, board, _) = board(&m, false);
+        let yours: Vec<_> = board.posts.iter().filter(|p| p.who == "you").map(|p| (p.n, p.to.as_deref())).collect();
+        assert_eq!(yours, [(None, Some("everyone")), (None, Some("bob"))]);
+        // On its tab: to it, its board none the wiser.
+        show(&mut m, 3);
+        assert_eq!(m.addressed_words(&ALICE).as_deref(), Some("to alice"));
+        let effects = send(&mut m, "and the index?");
+        assert!(queued(&m, &ALICE) > before || sent(&effects) == [&ALICE], "{effects:?}");
+        assert_eq!(m.call_board(1).map(|b| b.posts.iter().filter(|p| p.who == "you").count()), Some(2));
+    }
+
+    #[test]
+    fn a_members_card_shows_on_every_tab_and_its_answer_goes_to_it() {
+        let (mut m, _) = working();
+        card(&mut m, BOB, 7);
+        assert_eq!((m.talk_lane(), m.talk_addressed()), (Some(HOST), Some(BOB)));
+        assert_eq!(m.asker(&BOB).map(|(name, _)| name).as_deref(), Some("bob"));
+        show(&mut m, 3);
+        assert_eq!(m.talk_addressed(), Some(BOB));
+        let answered = m.update(Action::TalkAnswer { of: BOB, allow: true, ticket: 7 });
+        assert!(matches!(&answered[..], [Effect::AgentAnswer { task: BOB, .. }]), "{answered:?}");
+        assert_eq!(m.talk_addressed(), Some(ALICE));
+        // Words written to alice stay hers: bob's card waits behind them.
+        typed(&mut m, "wait");
+        card(&mut m, BOB, 8);
+        assert_eq!(m.talk_addressed(), Some(ALICE));
+        assert!(m.lanes(&HOST).iter().any(|lane| lane.name == "bob" && lane.state == LaneState::Need));
+    }
+
+    fn note(m: &Model, of: &Subject) -> Option<String> {
+        m.chat(of).filter(|chat| chat.deny).map(|chat| chat.note.text().to_string())
+    }
+
+    fn closes(m: &mut Model, task: Subject, ticket: u64) {
+        system(m, Action::AgentEvents { task, events: vec![Event::PermissionClosed { ticket }], at: 1_600 });
+    }
+
+    /// Each agent counts its tickets from the start: an answer names whose card the user saw.
+    #[test]
+    fn an_answer_reaches_the_drawn_cards_agent_though_anothers_has_its_number() {
+        let allow = |of| Action::TalkAnswer { of, allow: true, ticket: 1 };
+        let (mut m, _) = working();
+        card(&mut m, BOB, 1);
+        // Alice asks between bob's card drawn and its answer: bob's stays, and takes it.
+        card(&mut m, ALICE, 1);
+        assert_eq!(m.talk_addressed(), Some(BOB));
+        assert_eq!(m.update(allow(ALICE)), [], "not the card on show");
+        let answered = m.update(allow(BOB));
+        assert!(
+            matches!(&answered[..], [Effect::AgentAnswer { task: BOB, ticket: 1, allow: true, .. }]),
+            "{answered:?}"
+        );
+        assert_eq!(m.talk_addressed(), Some(ALICE), "then hers");
+        // Bob's again, withdrawn before its answer: alice's, now on show, takes none of it.
+        assert_eq!(m.update(allow(BOB)), []);
+        let all = Action::TalkExpand { of: BOB, ticket: 1 };
+        let deny = Action::TalkDenyNote { of: BOB, ticket: 1 };
+        assert_eq!((m.update(all), m.update(deny), note(&m, &ALICE)), (vec![], vec![], None));
+        assert_eq!(m.chat(&ALICE).map(|chat| chat.transcript.cards.len()), Some(1));
+        // A key is for the card it was read on.
+        let key = m.shown_chat().map(|chat| chat.key("a", Default::default()));
+        assert_eq!(key, Some(crate::model::chat::Key::Act(allow(ALICE))));
+        // Nor one outside the call.
+        assert_eq!(m.update(allow(Subject::Task(9))), []);
+    }
+
+    #[test]
+    fn a_denys_words_stay_with_their_agent_while_another_asks() {
+        let (mut m, _) = working();
+        show(&mut m, 3);
+        card(&mut m, BOB, 1);
+        m.update(Action::TalkDenyNote { of: BOB, ticket: 1 });
+        typed(&mut m, "use the ");
+        card(&mut m, ALICE, 1);
+        typed(&mut m, "index");
+        assert_eq!((note(&m, &BOB).as_deref(), note(&m, &ALICE)), (Some("use the index"), None));
+        let denied = m.update(Action::TalkSend);
+        let [Effect::AgentAnswer { task: BOB, allow: false, message: Some(words), .. }] = &denied[..] else {
+            panic!("{denied:?}")
+        };
+        assert_eq!(words, "use the index");
+        assert_eq!(m.talk_addressed(), Some(ALICE));
+        // Withdrawn mid-word: the words go with it, never to the next card.
+        card(&mut m, BOB, 2);
+        m.update(Action::TalkDenyNote { of: ALICE, ticket: 1 });
+        typed(&mut m, "no");
+        closes(&mut m, ALICE, 1);
+        assert_eq!((m.talk_addressed(), note(&m, &BOB)), (Some(BOB), None));
+        // Another tab: the user's own move.
+        card(&mut m, ALICE, 3);
+        show(&mut m, 3);
+        assert_eq!(m.talk_addressed(), Some(ALICE));
+    }
+
+    #[test]
+    fn an_other_answers_words_stay_with_their_agent_while_another_asks() {
+        use crate::ask::{Act, tests::question};
+        let (mut m, _) = working();
+        let asks = |m: &mut Model, task: Subject| {
+            let (tool, label) = ("AskUserQuestion".to_string(), String::new());
+            let (detail, claim) = Default::default();
+            let questions = vec![question(2, false)];
+            let ask = Event::Permission { ticket: 1, tool, label, detail, len: 0, cut: false, claim, questions };
+            system(m, Action::AgentEvents { task, events: vec![Event::TurnStarted, ask], at: 1_500 });
+        };
+        asks(&mut m, BOB);
+        m.update(Action::TalkAsk { of: BOB, ticket: 1, act: Act::Row { question: 0, row: 2 } });
+        assert!(m.shown_chat().is_some_and(|chat| chat.answers_other()));
+        typed(&mut m, "neither: ");
+        asks(&mut m, ALICE);
+        typed(&mut m, "cache it");
+        assert_eq!(m.update(Action::TalkAsk { of: ALICE, ticket: 1, act: Act::Submit }), []);
+        let sent = m.update(Action::TalkAsk { of: BOB, ticket: 1, act: Act::Submit });
+        let [Effect::AgentAnswers { task: BOB, answers, .. }] = &sent[..] else { panic!("{sent:?}") };
+        assert_eq!(answers[0].other.as_deref(), Some("neither: cache it"));
+        // A device names the member too: alice's card takes hers alone.
+        let run = m.chat(&ALICE).map_or(0, |chat| chat.run);
+        let device = |task| Action::RemoteAnswer { task, ticket: 1, run, answers: vec![vec![0]] };
+        let all = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
+        assert_eq!(m.update(device(2).sent_by(Origin::Remote(all))), [], "bob asks nothing now");
+        let told = m.update(device(3).sent_by(Origin::Remote(all)));
+        assert!(matches!(&told[..], [Effect::AgentAnswers { task: ALICE, .. }]), "{told:?}");
+    }
+
+    #[test]
+    fn the_board_numbers_the_posts_and_says_who_does_not_see_them() {
+        let (mut m, _) = working();
+        says(&mut m, BOB, "N+1 query in session.rs:88");
+        let (open, board, _) = board(&m, false);
+        assert!(open && !self::board(&m, true).0, "open while it runs; a click folds it");
+        let bob = &board.posts[0];
+        assert_eq!((bob.n, bob.who.as_str(), bob.status.as_str()), (Some(1), "bob", "hidden from alice"));
+        assert_eq!((board.posts[1].who.as_str(), board.posts[1].status.as_str()), ("alice", "no answer yet"));
+        assert_ne!(bob.colour, "", "in its own colour");
+        assert_eq!(board.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::On, StepState::Todo]);
+        says(&mut m, ALICE, "bcrypt cost 14");
+        gone(&mut m, BOB);
+        gone(&mut m, ALICE);
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        let (open, board, at) = self::board(&m, false);
+        assert!(open && at == 1, "under the first message");
+        assert!(board.posts.iter().all(|post| post.status == "for claude"));
+        says(&mut m, HOST, "Fixed.");
+        assert!(!self::board(&m, false).0, "folded once answered");
+        // Over: the composer is the mediator's as in any task.
+        assert_eq!((m.addressed_words(&HOST), m.everyone(&HOST)), (None, None));
+    }
+
+    /// A member's tab says where it works; the state never waits on a chat that is not there.
+    #[test]
+    fn a_members_tab_names_its_worktree() {
+        let (m, _) = working();
+        let mut rows = crate::chat_page::rows(&Transcript::default(), &look());
+        m.lane_rows(&BOB, false, &mut rows);
+        assert!(matches!(&rows[..], [Row::Rule { text, .. }] if text.starts_with("bob's own worktree · ")));
+        let mut m = filed();
+        assert_eq!(m.lanes(&HOST), [], "no tab before the call begins");
+        begun(&mut m);
+        assert_eq!(m.lanes(&HOST).len(), 3);
+    }
+}

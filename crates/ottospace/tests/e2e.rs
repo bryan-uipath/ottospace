@@ -19232,6 +19232,10 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
 
 /// Its renderers, Chromium's children with `--type=renderer`: killed.
 fn kill_renderers(otto: &Otto) {
+    signal_renderers(otto, "-9");
+}
+
+fn signal_renderers(otto: &Otto, signal: &str) {
     let ps = Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output().unwrap();
     let app = otto.child.id().to_string();
     let renderers: Vec<String> = String::from_utf8_lossy(&ps.stdout)
@@ -19243,7 +19247,7 @@ fn kill_renderers(otto: &Otto) {
         })
         .collect();
     assert!(!renderers.is_empty(), "a renderer runs");
-    Command::new("kill").arg("-9").args(&renderers).status().unwrap();
+    Command::new("kill").arg(signal).args(&renderers).status().unwrap();
 }
 
 /// Chromium did not start (`OTTOSPACE_E2E_WEB=fails`): a conversation says so, never the native
@@ -19903,6 +19907,200 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     otto.wait_for("allowed", |_| stdin().contains(r#""behavior":"allow""#).then_some(()));
     assert_eq!(state(&otto)["counts"]["native_chats"], 0, "the native transcript drawn");
     drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A call of bob and alice on task 1, as the box files one, started: each has the stand-in `claude`
+/// with its own fixtures (`bob/turn1.jsonl`) and record (`record/bob`), chosen by its worktree's
+/// name. One with a `hold` among them starts once `go-<who>` is in the root.
+fn call_started(name: &str, fixtures: &[(&str, String)], extra: &[(String, String)]) -> (Otto, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _, mut env) = native_setup(name, &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    for (file, body) in fixtures {
+        let to = root.join("fixtures").join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, format!("{body}\n")).unwrap();
+    }
+    let app = root.join("repos/app");
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    std::fs::write(app.join("login.rs"), "// made up\n").unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]);
+    std::fs::rename(root.join("bin/claude"), root.join("bin/stand-in")).unwrap();
+    let script = r#"#!/bin/sh
+case "$PWD" in *-bob) who=bob ;; *-alice) who=alice ;; *) who=host ;; esac
+export FAKE_DIR="$ROOT/record/$who" FAKE_FIXTURES="$ROOT/fixtures/$who"
+mkdir -p "$FAKE_DIR"
+[ -f "$FAKE_FIXTURES/hold" ] && while [ ! -f "$ROOT/go-$who" ]; do sleep 0.1; done
+exec "$ROOT/bin/stand-in" "$@"
+"#;
+    std::fs::write(root.join("bin/claude"), script.replace("$ROOT", root.to_str().unwrap())).unwrap();
+    std::fs::set_permissions(root.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    for who in ["bob", "alice"] {
+        let text = format!("---\nrunner: claude\n---\n\nYou are {who}.\n");
+        std::fs::write(root.join(format!("home/agents/{who}.md")), text).unwrap();
+    }
+    let members = json!([{"name": "bob", "seat": "making"}, {"name": "alice", "seat": "making"}]);
+    let task = json!({"id": 1, "title": "why is login slow?", "state": "captured", "priority": 3,
+        "repo": app.canonicalize().unwrap(), "created": 1_794_800_000_000_u64, "colour": 0,
+        "board": {"phase": "filed", "members": members}});
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    env.extend(extra.iter().cloned());
+    let otto = launch_env(name, &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.wait_for("the task's row", |o| o.control_opt("task:1")), 0.3, 0.3));
+    otto.user_click(at(otto.wait_for("Start", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    (otto, root)
+}
+
+/// A turn that asks to run `command`: its card's ticket is its process's first, so any two's are the same.
+fn asks_to_run(command: &str) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}});
+    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
+    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
+        "tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}});
+    [init, tool, ask.to_string()].join("\n")
+}
+
+/// The card the page says it drew: whose, its ticket and its Deny's words, counted.
+fn page_card_of(o: &Otto) -> Option<(u64, u64, Option<u64>)> {
+    let card = o.call(json!({"cmd": "state"}))["drawer"]["page"]["card"].clone();
+    (card["drawn"] == true && card["rect"].is_array())
+        .then(|| Some((card["task"].as_u64()?, card["ticket"].as_u64()?, card["note"]["chars"].as_u64())))
+        .flatten()
+}
+
+/// Two members of a call ask, each its card's ticket the same number: the first one's card stays on
+/// show, a Deny's words half typed, as the other's comes; each answer reaches the agent whose card was drawn,
+/// by click and by key. Then both are through and the mediator answers, the board folded.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_cards_each_take_their_own_answer_in_chromium() {
+    let fixtures = [
+        ("bob/turn1.jsonl", asks_to_run("cargo bench")),
+        ("bob/turn1-denied.jsonl", said("No bench, then: 38 queries.")),
+        ("alice/turn1.jsonl", asks_to_run("cargo test")),
+        ("alice/turn1-allowed.jsonl", said("The bcrypt cost is 14.")),
+        ("alice/hold", String::new()),
+        ("host/turn1.jsonl", said("Fixed both.")),
+    ];
+    let (otto, root) = call_started("call-cards", &fixtures, &[]);
+    let stdin = |who: &str| std::fs::read_to_string(root.join(format!("record/{who}/stdin"))).unwrap_or_default();
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let first = otto.wait_for("bob's card on the task's tab", page_card_of);
+    assert_eq!((first.0, first.2), (2, None));
+    otto.user_click(at(otto.control("talk:chat-deny-note"), 0.5, 0.5));
+    otto.user_key("n o t space");
+    std::fs::write(root.join("go-alice"), "").unwrap();
+    otto.wait_for("alice's card", |o| {
+        (state(o)["drawer"]["native"]["chats"]["3"]["transcript"]["cards"].as_array()?.len() == 1).then_some(())
+    });
+    assert_eq!(otto.wait_for("bob's card still", page_card_of), (2, first.1, Some(4)), "the words stay with bob");
+    otto.user_key("y e t enter");
+    otto.wait_for("bob denied", |_| stdin("bob").contains(r#""behavior":"deny""#).then_some(()));
+    assert!(stdin("bob").contains("not yet"), "{}", stdin("bob"));
+    assert!(!stdin("alice").contains("behavior"), "alice took bob's answer: {}", stdin("alice"));
+    let second = otto.wait_for("alice's card", |o| page_card_of(o).filter(|card| card.0 == 3));
+    assert_eq!(second.1, first.1, "the same ticket: nothing tested else");
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.wait_for("alice allowed", |_| stdin("alice").contains(r#""behavior":"allow""#).then_some(()));
+    assert!(!stdin("bob").contains(r#""behavior":"allow""#), "bob took alice's answer");
+    // Both through: the mediator is told both posts, and answers.
+    let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
+    let over = otto.wait_for("the mediator's answer", |o| Some(board(o)).filter(|b| b["open"] == false));
+    assert_eq!(over["posts"], 2, "{over}");
+    let told = stdin("host");
+    assert!(told.contains("38 queries") && told.contains("bcrypt cost"), "{told}");
+    for word in ["38 queries", "bcrypt", "not yet"] {
+        assert!(!state(&otto).to_string().contains(word), "{word} in the state");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A member's card drawn natively in its crashed page's place, then the page back but not drawn yet
+/// (`OTTOSPACE_E2E_PAGE_HOLD`): a key answers nothing until the page draws the card.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_card_the_native_drawer_drew_takes_no_key_until_its_page_draws_it_in_chromium() {
+    let fixtures = [
+        ("bob/turn1.jsonl", asks_to_run("cargo bench")),
+        ("bob/turn1-allowed.jsonl", said("38 queries.")),
+        ("alice/turn1.jsonl", said("The bcrypt cost is 14.")),
+        ("host/turn1.jsonl", said("Fixed both.")),
+    ];
+    let hold = support::temp(&format!("ottospace-e2e-call-hold-{}", std::process::id()));
+    let extra = [("OTTOSPACE_E2E_PAGE_HOLD".to_string(), hold.to_str().unwrap().to_string())];
+    let (otto, root) = call_started("call-surfaces", &fixtures, &extra);
+    let stdin = || std::fs::read_to_string(root.join("record/bob/stdin")).unwrap_or_default();
+    otto.wait_for("bob's card", page_card_of);
+    kill_renderers(&otto);
+    let reload = otto.wait_for("Reload", |o| o.control_opt("page-reload:talk"));
+    otto.wait_for("the card, native", |o| o.control_opt("talk:chat-allow"));
+    std::fs::write(&hold, "").unwrap();
+    otto.user_click(at(reload, 0.5, 0.5));
+    otto.wait_for("its cover", |o| talk_stop(o).is_none().then_some(()));
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("a");
+    // A machine so slow that the page counted as stopped by then drew the card.
+    if talk_stop(&otto).is_none() {
+        assert!(!stdin().contains("behavior"), "allowed on a card the page had not drawn: {}", stdin());
+    }
+    std::fs::remove_file(&hold).unwrap();
+    if let Some(reload) = otto.control_opt("page-reload:talk") {
+        otto.user_click(at(reload, 0.5, 0.5));
+    }
+    otto.wait_for("the page's card again", page_card_of);
+    otto.user_key("a");
+    otto.wait_for("bob allowed", |_| stdin().contains(r#""behavior":"allow""#).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent that ended and was gone on with asks again, its ticket the same number: a click made on
+/// the old card, and a key pressed before the page draws the new one (its renderer held), answer nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_click_on_an_ended_runs_card_answers_nothing_in_chromium() {
+    let fixtures = vec![("turn1.jsonl", asks_to_run("git push")), ("turn1-allowed.jsonl", said("Pushed."))];
+    let root = support::temp(&format!("ottospace-e2e-card-run-{}", std::process::id()));
+    let sessions = root.join("sessions/claude");
+    let extra = [("FAKE_SESSIONS".to_string(), sessions.to_str().unwrap().to_string())];
+    let (otto, home, record) = web_started("card-run", true, &fixtures, "", &extra);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let first = otto.wait_for("the card", page_card_of);
+    let allow = otto.control("talk:chat-allow");
+    signal_renderers(&otto, "-STOP");
+    // The page hears this click only once it runs again: by then another run's card is first.
+    otto.user_click(at(allow, 0.5, 0.5));
+    let pid = std::fs::read_to_string(record.join("pid")).unwrap();
+    assert!(Command::new("kill").args(["-9", pid.trim()]).status().unwrap().success());
+    otto.wait_for("its end", |o| (chat(o)["transcript"]["live"] == false).then_some(()));
+    otto.user_key("g o enter");
+    otto.wait_for("the new run's card", |o| {
+        let t = chat(o)["transcript"].clone();
+        (t["live"] == true && t["cards"].as_array()?.len() == 1).then_some(())
+    });
+    otto.user_key("a");
+    assert!(!stdin().contains("behavior"), "a key answered a card not drawn: {}", stdin());
+    signal_renderers(&otto, "-CONT");
+    let again = otto.wait_for("the new card drawn", page_card_of);
+    assert_eq!(again.1, first.1, "the same ticket: nothing tested else");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!stdin().contains("behavior"), "the old card's click answered the new one: {}", stdin());
+    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    otto.wait_for("allowed", |_| stdin().contains(r#""behavior":"allow""#).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
 }
 

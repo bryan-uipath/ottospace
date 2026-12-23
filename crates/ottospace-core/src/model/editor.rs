@@ -83,7 +83,7 @@ impl Model {
             Target::Chat(_) if self.compose.is_some() || self.welcome() => false,
             Target::Chat(subject) => {
                 let open = self.talk.as_ref().filter(|talk| talk.open);
-                open.is_some_and(|talk| talk.task == *subject || !self.keeps_draft(subject))
+                open.is_some_and(|talk| self.lane(&talk.task) == *subject || !self.keeps_draft(subject))
             }
         }
     }
@@ -379,10 +379,10 @@ mod tests {
         m.update(Action::EditorKeys { on: false });
         assert!(!m.editor_keys() && m.editor_shown(), "the card has the keys; the editor stays on show");
         assert_eq!(
-            crate::model::chat::key("a", crate::keys::Mods::default(), Some(1)),
-            crate::model::chat::Key::Act(Action::TalkAnswer { allow: true, ticket: 1 })
+            crate::model::chat::key("a", crate::keys::Mods::default(), Some((&one, 1))),
+            crate::model::chat::Key::Act(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 })
         );
-        let effects = m.update(Action::TalkAnswer { allow: false, ticket: 1 });
+        let effects = m.update(Action::TalkAnswer { of: one.clone(), allow: false, ticket: 1 });
         assert!(matches!(&effects[..], [Effect::AgentAnswer { allow: false, .. }]), "{effects:?}");
         // ⌃G: back to the editor, no second one.
         assert_eq!(m.update(Action::EditorOpen), []);

@@ -2740,14 +2740,16 @@ pub enum Action {
     },
     /// Allow or Deny the shown conversation's first card. Allow only once a cut card was opened
     /// in full (`TalkExpand`). Deny carries the draft when the user wrote one for it
-    /// (`TalkDenyNote`). `ticket`: the card the user saw; another card first (the CLI withdrew
-    /// that one) gets nothing. Only the user's.
+    /// (`TalkDenyNote`). `of`, `ticket`: whose card the user saw and which (a ticket is counted by
+    /// agent); another on show by then gets nothing. Only the user's.
     TalkAnswer {
+        of: Subject,
         allow: bool,
         ticket: u64,
     },
-    /// "Show all" on the shown card, `ticket` as in `TalkAnswer`. Only the user's.
+    /// "Show all" on the shown card, named as in `TalkAnswer`. Only the user's.
     TalkExpand {
+        of: Subject,
         ticket: u64,
     },
     /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
@@ -2919,14 +2921,19 @@ pub enum Action {
     /// A remote device read the routines: their folder is read while it follows
     /// (`remote_city::FOLLOW_MS`), as with the section open. Only a device with `read`.
     RemoteRoutines,
-    /// A key or click on the shown question card (`ask::Act`), `ticket` as in `TalkAnswer`: a
+    /// A key or click on the shown question card (`ask::Act`), named as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
+        of: Subject,
         ticket: u64,
         act: crate::ask::Act,
     },
-    /// The composer takes the user's words for a Deny of the shown card. Only the user's.
-    TalkDenyNote,
+    /// The composer takes the user's words for a Deny of the shown card, named as in `TalkAnswer`. Only the
+    /// user's.
+    TalkDenyNote {
+        of: Subject,
+        ticket: u64,
+    },
     /// Esc in a native conversation: ends a Deny's message; while a turn runs, stops it; else the
     /// keyboard leaves to the workspace. Only the user's.
     TalkEscape,
@@ -3163,6 +3170,11 @@ pub enum Action {
     /// row). Only the user's.
     TalkDrill {
         id: String,
+    },
+    /// The tab of the shown task's call: agent `task`'s conversation (its own: the mediator's). Only
+    /// the user's.
+    TalkLane {
+        task: TaskId,
     },
     /// Up one level from a sub-agent's view (its Back, Esc): its parent sub-agent, else the agent.
     TalkBack,
@@ -4527,6 +4539,7 @@ impl Action {
             | Action::SidebarPin
             | Action::TalkWide
             | Action::DialToggle
+            | Action::TalkLane { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -4588,7 +4601,7 @@ impl Action {
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
-            | Action::TalkDenyNote
+            | Action::TalkDenyNote { .. }
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
@@ -4789,6 +4802,17 @@ impl Action {
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
+    /// The card an answer, or a step to one, is for: whose, and its ticket.
+    pub fn card(&self) -> Option<(&Subject, u64)> {
+        match self {
+            Action::TalkAnswer { of, ticket, .. }
+            | Action::TalkExpand { of, ticket }
+            | Action::TalkAsk { of, ticket, .. }
+            | Action::TalkDenyNote { of, ticket } => Some((of, *ticket)),
+            _ => None,
+        }
+    }
+
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
@@ -5301,7 +5325,7 @@ impl Action {
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
-            | Action::TalkDenyNote
+            | Action::TalkDenyNote { .. }
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
@@ -5335,6 +5359,7 @@ impl Action {
             | Action::RailRoom { .. }
             | Action::SidebarPin
             | Action::DialToggle
+            | Action::TalkLane { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -6501,6 +6526,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 pub mod kept_comments;
+pub mod lanes;
 mod later_start;
 pub mod local_access;
 mod memory;
@@ -7147,6 +7173,10 @@ pub struct Model {
     /// The view the user picked for a conversation, and the settings' default for Claude Code.
     #[serde(skip)]
     views: Vec<(Subject, crate::transcript::View)>,
+    /// The tab picked in a call's conversation: its task, the member shown (`Model::lane`).
+    lanes: Vec<(TaskId, TaskId)>,
+    /// The agent whose card a call's conversation shows: it stays until that closes (`addressed`).
+    carded: Option<(TaskId, TaskId)>,
     /// Dials the user collapsed (true) or opened again, by conversation (`Model::dial_collapsed`).
     #[serde(skip)]
     dials: Vec<(Subject, bool)>,
@@ -7591,6 +7621,8 @@ impl Default for Model {
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
             views: Vec::new(),
+            lanes: Vec::new(),
+            carded: None,
             dials: Vec::new(),
             conversation_view: crate::settings::DEFAULT_VIEW,
             switching: Vec::new(),
@@ -8542,7 +8574,7 @@ impl Model {
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
-            | Action::TalkDenyNote
+            | Action::TalkDenyNote { .. }
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
@@ -8560,7 +8592,9 @@ impl Model {
             }
             // How the user keeps their drawer, and the layout file that keeps it.
             Action::DialToggle => Some(chat::DIAL_USERS),
-            Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
+            Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } | Action::TalkLane { .. } => {
+                Some(chat::DRILL_USERS)
+            }
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
             Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
                 if origin == Origin::Socket && self.can_visit(*at, *caller) =>
@@ -9076,6 +9110,7 @@ impl Model {
         self.settle_page_uses(&mut effects);
         self.count_stops(&effects);
         self.settle_preview();
+        self.settle_carded();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
@@ -9410,7 +9445,7 @@ impl Model {
             Action::AgentExited { task } if !self.agents.contains(task) => {
                 let empty = |chat: &chat::Chat| chat.draft.text().is_empty() && chat.queued.is_none();
                 let unstarted = task.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.session.is_none());
-                self.talk.as_ref().is_some_and(|talk| talk.task == *task)
+                self.talk.as_ref().is_some_and(|talk| self.lane(&talk.task) == *task)
                     && unstarted
                     && self.chat(task).is_none_or(empty)
             }
@@ -11691,7 +11726,7 @@ impl Model {
             | Action::TalkAnswer { .. }
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
-            | Action::TalkDenyNote
+            | Action::TalkDenyNote { .. }
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
@@ -11750,6 +11785,7 @@ impl Model {
                 self.talk_to(Subject::Task(id), false, effects)
             }
             Action::LocalDay { day } => self.local_day = day,
+            Action::TalkLane { task } => self.lane_show(task),
             Action::DiskLow { low } => self.low_disk = low,
             Action::CallWorktree { asked, left, why } => self.call_worktree(&asked, &left, why),
             action @ (Action::TaskDone { .. }
@@ -11768,7 +11804,7 @@ impl Model {
                 if written {
                     return self.chat_act(Action::TalkSend, effects);
                 }
-                if let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) {
+                if let Some(subject) = self.talk_lane() {
                     self.talk_to(subject, true, effects);
                 }
             }
@@ -11851,7 +11887,7 @@ impl Model {
             Action::AgentExited { task: subject } => {
                 let ran = self.agents.contains(&subject);
                 // Stopped with a message written meanwhile, on show: gone on with now that it is gone.
-                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
+                let shown = self.talk_lane().as_ref() == Some(&subject);
                 let queued = self.chat(&subject).is_some_and(|chat| chat.queued.is_some());
                 // A switch of view (or a restart): the session goes on in the other once this one
                 // is gone, and a message written meanwhile with it, once.
@@ -12563,7 +12599,7 @@ impl Model {
     /// `Some(false)` start a new one (its task's prompt sent once), `None` nothing (its agent runs,
     /// or cannot be started from here: `talk_note` says why).
     pub fn talk_resumes(&self) -> Option<bool> {
-        self.resumes(&self.talk.as_ref().filter(|talk| talk.open)?.task)
+        self.resumes(&self.talk_addressed()?)
     }
 
     /// As `talk_resumes`, for `subject` shown or not (a kept pane's).
@@ -12577,7 +12613,11 @@ impl Model {
 
     /// Why the drawer has no agent for the conversation it is on, if that is so: for the shell to say.
     pub fn talk_note(&self) -> Option<String> {
-        let subject = &self.talk.as_ref()?.task;
+        let subject = &self.lane(&self.talk.as_ref()?.task);
+        // Its members have the task: its tabs say so.
+        if subject.task().is_some_and(|id| self.call_waits(id)) {
+            return None;
+        }
         if self.agent_runs(subject) || self.agent_start(subject).is_some() || self.session_unread(subject) {
             return None;
         }
@@ -12893,7 +12933,8 @@ impl Model {
         let start = match &subject {
             // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
-                let done = self.revive(*id, effects);
+                let host = self.tasks.host(*id);
+                let done = self.revive(host, effects) && host == *id;
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
             _ => start,
@@ -12935,6 +12976,11 @@ impl Model {
             }
             Subject::Session { .. } => return,
         };
+        // A member's conversation is a tab of its task's.
+        let place = self.hosted(&subject);
+        if let Some(id) = subject.task().filter(|id| self.by_user || (start && place != Subject::Task(*id))) {
+            self.lane_pick(id);
+        }
         if start {
             self.read_before_resume(&subject, effects);
         }
@@ -12964,12 +13010,13 @@ impl Model {
             self.open_space(self.subject_space(&subject), effects);
             self.glance = None;
         }
-        if let Subject::Task(id) = &subject {
+        if let Subject::Task(id) = &place {
             self.set_front(*id);
         }
         let making = subject.task().is_some_and(|id| self.making.iter().any(|making| making.task == id));
-        let keys = self.talk_live(&subject) || start.is_some() || making;
-        self.talk = Some(Talk { task: subject.clone(), open: true, keys });
+        let calls = subject.task().is_some_and(|id| self.call_waits(id));
+        let keys = self.talk_live(&subject) || start.is_some() || making || calls;
+        self.talk = Some(Talk { task: place, open: true, keys });
         // Any open ends History's look; `HistoryOpen` sets it again after.
         self.history.open = None;
         self.opened.retain(|seen| *seen != subject);
@@ -17860,6 +17907,7 @@ mod tests {
         Action::SidebarPin,
         Action::TalkWide,
         Action::DialToggle,
+        Action::TalkLane { .. },
         Action::TalkDrill { .. },
         Action::TalkBack,
         Action::TalkFaces { .. },
@@ -18010,7 +18058,7 @@ mod tests {
         Action::RemoteTask { .. },
         Action::RemoteCity { .. },
         Action::RemoteRoutines,
-        Action::TalkDenyNote,
+        Action::TalkDenyNote { .. },
         Action::TalkEscape,
         Action::TalkInterrupt,
         Action::TalkModel { .. },
@@ -18583,6 +18631,7 @@ mod tests {
             Action::SidebarPin,
             Action::TalkWide,
             Action::DialToggle,
+            Action::TalkLane { task: 1 },
             Action::TalkDrill { id: "a".into() },
             Action::TalkBack,
             Action::TalkFaces { open: true },
@@ -18716,8 +18765,8 @@ mod tests {
             Action::AgentSendFailed { task: Subject::Task(1), text: "hi".into(), images: Vec::new() },
             Action::ImagePaste { id: "0123456789abcdef".into(), kind: "png".into() },
             Action::ImageRemove { id: "0123456789abcdef".into() },
-            Action::TalkAnswer { allow: false, ticket: 1 },
-            Action::TalkExpand { ticket: 1 },
+            Action::TalkAnswer { of: Subject::Task(1), allow: false, ticket: 1 },
+            Action::TalkExpand { of: Subject::Task(1), ticket: 1 },
             Action::SetWeek { week: "2026-W48".into() },
             Action::RestoreFocus { kept: crate::focus::Kept::default() },
             Action::FocusEditOpen,
@@ -18749,8 +18798,8 @@ mod tests {
             Action::ZoomCamera { step: canvas::CanvasStep::Fit },
             Action::ZoomPlace { tab: 1, at: [0., 0.] },
             Action::ZoomTidy,
-            Action::TalkAsk { ticket: 1, act: crate::ask::Act::Submit },
-            Action::TalkDenyNote,
+            Action::TalkAsk { of: Subject::Task(1), ticket: 1, act: crate::ask::Act::Submit },
+            Action::TalkDenyNote { of: Subject::Task(1), ticket: 1 },
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },
@@ -18892,7 +18941,7 @@ mod tests {
                 | Action::TalkAnswer { .. }
                 | Action::TalkExpand { .. }
                 | Action::TalkAsk { .. }
-                | Action::TalkDenyNote
+                | Action::TalkDenyNote { .. }
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }
@@ -19542,7 +19591,10 @@ mod tests {
                         Some(btw::RUNNERS_ALONE)
                     }
                     Action::DialToggle => Some(chat::DIAL_USERS),
-                    Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
+                    Action::TalkDrill { .. }
+                    | Action::TalkBack
+                    | Action::TalkFaces { .. }
+                    | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
@@ -30144,7 +30196,10 @@ mod tests {
                         Some(btw::RUNNERS_ALONE)
                     }
                     Action::DialToggle => Some(chat::DIAL_USERS),
-                    Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
+                    Action::TalkDrill { .. }
+                    | Action::TalkBack
+                    | Action::TalkFaces { .. }
+                    | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),

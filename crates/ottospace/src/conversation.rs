@@ -174,15 +174,28 @@ fn rows_drawn(text: &str) -> usize {
 
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
 /// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
+/// `#rrggbb`, else muted.
+pub(crate) fn hex(colour: &str) -> u32 {
+    u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED)
+}
+
+/// A card drawn: whose, in which run of its agent (its tickets start again at each), its ticket.
+pub(crate) type Seen = (Subject, u64, u64);
+
+/// `card` was drawn by the surface on show: the page's record while it is `paged`, else the native's.
+fn saw_card(paged: bool, native: Option<&Seen>, page: Option<&Seen>, card: &Seen) -> bool {
+    (if paged { page } else { native }) == Some(card)
+}
+
 fn message_card(
     colour: &str,
     who: String,
-    status: Option<&'static str>,
+    status: Option<gpui::SharedString>,
     reply: Option<String>,
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let colour = hex(colour);
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -202,7 +215,7 @@ fn message_card(
                 .flex_wrap()
                 .gap_x_2()
                 .child(muted(who).flex_1().min_w(px(80.)))
-                .children(status.map(|status| muted(status.into()).flex_none())),
+                .children(status.map(|status| muted(status.to_string()).flex_none())),
         )
         .children(reply.map(muted))
         .child(words)
@@ -1054,7 +1067,7 @@ impl Workspace {
         let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
-        for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
+        for subject in subjects.iter().chain(&self.model.talk_lane()) {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
             let look = self.drawer.looks.entry(subject.clone()).or_default();
@@ -1185,6 +1198,35 @@ impl Workspace {
         }
     }
 
+    /// The user saw card `ticket` of `of`: what is on show, the page or the native drawer, drew it,
+    /// in this run of its agent.
+    fn card_drawn(&self, of: &Subject, ticket: u64) -> bool {
+        let Some(chat) = self.model.chat(of) else { return false };
+        // The editor's body draws the card natively; else the page, where it is the one to draw it.
+        let lane = self.model.talk_lane().filter(|_| !self.model.editor_shown());
+        let paged = lane.as_ref().is_some_and(|lane| self.chat_page_draws(lane));
+        // Under its cover nobody sees the page's card.
+        if paged && !lane.is_some_and(|lane| self.chat_page_footed(&lane)) {
+            return false;
+        }
+        let page = self.drawer.page.borrow();
+        saw_card(paged, self.drawer.carded.borrow().as_ref(), page.drawn_card(), &(of.clone(), chat.run, ticket))
+    }
+
+    /// A click on the native card: for the card it was drawn on, in that run of its agent.
+    fn card_act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if action.card().is_some_and(|(of, ticket)| self.card_drawn(of, ticket)) {
+            self.dispatch(action, self.input, window, cx);
+        }
+    }
+
+    /// The card on show the user saw: what a control's label or a client's test presses.
+    pub(crate) fn drawn_card(&self) -> Option<(Subject, u64)> {
+        let chat = self.model.shown_chat()?;
+        let card = (chat.subject.clone(), chat.transcript.cards.front()?.ticket);
+        self.card_drawn(&card.0, card.1).then_some(card)
+    }
+
     /// A key while a native conversation has the keyboard. Only the user's: a client's key
     /// reaches nothing here, as in the terminal.
     pub(crate) fn chat_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
@@ -1202,7 +1244,7 @@ impl Workspace {
         }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
-        let footed = self.chat_page_footed(&subject);
+        let footed = self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane));
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
         let suggested = || self.model.suggestion_key(key, mods);
@@ -1211,10 +1253,8 @@ impl Workspace {
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
-            // A card its page has not drawn yet takes no answer: nobody saw what it asks.
-            Key::Act(
-                Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
-            ) if !footed && !self.model.editor_shown() && self.chat_page_draws(&subject) => Key::Swallow,
+            // A card not drawn yet takes no key: it was meant for what was on show.
+            Key::Act(action) if action.card().is_some_and(|(of, ticket)| !self.card_drawn(of, ticket)) => Key::Swallow,
             what => what,
         };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
@@ -1454,6 +1494,14 @@ impl Workspace {
     /// first is dropped. Closed, its rows are closed too: a row opened keeps a group open.
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
+        // A call's board: no transcript's row.
+        if id == ottospace_core::model::lanes::BOARD {
+            let look = self.drawer.looks.entry(subject.clone()).or_default();
+            if !look.groups.remove(&id) {
+                look.groups.insert(id);
+            }
+            return cx.notify();
+        }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
         let all = ottospace_core::transcript::drawn(transcript.items().collect());
@@ -1528,6 +1576,57 @@ impl Workspace {
         self.chat_body_native(subject, chat, cx)
     }
 
+    /// A call's board, natively: its head (a click folds it), its steps, each post in its writer's colour.
+    fn board_native(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        use ottospace_core::board::StepState;
+        use ottospace_core::model::lanes::BOARD;
+        let toggled = self.drawer.looks.get(subject).is_some_and(|look| look.opened(BOARD));
+        let (open, board) = self.model.board_on_show(subject, toggled)?;
+        let (of, key) = (subject.clone(), crate::talk::key(subject));
+        let what = board.what.into_iter().map(|(text, colour)| {
+            div().whitespace_nowrap().when_some(colour, |d, colour| d.text_color(rgb(hex(&colour)))).child(text)
+        });
+        let head = div()
+            .id("chat-board")
+            .flex()
+            .flex_wrap()
+            .gap_x_2()
+            .cursor_pointer()
+            .text_sm()
+            .child(muted(if open { "▾" } else { "▸" }.to_string()))
+            .child(div().flex_1().min_w(px(120.)).flex().children(what))
+            .child(muted(format!("{} · {}", board.meta, board.time)))
+            .child(self.controls.mark(format!("chat-group:{key}:{BOARD}")))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(&of, BOARD, cx)));
+        let card = div().rounded_md().border_1().border_color(rgb(theme::BORDER)).px_2().py_1().child(head);
+        if !open {
+            return Some(card);
+        }
+        let steps = board.steps.into_iter().map(|step| {
+            let colour = match step.state {
+                StepState::Done => theme::PICK,
+                StepState::On => theme::PRIMARY,
+                StepState::Todo => theme::BORDER_STRONG,
+            };
+            div().flex_1().min_w_0().border_t_2().border_color(rgb(colour)).child(muted(step.name))
+        });
+        let posts = board.posts.into_iter().map(|post| {
+            let n = post.n.map(|n| format!("#{n} ")).unwrap_or_default();
+            let to = post.to.map(|to| format!(" → {to}")).unwrap_or_default();
+            message_card(
+                &post.colour,
+                format!("{n}{}{to}", post.who),
+                Some(post.status.into()),
+                None,
+                clean(&post.text),
+            )
+        });
+        let note = board.note.map(muted);
+        Some(
+            card.flex().flex_col().gap_2().child(div().flex().gap_1p5().children(steps)).children(posts).children(note),
+        )
+    }
+
     /// The conversation drawn natively, every part of it.
     fn chat_body_native(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> AnyElement {
         self.native_chats.set(self.native_chats.get() + 1);
@@ -1545,7 +1644,9 @@ impl Workspace {
         let context = chat.added.as_ref().map(|added| self.context_dot(subject, &key, added, cx));
         // A sub-agent's view: its own calls alone.
         let drilled = chat.drilled().map(|face| face.id.clone());
+        let unpaused = self.model.lane_unpaused(subject);
         let mine = |item: &&ottospace_core::transcript::Item| match (&drilled, &item.entry) {
+            (None, Entry::Notice(ottospace_core::transcript::Notice::Paused)) => !unpaused,
             (None, _) => true,
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
@@ -1665,6 +1766,7 @@ impl Workspace {
             .gap_2()
             .children(dropped)
             .children(context.filter(|_| drilled.is_none()))
+            .children(self.board_native(subject, cx))
             .children(children)
             .child(self.drawer.texts.rows_end())
             .children(drilled.is_none().then(|| self.restart_line(subject, cx)).flatten())
@@ -1728,6 +1830,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = &chat.transcript;
+        // Its composer and card are whom it writes to: a call's member that asks shows on every tab.
+        let to = self.model.addressed(&self.model.hosted(subject));
+        let foot = self.model.chat(&to).unwrap_or(chat);
         // The open brief takes its own room under the transcript, which ends above it (`brief_panel`).
         let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
         let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows);
@@ -1748,9 +1853,9 @@ impl Workspace {
             .children(under)
             .children(self.asks_dock(subject, cx))
             .children(self.chat_summary(subject, chat, cx))
-            .children(self.chat_card(subject, chat, cx))
+            .children(self.chat_card(&to, foot, cx))
             .children(self.chat_ended(subject, chat, cx))
-            .child(self.chat_composer(subject, chat, cx))
+            .child(self.chat_composer(&to, foot, cx))
             .into_any_element()
     }
 
@@ -3255,7 +3360,7 @@ impl Workspace {
     /// never followed.
     fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
         let words = self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text);
-        message_card(&row.colour, row.who, row.status, row.reply, words)
+        message_card(&row.colour, row.who, row.status.map(Into::into), row.reply, words)
             .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
             .into_any_element()
     }
@@ -3291,7 +3396,7 @@ impl Workspace {
                     .when(long, |d| d.h(px(most)).overflow_y_scroll())
                     .child(row.text)
                     .children(inside);
-                message_card(&row.colour, row.who, Some(row.status), row.reply, words)
+                message_card(&row.colour, row.who, Some(row.status.into()), row.reply, words)
                     .flex_none()
                     .bg(rgb(theme::RAISED))
                     .children(under)
@@ -3544,6 +3649,8 @@ impl Workspace {
     /// cut request. ↵ does nothing here.
     pub(crate) fn chat_card(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let card = chat.transcript.cards.front()?;
+        // Forgotten as each frame begins (`render_talk`): only what this one draws counts.
+        *self.drawer.carded.borrow_mut() = Some((subject.clone(), chat.run, card.ticket));
         if let Some(form) = chat.form() {
             return Some(self.ask_card(subject, chat, form, card.ticket, cx));
         }
@@ -3571,13 +3678,14 @@ impl Workspace {
             .gap_0p5()
             .children(lines);
         // Each button names the card drawn: one the CLI withdrew meanwhile takes its click along.
-        let ticket = card.ticket;
+        let (ticket, of) = (card.ticket, subject.clone());
+        let expand = Action::TalkExpand { of: of.clone(), ticket };
+        let answer = |allow| Action::TalkAnswer { of: of.clone(), allow, ticket };
+        let (yes, no, why) = (answer(true), answer(false), Action::TalkDenyNote { of: of.clone(), ticket });
         let cut = (card.cut && !card.expanded).then(|| {
-            let show = self.talk_button("chat-show-all", "Show all (s)", "See all of it before you allow it").on_click(
-                cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkExpand { ticket }, this.input, window, cx))
-                }),
-            );
+            let show = self
+                .talk_button("chat-show-all", "Show all (s)", "See all of it before you allow it")
+                .on_click(cx.listener(move |this, _, window, cx| this.card_act(expand.clone(), window, cx)));
             div()
                 .flex()
                 .items_center()
@@ -3599,18 +3707,14 @@ impl Workspace {
             .talk_button("chat-allow", "Allow (a)", "Allow this one request, as shown")
             .when(allowable, |b| b.text_color(rgb(theme::PICK)))
             .when(!allowable, |b| b.opacity(0.4))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: true, ticket }, this.input, window, cx))
-            }));
+            .on_click(cx.listener(move |this, _, window, cx| this.card_act(yes.clone(), window, cx)));
         let deny = self
             .talk_button("chat-deny", "Deny (d)", "Deny it; the agent goes on without it")
             .text_color(rgb(theme::ERROR))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: false, ticket }, this.input, window, cx))
-            }));
-        let note = self.talk_button("chat-deny-note", "Deny with a message (m)", "Tell the agent why").on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkDenyNote, this.input, window, cx))),
-        );
+            .on_click(cx.listener(move |this, _, window, cx| this.card_act(no.clone(), window, cx)));
+        let note = self
+            .talk_button("chat-deny-note", "Deny with a message (m)", "Tell the agent why")
+            .on_click(cx.listener(move |this, _, window, cx| this.card_act(why.clone(), window, cx)));
         let queued = chat.transcript.cards.len() - 1;
         Some(
             div()
@@ -3629,6 +3733,7 @@ impl Workspace {
                         .flex()
                         .gap_2()
                         .text_sm()
+                        .children(self.asker_name(subject))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", card.tool)))
                         .child(crate::cut_text(card.label.clone()).flex_1().text_color(rgb(theme::MUTED)))
                         .children((queued > 0).then(|| muted(format!("{queued} more waiting")))),
@@ -3645,6 +3750,12 @@ impl Workspace {
                         .children(self.model.can_deny_note(subject).then_some(note)),
                 ),
         )
+    }
+
+    /// The call's member whose card it is, its name in its colour.
+    fn asker_name(&self, subject: &Subject) -> Option<Div> {
+        let (name, colour) = self.model.asker(subject)?;
+        Some(div().flex_none().text_sm().text_color(rgb(hex(&colour))).child(name))
     }
 
     /// A question card. Several questions show one at a time, each header a tab (✓ once
@@ -3666,7 +3777,7 @@ impl Workspace {
         let tabs = (form.tabs() > 0).then(|| {
             let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
             for at in 0..=n {
-                buttons.push(self.ask_tab(form, at, ticket, cx));
+                buttons.push(self.ask_tab(form, at, (subject, ticket), cx));
             }
             let review = buttons.pop();
             // Many tabs scroll sideways: Review stays reachable.
@@ -3705,8 +3816,8 @@ impl Workspace {
             scroll.scroll_to_item(row);
         }
         let rows: Vec<AnyElement> = match form.review() {
-            true => (0..n).map(|q| self.review_row(form, q, ticket, cx)).collect(),
-            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, ticket, cx)).collect(),
+            true => (0..n).map(|q| self.review_row(form, q, (subject, ticket), cx)).collect(),
+            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, (subject, ticket), cx)).collect(),
         };
         let rows = div()
             .id(ElementId::Name(format!("chat-ask-rows:{ticket}:{tab}").into()))
@@ -3726,13 +3837,12 @@ impl Workspace {
             Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
         });
         let primary = |label: &'static str, tip: &'static str, act: Act| {
+            let act = Action::TalkAsk { of: subject.clone(), ticket, act };
             self.talk_button("chat-ask-send", label, tip)
                 .bg(rgb(theme::PRIMARY))
                 .text_color(rgb(theme::BACKGROUND))
                 .font_weight(FontWeight::SEMIBOLD)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.card_act(act.clone(), window, cx)))
         };
         let (hint, send) = match () {
             _ if form.tabs() == 0 => {
@@ -3747,15 +3857,14 @@ impl Workspace {
                 primary("Next", "Answer this one and go on", Act::Submit),
             ),
         };
+        let declined = Action::TalkAsk { of: subject.clone(), ticket, act: Act::Decline };
         let decline = self
             .talk_button(
                 "chat-ask-decline",
                 if form.tabs() > 0 { "Decline all" } else { "Decline" },
                 "Answer nothing; the agent goes on",
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Decline }, this.input, window, cx))
-            }));
+            .on_click(cx.listener(move |this, _, window, cx| this.card_act(declined.clone(), window, cx)));
         let queued = chat.transcript.cards.len() - 1;
         let foot = div()
             .flex_none()
@@ -3792,7 +3901,13 @@ impl Workspace {
 
     /// A question's tab, or Review's (`at` = the questions' count): ✓ once answered, amber on
     /// Review if left, underlined while on show. A click shows it.
-    fn ask_tab(&self, form: &Form, at: usize, ticket: u64, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn ask_tab(
+        &self,
+        form: &Form,
+        at: usize,
+        (of, ticket): (&Subject, u64),
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let n = form.questions.len();
         let answered = form.answered(at);
         let label = if at < n { clean(&form.name(at)) } else { "Review".to_string() };
@@ -3803,6 +3918,7 @@ impl Workspace {
             _ if form.review() && at < n => theme::SNEAK,
             _ => theme::MUTED,
         };
+        let show = Action::TalkAsk { of: of.clone(), ticket, act: Act::Show { tab: at } };
         div()
             .id(ElementId::Name(format!("chat-ask-tab:{at}").into()))
             .relative()
@@ -3814,9 +3930,7 @@ impl Workspace {
             .when(shown, |d| d.border_b_2().border_color(rgb(theme::PRIMARY)))
             .child(if answered { format!("✓ {label}") } else { label })
             .child(self.controls.mark(format!("talk:chat-ask-tab:{at}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Show { tab: at } }, this.input, window, cx))
-            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.card_act(show.clone(), window, cx)))
     }
 
     /// A question as markdown: its last paragraph the question, in bold; what comes before it
@@ -3907,7 +4021,7 @@ impl Workspace {
 
     /// Review's row for a question: its header and its answer, or "Not answered" in amber. A
     /// click goes back to it.
-    fn review_row(&self, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn review_row(&self, form: &Form, q: usize, (of, ticket): (&Subject, u64), cx: &mut Context<Self>) -> AnyElement {
         let name = clean(&form.name(q));
         let here = form.cursor.1 == q;
         let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
@@ -3936,9 +4050,9 @@ impl Workspace {
             .child(div().flex_none().w(px(80.)).truncate().text_sm().text_color(rgb(theme::MUTED)).child(name))
             .child(answer)
             .child(self.controls.mark(format!("talk:{id}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let act = Act::Row { question: n, row: q };
-                drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
+            .on_click(cx.listener({
+                let act = Action::TalkAsk { of: of.clone(), ticket, act: Act::Row { question: n, row: q } };
+                move |this, _, window, cx| this.card_act(act.clone(), window, cx)
             }))
             .into_any_element()
     }
@@ -3961,7 +4075,14 @@ impl Workspace {
 
     /// One row of a question: its mark, its number key, its label and description; "Other…"
     /// last, its words in a field while the cursor is on it. A click picks it.
-    fn ask_row(&self, form: &Form, q: usize, row: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn ask_row(
+        &self,
+        form: &Form,
+        q: usize,
+        row: usize,
+        (of, ticket): (&Subject, u64),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let question = &form.questions[q];
         let (here, picked) = (form.cursor == (q, row), form.picked(q, row));
         let mark = match (question.multi, picked) {
@@ -4021,9 +4142,9 @@ impl Workspace {
             .child(self.controls.mark(format!("talk:{id}")))
             // The field takes clicks in its own row: a click there places the cursor.
             .when(!(other && here), |d| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
-                    let act = Act::Row { question: q, row };
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
+                d.on_click(cx.listener({
+                    let act = Action::TalkAsk { of: of.clone(), ticket, act: Act::Row { question: q, row } };
+                    move |this, _, window, cx| this.card_act(act.clone(), window, cx)
                 }))
             })
             .into_any_element()
@@ -4081,6 +4202,14 @@ impl Workspace {
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
             _ => ("Message", ""),
         };
+        // A call's: who takes it.
+        let calls = (!card && !editing && !ending).then(|| self.model.addressed_words(subject)).flatten();
+        if let Some(to) = calls {
+            let everyone = self.model.everyone(subject);
+            let hint = if everyone.is_some() { "↵ send · @ for one" } else { hint };
+            let who = everyone.unwrap_or_else(|| to.trim_start_matches("to ").to_string());
+            return (format!("Message {who}…").into(), hint, false);
+        }
         // Its last message tagged several agents: sent as typed; a call of them comes later.
         let hint = self.model.mention_hint(subject).filter(|_| !editing && !card).unwrap_or(hint);
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
@@ -5164,6 +5293,23 @@ const TABLE_CHAR: f32 = 7.6;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_card_counts_as_seen_only_on_the_surface_on_show_and_in_its_run() {
+        let card = |run| (Subject::Task(7), run, 1);
+        let (old, new) = (card(1), card(2));
+        assert!(saw_card(false, Some(&old), None, &old));
+        // The native drawer drew it, the page took over and has not: nothing until it does.
+        assert!(!saw_card(true, Some(&old), None, &old));
+        assert!(saw_card(true, None, Some(&old), &old));
+        // Nor the page's, once the native drawer is back.
+        assert!(!saw_card(false, None, Some(&old), &old));
+        // Its agent started again and asks with the same ticket: another card, on either.
+        assert!(!saw_card(false, Some(&old), None, &new));
+        assert!(!saw_card(true, None, Some(&old), &new));
+        // Another agent's with the same run and ticket.
+        assert!(!saw_card(true, None, Some(&(Subject::Task(8), 1, 1)), &old));
+    }
 
     /// A file read a month on: its prompt and calls take their records' times, so the hover says
     /// the minute the session took, not the month since.

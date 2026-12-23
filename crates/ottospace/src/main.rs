@@ -5606,7 +5606,12 @@ impl Workspace {
             cx.notify();
         }
         // A watched conversation on show: is its holder an agent an earlier ottospace left?
-        let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
+        let watched = self
+            .model
+            .talk
+            .as_ref()
+            .filter(|talk| talk.open)
+            .and_then(|talk| self.model.chat(&self.model.lane(&talk.task)));
         let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
         self.strays.note(self.drawer.native.values().filter_map(|native| native.pid()));
         if let Some(strays) = self.strays.poll(watched) {
@@ -8956,7 +8961,7 @@ impl Workspace {
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
         let listed = self.model.sidebar() == Some(Section::Repos);
-        let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
+        let talk = self.model.talk_lane();
         // Tabs in panes: else the header's checkout (`header_where`), its mark.
         // The Changes section open: its checkout's, for its pull request's stack.
         let changes = self.model.changes_root().filter(|_| self.model.sidebar() == Some(Section::Changes));
@@ -12482,7 +12487,7 @@ impl Workspace {
             }))
             // The drawer's Stop, for the conversation it shows.
             .on_action(cx.listener(|this, _: &StopAgent, window, cx| {
-                if let Some(id) = this.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) {
+                if let Some(id) = this.model.talk_lane() {
                     this.dispatch(Action::TaskStop { id }, this.input, window, cx);
                 }
             }))

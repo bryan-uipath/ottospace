@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130002"}
+{"type": "assistant", "parent_tool_use_id": null, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130002", "message": {"content": [{"type": "tool_use", "id": "toolu_a1", "name": "Read", "input": {"file_path": "{ROOT}/repos/app/auth.rs"}}]}}
+{"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_a1", "content": "ok", "is_error": false}]}}
+{"_sleep": 2}
+{"type": "assistant", "parent_tool_use_id": null, "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130002", "message": {"content": [{"type": "text", "text": "bcrypt cost is 14 at `auth.rs:31`: 780 ms per login. Cost 12 takes 195 ms and is still above our minimum of 10."}]}}
+{"type": "result", "subtype": "success", "is_error": false}

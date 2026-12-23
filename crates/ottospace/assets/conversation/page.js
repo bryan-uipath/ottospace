@@ -118,10 +118,12 @@
           pre.appendChild(el("code", null, b.text));
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
           const c = pics.codes++;
+          const w = el("div", "codebox"); w.appendChild(pre); parent.appendChild(w);
+          // A post on a board: its code is copied by hand.
+          if (pics.id == null) break;
           const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
           copy.dataset.n = c;
-          const w = el("div", "codebox"); w.appendChild(pre); w.appendChild(copy);
-          parent.appendChild(w); break;
+          w.appendChild(copy); break;
         }
         case "quote": { const q = el("blockquote"); blocks(q, b.b, pics); parent.appendChild(q); break; }
         case "list": {
@@ -385,8 +387,51 @@
     }
   }
 
+  // A board (`board::Board`): its steps, then each speaker's posts, in their colours. Folded as a
+  // group of calls. A long post shows its start until its Show all; `whole`: those shown whole.
+  const whole = new Set();
+  function board(r) {
+    const d = el("details", "group board");
+    d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
+    d.dataset.group = r.id;
+    const s = d.appendChild(ctl(el("summary"), "chat-group:" + key + ":" + r.id));
+    s.appendChild(el("span", "chev", "›"));
+    const what = s.appendChild(el("span", "what"));
+    for (const [text, colour] of r.what) what.appendChild(el("span", null, text)).style.color = colour || "";
+    s.appendChild(el("span", "meta")).appendChild(el("span", null, r.meta + " · " + r.time)).dataset.time = "";
+    const steps = d.appendChild(el("div", "rounds"));
+    for (const step of r.steps) steps.appendChild(el("span", step.state, step.name));
+    const posts = d.appendChild(el("div", "posts"));
+    r.posts.forEach((p, i) => posts.appendChild(boardPost(r, p, i)));
+    if (r.note) posts.appendChild(el("div", "note", r.note));
+    return d;
+  }
+  function boardPost(r, p, i) {
+    const d = el("div", "amsg post" + (p.n == null ? " pend" : ""));
+    d.style.setProperty("--who", p.colour);
+    if (p.n != null) ctl(d, "chat-post:" + key + ":" + p.n);
+    d.appendChild(icon("robot", "ic bot"));
+    const b = d.appendChild(el("div", "amsg-b")), h = b.appendChild(el("div", "amsg-h")), w = h.appendChild(el("span", "amsg-w"));
+    if (p.n != null) w.appendChild(el("span", "no", "#" + p.n));
+    w.appendChild(el("b", null, p.who));
+    if (p.to) w.appendChild(document.createTextNode(" → " + p.to));
+    if (p.status) h.appendChild(el("span", "amsg-s", p.status));
+    const words = b.appendChild(el("div", "say"));
+    words.dataset.say = r.id;
+    blocks(words, p.blocks, { n: 0, codes: 0, id: null });
+    const name = key + ":" + i;
+    if (p.long && !whole.has(name)) {
+      words.classList.add("clip");
+      const more = b.appendChild(el("span", "act more", "Show all"));
+      more.addEventListener("click", () => { whole.add(name); words.classList.remove("clip"); more.remove(); report(); });
+    }
+    return d;
+  }
+
   function row(r) {
     switch (r.kind) {
+      case "board": return board(r);
+      case "rule": return el("div", "rule said", r.text);
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
       case "message": return ctl(message(r), "chat-message:" + key + ":" + r.id);
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
@@ -628,7 +673,10 @@
   function cardEl(c) {
     const d = ctl(el("div", "c8-card wait"), "talk:chat-card");
     d.dataset.ticket = c.ticket;
-    d.appendChild(cardHead(c.icon, c.what, c.tool, c.more ? c.more + " more waiting" : "", true));
+    // A call's member: `bob wants to run a shell command`.
+    const what = c.who ? c.who[0] + " wants to " + c.what[0].toLowerCase() + c.what.slice(1) : c.what;
+    const head = d.appendChild(cardHead(c.who ? "robot" : c.icon, what, c.tool, c.more ? c.more + " more waiting" : "", true));
+    if (c.who) { const i = head.querySelector(".sic"); i.setAttribute("class", "sic bot"); i.style.color = c.who[1]; }
     const req = c.diff ? changeReq(c.diff) : request(c.lines, c.cut != null ? "cut" : c.expanded ? "all" : "");
     d.appendChild(ctl(req, "talk:chat-card-payload"));
     if (c.cut != null) {
@@ -639,7 +687,7 @@
     }
     if (c.claim || c.why) {
       const says = el("div", "c8-says");
-      if (c.claim) { says.appendChild(el("span", "k", "The agent says")); says.appendChild(el("span", "v", c.claim)); }
+      if (c.claim) { says.appendChild(el("span", "k", (c.who ? c.who[0] : "The agent") + " says")); says.appendChild(el("span", "v", c.claim)); }
       if (c.why) { says.appendChild(el("span", "k", "Why it asks")); says.appendChild(el("span", "v dim", c.why)); }
       d.appendChild(says);
     }
@@ -694,6 +742,7 @@
       a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
       d.appendChild(prog);
     }
+    if (a.who) { const w = d.appendChild(el("div", "c8-who")), i = w.appendChild(icon("robot", "sic bot")); i.style.color = a.who[1]; w.appendChild(document.createTextNode(a.who[0] + " asks")); }
     const q = el("div", "c8-q", a.title);
     q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
     d.appendChild(q);
@@ -1238,6 +1287,7 @@
       cf.appendChild(b);
     }
     const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
+    if (f.to) ctl(cf.appendChild(el("span", "chip to", f.to)), "talk:talk-to").title = "Who gets this message: the tab's agent";
     if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
@@ -1519,6 +1569,37 @@
     if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
   }
 
+  // A call's tabs, its mediator's first: who, what it does, its light. A line that does not fit is
+  // dropped from all (`tight`): the light and the tip still say it.
+  const LANE = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
+  let lanesOf = "";
+  function drawLanes(list) {
+    let box = headBox.querySelector(":scope > .lanes");
+    const now = JSON.stringify(list);
+    if (!list.length) { if (box) box.remove(); return; }
+    if (box && now === lanesOf) return;
+    lanesOf = now;
+    const fresh = ctl(el("div", "lanes"), "talk:lanes");
+    for (const l of list) {
+      const t = fresh.appendChild(headCtl(el("span", "lane" + (l.on ? " on" : "")), "lane:" + l.task));
+      t.style.setProperty("--who", l.colour);
+      t.title = l.tip + "\n" + l.line;
+      t.appendChild(icon("robot", "ic bot"));
+      const n = t.appendChild(el("span", "who", l.name));
+      n.appendChild(el("small", l.state === "need" ? "need" : null, l.line));
+      t.appendChild(el("span", LANE[l.state]));
+    }
+    if (box) box.replaceWith(fresh); else headBox.appendChild(fresh);
+    fitLanes();
+  }
+  function fitLanes() {
+    const box = headBox.querySelector(":scope > .lanes");
+    if (!box) return;
+    box.classList.remove("tight");
+    box.classList.toggle("tight", [...box.querySelectorAll("small")].some(s => s.scrollWidth > s.clientWidth));
+  }
+  addEventListener("resize", fitLanes);
+
   // The header, drawn from the app's `head`; none: the app draws it natively. Its frame stays
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
@@ -1551,6 +1632,7 @@
       const fresh = compact(h);
       box.replaceWith(fresh);
     }
+    drawLanes(h.lanes);
     drawTip();
   }
 
@@ -1975,9 +2057,9 @@
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });
-    if (c) return post({ t: "card", ticket: card ? card.ticket : -1, do: c.dataset.card });
+    if (c) return post({ t: "card", by: card && card.by, run: card && card.run, ticket: card ? card.ticket : -1, do: c.dataset.card });
     if (k) {
-      const m = { t: "ask", ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
+      const m = { t: "ask", by: ask && ask.by, run: ask && ask.run, ticket: ask ? ask.ticket : -1, do: k.dataset.ask };
       if (k.dataset.tab != null) m.tab = +k.dataset.tab;
       if (k.dataset.row != null) m.row = +k.dataset.row;
       return post(m);

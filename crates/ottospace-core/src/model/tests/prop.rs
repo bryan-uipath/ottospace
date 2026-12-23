@@ -778,11 +778,12 @@ impl Gen<'_> {
         (shown.filter(|_| !self.rng.one_in(5)).unwrap_or_else(|| self.subject()), id)
     }
 
-    fn card(&mut self) -> u64 {
-        let front = self.m.shown_chat().and_then(|chat| chat.transcript.cards.front().map(|card| card.ticket));
-        match front.filter(|_| !self.rng.one_in(4)) {
-            Some(ticket) => ticket,
-            None => self.rng.below(3) as u64,
+    fn card(&mut self) -> (Subject, u64) {
+        let front =
+            |chat: &crate::model::chat::Chat| Some((chat.subject.clone(), chat.transcript.cards.front()?.ticket));
+        match self.m.shown_chat().and_then(front).filter(|_| !self.rng.one_in(4)) {
+            Some(card) => card,
+            None => (self.subject(), self.rng.below(3) as u64),
         }
     }
 
@@ -2873,9 +2874,18 @@ const MAKERS: &[Make] = &[
         kind: g.rng.pick(&["png", "jpeg", "tiff"]).to_string(),
     },
     |g| Action::ImageRemove { id: format!("{:016x}", g.rng.below(4)) },
-    |g| Action::TalkAnswer { allow: g.rng.coin(), ticket: g.card() },
-    |g| Action::TalkExpand { ticket: g.card() },
-    |g| Action::TalkAsk { ticket: g.card(), act: g.ask_act() },
+    |g| {
+        let (of, ticket) = g.card();
+        Action::TalkAnswer { of, allow: g.rng.coin(), ticket }
+    },
+    |g| {
+        let (of, ticket) = g.card();
+        Action::TalkExpand { of, ticket }
+    },
+    |g| {
+        let (of, ticket) = g.card();
+        Action::TalkAsk { of, ticket, act: g.ask_act() }
+    },
     // A device's answer: to a card that waits, or a stray one; picks in range or not.
     |g| {
         let (task, ticket) = g.waiting_card();
@@ -3016,7 +3026,10 @@ const MAKERS: &[Make] = &[
         Action::ZoomPlace { tab: g.tab_id(), at: [n(g), n(g)] }
     },
     |_| Action::ZoomTidy,
-    |_| Action::TalkDenyNote,
+    |g| {
+        let (of, ticket) = g.card();
+        Action::TalkDenyNote { of, ticket }
+    },
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
     |g| {
@@ -3151,6 +3164,11 @@ const MAKERS: &[Make] = &[
     |_| Action::DialToggle,
     |g| Action::TalkDrill { id: g.rng.pick(&["a", "b", "x"]).to_string() },
     |_| Action::TalkBack,
+    |g| {
+        // A tab of a call half the time.
+        let member = g.m.tasks.members.first().map(|t| t.id).filter(|_| g.rng.coin());
+        Action::TalkLane { task: member.unwrap_or_else(|| g.task()) }
+    },
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
@@ -4245,11 +4263,15 @@ fn check_needs(m: &Model) -> Result<(), String> {
     let foot = |id: TaskId| crate::chat_page::foot_rows(m, &Subject::Task(id));
     // A sub-agent's view draws none: it asks still.
     let acts = |id: TaskId| match m.foot_drawn(&Subject::Task(id)) {
-        true => foot(id).iter().any(|row| row.asks.ready),
+        // Its own agent's: a member's rows on its foot are the member's (`asks_user`).
+        true => crate::chat_page::agent_rows(m, &Subject::Task(id)).iter().any(|row| row.asks.ready),
         false => m.foot_asks(id),
     };
     for task in m.tasks.all() {
         ensure!(task.asks == acts(task.id), "task {} asks: {}, its foot {:?}", task.id, task.asks, foot(task.id));
+        let shown = foot(task.id).iter().any(|row| row.asks.ready);
+        let member = m.call_agents(&Subject::Task(task.id)).iter().filter_map(Subject::task).any(acts);
+        ensure!(!m.foot_drawn(&Subject::Task(task.id)) || shown == (task.asks || member), "task {}'s foot", task.id);
         let needs = task.asks && task.undone() && task.snoozed_until().is_none() && task.group().is_some();
         ensure!(
             !needs || task.group() == Some(crate::tasks::Group::NeedsYou),
@@ -4457,6 +4479,15 @@ fn check_members(m: &Model) -> Result<(), String> {
             task.id
         );
     }
+    // The drawer is its task's; a tab shows a member of it, and its card is one of the call's.
+    if let Some(talk) = &m.talk {
+        ensure!(talk.task.task().is_none_or(|id| !member(&id)), "the drawer is a member's");
+        for shown in [m.lane(&talk.task), m.addressed(&talk.task)] {
+            ensure!(m.hosted(&shown) == talk.task, "{:?} shows {shown:?}", talk.task);
+        }
+        let on = m.lanes(&talk.task).iter().filter(|lane| lane.on).count();
+        ensure!(on == usize::from(!m.lanes(&talk.task).is_empty()), "{on} tabs are on");
+    }
     if m.tasks.members.is_empty() {
         return Ok(());
     }
@@ -4469,10 +4500,6 @@ fn check_members(m: &Model) -> Result<(), String> {
     }
     ensure!(!m.workbooks.list.iter().any(|b| b.task.is_some_and(|id| member(&id))), "a workspace is bound to a member");
     ensure!(!m.remote_agents().iter().any(|a| a.task.is_some_and(|id| member(&id))), "a phone's agents hold a member");
-    ensure!(
-        !m.unsent().iter().any(|u| u.of.as_ref().and_then(Subject::task).is_some_and(|id| member(&id))),
-        "a draft is a member's"
-    );
     ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
     // A task shows what its call says; the user's Done, hold or dismissal stays.
     for task in &m.tasks.list {
@@ -6341,6 +6368,7 @@ impl Run {
         let runs_here = m.runs_here.clone();
         let import_before = m.cookie_import.is_some();
         let rules_before = m.profile_rules.clone();
+        let addressed_before = m.talk_addressed();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -6750,8 +6778,33 @@ impl Run {
         let caret_before = matches!(action, Action::ViewerKey { .. }).then(|| caret_place(m)).flatten();
         let all_drafts = |m: &Model| m.every_draft().cloned().collect::<Vec<_>>();
         let drafts_before = all_drafts(m);
+        // Whose card a call's conversation shows.
+        let shown_card = |m: &Model| {
+            let place = m.talk.as_ref().filter(|talk| talk.open)?.task.clone();
+            let chat = m.shown_chat().filter(|chat| !chat.transcript.cards.is_empty())?;
+            Some((place, chat.subject.clone()))
+        };
+        let card_before = shown_card(m);
         let effects = m.update(sent);
         check(m)?;
+        // An answer reaches the agent and the card it names, no other.
+        if let Some((of, ticket)) = action.card() {
+            let other = effects.iter().find(|e| match e {
+                Effect::AgentAnswer { task, ticket: n, .. } | Effect::AgentAnswers { task, ticket: n, .. } => {
+                    (task, *n) != (of, ticket)
+                }
+                _ => false,
+            });
+            ensure!(other.is_none(), "{action:?} answered another: {other:?}");
+        }
+        // The card on show stays its agent's while one of its waits, but for the user's own moves.
+        if let Some((place, of)) = card_before.filter(|_| origin == Origin::System)
+            && m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == place)
+            && m.call_agents(&place).contains(&of)
+            && m.chat(&of).is_some_and(|chat| chat.transcript.live && !chat.transcript.cards.is_empty())
+        {
+            ensure!(m.addressed(&place) == of, "{action:?} put another agent's card in place of {of:?}'s");
+        }
         // A key that moved the caret or the view leaves the caret on show, unless the view can go
         // no further (`most`) or has no rows.
         if let (Some(before), Some(after)) = (caret_before, caret_place(m))
@@ -8771,7 +8824,14 @@ impl Run {
                 | Effect::AgentAnswers { task, .. }
                 | Effect::AgentInterrupt { task }
                 | Effect::AgentSetModel { task, .. } => {
-                    let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
+                    // Whom the composer wrote to (a call's tab, or whose card shows); its members, at the
+                    // mediator's while they work.
+                    let to_all = matches!(action, Action::TalkSend)
+                        && addressed_before
+                            .as_ref()
+                            .is_some_and(|to| *to == m.hosted(task) && m.everyone(to).is_some());
+                    let to = [&addressed_before, &m.talk_addressed()].into_iter().flatten().any(|to| to == task);
+                    let shown = to || to_all;
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
                         if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
@@ -9439,7 +9499,10 @@ impl Run {
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Copy }
                             if m.brief_links(*id).into_iter().flatten().all(|url| text.contains(&url)));
-                    ensure!(answered || always || briefed, "{origin:?}'s {action:?} copied");
+                    // Copy on an agent's message to a session: the user's.
+                    let drafted =
+                        user && matches!(action, Action::SessionSendDecide { act: crate::chat_page::RowAct::Copy, .. });
+                    ensure!(answered || always || briefed || drafted, "{origin:?}'s {action:?} copied");
                     ensure!(text.len() <= copy_ask::MOST, "{action:?} copied {} bytes", text.len());
                 }
                 // Dropped paths are typed only by the user's drop, into the terminal it gave the

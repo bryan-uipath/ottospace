@@ -16,7 +16,7 @@ pub const LOW_DISK: u64 = 20_000_000_000;
 pub const CLOSE_MS: u64 = 15_000;
 /// A post is cut here (bytes).
 const MOST_TEXT: usize = 16_000;
-/// The most posts kept.
+/// The most posts kept, the user's messages with them.
 const MOST_POSTS: usize = 60;
 
 /// Where a call is.
@@ -88,12 +88,15 @@ impl Member {
     }
 }
 
-/// A member's post.
+/// A member's post, or (`by` none) what the user told the members meanwhile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Post {
-    /// `#3`.
+    /// `#3`; the user's have none (0).
     pub n: u32,
-    pub by: TaskId,
+    pub by: Option<TaskId>,
+    /// The one member it is to; none: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<TaskId>,
     pub at: u64,
     pub text: String,
 }
@@ -127,15 +130,20 @@ impl Call {
         self.members.iter_mut().find(|member| member.task == Some(task))
     }
 
-    /// Keeps `text`, member `by`'s post, under the next number.
-    pub fn post(&mut self, by: TaskId, text: &str, at: u64) {
+    /// The members' posts, the user's messages not among them.
+    pub fn said(&self) -> impl Iterator<Item = &Post> {
+        self.posts.iter().filter(|post| post.by.is_some())
+    }
+
+    /// Keeps `text`: a member's post under the next number, or the user's message.
+    pub fn post(&mut self, by: Option<TaskId>, to: Option<TaskId>, text: &str, at: u64) {
         if self.posts.len() >= MOST_POSTS {
             return;
         }
-        let n = self.posts.last().map_or(1, |post| post.n + 1);
+        let n = if by.is_some() { self.said().map(|post| post.n).max().unwrap_or(0) + 1 } else { 0 };
         let kept = crate::transcript::cut(text.trim(), MOST_TEXT);
         let text = if kept.len() < text.trim().len() { format!("{kept}… (cut)") } else { kept.to_string() };
-        self.posts.push(Post { n, by, at, text });
+        self.posts.push(Post { n, by, to, at, text });
     }
 
     /// The members stop here: `phase` next, and those not through are out, `why`.
@@ -181,7 +189,7 @@ pub(crate) fn seen<S: serde::Serializer>(call: &Option<Call>, serializer: S) -> 
         serde_json::json!({
             "phase": call.phase,
             "members": call.members.iter().map(seat).collect::<Vec<_>>(),
-            "posts": call.posts.len(),
+            "posts": call.said().count(),
             "no_builds": call.no_builds,
         })
     });
@@ -199,13 +207,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn posts_are_numbered_and_cut() {
+    fn posts_are_numbered_and_the_users_words_are_not() {
         let mut call = Call::new(vec![Member::new("bob".into(), None)]);
-        call.post(2, " one ", 1);
-        call.post(3, &"é".repeat(MOST_TEXT), 3);
+        call.post(Some(2), None, " one ", 1);
+        call.post(None, Some(2), "look at auth", 2);
+        call.post(Some(3), None, &"é".repeat(MOST_TEXT), 3);
         let seen: Vec<_> = call.posts.iter().map(|p| (p.n, p.by, p.text.len() <= MOST_TEXT + 12)).collect();
-        assert_eq!(seen, [(1, 2, true), (2, 3, true)]);
-        assert!(call.posts[0].text == "one" && call.posts[1].text.ends_with("… (cut)"));
+        assert_eq!(seen, [(1, Some(2), true), (0, None, true), (2, Some(3), true)]);
+        assert!(call.posts[0].text == "one" && call.posts[2].text.ends_with("… (cut)"));
     }
 
     #[test]
@@ -218,7 +227,7 @@ mod tests {
         let mut call = Call::new(vec![Member::new("bob".into(), None), Member::new("ana".into(), None)]);
         (call.phase, call.members[0].task, call.members[1].task) = (Phase::Apart, Some(2), Some(9));
         call.members[0].seat = Seat::Through;
-        call.post(2, "secret words", 1);
+        call.post(Some(2), None, "secret words", 1);
         task.board = Some(call.clone());
         let state = serde_json::to_string(&task).unwrap();
         assert!(!state.contains("secret") && state.contains(r#""phase":"apart""#), "{state}");

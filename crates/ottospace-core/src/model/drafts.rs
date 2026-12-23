@@ -185,7 +185,7 @@ impl Model {
     /// The conversation shown is task `task`'s, its foot rows drawn: not under the editor.
     pub(crate) fn foot_on_show(&self, task: TaskId) -> bool {
         let of = Subject::Task(task);
-        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of)
+        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == self.hosted(&of))
             && self.foot_drawn(&of)
             && !self.editor_shown()
     }

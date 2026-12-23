@@ -1,0 +1,15 @@
+# Four agents in a narrow window: the tabs drop their second line where it does not fit.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_E2E_WINDOW": "460x820"}}
+{"write": "home/agents/bob.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are bob. Measure first.\n", "first": true}
+{"write": "home/agents/alice.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are alice. Doubt the obvious.\n", "first": true}
+{"write": "home/agents/carol.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are carol. Check the config.\n", "first": true}
+{"write": "home/agents/dave.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are dave. Rule things out.\n", "first": true}
+{"write": "home/tasks/1.json", "text": "{\"id\": 1, \"title\": \"why is login slow? fix it\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"created\": 1794800000000, \"colour\": 0, \"board\": {\"phase\": \"filed\", \"members\": [{\"name\": \"bob\", \"seat\": \"making\"}, {\"name\": \"alice\", \"seat\": \"making\"}, {\"name\": \"carol\", \"seat\": \"making\"}, {\"name\": \"dave\", \"seat\": \"making\"}]}}", "first": true}
+{"commit": "repos/app"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.page.rows.board.posts", "is": 3}
+{"settle": 1200}
+{"shot": "drawer"}

@@ -402,3 +402,35 @@ body.ask #slip { display: flex; justify-content: center; }
 .slip-pill .dmark { width: 20px; height: 20px; font-size: 11px; border-radius: 50%; }
 .slip-pill .line { flex: none; font-size: 13px; }
 .slip-pill .ib { flex: none; cursor: pointer; }
+
+/* A call. `--who` is an agent's colour, set where it is drawn. Its tabs, one per agent. */
+.bot { color: var(--who); }
+.lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--surface); border-bottom: 1px solid var(--border); }
+.lane { display: grid; grid-template-columns: 16px minmax(0, 1fr) 6px; column-gap: 8px; align-items: center; padding: 6px 12px 5px; border-bottom: 2px solid transparent; font: 13px/16px var(--sans); cursor: pointer; }
+.lane + .lane { border-left: 1px solid var(--border); }
+.lane:hover, .lane.on { background: var(--raised); }
+.lane.on { border-bottom-color: var(--who); }
+.lane .bot { width: 16px; height: 16px; }
+.lane .who { min-width: 0; color: var(--who); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane small { display: block; font: 11px/14px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.lane small.need { color: var(--warn); }
+.lanes.tight small { height: 0; visibility: hidden; }
+@media (max-width: 440px) { .lane { grid-template-columns: minmax(0, 1fr) 6px; padding-left: 8px; padding-right: 8px; } .lane .bot { display: none; } }
+/* A board: its steps (done, on, to come), its posts, each with its writer's edge. */
+.rounds { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 2px 12px 10px; }
+.rounds > span { border-top: 3px solid var(--border-2); padding-top: 5px; font: 11px/14px var(--mono); color: var(--muted); }
+.rounds > .done { border-color: var(--ok); }
+.rounds > .on { border-color: var(--brand-hi); color: var(--fg); }
+.rounds small { display: block; margin-top: 2px; font: 12px/16px var(--sans); color: var(--muted); }
+.posts { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.posts .post { border: 0 solid var(--who); border-left-width: 2px; border-radius: 0; padding: 0 0 0 10px; white-space: normal; }
+.post b { font-weight: 500; color: var(--who); }
+.post .no { font: 11px var(--mono); color: var(--muted); margin-right: 6px; }
+.post .amsg-s { color: var(--muted); }
+.post .say { font-size: 13px; line-height: 19px; }
+.post .say.clip { max-height: 228px; overflow: hidden; mask-image: linear-gradient(#000 80%, transparent); }
+.post .more { display: inline-block; margin-top: 4px; }
+.posts .note { white-space: normal; }
+.posts .post.pend { border-left-color: var(--border-2); }
+.post.pend .say { color: var(--muted); }
+.c8-who { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; font: 12px var(--sans); color: var(--fg-2); }

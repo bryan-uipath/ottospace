@@ -296,7 +296,7 @@ impl Workspace {
     fn transcript_keyed(&self) -> Option<Subject> {
         use ottospace_core::model::Mode;
         let subject = self.drawer.texts.0.borrow().subject.clone()?;
-        let talk = self.model.talk.as_ref().filter(|talk| talk.open && talk.task == subject);
+        let talk = self.model.talk_lane().filter(|shown| *shown == subject);
         let writable = self.model.shown_draft_chat().is_some();
         let drawer = talk.is_some() && matches!((self.model.mode(), writable), (Mode::Talk, _) | (Mode::Normal, false));
         let keys = self.drawer.looks.get(&subject).is_some_and(|look| look.select.keys);

@@ -13,6 +13,7 @@ pub mod ax;
 pub mod ax_mode;
 pub mod ax_web;
 pub mod block;
+pub mod board;
 pub mod buffer;
 pub mod bug;
 pub mod cadence;
