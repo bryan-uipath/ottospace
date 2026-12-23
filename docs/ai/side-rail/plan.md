@@ -72,20 +72,8 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is** (since then ranked: `layouts.md`; as first built): each window's share of the display and which window it
-  is, as a window rule says it. No split tree, pane, header, parking or slot.
-- **At a snap**: a place with no window stays empty; a window with no place is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
-- **One arrangement per number of open windows**: with a share and without are two arrangements, each
-  starting from the default. No variants or conditions to configure.
-- **Editing** is in a map in the rail's flyout (right click): drag a gap; drop a place on another's
-  middle to swap, on its edge to split (`layout::Zone`, as panes). Each edit snaps.
-- **Snapshot makes one** (Bryan: "drag to arrange the windows ourselves, and then take a 'snapshot'
-  and adjust the slot filters to persist the layout"). The windows' frames become splits, cut where
-  they overlap least. A list then shows each window with its filter, to loosen or leave out.
-  - The filter proposed is the tightest that takes one of the windows open now: window id, then
-    title, then title with no id (`"identifier": ""`, Zoom's share), then any window of the app.
-  - The form is the slot dialog's (`Dialog::count`, `Dialog::listed`), a row a window.
-  - The windows of one app, or of the whole display: mixed layouts come free.
+- **What a layout is, seeing and changing it**: ranked windows, `layouts.md`. No split tree, pane, header, parking or slot. A
+  window with no role is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
 - **A window that refuses its size** keeps what it took, and may overlap.
 - **Mixed apps** (Slack ⅓, Outlook ⅔): a snapshot of the display, under a name, with its own icon.
 

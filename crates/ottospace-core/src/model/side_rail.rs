@@ -35,8 +35,10 @@ pub const GRID_HEAD: f64 = 24.;
 const GRID_OFF: f64 = 8.;
 const GRID_DOWN: f64 = 24.;
 const GRID_MOST: f64 = 0.7;
+/// A cell of the rail: an app's icon, a button.
+pub const CELL: f64 = 38.;
 /// A pinned app's panel: its width, the room of its words, a row's height, and its edges.
-pub const MENU_WIDTH: f64 = 320.;
+const MENU_WIDTH: f64 = 320.;
 pub const MENU_ROW: f64 = 30.;
 pub const MENU_WORDS: f64 = 46.;
 pub const MENU_PAD: f64 = 8.;
@@ -78,10 +80,12 @@ pub enum Act {
     /// front window filling the rail's display. `bundle`: its id, as installed (`Visual Studio Code` runs as
     /// `Code`). The user's.
     App { app: String, bundle: Option<String> },
-    /// As `App`, of one with a layout (`side_rail_layout`): its windows (`look`) by their ranks. The user's.
+    /// As `App`, its windows (`look`) found: by their ranks. The user's.
     Snap { app: String, bundle: Option<String>, look: Look },
     /// A pinned app's panel opens beside its icon, `y` down the rail, or closes. The user's.
     Menu { app: String, bundle: Option<String>, y: f64, look: Look },
+    /// The open panel's app has these windows now: one opened or closed since. The shell's.
+    Seen { look: Look },
     /// Its windows on the rail's display (`look`) are its layout, as they lie. The user's.
     Keep { app: String, bundle: Option<String>, look: Look },
     /// Its windows go back where they were before the last click. The user's.
@@ -143,7 +147,6 @@ pub struct Menu {
     pub bundle: Option<String>,
     /// Its icon's top, down the rail.
     y: f64,
-    /// Its windows as it opened.
     look: Look,
     /// How many are on the rail's display: what a save goes by.
     pub windows: usize,
@@ -151,12 +154,19 @@ pub struct Menu {
     pub saved: bool,
 }
 
+impl Menu {
+    /// Its windows, as last seen.
+    pub fn look(&self) -> &Look {
+        &self.look
+    }
+}
+
 /// A row of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuRow {
     /// As a click on its icon.
     Snap,
-    /// Save the windows' places.
+    /// Their ranks and the big area's width, as they lie.
     Keep,
     /// Its windows back where they were before the last click.
     Back,
@@ -316,7 +326,7 @@ impl Model {
         let (area, bar) = (self.side_rail_area(rail.display), rail.frame);
         let left = rail.side == Side::Left;
         let over = Frame { x: if left { bar.x + bar.w } else { area.x }, w: area.w - bar.w, ..area };
-        Some((over, (if left { over.x } else { over.x + over.w }, bar.y + menu.y + MENU_ROW / 2.)))
+        Some((over, (if left { over.x } else { over.x + over.w }, bar.y + menu.y + CELL / 2.)))
     }
 
     /// The open menu of a pinned app, and its rows.
@@ -527,7 +537,7 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
-            Act::Pointer { .. } | Act::Covered => (origin != Origin::System).then_some(SHELLS_ALONE),
+            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
             | Act::Code
             | Act::Box { .. }
@@ -568,6 +578,12 @@ impl Model {
                 }
             }
             Act::Covered => self.side_rail.code_front = false,
+            Act::Seen { look } => {
+                let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
+                if let Some(menu) = self.side_rail.menu.as_mut() {
+                    (menu.look, menu.windows) = (look, windows);
+                }
+            }
             Act::Code => {
                 if self.side_rail().is_some() {
                     // Under an app it comes over it; closed only while it is what the user sees.
@@ -594,8 +610,12 @@ impl Model {
                 self.side_rail.code_front = false;
                 let plan = self.side_rail_plan(&app, bundle.as_deref(), &look);
                 let to: Vec<_> = plan.places.iter().map(|place| (place.window, place.to)).collect();
-                // No window of it yet: opened, its first fills the display. One the window rules leave alone stays.
-                if to.is_empty() && self.desktop_window(&app, bundle.as_deref()).is_none() {
+                // No window of it yet: opened, its first fills the display. As it starts, one is still followed: it may
+                // be a splash. One the window rules leave alone stays.
+                let none = self.desktop_window(&app, bundle.as_deref()).is_none() || look.windows.is_empty();
+                let odd = to.is_empty() && !self.side_rail_windows(&look).is_empty();
+                let starts = to.len() < 2 && self.app_starts(&app, bundle.as_deref());
+                if to.is_empty() && none || odd || starts {
                     self.app_to_rail(app, bundle, effects);
                 } else {
                     self.desktop_unhides(&look, &to.iter().map(|(id, _)| *id).collect::<Vec<_>>());
@@ -620,7 +640,7 @@ impl Model {
                     return;
                 }
                 let (roles, was) = self.side_rail_shape(&app, bundle.as_deref());
-                let layout = window_layout::take(roles, &was, &all, &lying, self.side_rail_area(rail.display));
+                let layout = window_layout::take(roles, &was, &all, &lying, self.side_rail_fill().unwrap_or_default());
                 let lit = lying.iter().map(|s| s.frame).collect();
                 if let Some(menu) = self.side_rail.menu.as_mut().filter(|menu| menu.app == app) {
                     (menu.windows, menu.saved) = (lying.len(), true);
@@ -1170,7 +1190,7 @@ mod tests {
         let four = m.side_rail_menu_frame().unwrap().h;
         assert_eq!(four, MENU_WORDS + MENU_MAP + 2. * MENU_GAP + 4. * MENU_ROLE + MENU_HEAD + MENU_LEFT + 76.);
         let (over, lamp) = m.side_rail_projector().unwrap();
-        assert_eq!((over.x, over.w, lamp), (-1920. + WIDTH, 1920. - WIDTH, (-1920. + WIDTH, 145.)));
+        assert_eq!((over.x, over.w, lamp), (-1920. + WIDTH, 1920. - WIDTH, (-1920. + WIDTH, 149.)));
         // Dragged: the panel follows, no window moves, and it is written once let go.
         let shape = |change, done| Act::Shape { app: app(), bundle: bundle(), change, done };
         let up = || Change::Rank { role: "chat".into(), to: 0 };
@@ -1191,6 +1211,38 @@ mod tests {
         // An app of no roles has none to rank until saved.
         assert_eq!(user(&mut m, Act::Shape { app: "Mail".into(), bundle: None, change: up(), done: true }), []);
         assert!(!m.side_rail_layout("Mail", None));
+    }
+
+    #[test]
+    fn the_open_panel_follows_its_apps_windows_and_a_save_with_the_rail_pinned_is_as_wide() {
+        let (mut m, _) = two();
+        user(&mut m, Act::Pin);
+        windows(&mut m, (1..=2).map(|id| window(id, "Slack")).collect());
+        let at = [-1800., 100., 500., 500.];
+        user(&mut m, Act::Menu { app: "Slack".into(), bundle: None, y: 100., look: look(&[(1, "general", at)]) });
+        assert_eq!(m.side_rail_menu_plan().unwrap().places.len(), 1);
+        let seen = Act::Seen { look: look(&[(2, "Huddle", at), (1, "general", at)]) };
+        assert!(m.refusal(&Action::SideRail(seen.clone()), Origin::Socket).is_some());
+        m.update(Action::SideRail(seen).sent_by(Origin::System));
+        let placed = m.side_rail_menu_plan().unwrap().places;
+        assert_eq!((placed.len(), m.side_rail_menu().unwrap().0.windows), (2, 2));
+        let lie: Vec<_> = placed.iter().map(|p| (p.window, "", [p.to.x, p.to.y, p.to.w, p.to.h])).collect();
+        user(&mut m, Act::Keep { app: "Slack".into(), bundle: None, look: look(&lie) });
+        assert_eq!(
+            m.side_rail_menu_plan().unwrap().places.iter().map(|p| p.to).collect::<Vec<_>>(),
+            [placed[0].to, placed[1].to]
+        );
+    }
+
+    #[test]
+    fn a_click_again_as_an_app_starts_still_follows_it_past_its_splash() {
+        let (mut m, _) = two();
+        let snap = |look: Look| Act::Snap { app: "Zoom".into(), bundle: None, look };
+        user(&mut m, snap(Look::default()));
+        windows(&mut m, vec![window(1, "Zoom")]);
+        assert!(m.desktop().waits());
+        user(&mut m, snap(look(&[(1, "", [100., 100., 500., 500.])])));
+        assert!(m.desktop().waits());
     }
 
     #[test]

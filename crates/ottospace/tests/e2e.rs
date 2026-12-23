@@ -23087,14 +23087,14 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     layout("the second role first", &|l| l["rank"] == json!(["others", "main"]));
     let [x, y] = middle("side-rail:divider");
     drag([x, y], [x - 400., y]);
-    layout("the big area at its least", &|l| l["big"] == 0.4);
+    layout("the big area at its least", &|l| l["big"] == 0.5);
     are("none moved", away);
     press("side-rail:menu-snap");
-    are("as ranked", [[2368., 0., 1152., 1080.], [1600., 0., 768., 1080.]]);
+    are("as ranked", [[2560., 0., 960., 1080.], [1600., 0., 960., 1080.]]);
     menu();
     press("side-rail:menu-forget");
     press("side-rail:app-0");
-    are("the front one fills the display", [[1600., 0., 1920., 1080.], [1600., 0., 768., 1080.]]);
+    are("the front one fills the display", [[1600., 0., 1920., 1080.], [1600., 0., 960., 1080.]]);
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app

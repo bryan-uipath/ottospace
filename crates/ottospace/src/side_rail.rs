@@ -17,7 +17,9 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, MenuRow, SLIVER, Shown, Side, WIDTH};
+use ottospace_core::model::side_rail::{
+    self, Act, GRID_CELL, GRID_HEAD, GRID_PAD, MenuRow, SLIVER, Shown, Side, WIDTH,
+};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing};
 use ottospace_core::settings::Installed;
@@ -47,7 +49,7 @@ enum Press {
 }
 
 /// A cell's side, the room above and below the cells, the grip's height, and the gap under each.
-const CELL: f32 = 38.;
+const CELL: f32 = side_rail::CELL as f32;
 const PAD: f32 = 8.;
 const GRIP: f32 = 14.;
 const GAP: f32 = 4.;
@@ -247,6 +249,8 @@ impl Workspace {
             self.side_rail.surge = None;
             cx.notify();
         }
+        // Before a press may open another app's.
+        self.layout_panel_tick(window, cx);
         for press in std::mem::take(&mut self.side_rail.pressed) {
             self.side_rail_press(press, window, cx);
         }
@@ -262,7 +266,6 @@ impl Workspace {
                 self.side_rail_open(app, Some(&path), window, cx);
             }
         }
-        self.layout_panel_tick(window, cx);
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         if test_run() {
@@ -389,6 +392,15 @@ impl Workspace {
         }
     }
 
+    /// The open panel's app looked at again: someone started to share, a window closed.
+    pub(crate) fn side_rail_looks(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((menu, _)) = self.model.side_rail_menu() else { return };
+        let look = self.look_at(menu.bundle.as_deref(), &menu.app, None);
+        if look != *menu.look() {
+            self.dispatch(Action::SideRail(Act::Seen { look }), Origin::System, window, cx);
+        }
+    }
+
     /// The user's click on an app, `app` as named and `path` where it is.
     fn side_rail_open(&mut self, app: String, path: Option<&Path>, window: &Window, cx: &mut Context<Self>) {
         // Which of its windows is in front may be news since the last read.
@@ -396,7 +408,7 @@ impl Workspace {
             self.read_desktop_now(window, cx);
         }
         let action = match self.model.side_rail_app(app, path.and_then(icon::bundle_id)) {
-            Action::SideRail(Act::App { app, bundle }) if self.model.side_rail_layout(&app, bundle.as_deref()) => {
+            Action::SideRail(Act::App { app, bundle }) => {
                 let look = self.look_at(bundle.as_deref(), &app, None);
                 Action::SideRail(Act::Snap { app, bundle, look })
             }

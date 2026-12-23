@@ -17,7 +17,7 @@ pub struct Role {
     pub id: &'static str,
     pub name: &'static str,
     which: Which,
-    /// It has a place only while no other role has a window: Zoom's home.
+    /// It has a place only while no role before it has a window: Zoom's home.
     alone: bool,
 }
 
@@ -41,12 +41,14 @@ const fn role(id: &'static str, name: &'static str, which: Which) -> Role {
 }
 
 /// Zoom's: the meeting's title is its topic's, and not every version names its window.
-static ZOOM: [Role; 5] = [
+static ZOOM: [Role; 6] = [
     role("share", "Shared screen", Which::Next),
     role("meeting", "Meeting", Which::Main("zm.meeting.window.main")),
     role("chat", "Chat", Which::Title("Meeting chat*")),
     role("participants", "Participants", Which::Title("Participants*")),
     Role { id: "home", name: "Home", which: Which::Title("Zoom Workplace"), alone: true },
+    // Never taken for a share, should it be an ordinary window.
+    Role { id: "settings", name: "Settings", which: Which::Title("Settings"), alone: true },
 ];
 static BROWSER: [Role; 2] =
     [role("browser", "Browser", Which::Front), role("devtools", "DevTools", Which::Title("DevTools - *"))];
@@ -61,24 +63,19 @@ static KNOWN: [(&str, &str, &[Role]); 3] = [
     ("com.tinyspeck.slackmacgap", "Slack", &WINDOWS),
 ];
 
-/// How wide the big area may be, as a share of the display, and is until the user says.
-const BIG: (f64, f64) = (0.4, 0.82);
+/// How wide the big area may be, as a share of the display (never less than the column: a save tells it by its
+/// size), and is until the user says.
+const BIG: (f64, f64) = (0.5, 0.82);
 const BIG_FIRST: f64 = 0.66;
 
 /// What the user chose of an app's: `{ "rank": ["share", "chat"], "big": 0.7 }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Layout {
     /// Its roles, the highest first; one not named comes after those, as built in.
-    #[serde(default)]
     pub rank: Vec<String>,
     /// The big area's width, as a share of the display.
-    #[serde(default = "big_first")]
     pub big: f64,
-}
-
-fn big_first() -> f64 {
-    BIG_FIRST
 }
 
 impl Default for Layout {
@@ -152,7 +149,7 @@ pub struct Place {
 }
 
 /// What a click on the app's icon does, as its panel shows it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     /// The roles, the highest first; none that is only for an app's one window.
     pub roles: Vec<&'static Role>,
@@ -180,17 +177,25 @@ fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen]) -> Vec<Vec<&'a Seen>>
         Which::Main(_) | Which::Front => 1,
         Which::Next | Which::Others => 2,
     };
+    // By its identifier, whatever its title: a meeting called `Participants`.
+    let named = |s: &Seen| {
+        let is = |id: &str| !id.is_empty() && s.identifier.as_deref() == Some(id);
+        roles.iter().any(|role| matches!(role.which, Which::Main(id) if is(id)))
+    };
     let mut order: Vec<usize> = (0..roles.len()).collect();
     order.sort_by_key(|at| stage(&roles[*at].which));
     for at in order {
         // A window's id grows as they open. A dialog or a panel has only a role that names it.
         let plain = || left.iter().filter(|s| s.subrole == "AXStandardWindow").copied();
         let mut own: Vec<&Seen> = match &roles[at].which {
-            Which::Title(title) => left.iter().filter(|s| glob(title, &s.title)).copied().collect(),
-            Which::Main(id) => {
-                let has = |s: &&Seen| !id.is_empty() && s.identifier.as_deref() == Some(id);
-                left.iter().find(|s| has(s)).copied().or_else(|| plain().min_by_key(|s| s.window)).into_iter().collect()
-            }
+            Which::Title(title) => left.iter().filter(|s| glob(title, &s.title) && !named(s)).copied().collect(),
+            Which::Main(id) => left
+                .iter()
+                .find(|s| !id.is_empty() && s.identifier.as_deref() == Some(id))
+                .copied()
+                .or_else(|| plain().min_by_key(|s| s.window))
+                .into_iter()
+                .collect(),
             Which::Front => plain().take(1).collect(),
             Which::Next => plain().min_by_key(|s| s.window).into_iter().collect(),
             Which::Others => plain().collect(),
@@ -200,8 +205,21 @@ fn cast<'a>(roles: &[&'static Role], windows: &[&'a Seen]) -> Vec<Vec<&'a Seen>>
         cast[at] = own;
     }
     // One for an app's only window: not beside another's.
-    if roles.iter().zip(&cast).any(|(role, own)| !role.alone && !own.is_empty()) {
-        roles.iter().zip(&mut cast).filter(|(role, _)| role.alone).for_each(|(_, own)| own.clear());
+    let mut any = false;
+    for (role, own) in roles.iter().zip(&mut cast) {
+        if role.alone && any {
+            own.clear();
+        }
+        any |= !own.is_empty();
+    }
+    // Of the highest role's, the largest has the big area, as it had after the last click or as it was saved.
+    if let Some(first) = cast.iter_mut().find(|own| !own.is_empty()) {
+        let size = |s: &Seen| s.frame.w * s.frame.h;
+        let most = first.iter().map(|s| size(s)).fold(0., f64::max);
+        // As large but for a point or two: the leftmost.
+        let large = first.iter().enumerate().filter(|(_, s)| size(s) >= 0.98 * most);
+        let lead = large.min_by(|(_, a), (_, b)| a.frame.x.total_cmp(&b.frame.x)).map_or(0, |(at, _)| at);
+        first[..=lead].rotate_right(1);
     }
     cast
 }
@@ -246,13 +264,12 @@ pub(crate) fn take(all: &'static [Role], layout: &Layout, windows: &[&Seen], lie
     let mut roles = ranked(all, layout);
     let cast = cast(&roles, windows);
     let on = |s: &&Seen| s.frame.clip(&area);
-    let largest = |role: &Role| {
-        let own = roles.iter().position(|r| r.id == role.id).map(|at| &cast[at]);
-        let here = own.into_iter().flatten().filter(|s| lie.iter().any(|l| l.window == s.window)).map(on);
+    let largest = |own: &Vec<&Seen>| {
+        let here = own.iter().filter(|s| lie.iter().any(|l| l.window == s.window)).map(on);
         here.max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
     };
-    let mut sizes: Vec<(&'static Role, Frame)> =
-        roles.iter().filter(|r| !r.alone).filter_map(|r| Some((*r, largest(r)?))).collect();
+    let ranks = roles.iter().zip(&cast).filter(|(role, _)| !role.alone);
+    let mut sizes: Vec<(&'static Role, Frame)> = ranks.filter_map(|(role, own)| Some((*role, largest(own)?))).collect();
     sizes.sort_by(|(_, a), (_, b)| (b.w * b.h).total_cmp(&(a.w * a.h)));
     let shown = cast.iter().flatten().filter(|s| lie.iter().any(|l| l.window == s.window)).count();
     let big = sizes.first().filter(|_| shown > 1).map_or(layout.big, |(_, f)| width(f.w / area.w));
@@ -383,7 +400,7 @@ mod tests {
         let windows = seen(&[(2, "", "Weekly sync"), (4, "", "Meeting chat")]);
         assert_eq!(who(&of("zoom.us", false, &chat, &windows)), [("chat", 4), ("meeting", 2)]);
         let big = |share| change(&ZOOM, &first, &Change::Big(share)).map(|l| l.big);
-        assert_eq!((big(0.5), big(9.), big(-1.), big(f64::NAN)), (Some(0.5), Some(0.82), Some(0.4), None));
+        assert_eq!((big(0.6), big(9.), big(-1.), big(f64::NAN)), (Some(0.6), Some(0.82), Some(0.5), None));
         // One the settings name that is no role is passed over, one not named comes last.
         let odd = Layout { rank: vec!["nope".into(), "chat".into()], big: 0.66 };
         assert_eq!(ids(&ranked(&ZOOM, &odd)), ["chat", "share", "meeting", "participants"]);
@@ -403,6 +420,37 @@ mod tests {
         // The largest first, of several with one role.
         let slack = take(&WINDOWS, &Layout::default(), &all, &all, AREA);
         assert_eq!((slack.rank.join(" "), slack.big), ("others main".into(), 0.7));
+    }
+
+    #[test]
+    fn a_layout_saved_again_untouched_is_as_it_was_and_keeps_the_same_window_big() {
+        // Slack, three windows; the second pop-out the largest, then as wide as the column.
+        for wide in [600., 505.] {
+            let mut windows = seen(&[(7, "", "general"), (8, "", "Thread"), (9, "", "Huddle")]);
+            let on = [[1000., 30., 300., 300.], [1300., 30., 300., 300.], [1000., 330., wide, 500.]];
+            windows.iter_mut().zip(on).for_each(|(s, [x, y, w, h])| s.frame = Frame::new(x, y, w, h));
+            let mut layout = Layout::default();
+            for _ in 0..3 {
+                let all: Vec<&Seen> = windows.iter().collect();
+                layout = take(&WINDOWS, &layout, &all, &all, AREA);
+                assert_eq!((layout.rank[0].as_str(), layout.big), ("others", wide / 1000.));
+                let to = of("Slack", false, &layout, &windows);
+                assert_eq!(who(&to), [("others", 9), ("others", 8), ("main", 7)]);
+                for place in to.places {
+                    windows.iter_mut().filter(|s| s.window == place.window).for_each(|s| s.frame = place.to);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_meeting_named_by_its_identifier_is_it_whatever_its_title_and_settings_are_no_share() {
+        let zoom = |windows: &[(u32, &str, &str)]| of("zoom.us", false, &Layout::default(), &seen(windows));
+        let named = zoom(&[(2, "zm.meeting.window.main", "Participants planning"), (3, "", "Zoom Meeting")]);
+        assert_eq!(who(&named), [("share", 3), ("meeting", 2)]);
+        let meeting = zoom(&[(5, "", "Settings"), (2, "", "Weekly sync"), (1, "", "Zoom Workplace")]);
+        assert_eq!((who(&meeting), meeting.left.len()), (vec![("meeting", 2)], 2));
+        assert_eq!(who(&zoom(&[(5, "", "Settings"), (1, "", "Zoom Workplace")])), [("home", 1)]);
     }
 
     #[test]

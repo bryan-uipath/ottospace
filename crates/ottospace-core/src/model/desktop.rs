@@ -532,6 +532,12 @@ impl Model {
         self.arrange_again(to, there, effects);
     }
 
+    /// It was opened a moment ago, its window still followed.
+    pub(super) fn app_starts(&self, app: &str, bundle: Option<&str>) -> bool {
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        self.desktop.pending.iter().any(|p| p.app.same(&app))
+    }
+
     /// The user's last arrangement was of `app`'s windows alone, and each is still where it was put.
     pub(super) fn app_unsnaps(&self, app: &str, bundle: Option<&str>) -> bool {
         let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };

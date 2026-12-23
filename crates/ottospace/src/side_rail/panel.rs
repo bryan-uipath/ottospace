@@ -61,11 +61,6 @@ impl Panel {
     }
 }
 
-/// `f` as shares of `area`.
-fn share(f: Frame, area: Frame) -> [f32; 4] {
-    [(f.x - area.x) / area.w, (f.y - area.y) / area.h, f.w / area.w, f.h / area.h].map(|v| v as f32)
-}
-
 /// The area a plan's places fill.
 fn whole(places: &[Place]) -> Option<Frame> {
     let (first, last) = (places.first()?.to, places.last()?.to);
@@ -82,9 +77,7 @@ impl Workspace {
     pub(super) fn layout_panel_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         let menu = self.model.side_rail_menu().map(|(menu, _)| (menu.app.clone(), menu.bundle.clone()));
         let Some((app, bundle)) = menu else {
-            if self.side_rail.panel.lamp.is_some() || self.side_rail.panel.busy() {
-                self.side_rail.panel = Panel::default();
-            }
+            self.side_rail.panel = Panel::default();
             return;
         };
         if self.side_rail.panel.lamp.is_none() {
@@ -92,6 +85,9 @@ impl Workspace {
             lamp.begin(Instant::now() + OPENS);
             self.side_rail.panel.lamp = Some(lamp);
         }
+        // The windows it divided are gone, and with them what hears it let go.
+        let divides = self.model.side_rail_menu_plan().is_some_and(|plan| plan.places.len() > 1);
+        self.side_rail.panel.held.take_if(|held| *held == Held::Divider && !divides);
         for (change, done) in std::mem::take(&mut self.side_rail.panel.changes) {
             let act = Act::Shape { app: app.clone(), bundle: bundle.clone(), change, done };
             self.dispatch(Action::SideRail(act), Origin::User, window, cx);
@@ -107,9 +103,10 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    fn layout_take(&mut self, held: Held) {
+    fn layout_take(&mut self, held: Held, cx: &mut Context<Self>) {
         if self.input == Origin::User {
             (self.side_rail.panel.held, self.side_rail.panel.moved) = (Some(held), false);
+            cx.notify();
             ottospace_mac::wake::post();
         }
     }
@@ -133,19 +130,15 @@ impl Workspace {
         ottospace_mac::wake::post();
     }
 
-    /// Over what a drag of `held` is measured by: while that is held, it follows the pointer, off the panel too.
+    /// Over what a drag is measured by: `change` is what one of its own is at a point, off the panel too. It listens
+    /// before one starts: let go at once, that is heard.
     fn layout_follows(
         &self,
-        held: impl Fn(&Self) -> bool + 'static,
         change: impl Fn(&Self, Point<Pixels>, Bounds<Pixels>) -> Option<Change> + Clone + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = held(self);
         let ws = cx.entity().downgrade();
         let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
-            if !on {
-                return;
-            }
             let (moves, ends) = ((ws.clone(), change.clone()), (ws, change));
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
@@ -226,7 +219,7 @@ impl Workspace {
         let area = whole(&plan.places)?;
         let several = plan.places.len() > 1;
         let cells = plan.places.iter().enumerate().map(|(at, place)| {
-            let [x, y, w, h] = share(place.to, area);
+            let [x, y, w, h] = place.to.share(area);
             let lit = self.side_rail.panel.lit == Some(place.role.id);
             let (line, back) = match (lit, at == 0 && several) {
                 (true, _) => (colour(theme::PRIMARY), colour(theme::PRIMARY).opacity(0.3)),
@@ -262,10 +255,12 @@ impl Workspace {
             .cursor_col_resize()
             .child(grip)
             .children(test_run().then(|| self.controls.mark("side-rail:divider")))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.layout_take(Held::Divider)));
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.layout_take(Held::Divider, cx)));
         let follows = self.layout_follows(
-            |this| this.side_rail.panel.held == Some(Held::Divider),
-            |_, at, map| Some(Change::Big(f64::from((at.x - map.origin.x) / map.size.width))),
+            |this, at, map| {
+                let held = this.side_rail.panel.held == Some(Held::Divider);
+                held.then(|| Change::Big(f64::from((at.x - map.origin.x) / map.size.width)))
+            },
             cx,
         );
         Some(map.child(divider).child(follows).into_any_element())
@@ -317,13 +312,12 @@ impl Workspace {
                 .when(ranks, |row| {
                     row.on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, _| this.layout_take(Held::Role(id))),
+                        cx.listener(move |this, _, _, cx| this.layout_take(Held::Role(id), cx)),
                     )
                 })
         });
         let rows: Vec<_> = rows.collect();
         let follows = self.layout_follows(
-            |this| matches!(this.side_rail.panel.held, Some(Held::Role(_))),
             |this, at, list| {
                 let Some(Held::Role(role)) = this.side_rail.panel.held else { return None };
                 let to = (f32::from(at.y - list.origin.y) / MENU_ROLE as f32).max(0.) as usize;
@@ -347,7 +341,7 @@ impl Workspace {
         let lit = self.side_rail.panel.lit.filter(|id| plan.places.iter().any(|place| place.role.id == *id));
         let bright = |place: &Place| lit.is_none_or(|id| id == place.role.id);
         let labels = plan.places.iter().enumerate().map(|(at, place)| {
-            let [x, y, w, h] = share(place.to.clip(&over), over);
+            let [x, y, w, h] = place.to.clip(&over).share(over);
             let label = div().absolute().left(px(IN + 14.)).bottom(px(IN + 10.)).flex().flex_col();
             let label = label.child(div().text_xl().child(format!("{} {}", at + 1, place.role.name)));
             let sized = format!("{:.0} × {:.0}", place.to.w, place.to.h);

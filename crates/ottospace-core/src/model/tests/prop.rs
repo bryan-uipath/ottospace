@@ -3140,8 +3140,9 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(17) {
+        Action::SideRail(match g.rng.below(18) {
             15 => Act::Covered,
+            17 => Act::Seen { look: g.look() },
             16 => {
                 let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
                 let change = match g.rng.below(2) {
@@ -10345,7 +10346,8 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. }) {
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+        {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
         }

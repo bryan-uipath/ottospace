@@ -27,12 +27,9 @@ pub(crate) struct Surge {
 
 impl Surge {
     pub(crate) fn new(over: Frame, windows: &[Frame]) -> Self {
-        let share = |f: &Frame| {
-            [(f.x - over.x) / over.w, (f.y - over.y) / over.h, f.w / over.w, f.h / over.h].map(|v| v as f32)
-        };
         let mut clock = Clock::new(Anim::Surge, None, Duration::from_secs_f32(END_MS / 1000.)).fades();
         clock.begin(Instant::now() + OPENS);
-        Surge { over, windows: windows.iter().map(share).collect(), clock }
+        Surge { over, windows: windows.iter().map(|f| f.share(over)).collect(), clock }
     }
 
     /// It has played, drawn or not.

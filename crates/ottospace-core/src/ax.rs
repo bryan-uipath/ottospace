@@ -35,6 +35,11 @@ impl Frame {
         let (r, b) = ((self.x + self.w).min(to.x + to.w), (self.y + self.h).min(to.y + to.h));
         Frame { x, y, w: (r - x).max(0.0), h: (b - y).max(0.0) }
     }
+
+    /// Its left, top, width and height, as shares of `area`.
+    pub fn share(&self, area: Frame) -> [f32; 4] {
+        [(self.x - area.x) / area.w, (self.y - area.y) / area.h, self.w / area.w, self.h / area.h].map(|v| v as f32)
+    }
 }
 
 /// One accessibility element. Strings are truncated (see [`MAX_TEXT`]); a missing or unreadable

@@ -42,8 +42,8 @@ nor the id can be counted on alone. Not known: whether it was a meeting in full 
 ## Seeing and changing it
 
 Right-click the icon: the map, the ranked roles with the real window each has now, and what is left alone. The same core function as the
-click draws it. The pointer on a row lights that window. Drag a row to rank it, the divider to size the big area. A filter's choices each
-say how many windows they match now.
+click draws it. The pointer on a row lights that window. Drag a row to rank it, the divider to size the big area. Slice 2: a filter's
+choices each say how many windows they match now.
 
 **The projector** (Bryan: "almost like the sidebar is a projector shining a virtual blueprint with the positions"): while that panel is
 open, the rail shines each place at full size on its display, from the app's icon, over the windows as they are; the row under the
@@ -64,6 +64,8 @@ Today's `window_layouts` (exact places by number of windows) are on no released 
 
 - Someone shares: both windows' ids, titles and least widths. The column is about 600 points of 1920; a meeting window has been seen no
   narrower than 696.
+- The settings window: ordinary or a dialog, and its title. Whether the popped-out chat floats (a window over the desktop's own
+  layer is not moved).
 - Chat and participants popped out. You share: which window is left.
 
 ## Weakest points
