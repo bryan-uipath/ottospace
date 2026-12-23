@@ -32534,7 +32534,12 @@ echo $! > "$D/run"
     };
     let clone = |keys: &str| {
         machines();
-        let button = otto.wait_for("Clone a repository", |o| o.control_opt("host-clone:0"));
+        // Where it rests, the sidebar's slide over: the same twice running.
+        let button = otto.wait_for("Clone…", |o| {
+            let was = o.control_opt("host-clone:0")?;
+            std::thread::sleep(Duration::from_millis(100));
+            (o.control_opt("host-clone:0")? == was).then_some(was)
+        });
         otto.user_click(at(button, 0.5, 0.5));
         otto.user_key(keys);
         assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
