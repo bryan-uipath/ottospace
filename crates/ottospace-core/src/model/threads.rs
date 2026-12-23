@@ -413,7 +413,7 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().select = Some([2, 2]);
         keys(&mut m, "c");
         write(&mut m, "and this");
-        let said = super::super::diff_comments::message(&m.space_comments());
+        let said = super::super::diff_comments::message(&m.space_comments(), false);
         assert!(said.contains("sent before") && said.ends_with("\nand this") && !said.contains("first"), "{said}");
         // The tray's × takes back the answer alone; Undo gives it again.
         m.update(Action::DiffCommentsDiscard);
@@ -546,6 +546,9 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         m.update(submit);
         assert_eq!((m.compose.is_none(), sent(&m)), (true, 1));
+        // The task it filed is whose agent answers.
+        let task = m.tasks.all().map(|task| task.id).max().unwrap();
+        assert_eq!(m.comment_unanswerable(task, 1, "done"), None);
     }
 
     #[test]

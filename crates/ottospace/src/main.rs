@@ -4725,6 +4725,18 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
                     continue;
                 }
+                Request::CommentReply { comment, text } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("comment_reply requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.comment_unanswerable(task, comment, &text);
+                    if why.is_none() {
+                        self.dispatch(Action::CommentReply { task, comment, text }, Origin::Socket, window, cx);
+                    }
+                    let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
+                    continue;
+                }
                 Request::Handoff { id } => {
                     let message = match self.model.handoff_task(id, self.caller(pass.as_ref())) {
                         Err(why) => control::error(why),

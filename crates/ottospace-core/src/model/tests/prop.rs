@@ -1855,6 +1855,11 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::CommentReply {
+        task: g.task(),
+        comment: g.rng.below(6) as u32,
+        text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
+    },
     |g| Action::AgentMemory {
         id: g.task(),
         // A file as written: made up, now and then empty.

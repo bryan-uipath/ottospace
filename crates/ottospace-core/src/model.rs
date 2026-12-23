@@ -1499,6 +1499,13 @@ pub enum Action {
         id: TaskId,
         text: String,
     },
+    /// Task `task`'s agent answers `comment` in its thread (`comment_reply`, checked by
+    /// `Model::comment_unanswerable`). Only a client's, with the task's pass.
+    CommentReply {
+        task: TaskId,
+        comment: u32,
+        text: String,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -4274,6 +4281,7 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5115,6 +5123,7 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -7723,6 +7732,7 @@ impl Model {
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+            Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -9294,8 +9304,11 @@ impl Model {
             _ if matches!(action, Action::ComposeSubmit { .. }) => {
                 let boxed = std::mem::take(&mut self.compose_comments);
                 let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
+                let newest = |m: &Self| m.tasks.all().map(|task| task.id).max();
+                let was = newest(self);
                 self.act(action, &mut effects);
-                self.comments_boxed(boxed, &line);
+                let filed = newest(self).filter(|id| Some(*id) > was);
+                self.comments_boxed(boxed, &line, filed);
             }
             _ => self.act(action, &mut effects),
         }
@@ -9678,6 +9691,7 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -17367,6 +17381,7 @@ mod tests {
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
+        Action::CommentReply { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -18035,6 +18050,7 @@ mod tests {
                 at: 1,
             },
             Action::AgentMemory { id: 1, text: String::new() },
+            Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -19434,6 +19450,7 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -30025,6 +30042,7 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
