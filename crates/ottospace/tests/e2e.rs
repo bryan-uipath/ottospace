@@ -18546,7 +18546,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
         let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
         (dialog["stage"] == "picking").then_some(dialog)
     });
-    assert_eq!(dialog["said"], "This build has no browser to import into: Chrome was not read");
+    assert_eq!(dialog["said"], "Chromium is not running: Chrome was not read");
     assert_eq!((&dialog["sources"], &dialog["sites"]), (&json!(0), &json!(0)), "{dialog}");
     let copies = std::fs::read_dir(home.join("web")).into_iter().flatten().flatten();
     assert!(copies.into_iter().all(|e| !e.file_name().to_string_lossy().starts_with("cookie-import-")), "a copy made");
@@ -27000,6 +27000,71 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let reply = otto.user_key("d c");
     assert_eq!(reply["state"]["diff_comments"], kept);
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
+}
+
+/// `gw` in a diff hides its changes of white space, says how many, and shows them again, the line at
+/// the top staying there; a comment on one shows them whatever `gw` says.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn gw_hides_a_diffs_white_space_but_never_a_commented_line() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-space-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let mut lines: Vec<String> = (1..=60).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    // Two lines indented, and one changed far below.
+    for at in [4, 5] {
+        lines[at] = format!("    {}", lines[at]);
+    }
+    lines[49] = "made-up SECRET".into();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-space", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-space", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let counts = |o: &Otto, want: [u64; 3]| {
+        o.wait_for(&format!("the diff's lines added, removed and hidden: {want:?}"), |o| {
+            let s = o.drawn();
+            let (id, v) = s["viewers"].as_object()?.iter().next()?;
+            (json!([v["added"], v["removed"], v["space_hidden"]]) == json!(want)).then(|| id.parse::<u64>().unwrap())
+        })
+    };
+    let pane = counts(&otto, [3, 3, 0]);
+    otto.user_key("g w");
+    counts(&otto, [1, 1, 2]);
+    // Turned twice before either read is done, lines selected: back as it was.
+    otto.user_key("shift-v g w g w");
+    counts(&otto, [1, 1, 2]);
+    otto.user_key("g w");
+    counts(&otto, [3, 3, 0]);
+    // A comment on an indented line's old self, which hidden white space would leave out.
+    otto.user_key("g g 4 j shift-v c o k enter escape");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(
+        state["state"]["diff_comments"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        state["state"]["diff_comments"]
+    );
+    otto.user_key("g w");
+    counts(&otto, [3, 3, 0]);
+    let state = otto.wait_for("the comment on its line", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (view(&s, pane)["read"]["status"] == "diff" && s["state"]["diff_comments"][0]["outdated"] == false).then_some(s)
+    });
+    assert!(!state.to_string().contains("SECRET"));
 }
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
@@ -35775,6 +35840,60 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     // The run's log, in the same viewer: one pane, not one a click.
     otto.user_click(middle(otto.control("talk:proof:3")));
     otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
+}
+
+/// Proof of older code is named on the brief, a chip each; the user's click opens the copy kept then.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130007""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up fix done."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("old-proof", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    // A real checkout: a piece is of the tracked files as they were.
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("README"), "one\n").unwrap();
+    git(&app, &["add", "README"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+    let brief = root.join("brief");
+    let answer = r#"{"status":"Made-up fix done","next":"Review","needs_you":null,"artifacts":[]}"#;
+    std::fs::write(&brief, format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n")).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("old-proof", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix the chart >app"}));
+    let shot = root.join("chart.png");
+    image::RgbaImage::from_pixel(64, 40, image::Rgba([220, 120, 200, 255])).save(&shot).unwrap();
+    otto.call(json!({"cmd": "task_evidence", "id": 1, "path": shot, "kind": "screenshot", "summary": "made-up words"}));
+    // The code moves on before the brief.
+    std::fs::write(app.join("README"), "two\n").unwrap();
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let shelf = json!({"tiles": [], "snippet": null, "stale": 1});
+    let state = otto.wait_for("the piece of older code", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let summary = &state["drawer"]["native"]["chats"]["1"]["summary"];
+        (summary["state"] == "ready" && summary["shelf"] == shelf).then_some(state)
+    });
+    assert!(!state.to_string().contains("made-up words"), "the agent's words in the state");
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let state = o.call(json!({"cmd": "state"}));
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.values().map(|v| v["shows"].clone()).collect()
+    };
+    let r = otto.control("talk:proof:1");
+    otto.click([r[0] + r[2] / 2., r[1] + r[3] / 2.], 1);
+    assert!(viewers(&otto).is_empty(), "a client's click");
+    // Its sneak label, typed by the user, is its click.
+    let (_, labels) = sneak(&otto);
+    let label = labels.get("talk:proof:1").unwrap_or_else(|| panic!("no label: {labels:?}"));
+    otto.call(json!({"cmd": "key", "keys": letters(label), "as": "user"}));
+    otto.wait_for("the old picture beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
 }
 
 /// The agent's `task_evidence` calls in its transcript: each a proof row of the piece it attached,

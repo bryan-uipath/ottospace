@@ -1,0 +1,23 @@
+# A task's brief whose proof is all of older code: the checkout changed after the agent attached it.
+# Each piece is named with its commit.
+# The page's: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_E2E_WEB":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"section":"repos"}
+{"sleep_ms":2000}
+{"cmd":"task_new","line":"fix the made-up chart: its legend covers the bars >app"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/before.png","kind":"screenshot","subject":"chart","role":"before","summary":"the legend over the bars"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/after.png","kind":"screenshot","subject":"chart","role":"after","summary":"the legend in the free corner"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/test.log","kind":"tests","summary":"cargo test"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/diagram.html","kind":"html","subject":"legend layout","summary":"where the legend goes"}
+{"write":"repos/app/README.md","text":"# App\nThe theme step.\n"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.native.chats.1.summary.shelf.stale","is":3}
+{"until":"drawer.native.chats.1.summary.state","is":"ready"}
+{"sleep_ms":1500}
+{"shot":"brief"}

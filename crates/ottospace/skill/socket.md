@@ -335,7 +335,7 @@ pane of its own workspace. With no pass: beside the focused pane.
 else the first pane there showing a file or page. Several summaries opened this way share one
 pane, one tab each. With nothing to join, or the flag off, it splits as without.
 
-An `.html` or `.htm` file opened with no `line`, in a build that draws web pages, is a web pane
+An `.html` or `.htm` file opened with no `line`, while Chromium runs, is a web pane
 instead, on its `file:///` address (its full path), right of `beside`, the keyboard left where it
 was; one open already reloads, so open it again after a change. Show the user an HTML page this
 way, never in a browser. Its pane's `kind` is `{"type":"web"}`. Elsewhere it is its source in a

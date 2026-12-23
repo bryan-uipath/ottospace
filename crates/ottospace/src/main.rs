@@ -104,7 +104,6 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod desktop;
-#[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
 mod dialog;
@@ -195,6 +194,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_times;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -208,7 +208,6 @@ mod viewer_picture;
 mod warm_target;
 mod watchdog;
 mod web;
-#[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
 mod whisper;
@@ -1230,6 +1229,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
+    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
+    diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1442,6 +1443,8 @@ struct Workspace {
     unsaved: Option<String>,
     /// The tasks as last written to disk, to write only what changes.
     stored: Vec<Task>,
+    /// What writing them costs the main thread.
+    task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
@@ -2281,6 +2284,7 @@ impl Workspace {
             picture_frames: 0,
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
+            diffs_held: Default::default(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2494,6 +2498,7 @@ impl Workspace {
             keeping,
             unsaved: None,
             stored: Vec::new(),
+            task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
@@ -3377,7 +3382,11 @@ impl Workspace {
                 | Effect::EditSettings { .. }
                 | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
-                Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::ViewFile { pane } => {
+                    self.diffs_held.remove(pane);
+                    self.forget_viewer(*pane)
+                }
+                Effect::DiffAgain { pane } => self.diff_again(*pane),
                 // A built-in's file as it runs now: never over one already there.
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
@@ -3645,10 +3654,22 @@ impl Workspace {
         self.model.tasks.all().cloned().collect()
     }
 
+    /// `write_tasks`, timed: it runs after every action, on the main thread.
+    fn store_tasks(&mut self) {
+        let start = Instant::now();
+        let mut store = task_times::Store::default();
+        self.write_tasks(&mut store);
+        let now = Instant::now();
+        for (event, fields) in self.task_times.add(now, now - start, &store) {
+            event_log::event(event, fields);
+        }
+    }
+
     /// Writes the tasks that changed since the last write, one file each. A task that could not
     /// be written counts as changed still, so the next change to anything tries it again.
-    fn store_tasks(&mut self) {
+    fn write_tasks(&mut self, store: &mut task_times::Store) {
         let kept = self.kept_tasks();
+        store.tasks = kept.len();
         if kept == self.stored || !self.keeping {
             return;
         }
@@ -3660,7 +3681,10 @@ impl Workspace {
                 stored.push(task);
                 continue;
             }
-            match config::save_task(&task) {
+            let start = Instant::now();
+            let saved = config::save_task(&task);
+            store.saved(start.elapsed());
+            match saved {
                 Ok(()) => stored.push(task),
                 Err(err) => {
                     failed = Some(format!("tasks: could not save task {}: {err}", task.id));
@@ -4550,7 +4574,7 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // HTML in a web pane on its `file:///` address, while Chromium runs, a
                         // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
                         // takes (`/a\b.html`: none); else its source.
                         Ok(owner) if line.is_none() && self.draws_as_page(&path) => {
@@ -9121,7 +9145,15 @@ impl Workspace {
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
                 let same =
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
-                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
+                let space = self.viewers.get(&pane.id).and_then(viewer::FileView::space_said);
+                let said = match (same, space) {
+                    // With no other change: what is hidden is all there is.
+                    (true, Some(space)) => format!("{space}, no others"),
+                    (true, None) => "no change".into(),
+                    (false, Some(space)) => format!("diff · {space}"),
+                    (false, None) => "diff".into(),
+                };
+                format!("{} · {said}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
