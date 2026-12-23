@@ -1206,6 +1206,10 @@ impl Workspace {
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            // A card its page has not drawn yet takes no answer: nobody saw what it asks.
+            Key::Act(
+                Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
+            ) if !footed && !self.model.editor_shown() && self.chat_page_draws(&subject) => Key::Swallow,
             what => what,
         };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
@@ -1473,12 +1477,12 @@ impl Workspace {
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
         // Its page stopped (`web::PageStop`): why, in place of the conversation.
-        if self.chat_page_subject().as_ref() == Some(subject)
-            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
+        if self.chat_page_held().as_ref() == Some(subject)
+            && let Some(stop) = self.page_stop_at(None)
         {
             // The transcript's place only: its cards and composer stay native, the user's to answer.
             let rows = self.page_stop_body(None, stop, cx);
-            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
+            return self.chat_frame(subject, chat, rows, Vec::new(), cx);
         }
         // The page draws the whole of it, the composer too; native stay the context dot (with the
         // page's header it is over the page: `chat_page_body`), the watch banner and an ended agent's
@@ -1696,17 +1700,16 @@ impl Workspace {
         let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
         let rows =
             div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
-        self.chat_frame(subject, chat, None, rows, latest.into_iter().chain(working).collect(), cx)
+        self.chat_frame(subject, chat, rows, latest.into_iter().chain(working).collect(), cx)
     }
 
-    /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
+    /// The drawer round its transcript (`rows`: native, or the page): the watch banner
     /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
     /// composer. One place: both renderers get every part.
     fn chat_frame(
         &self,
         subject: &Subject,
         chat: &chat::Chat,
-        over: Option<AnyElement>,
         rows: AnyElement,
         under: Vec<AnyElement>,
         cx: &mut Context<Self>,
@@ -1726,7 +1729,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .children(watching)
-            .children(over)
             .child(list)
             .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
             .children(brief)

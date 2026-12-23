@@ -152,7 +152,9 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
 - The page has no btw: it is native only, behind `side_questions`.
 - **No flash of the native drawer:** until the page drew the first push after it loaded
   (`Sent::shown`) its ground covers it, also while the page itself loads; past `COVER_WAIT` (1 s) the
-  cover has the header (Terminal is the way out) and says it is loading (`chat_cover`). Before, the
+  cover has the header (Terminal is the way out) and says it is loading (`chat_cover`). Past
+  `SILENT_WAIT` (10 s) it counts as stopped (`RendererEnd::Silent`): Reload, the card and composer
+  native. Under the cover a waiting card takes no key: nobody saw it. Before, the
   native drawer drew at once, then the page (#235), and after #952 still while the page loaded.
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
   a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
