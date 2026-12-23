@@ -49,10 +49,12 @@ impl Workspace {
             }));
         let line = div().max_w_full().px_4().truncate().text_sm().text_color(rgb(theme::TEXT)).child(title);
         let done = div().text_sm().text_color(rgb(DONE)).child("Done");
-        // Its top just under the pane's middle, clear of the seal's ✓ that plays there.
-        let body = div().absolute().top(relative(0.5)).left_0().right_0().pt(px(crate::seal::GROUND));
-        let body = body.flex().flex_col().items_center().gap_2();
-        Some(div().relative().size_full().child(body.child(done).child(line).child(undo)).into_any_element())
+        // Under the pane's middle, clear of the seal's ✓ that plays there; higher in a short pane.
+        let gap = |d: Div| d.flex_shrink().min_h_0();
+        let above = div().size_full().flex().flex_col().items_center();
+        let above = above.child(gap(div().h(relative(0.5)))).child(gap(div().h(px(crate::seal::GROUND))));
+        let body = div().flex_none().max_w_full().flex().flex_col().items_center().gap_2();
+        Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
     }
 
     /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.

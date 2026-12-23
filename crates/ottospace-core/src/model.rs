@@ -3928,6 +3928,7 @@ impl Action {
                 | Action::TerminalAgentGo
                 | Action::Close { .. }
                 | Action::Focus { .. }
+                | Action::DoneBack { .. }
                 | Action::FocusDir { .. }
                 | Action::FocusCycle { .. }
                 | Action::Resize { .. }
@@ -8589,6 +8590,7 @@ impl Model {
             | Action::WorktreeEdit { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
+            | Action::DoneBack { .. }
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
@@ -9011,6 +9013,7 @@ impl Model {
             action,
             Action::Split { .. }
                 | Action::Focus { .. }
+                | Action::DoneBack { .. }
                 | Action::PaneDrop { .. }
                 | Action::FocusDir { .. }
                 | Action::FocusCycle { .. }

@@ -21053,7 +21053,7 @@ fn a_done_tasks_pane_offers_undo_after_the_toasts_is_gone() {
     otto.user_key("cmd-enter");
     let undo = otto.wait_for("Undo in the pane", |o| o.control_opt(&id));
     otto.wait_for("the toast gone", |o| o.call(json!({"cmd": "state"}))["toast"]["cards"][0].is_null().then_some(()));
-    otto.click(at(undo, 0.5, 0.5));
+    otto.click(at(undo, 0.5, 0.5), 1);
     assert_eq!(task_state(&otto), json!("done"), "a client's click");
     otto.user_click(at(otto.control(&id), 0.5, 0.5));
     assert_eq!(task_state(&otto), json!("needs_you"));
