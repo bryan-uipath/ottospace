@@ -971,6 +971,13 @@ struct Floating {
     needs: bool,
 }
 
+impl Floating {
+    /// The colour of its disc and its light: its own, amber while it needs the person.
+    fn light(&self) -> u32 {
+        if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
+    }
+}
+
 /// A sub-agent to draw: its key (its call's id), the place it is at (a building), its station.
 #[derive(Clone)]
 struct FloatSub {
@@ -1001,6 +1008,8 @@ struct Icon {
     mood: Option<Mood>,
     /// Its sub-agents' icons as drawn.
     subs: Vec<SubIcon>,
+    /// The keys of all it runs, drawn or not (off the picture): none flies out of it again.
+    started: Vec<String>,
     /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
 }
@@ -2152,9 +2161,11 @@ impl Workspace {
             })
             .collect();
         drop(badges);
-        // Each place once, its first agent's colour (as `perches` draws it): one more there renders nothing.
+        // Each place once, one agent's colour (as `perches` draws it): one more there renders nothing.
         let mut perched: Vec<(String, u32)> = Vec::new();
-        for (at, colour) in floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour))) {
+        // One that needs the person first: its amber wins a shared roof.
+        let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs));
+        for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
             if !perched.iter().any(|(p, _)| *p == at) {
                 perched.push((at, colour));
             }
@@ -3750,8 +3761,17 @@ fn paint(
         pin_labels = placed.into_iter().map(|(_, line, r)| (line.clone(), r)).collect();
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
-    let lit_by_sub: HashSet<usize> =
-        floating.iter().flat_map(|a| &a.subs).filter_map(|sub| block_of(made, sub.at.as_deref()?)).collect();
+    let sub_boxes: Vec<Vec<Option<usize>>> =
+        (floating.iter()).map(|a| a.subs.iter().map(|sub| block_of(made, sub.at.as_deref()?)).collect()).collect();
+    // Those whose discs surely have room: near an edge one may be left out, and the beam stays.
+    let roomy = |i: usize| {
+        let inner = bounds.dilate(px(-2. * ICON));
+        made.scene.agent_tip(i).and_then(to_window).is_some_and(|at| inner.contains(&at))
+    };
+    let lit_by_sub: HashSet<usize> = (floating.iter().zip(&sub_boxes))
+        .filter(|(a, _)| a.at.as_deref().and_then(|id| block_of(made, id)).is_none_or(roomy))
+        .flat_map(|(_, boxes)| boxes.iter().flatten().copied().filter(|i| roomy(*i)))
+        .collect();
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
         // A lit file's, or a closed folder's standing for one (not one glowing for a change).
@@ -3835,21 +3855,21 @@ fn paint(
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
-    let (icons, gliding) = agents(made, floating, &was, live_view, bounds, window, cx, &shape);
+    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
     let hovered_agent = over_icon.map(|icon| icon.key.clone());
     if let Some(icon) = over_icon {
         let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
-        name_agent(icon.rect, title, bounds, window, cx, &shape);
+        name_agent(icon.rect, title, icon.caption, bounds, window, cx, &shape);
     }
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
     if let Some((dot, at)) = over_dot.and_then(|k| change_dots.get(k)) {
         let r = px(dot_radius(dot));
         let rect = Bounds::from_corners(point(px(at[0]) - r, px(at[1]) - r), point(px(at[0]) + r, px(at[1]) + r));
-        name_agent(rect, &dot_names(made, dot), bounds, window, cx, &shape);
+        name_agent(rect, &dot_names(made, dot), None, bounds, window, cx, &shape);
     }
     // An icon under the pointer wins over the box under it.
     let hovered = hovered.filter(|_| {
@@ -4163,10 +4183,12 @@ fn dot_names(made: &Made, dot: &lod::Dot) -> String {
     }
 }
 
-/// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
+/// The hovered icon's name: its task's title beside it, right of it or else left, on a backing; past
+/// its call's line (`caption`), above it where neither side has room.
 fn name_agent(
     icon: Bounds<Pixels>,
     title: &str,
+    caption: Option<Bounds<Pixels>>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut gpui::App,
@@ -4178,7 +4200,13 @@ fn name_agent(
     let y = icon.center().y - size.height / 2.;
     let right = Bounds { origin: point(icon.right() + px(BESIDE / 2.), y), size };
     let left = Bounds { origin: point(icon.left() - px(BESIDE / 2.) - size.width, y), size };
-    let label = if bounds.contains(&right.bottom_right()) { right } else { left };
+    let clear = |at: &Bounds<Pixels>| caption.is_none_or(|line| !line.intersects(at));
+    let above = Bounds { origin: point(icon.center().x - size.width / 2., icon.top() - size.height - px(4.)), size };
+    let label = match bounds.contains(&right.bottom_right()) && clear(&right) {
+        true => right,
+        false if clear(&left) && (caption.is_none() || bounds.contains(&left.origin)) => left,
+        false => above,
+    };
     window.paint_quad(fill(label, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8)).corner_radii(px(theme::RADIUS_MD)));
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
@@ -4243,6 +4271,7 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
 fn agents(
     made: &Made,
     floating: &[Floating],
+    sub_boxes: &[Vec<Option<usize>>],
     was: &[Icon],
     live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
@@ -4265,14 +4294,20 @@ fn agents(
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
-    // A ring this wide on a building's glowing slab's top, not under it, and its middle.
-    let on_roof = |b: &scene::Block, wide: f32| {
-        let c = [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
+    // A ring this wide on a box's top (its glowing slab's, if an agent is there), and its middle.
+    let on_roof = |i: usize, wide: f32| {
+        let b = made.scene.blocks.get(i)?;
+        let slab = made.scene.perched.iter().any(|(at, _)| *at == i);
+        let c = [b.top()[0], if slab { crate::city_gpu::roof_top(b) } else { b.max[1] }, b.top()[2]];
         Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
     };
+    // Every disc over every light: painted once all are placed.
+    let mut discs: Vec<Box<dyn FnOnce(&mut Window, &mut gpui::App) + '_>> = Vec::new();
+    // Each icon's line to write, and where its sub-agents' row ends.
+    let mut lines: Vec<(usize, &str, Pixels)> = Vec::new();
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for (agent, mark) in floating.iter().zip(&marks) {
+    for ((agent, blocks), mark) in floating.iter().zip(sub_boxes).zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
@@ -4311,14 +4346,14 @@ fn agents(
         let mut motion =
             motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
         // Its light on its roof, amber when it needs the person.
-        let lit = if agent.needs { Hsla::from(rgb(theme::task(Group::NeedsYou))) } else { colour };
-        if let Some((roof, pool)) = block.and_then(|b| on_roof(b, POOL)) {
+        let lit = Hsla::from(rgb(agent.light()));
+        if let Some((roof, pool)) = mark.over.and_then(|i| on_roof(i, POOL)) {
             shine(window, shown, ICON / 2., roof, &pool, lit);
         }
         // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
         // icon at none).
         if agent.needs {
-            let (at, ring) = block.and_then(|b| on_roof(b, RING)).unwrap_or_else(|| (shown, motions::round(RING)));
+            let (at, ring) = mark.over.and_then(|i| on_roof(i, RING)).unwrap_or_else(|| (shown, motions::round(RING)));
             motion.radar(at, ring, lit);
         }
         // Else its call's, in its station's colour as on the dial; else what it does between calls; else
@@ -4353,12 +4388,14 @@ fn agents(
                 level => Hsla::from(rgb(theme::level(level))),
             };
             let arc = crate::dial::arc(2., shown, ICON / 2. + 4., 0., used.clamp(0., 1.) * std::f32::consts::TAU);
-            crate::dial::stroke(window, arc, hue);
+            discs.push(Box::new(move |window, _| crate::dial::stroke(window, arc, hue)));
         }
         // The task's letters on a disc ringed in its colour.
-        glass(window, rect, 2., lit);
-        let mono = shape(&agent.mono, Hsla::from(rgb(theme::TEXT)), (ICON * 0.4).max(9.), window);
-        let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(7.)), px(14.), window, cx);
+        discs.push(Box::new(move |window, cx| {
+            glass(window, rect, 2., lit);
+            let mono = shape(&agent.mono, Hsla::from(rgb(theme::TEXT)), (ICON * 0.4).max(9.), window);
+            let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(7.)), px(14.), window, cx);
+        }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some());
         // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
         // building (a small pool of its colour on it), else in a row under it; its station's glyph
@@ -4367,13 +4404,11 @@ fn agents(
         // it, so none covers another. The row: those at no building, as many as its own width
         // holds when fanned beside others.
         let mut subs = Vec::new();
-        let blocks: Vec<Option<usize>> =
-            agent.subs.iter().map(|sub| sub.at.as_deref().and_then(|id| block_of(made, id))).collect();
         let step = SUB_ICON + SUB_GAP;
         let width = if mark.fan.1 > 1 { ((ICON + FAN_GAP + SUB_GAP) / step) as usize } else { SUBS };
         let in_row = blocks.iter().filter(|b| b.is_none()).count().min(width.max(1));
         let mut k = 0;
-        for (sub, block) in agent.subs.iter().zip(&blocks).take(SUBS) {
+        for (sub, block) in agent.subs.iter().zip(blocks).take(SUBS) {
             let (spot, to) = match block.and_then(|i| Some((i, to_window(made.scene.agent_tip(i)?)?))) {
                 Some((i, end)) => {
                     let fanned = marks.iter().filter(|m| m.over == Some(i)).count() as f32;
@@ -4396,7 +4431,8 @@ fn agents(
                 continue;
             }
             let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
-            let from = flies_from(was.map(|s| &s.glided), before.map(|_| shown));
+            let new = before.is_some_and(|icon| !icon.started.contains(&sub.key));
+            let from = flies_from(was.map(|s| &s.glided), new.then_some(shown));
             let mut glided = glide(from.as_ref(), spot, to, now, calm);
             glided.shown = within(glided.shown, bounds, size);
             let at = glided.shown;
@@ -4411,16 +4447,18 @@ fn agents(
                 tie.line_to(at - way * (SUB_ICON / 2. / far));
                 crate::dial::stroke(window, tie, colour.opacity(0.55));
             }
-            let foot = block.and_then(|i| on_roof(made.scene.blocks.get(i)?, SUB_POOL));
+            let foot = block.and_then(|i| on_roof(i, SUB_POOL));
             if let Some((roof, pool)) = &foot {
                 shine(window, at, SUB_ICON / 2., *roof, pool, colour);
             }
-            glass(window, small, 1.5, colour);
-            if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
-                let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
-                let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
-                let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
-            }
+            discs.push(Box::new(move |window, cx| {
+                glass(window, small, 1.5, colour);
+                if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
+                    let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
+                    let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
+                    let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+                }
+            }));
             let (key, cone) = (sub.key.clone(), foot.is_some());
             subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station });
         }
@@ -4440,36 +4478,17 @@ fn agents(
         let room = bounds.contains(&dot.origin) && bounds.contains(&dot.bottom_right());
         if let Some((station, glyph)) = glyph.filter(|_| room) {
             let hue = Hsla::from(rgb(theme::station(station)));
-            window.paint_quad(
-                fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.)).border_widths(px(1.)).border_color(hue),
-            );
-            let sign = shape(glyph, hue, STATION * 0.6, window);
-            let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
-            let _ = sign.paint(at, px(STATION * 0.8), window, cx);
+            discs.push(Box::new(move |window, cx| {
+                let disc = fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.));
+                window.paint_quad(disc.border_widths(px(1.)).border_color(hue));
+                let sign = shape(glyph, hue, STATION * 0.6, window);
+                let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
+                let _ = sign.paint(at, px(STATION * 0.8), window, cx);
+            }));
         }
-        // Its line, the sidebar's, beside it (clear of its light; right, past a sub-agent there left),
-        // under it at no file: alone in its place (not fanned), inside the picture.
-        let caption = agent.line.as_deref().filter(|_| mark.fan.1 == 1).and_then(|line| {
-            let text = shape(line, Hsla::from(rgb(theme::TEXT)).opacity(0.85), theme::TEXT_XS, window);
-            let (top, pad) = (rect.bottom() + below + px(4.), px(4.));
-            let size = gpui::size(text.width + pad * 2., px(CAPTION));
-            let beside = shown.y - size.height / 2.;
-            let right = Bounds { origin: point(rect.right() + px(STATION / 2. + 4.), beside), size };
-            let left = Bounds { origin: point(rect.left() - px(6.) - size.width, beside), size };
-            let under = Bounds { origin: point(shown.x - size.width / 2., top), size };
-            let clear = |at: &Bounds<Pixels>| {
-                bounds.contains(&at.origin)
-                    && bounds.contains(&at.bottom_right())
-                    && !subs.iter().any(|sub: &SubIcon| sub.rect.intersects(at))
-            };
-            let places = if cone { [right, left, under] } else { [under, right, left] };
-            places.into_iter().find(clear).map(|at| {
-                let top = at.top();
-                window.paint_quad(fill(at, Hsla::from(rgb(theme::SELECTED)).opacity(0.85)).corner_radii(px(4.)));
-                let _ = text.paint(point(at.left() + pad, top + px(1.)), px(CAPTION - 2.), window, cx);
-                at
-            })
-        });
+        if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1) {
+            lines.push((icons.len(), line, below));
+        }
         let subagents = agent.subagents;
         icons.push(Icon {
             task,
@@ -4481,14 +4500,40 @@ fn agents(
             pulsing: agent.busy && !calm,
             subagents,
             station: agent.station,
-            caption,
+            caption: None,
             followed: agent.followed,
             effect,
             context: agent.context,
             mood: agent.mood,
             subs,
+            started: agent.subs.iter().map(|sub| sub.key.clone()).collect(),
             needs: agent.needs,
         });
+    }
+    discs.into_iter().for_each(|paint| paint(window, cx));
+    // Each call's line, the sidebar's, beside its disc (clear of its light), under it at no file: inside
+    // the picture and clear of every disc and line, else not written.
+    let mut taken: Vec<Bounds<Pixels>> =
+        icons.iter().flat_map(|icon: &Icon| icon.subs.iter().map(|sub| sub.rect).chain([icon.rect])).collect();
+    for (n, line, below) in lines {
+        let (rect, cone) = (icons[n].rect, icons[n].cone);
+        let text = shape(line, Hsla::from(rgb(theme::TEXT)).opacity(0.85), theme::TEXT_XS, window);
+        let pad = px(4.);
+        let size = gpui::size(text.width + pad * 2., px(CAPTION));
+        let beside = rect.center().y - size.height / 2.;
+        let right = point(rect.right() + px(STATION / 2. + 4.), beside);
+        let left = point(rect.left() - px(6.) - size.width, beside);
+        let under = point(rect.center().x - size.width / 2., rect.bottom() + below + px(4.));
+        let places = if cone { [right, left, under] } else { [under, right, left] };
+        let clear = |at: &Bounds<Pixels>| {
+            let inside = bounds.contains(&at.origin) && bounds.contains(&at.bottom_right());
+            inside && !taken.iter().any(|other| other.intersects(at))
+        };
+        let Some(at) = places.into_iter().map(|origin| Bounds { origin, size }).find(clear) else { continue };
+        window.paint_quad(fill(at, Hsla::from(rgb(theme::SELECTED)).opacity(0.85)).corner_radii(px(4.)));
+        let _ = text.paint(at.origin + point(pad, px(1.)), px(CAPTION - 2.), window, cx);
+        taken.push(at);
+        icons[n].caption = Some(at);
     }
     match live {
         Some(view) => view.show(&moves, window.scale_factor().into()),
@@ -4506,8 +4551,12 @@ fn roof_ring(
     wide: f32,
     to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>,
 ) -> Option<Vec<[f32; 2]>> {
-    let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
-    let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
+    let o = to_window(c)?;
+    // Measured over its side, less where that reaches behind a near camera.
+    let (side, x, z) = [side, side / 16., side / 256.]
+        .into_iter()
+        .find_map(|s| Some((s, to_window([c[0] + s, c[1], c[2]])?, to_window([c[0], c[1], c[2] + s])?)))?;
+    let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1e-3);
     let r = side * wide / per_side;
     let at = |k: usize| {
         let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
@@ -4517,33 +4566,35 @@ fn roof_ring(
     (0..RING_STEPS).map(at).collect()
 }
 
-/// A disc's cone of light: from `half` each side of `from`, under it, down round `pool`, the ring it
-/// lights on a roof (`at`'s offsets). Brightest at the disc. None with no room to fall.
-fn cone(from: Point<Pixels>, half: f32, at: Point<Pixels>, pool: &[[f32; 2]]) -> Option<gpui::Path<Pixels>> {
-    let place = |p: &[f32; 2]| at + point(px(p[0]), px(p[1]));
-    let far = |sign: f32| pool.iter().max_by(|a, b| (a[0] * sign).total_cmp(&(b[0] * sign))).map(place);
-    let (left, right) = (far(-1.)?, far(1.)?);
-    if left.y.min(right.y) - from.y < px(6.) {
+/// A disc's cone of light: from `half` each side of its middle `from` to the sides of `pool`, the ring
+/// it lights round `at` on a roof, whichever way that lies (a steep camera lays it on its side), and
+/// the way it points, in degrees from up. None when the disc covers the ring's middle.
+fn cone(from: Point<Pixels>, half: f32, at: Point<Pixels>, pool: &[[f32; 2]]) -> Option<(gpui::Path<Pixels>, f32)> {
+    let far = (at - from).magnitude() as f32;
+    if far <= half * 2. {
         return None;
     }
+    let (dx, dy) = (f32::from(at.x - from.x) / far, f32::from(at.y - from.y) / far);
+    let across = |p: &[f32; 2]| p[0] * -dy + p[1] * dx;
+    let along = |p: &[f32; 2]| p[0] * dx + p[1] * dy;
+    let place = |p: &[f32; 2]| at + point(px(p[0]), px(p[1]));
+    let side = |p: f32| from + point(px(-dy * p), px(dx * p));
+    // The ring's far half, from one side to the other.
+    let mut rim: Vec<&[f32; 2]> = pool.iter().filter(|p| along(p) >= 0.).collect();
+    rim.sort_by(|a, b| across(a).total_cmp(&across(b)));
     let mut path = PathBuilder::fill();
-    path.move_to(from - point(px(half), px(0.)));
-    path.line_to(left);
-    // The near side of the ring, left to right.
-    let mut near: Vec<Point<Pixels>> = pool.iter().map(place).filter(|p| p.y >= left.y.min(right.y)).collect();
-    near.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
-    near.into_iter().for_each(|p| path.line_to(p));
-    path.line_to(right);
-    path.line_to(from + point(px(half), px(0.)));
+    path.move_to(side(-half));
+    rim.into_iter().for_each(|p| path.line_to(place(p)));
+    path.line_to(side(half));
     path.close();
-    path.build().ok()
+    Some((path.build().ok()?, dx.atan2(-dy).to_degrees()))
 }
 
 /// The light a disc of radius `r` at `at` throws on a roof, and the ring round where it lands.
 fn shine(window: &mut Window, at: Point<Pixels>, r: f32, roof: Point<Pixels>, pool: &[[f32; 2]], colour: Hsla) {
-    if let Some(path) = cone(at, r * 0.55, roof, pool) {
+    if let Some((path, angle)) = cone(at, r * 0.55, roof, pool) {
         let stop = |alpha, at| gpui::linear_color_stop(colour.opacity(alpha), at);
-        window.paint_path(path, gpui::linear_gradient(180., stop(0.55, 0.), stop(0.04, 1.)));
+        window.paint_path(path, gpui::linear_gradient(angle, stop(0.55, 0.), stop(0.04, 1.)));
     }
     let mut ring = PathBuilder::stroke(px(1.5));
     for (n, p) in pool.iter().enumerate() {
@@ -4563,16 +4614,17 @@ fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
             .border_widths(px(line * 1.5)),
     );
     let stop = |colour, at| gpui::linear_color_stop(rgb(colour), at);
+    let [top, foot] = GLASS;
     window.paint_quad(
-        fill(rect, gpui::linear_gradient(180., stop(0x1b1838, 0.), stop(0x07060f, 1.)))
+        fill(rect, gpui::linear_gradient(180., stop(top, 0.), stop(foot, 1.)))
             .corner_radii(rect.size.width / 2.)
             .border_widths(px(line))
             .border_color(colour),
     );
 }
 
-/// Where a sub-agent's glide begins: where it was, else out of its agent (at `agent`), if that was
-/// here before it. Opening a city flies none out.
+/// Where a sub-agent's glide begins: where it was, else out of its agent (`agent`: where that is, for
+/// one just started). Opening a city flies none out.
 fn flies_from(was: Option<&Glided>, agent: Option<Point<Pixels>>) -> Option<Glided> {
     let out = |shown| Glided {
         spot: Spot { on: None, place: (usize::MAX, 0, 0) },
@@ -4589,6 +4641,8 @@ const RING_STEPS: usize = 48;
 const RING: f32 = ICON * 0.9;
 /// How wide its light falls on a roof: an agent's, and a sub-agent's.
 const POOL: f32 = ICON * 0.6;
+/// A disc's dark glass, its top and its foot.
+const GLASS: [u32; 2] = [0x1b1838, 0x07060f];
 const SUB_POOL: f32 = SUB_ICON * 0.5;
 
 /// Where the end of a beam from `foot` to `end` is drawn (window points), and its label's box (`label`: its
@@ -4784,8 +4838,6 @@ mod tests {
         assert_eq!(rise_next(&mut rise, true, true, true, t + ms(200)), 1000, "Reduce Motion turned on");
     }
 
-    /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
-    /// when the move changes the icon's place at its box. Another box starts one.
     /// A sub-agent just started flies out of its agent; one there when the city opens stands at its place.
     #[test]
     fn a_new_sub_agent_flies_out_of_its_agent() {
@@ -4801,15 +4853,27 @@ mod tests {
         assert_eq!(flies_from(Some(&out), Some(to)).unwrap().shown, agent);
     }
 
-    /// No cone where a disc has no room over its roof.
+    /// A cone points from its disc to its ring whichever way that lies: a steep camera lays it on its side.
     #[test]
-    fn a_cone_needs_room_to_fall() {
-        let pool = motions::round(12.);
-        let (disc, roof) = (point(px(50.), px(10.)), point(px(50.), px(90.)));
-        assert!(cone(disc, 7., roof, &pool).is_some());
-        assert!(cone(disc, 7., disc + point(px(0.), px(4.)), &pool).is_none());
+    fn a_cone_points_at_its_ring() {
+        let (pool, disc) = (motions::round(12.), point(px(50.), px(50.)));
+        for (x, y, angle) in [(0., 80., 180.), (-56., 0., -90.), (0., -40., 0.), (40., 40., 135.)] {
+            let (_, points) = cone(disc, 7., disc + point(px(x), px(y)), &pool).expect("room to fall");
+            assert!((points - angle).abs() < 0.1, "{x}, {y}: {points}");
+        }
+        assert!(cone(disc, 7., disc + point(px(0.), px(4.)), &pool).is_none(), "under its disc");
     }
 
+    /// A roof near the camera, one side of it behind: its ring is still found.
+    #[test]
+    fn a_ring_is_measured_past_a_probe_behind_the_camera() {
+        let near = |p: [f32; 3]| (p[0] < 1.).then(|| point(px(p[0] * 100.), px(p[2] * 100.)));
+        let ring = roof_ring([0., 0., 0.], 2., 12., &near).expect("its ring");
+        assert!(ring.iter().all(|[x, y]| (x.hypot(*y) - 12.).abs() < 0.1), "{ring:?}");
+    }
+
+    /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
+    /// when the move changes the icon's place at its box. Another box starts one.
     #[test]
     fn a_moving_camera_never_starts_an_icons_glide_again() {
         let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));

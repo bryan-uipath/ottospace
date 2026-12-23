@@ -1428,7 +1428,7 @@ mod tests {
     fn steep_views_keep_agents_near_their_roofs() {
         let mut s = scene(&many(), &[], 1.6, &View { pitch: 80., ..View::default() });
         let camera = s.camera.unwrap();
-        for reach in [AGENT_SHARE, 32. / 240.] {
+        for reach in [AGENT_SHARE, 56. / 240.] {
             s.agent_room = reach;
             for (i, b) in s.blocks.iter().enumerate().skip(1) {
                 let (x, y) = camera.project(b.top()).unwrap();
