@@ -1481,8 +1481,8 @@ fn make(
     };
     let perched = key.perched.iter().filter(|_| key.rise == 1000);
     scene.perched = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
-    // Leave room for the lower row and a shell call's dashes even in a short split.
-    scene.agent_room = 32. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
+    // Leave room for the lower row, its cone and a shell call's drop even in a short split.
+    scene.agent_room = 56. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
     last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
@@ -4447,14 +4447,24 @@ fn agents(
             let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
             let _ = sign.paint(at, px(STATION * 0.8), window, cx);
         }
-        // Its line, the sidebar's, under it: alone in its place (not fanned), inside the picture.
+        // Its line, the sidebar's, beside it (clear of its light; right, past a sub-agent there left),
+        // under it at no file: alone in its place (not fanned), inside the picture.
         let caption = agent.line.as_deref().filter(|_| mark.fan.1 == 1).and_then(|line| {
             let text = shape(line, Hsla::from(rgb(theme::TEXT)).opacity(0.85), theme::TEXT_XS, window);
             let (top, pad) = (rect.bottom() + below + px(4.), px(4.));
             let size = gpui::size(text.width + pad * 2., px(CAPTION));
-            let at = Bounds { origin: point(shown.x - size.width / 2., top), size };
-            let inside = bounds.contains(&at.origin) && bounds.contains(&at.bottom_right());
-            inside.then(|| {
+            let beside = shown.y - size.height / 2.;
+            let right = Bounds { origin: point(rect.right() + px(STATION / 2. + 4.), beside), size };
+            let left = Bounds { origin: point(rect.left() - px(6.) - size.width, beside), size };
+            let under = Bounds { origin: point(shown.x - size.width / 2., top), size };
+            let clear = |at: &Bounds<Pixels>| {
+                bounds.contains(&at.origin)
+                    && bounds.contains(&at.bottom_right())
+                    && !subs.iter().any(|sub: &SubIcon| sub.rect.intersects(at))
+            };
+            let places = if cone { [right, left, under] } else { [under, right, left] };
+            places.into_iter().find(clear).map(|at| {
+                let top = at.top();
                 window.paint_quad(fill(at, Hsla::from(rgb(theme::SELECTED)).opacity(0.85)).corner_radii(px(4.)));
                 let _ = text.paint(point(at.left() + pad, top + px(1.)), px(CAPTION - 2.), window, cx);
                 at
