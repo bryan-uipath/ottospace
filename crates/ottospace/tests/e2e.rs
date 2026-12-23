@@ -18170,9 +18170,9 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     let got =
         |path: &str| seen.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, c)| c.clone()).collect::<Vec<_>>();
     otto.wait_for("the page's first load", |_| (!got("/x/").is_empty()).then_some(()));
-    // ⋯, then its one item.
+    // ⋯, then its last item, under the two of DevTools.
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let dialog = |o: &Otto| o.call(json!({"cmd": "state"}))["cookie_import"].clone();
     let listed = otto.wait_for("Chrome listed", |o| (dialog(o)["stage"] == "picking").then(|| dialog(o)));
     assert_eq!(
@@ -18231,7 +18231,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
     let otto = launch_env("cookie-import-lite", &env);
     let page = click_with(&otto, printed_link(&otto), &["cmd"], true)["state"]["focused"].as_u64().unwrap();
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let dialog = otto.wait_for("the refusal", |o| {
         let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
         (dialog["stage"] == "picking").then_some(dialog)
@@ -27852,6 +27852,31 @@ fn cmd_alt_i_opens_a_pages_devtools_once() {
     assert_eq!((reply["state"]["focused"].as_u64(), tools(&reply).len()), (Some(open), 1));
 }
 
+/// A web pane's ⋯ opens its page's DevTools: its first item right of it, its second below.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_web_panes_dots_open_its_devtools_right_or_below() {
+    let otto = Otto::launch("web-tools-dots");
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
+    for (item, name) in [(0, "devtools_right"), (1, "devtools_below")] {
+        // The ⋯ of a page another pane has the focus from.
+        otto.call(json!({"cmd": "focus", "pane": 1}));
+        let reply = otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+        assert_eq!(reply["row_menu"]["items"][item]["item"], name, "{reply}");
+        let reply = otto.user_click(at(otto.control(&format!("row-menu:{item}")), 0.5, 0.5));
+        let open = reply["state"]["focused"].as_u64().unwrap();
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        let kind = &panes.iter().find(|p| p["id"] == open).unwrap()["kind"];
+        assert_eq!(kind, &json!({"type": "web_tools", "of": page}), "{name}");
+        let [at, tools] = otto.bounds(&[page, open])[..] else { panic!() };
+        let (right, below) = (tools[0] > at[0], tools[1] > at[1]);
+        assert_eq!((right, below), (item == 0, item == 1), "{name}: {at:?} {tools:?}");
+        otto.call(json!({"cmd": "close", "pane": open}));
+    }
+}
+
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
 /// header offers it, saying why it is in no pane. Only the user's click puts it in a pane; a
 /// client's is refused. Dismissed, or closed, the offer goes. A dialog is offered too. Each
@@ -32621,6 +32646,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // Signed in; `missing/…` is not on GitHub.
+    script(
+        "bin/gh",
+        r#"[ "$1" = auth ] && exit 0
+echo "$1 $2 $3" >> "$D/gh"
+case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
+exec mkdir "$4/.git"
+"#,
+    );
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
     script(
         "bin/systemctl",
@@ -32699,6 +32733,44 @@ echo $! > "$D/run"
     otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     // The terminal had taken the keyboard, and the sidebar gone with it.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    // A repository cloned there: named by the user, shared at once.
+    let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
+    otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
+    let machines = || {
+        // Asked for as it shows, it closes.
+        if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "machines" {
+            otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+        }
+    };
+    let clone = |keys: &str| {
+        machines();
+        // Where it rests, the sidebar's slide over: the same twice running.
+        let button = otto.wait_for("Clone…", |o| {
+            let was = o.control_opt("host-clone:0")?;
+            std::thread::sleep(Duration::from_millis(100));
+            (o.control_opt("host-clone:0")? == was).then_some(was)
+        });
+        otto.user_click(at(button, 0.5, 0.5));
+        otto.user_key(keys);
+        assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
+        otto.user_key("enter");
+        assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
+    };
+    clone("m i s s i n g / x");
+    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
+    assert_eq!(why, "Not cloned: Not found on GitHub, or not yours to read: missing/x");
+    clone("o c t o / h e l l o");
+    otto.wait_for("the repository shared", |o| {
+        let machines = o.call(json!({"cmd": "machines"}));
+        (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
+    });
+    otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["failed"], Value::Null);
+    let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
+    assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
+    assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
+    machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());

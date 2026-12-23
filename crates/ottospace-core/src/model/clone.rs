@@ -26,7 +26,7 @@ impl Model {
 
     /// Where the row the keys are on would be cloned, in full: shown before ↵.
     pub fn clone_destination(&self) -> Option<String> {
-        let dialog = self.clone.as_ref()?;
+        let dialog = self.clone.as_ref().filter(|dialog| dialog.on.is_none())?;
         let remote = dialog.rows().into_iter().nth(dialog.selected)?;
         clone::destination(self.repo_dirs.clone.as_deref()?, &remote.name)
     }
@@ -40,6 +40,9 @@ impl Model {
             dialog.said = Some(clone::NOT_A_REPO.into());
             return;
         };
+        if let Some(host) = dialog.on.clone() {
+            return self.host_clone(host, remote, effects);
+        }
         if self.cloning.is_some() {
             dialog.said = Some(clone::ONE_AT_A_TIME.into());
             return;
@@ -65,7 +68,8 @@ impl Model {
     /// Esc stops a running clone (its folder goes) and closes; a click outside closes, and the
     /// clone goes on, its end said on a toast.
     pub(super) fn clone_close(&mut self, cancel: bool, effects: &mut Vec<Effect>) {
-        if self.clone.take().is_none() {
+        // A machine's is another dialog: this Mac's clone goes on.
+        if self.clone.take().is_none_or(|dialog| dialog.on.is_some()) {
             return;
         }
         if let Some(job) = self.cloning.as_mut().filter(|job| cancel && !job.cancelled) {
@@ -97,14 +101,14 @@ impl Model {
         match result {
             Ok(found) => {
                 effects.push(Effect::Told { text: clone::CLONED.into() });
-                match self.clone.take() {
+                match self.clone.take_if(|dialog| dialog.on.is_none()) {
                     Some(_) => self.repo_add(job.dest, found, effects),
                     None => drop(self.repo_list(job.dest, found, effects)),
                 }
             }
             Err(failure) => {
                 let text = failure.explain(&job.remote, &job.dest);
-                match self.clone.as_mut() {
+                match self.clone.as_mut().filter(|dialog| dialog.on.is_none()) {
                     Some(dialog) => {
                         let dir = job.dest.rsplit_once('/').map(|(dir, _)| dir.to_string());
                         dialog.make_dir = dir.filter(|_| failure == Failure::DirMissing);

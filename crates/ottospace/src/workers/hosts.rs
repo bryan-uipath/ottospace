@@ -27,6 +27,8 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// A clone: its worker gives up at 30 minutes, and says so.
+const CLONES: Duration = Duration::from_secs(31 * 60);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -51,12 +53,14 @@ const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login o
 /// Whether a task there finds Claude signed in: `signed-in:yes` or `no`.
 const SIGNED: &str = r#""$b" signed-in claude"#;
 const SIGN_IN: &str = r#""$b" login claude"#;
+const CLONE: &str = r#""$b" clone"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
+    Cloned(HostId, Result<(), String>),
     /// Whether Claude is signed in there, if it said.
     Signed(HostId, u64, Option<bool>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
@@ -128,6 +132,25 @@ impl Machines {
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// `repo` (`owner/name`) cloned on `host` by its worker, which then shares it.
+    pub(crate) fn clone_on(&self, host: HostId, repo: String, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
+            // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
+            let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+            let done = ssh(&provider, &host, &alive, CLONE);
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
+            let done = done.map(drop).map_err(|why| match why.contains("usage: ottospace-worker") {
+                true => "its worker is an older one: Set up again… first".into(),
+                // Its program's name says nothing here.
+                false => why.strip_prefix("ottospace-worker: ").unwrap_or(&why).to_string(),
+            });
+            let _ = tx.send(News::Cloned(host, done));
             ottospace_mac::wake::post();
         });
     }
@@ -346,10 +369,21 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
+    run_with(command, input, within, most, false)
+}
+
+/// `hold`: its stdin stays open until it ends.
+fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
     let mut child = Group::spawn(command)?;
+    let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
         let input = input.to_vec();
-        std::thread::spawn(move || drop(stdin.write_all(&input)));
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+            if hold {
+                let _ = held.recv();
+            }
+        });
     }
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
@@ -370,6 +404,7 @@ fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Resu
             None => return Err(format!("no answer in {} seconds", within.as_secs())),
         }
     };
+    drop(ended);
     let said = |rx: Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let out = said(out);
     match status.success() {

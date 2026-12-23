@@ -12,7 +12,7 @@
 use crate::agent_mode::Level;
 use serde::Serialize;
 
-use crate::layout::Rect;
+use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
@@ -90,6 +90,8 @@ pub enum Item {
     OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
     Snooze(For),
+    /// A web pane's ⋯: its page's DevTools in a pane right of or below it (⌥⌘I, ⌥⌘⇧I).
+    Devtools(Axis),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
@@ -182,6 +184,8 @@ impl Item {
             Item::Snooze(For::Hour) => "snooze_hour",
             Item::Snooze(For::Hours3) => "snooze_3_hours",
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
+            Item::Devtools(Axis::Right) => "devtools_right",
+            Item::Devtools(Axis::Down) => "devtools_below",
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
@@ -236,6 +240,8 @@ impl Item {
             Item::Snooze(For::Hour) => "1 hour",
             Item::Snooze(For::Hours3) => "3 hours",
             Item::Snooze(For::Tomorrow) => "Tomorrow",
+            Item::Devtools(Axis::Right) => "Open DevTools right",
+            Item::Devtools(Axis::Down) => "Open DevTools below",
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
@@ -437,7 +443,11 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) => &[Item::CookieImport],
+                // A page with no address yet has no DevTools (`web_tools_of`).
+                Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport],
+                Some(Kind::Web { .. }) => {
+                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport]
+                }
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
@@ -776,6 +786,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotGiveBack) => return Some(Action::SlotGiveBack { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
+            (MenuOf::Pane(_), Item::Devtools(axis)) => return Some(Action::WebTools { axis: *axis }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
@@ -893,6 +904,12 @@ impl Model {
             | Action::SlotGiveBack { .. }
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
+            // The menu's own pane: its ⋯ may be clicked while another has the focus.
+            Action::WebTools { axis } => {
+                if let Some(RowMenu { row: MenuOf::Pane(pane), .. }) = menu {
+                    self.web_tools_of(pane, axis, effects);
+                }
+            }
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
