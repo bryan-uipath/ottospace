@@ -44,9 +44,9 @@ const PENDING_READS: u8 = 80;
 /// Reads (10 s) an app opened from the side rail is followed once a window of it is placed: its first may
 /// be a splash, and its own comes after.
 const SETTLE_READS: u8 = 20;
-/// Reads (1 s) in which a placed window found elsewhere was put back by its app as it started, not moved
+/// Reads (a second or so) in which a placed window found elsewhere was put back by its app as it started, not moved
 /// by the user.
-const RESTORE_READS: u8 = 2;
+const RESTORE_READS: u8 = 3;
 
 /// A window on the desktop, as the shell read it. Its title is the user's data: never in the state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -166,8 +166,19 @@ struct Pending {
     by_user: bool,
     /// Reads of the windows since.
     reads: u8,
-    /// The side rail's: the window placed last, its area before that, and the reads since.
-    placed: Option<(u32, f64, u8)>,
+    /// The side rail's: the window placed last.
+    placed: Option<Placed>,
+}
+
+#[derive(Clone, Debug)]
+struct Placed {
+    window: u32,
+    /// Before it was placed.
+    area: f64,
+    /// Reads in a row that saw it since.
+    reads: u8,
+    /// Its app moved it as it started, and it was brought back: once.
+    put_back: bool,
 }
 
 impl Default for Desktop {
@@ -435,6 +446,9 @@ impl Model {
             }
             Action::LayoutUndo => {
                 let back = self.undoable(origin);
+                // Put back where it was: the rail's app is followed no more.
+                let undone = |p: &Pending| p.placed.as_ref().is_some_and(|p| back.iter().any(|m| m.window == p.window));
+                self.desktop.pending.retain(|p| !undone(p));
                 self.desktop.undo.pop();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
@@ -474,14 +488,20 @@ impl Model {
         self.desktop.pending.retain(|p| !p.app.same(&app) || p.region.is_none());
         if let Some(p) = self.desktop.pending.iter_mut().find(|p| p.app.same(&app) && !p.seen.contains(&id)) {
             p.seen.push(id);
-            p.placed = Some((id, area, 0));
+            p.placed = Some(Placed { window: id, area, reads: 0, put_back: false });
         }
         // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
         // goes back to where it was before that.
         let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
-        let again =
-            |u: &mut Undone| there && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
-        let last = self.desktop.undo.pop_if(again);
+        self.arrange_again(id, to, there, effects);
+    }
+
+    /// The user's `id` to `to`, again if `again` (and their last arrangement put it there): Undo still goes
+    /// back to before the first time.
+    fn arrange_again(&mut self, id: u32, to: Frame, again: bool, effects: &mut Vec<Effect>) {
+        let first =
+            |u: &mut Undone| again && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
+        let last = self.desktop.undo.pop_if(first);
         let depth = self.desktop.undo.len();
         self.arrange(vec![(id, to)], true, effects);
         if let Some(last) = last {
@@ -585,12 +605,12 @@ impl Model {
     /// (`place_started`).
     fn place_pending(&mut self, effects: &mut Vec<Effect>) {
         for mut pending in std::mem::take(&mut self.desktop.pending) {
-            if pending.region.is_none() {
+            let Some(region) = pending.region else {
                 if self.place_started(&mut pending, effects) {
                     self.desktop.pending.push(pending);
                 }
                 continue;
-            }
+            };
             let new = self.desktop.windows.iter().find(|w| pending.app.owns(w) && !pending.seen.contains(&w.id));
             let Some((id, front)) = new.map(|w| (w.id, w.front)) else {
                 pending.reads += 1;
@@ -600,7 +620,7 @@ impl Model {
                 continue;
             };
             let allowed = pending.by_user || (self.desktop.arrange && !front);
-            let to = self.display_of(id, None).zip(pending.region).map(|(at, region)| region_frame(at, region));
+            let to = self.display_of(id, None).map(|at| region_frame(at, region));
             if let Some(to) = to.filter(|_| allowed) {
                 self.arrange(vec![(id, to)], pending.by_user, effects);
             }
@@ -614,28 +634,29 @@ impl Model {
         let Some(to) = self.side_rail_fill() else { return false };
         pending.reads += 1;
         let area = |w: &Window| w.frame.w * w.frame.h;
-        let placed = pending.placed.as_mut().map(|(id, area, reads)| {
-            *reads += 1;
-            (*id, *area, *reads)
-        });
-        let still = placed.and_then(|(id, ..)| self.desktop.windows.iter().find(|w| w.id == id)).cloned();
-        let least = placed.filter(|_| still.is_some()).map_or(0., |(_, area, _)| area);
+        let still = pending.placed.as_ref().and_then(|p| self.frame_of(p.window));
+        if let Some(placed) = &mut pending.placed {
+            // Gone, and back: its wait starts again.
+            placed.reads = if still.is_some() { placed.reads + 1 } else { 0 };
+        }
+        let least = pending.placed.as_ref().filter(|_| still.is_some()).map_or(0., |p| p.area);
         let new = (self.desktop.windows.iter())
             .find(|w| pending.app.owns(w) && !pending.seen.contains(&w.id) && area(w) > least)
             .map(|w| (w.id, area(w)));
-        let away = |w: &Window| (w.frame.x - to.x).abs() > 2. || (w.frame.y - to.y).abs() > 2.;
-        if let Some((id, area)) = new {
-            pending.seen.push(id);
-            pending.placed = Some((id, area, 0));
-            self.arrange(vec![(id, to)], true, effects);
-        } else if let (Some(w), Some((id, _, reads))) = (&still, placed)
-            && reads <= RESTORE_READS
-            && away(w)
+        if let Some((window, area)) = new {
+            pending.seen.push(window);
+            pending.placed = Some(Placed { window, area, reads: 0, put_back: false });
+            self.arrange(vec![(window, to)], true, effects);
+        } else if let (Some(at), Some(placed)) = (still, &mut pending.placed)
+            && placed.reads <= RESTORE_READS
+            && !placed.put_back
+            && !near(at, to)
         {
-            self.arrange(vec![(id, to)], true, effects);
+            placed.put_back = true;
+            self.arrange_again(placed.window, to, true, effects);
         }
-        let settled = still.is_some() && placed.is_some_and(|(.., reads)| reads >= SETTLE_READS);
-        (new.is_some() || !settled) && pending.reads < PENDING_READS
+        let settled = pending.placed.as_ref().is_some_and(|p| p.reads >= SETTLE_READS);
+        !settled && pending.reads < PENDING_READS
     }
 }
 
