@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 use gpui::{
     AnyElement, Context, CursorStyle, Div, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
+use crate::look::rgb;
 use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
@@ -466,7 +467,7 @@ fn page_notice(
     detail: String,
     button: Option<impl IntoElement>,
 ) -> Div {
-    let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+    let line = |text: String, color: theme::Token| div().text_sm().text_color(rgb(color)).child(text);
     let detail =
         div().text_xs().font_family(crate::terminal::font_family()).text_color(rgb(theme::MUTED)).child(detail);
     div()

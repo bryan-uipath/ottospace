@@ -866,7 +866,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
                 name: to.name.clone(),
                 on: id.is_some_and(|id| m.handover_own(id, &to.key)),
                 next: id.and_then(|id| m.handing(id)).is_some_and(|handing| handing.to.key == to.key),
-                colour: to.colour.map(|colour| format!("#{:06x}", crate::theme::identity(Some(colour)))),
+                colour: to.colour.map(|colour| css(crate::theme::identity(Some(colour)))),
                 handover: true,
             }
         }),
@@ -1253,10 +1253,15 @@ impl RowAct {
     }
 }
 
+/// `token` as the page reads it, `#rrggbb`.
+fn css(token: crate::theme::Token) -> String {
+    format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
+}
+
 /// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
 fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
     let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
-    format!("#{:06x}", crate::theme::identity(colour))
+    css(crate::theme::identity(colour))
 }
 
 /// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
@@ -1325,7 +1330,7 @@ pub fn from_session(name: &str) -> String {
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
 fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
     let who = from_session(name.text());
-    let colour = format!("#{:06x}", crate::theme::identity(None));
+    let colour = css(crate::theme::identity(None));
     MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
 }
 
@@ -1550,7 +1555,7 @@ pub struct Mentions {
 /// The shown composer's `@` dropdown as the page draws it.
 pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
     let menu = m.mention_menu()?;
-    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let colour = |name: &str| m.mention_colour(name).map(|c| css(crate::theme::identity(Some(c))));
     let rows = menu.rows.iter().map(|row| MenuRow {
         name: format!("@{}", row.name),
         on: false,

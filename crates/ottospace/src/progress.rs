@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, AnyView, AppContext, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative, rgb,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 use ottospace_core::model::{Card, ProjectGroup, TasksView};
 use ottospace_core::progress::count;
@@ -12,18 +12,20 @@ use ottospace_core::sessions::Row;
 use ottospace_core::tasks::{Group, Heading, Segments};
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace, home};
 
 /// The segments' colours, in the bar's order: needs you, running, sleeping, later, done.
-const SEGMENTS: [u32; 5] = [theme::SNEAK, theme::PRIMARY, theme::SLEEPING, 0x71717a, theme::PICK];
+const SEGMENTS: [theme::Token; 5] =
+    [theme::SNEAK, theme::PRIMARY, theme::SLEEPING, theme::Token::Captured, theme::PICK];
 
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
-pub(crate) fn frame(title: String, color: u32, state: String) -> Div {
+pub(crate) fn frame(title: String, color: theme::Token, state: String) -> Div {
     frame_with(title, None, color, state)
 }
 
 /// `frame` with a muted line right under its title: a named task's prompt.
-fn frame_with(title: String, under: Option<String>, color: u32, state: String) -> Div {
+fn frame_with(title: String, under: Option<String>, color: theme::Token, state: String) -> Div {
     let under = under.map(|text| div().text_xs().text_color(rgb(theme::MUTED)).child(text));
     div()
         .w(px(330.))
@@ -62,7 +64,7 @@ pub(crate) fn fact(name: &'static str, value: String) -> Div {
 
 /// A meeting's hover card, on the band and on a Calendar row: its title, a dot in its colour and
 /// its time, then its place, link, status and the calls merged into it. Other people's text.
-pub struct MeetingCard(pub ottospace_core::calendar::Facts, pub u32);
+pub struct MeetingCard(pub ottospace_core::calendar::Facts, pub theme::Token);
 
 impl Render for MeetingCard {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -78,7 +80,7 @@ impl Render for MeetingCard {
 /// A tooltip that shows a meeting's card.
 pub type MeetingTip = Box<dyn Fn(&mut Window, &mut gpui::App) -> AnyView + 'static>;
 
-pub fn meeting_tip(facts: ottospace_core::calendar::Facts, color: u32) -> MeetingTip {
+pub fn meeting_tip(facts: ottospace_core::calendar::Facts, color: theme::Token) -> MeetingTip {
     Box::new(move |_, cx| AnyView::from(cx.new(|_| MeetingCard(facts.clone(), color))))
 }
 
@@ -161,7 +163,7 @@ pub fn card_tip(workspace: &Workspace, id: u32) -> Option<impl Fn(&mut Window, &
 
 /// A pull request's hover card, in its mark's colour: title, `Draft → main`, checks, review,
 /// merge. Other people's text, cleaned (`prs::Pr::card`), never a link.
-pub struct PrCard(pub ottospace_core::prs::Card, pub u32);
+pub struct PrCard(pub ottospace_core::prs::Card, pub theme::Token);
 
 impl Render for PrCard {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

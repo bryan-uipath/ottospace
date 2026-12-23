@@ -24,7 +24,7 @@ use gpui::{
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
     Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, rgb, size, surface, svg, transparent_black,
+    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -70,6 +70,8 @@ use ottospace_mac::{ax, capture, display, hotkey, icon, input, recovery};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
+
+use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
@@ -140,6 +142,7 @@ mod listen_file;
 mod listen_live;
 mod listen_meter;
 mod local_access;
+mod look;
 mod machines;
 mod markdown;
 mod marks;
@@ -10894,7 +10897,7 @@ impl Workspace {
     /// buttons on the right.
     /// `room`: the points the top row has for its spaces.
     /// The colour a space is drawn in: its task's (`Model::space_task`), else the accent.
-    fn space_colour(&self, of: &Owner) -> u32 {
+    fn space_colour(&self, of: &Owner) -> theme::Token {
         let task = self.model.space_task(of).and_then(|id| self.model.tasks.get(id));
         task.map_or(theme::PRIMARY, |task| theme::identity(task.colour))
     }

@@ -17,8 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     AnyElement, Bounds, Context, ElementId, HighlightStyle, ImageSource, KeyDownEvent, Pixels, Point, ScrollHandle,
-    SharedString, StyledText, UniformListScrollHandle, Window, canvas, div, img, point, prelude::*, px, rgb,
-    uniform_list,
+    SharedString, StyledText, UniformListScrollHandle, Window, canvas, div, img, point, prelude::*, px, uniform_list,
 };
 use ottospace_core::buffer::Buffer;
 use ottospace_core::caret::{Caret, Pointer};
@@ -37,6 +36,7 @@ use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 use crate::Workspace;
 use crate::conversation::Links;
 use crate::highlight::{self, Mark};
+use crate::look::rgb;
 use crate::markdown::{self, Block};
 use crate::recolour::{Base, Live};
 use crate::syntax::{self, Colours};
@@ -257,7 +257,7 @@ struct Said {
     at: [f32; 2],
     /// Its lines' numbers.
     lines: SharedString,
-    colour: u32,
+    colour: theme::Token,
     label: Label,
     parts: Vec<Part>,
     foot: Option<Foot>,
@@ -3050,7 +3050,7 @@ const END_ROWS: usize = 2;
 struct RowNotes {
     picked: Option<[u32; 2]>,
     /// Each thread's lines, in its colour.
-    noted: Rc<Vec<([u32; 2], u32)>>,
+    noted: Rc<Vec<([u32; 2], theme::Token)>>,
     edge: f32,
 }
 
@@ -3089,7 +3089,7 @@ const NUMBERS_GAP: f32 = 12.;
 /// An inset's floor: a step over the page, less than `RAISED`, so its shadows stay soft.
 const FLOOR: u32 = 0x131316;
 /// The colour of a thread the user alone sees.
-const ONLY_ME: u32 = 0xe0b040;
+const ONLY_ME: theme::Token = theme::Token::OnlyMe;
 /// Between a thread's words and the next's, or its box; beside a box's words; in a label.
 const BETWEEN: f32 = 6.;
 const BOX_SIDE: f32 = 7.;
@@ -3159,7 +3159,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     };
     let focus = model.focused_thread(id).map(|c| c.id);
     let writes = |id: u32| model.diff_comments.iter().find(|c| c.id == id).is_none_or(|c| model.writes(c));
-    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, on: Option<&DiffComment>| {
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: _, on: Option<&DiffComment>| {
         let by = on.and_then(|c| c.github.as_ref());
         let agents = on.map_or(&[][..], |c| &c.agents);
         // Who wrote each: the user, their agent, or a pull request's by their logins.
@@ -3258,7 +3258,7 @@ pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
 }
 
 /// A thread's colour: who sees it.
-fn colour(to: Audience) -> u32 {
+fn colour(to: Audience) -> theme::Token {
     match to {
         Audience::Agent => theme::PRIMARY,
         Audience::Me => ONLY_ME,
@@ -3306,7 +3306,7 @@ impl Label {
         if self.to.is_empty() { 0. } else { (of(&self.to) + gap + of(&self.state)).ceil() + 2. }
     }
 
-    fn drawn(&self, colour: u32) -> gpui::Div {
+    fn drawn(&self, colour: theme::Token) -> gpui::Div {
         div()
             .flex()
             .whitespace_nowrap()
@@ -3564,7 +3564,7 @@ struct ThreadsOver {
     pane: PaneId,
     insets: Rc<InsetsDrawn>,
     /// Each folded: its id, its last line, how many words it has, its label and colour.
-    chips: Vec<(u32, u32, usize, Label, u32)>,
+    chips: Vec<(u32, u32, usize, Label, theme::Token)>,
 }
 
 impl gpui::UniformListDecoration for ThreadsOver {

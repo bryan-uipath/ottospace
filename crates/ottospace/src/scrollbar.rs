@@ -12,10 +12,12 @@ use gpui::{
     AnyElement, App, Bounds, Corners, DispatchPhase, Div, HitboxBehavior, Hsla, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     ScrollHandle, ScrollWheelEvent, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, px, rgb, size,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 use ottospace_core::scrollbar::{self as rules, EDGE_FADE, Extent, Step};
 use ottospace_core::theme;
+
+use crate::look::rgb;
 
 /// How far a line step from the keyboard scrolls a list.
 const LINE: f32 = 40.;
@@ -92,7 +94,7 @@ impl Bars {
 
     /// `list` (an `overflow_y_scroll` element that fills its parent) with its bar over it, its
     /// edges fading into `bg`, the colour behind it.
-    pub fn area(&self, id: &str, list: Stateful<Div>, bg: u32) -> Div {
+    pub fn area(&self, id: &str, list: Stateful<Div>, bg: theme::Token) -> Div {
         self.rounded(id, list, Fade::to(bg))
     }
 
@@ -113,7 +115,7 @@ impl Bars {
     }
 
     /// As `area`, for a list that already scrolls under `handle`.
-    pub fn tracked(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
+    pub fn tracked(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, bg: theme::Token) -> Div {
         self.tracked_fade(id, list, handle, Fade::to(bg))
     }
 
@@ -131,7 +133,7 @@ impl Bars {
     /// bottom: as wide as the row's content, narrower when its parent has less room. The bar only
     /// shows: a press on it is the row's (a tab's), and the wheel scrolls it. Only the user's
     /// wheel shows it, not a scroll from code (the tab on show brought into view).
-    pub fn tracked_row(&self, id: &str, row: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
+    pub fn tracked_row(&self, id: &str, row: impl IntoElement, handle: &ScrollHandle, bg: theme::Token) -> Div {
         let wheels = self.0.borrow_mut().entry(id.into()).or_default().wheels.clone();
         let counted = wheels.clone();
         let bar = self.bar_of(id, Axis::Across, handle, Fade::to(bg), false, move |_| counted.get());
@@ -397,7 +399,7 @@ impl Bars {
 /// `radius` (start, end) as its container's, where more lies beyond (`Extent::beyond`).
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
-    pub bg: u32,
+    pub bg: theme::Token,
     /// How much shows through `bg`: 0 opaque; a see-through pane's `1 - opacity` (`city_behind`).
     pub through: f32,
     pub radius: (f32, f32),
@@ -405,7 +407,7 @@ pub struct Fade {
 
 impl Fade {
     /// Into `bg`, square, wherever anything lies beyond.
-    pub fn to(bg: u32) -> Fade {
+    pub fn to(bg: theme::Token) -> Fade {
         Fade { bg, ..Fade::default() }
     }
 }

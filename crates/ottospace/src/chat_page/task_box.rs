@@ -109,7 +109,9 @@ impl Workspace {
             mark: shown.mark,
             label: shown.label,
             set: shown.set,
-            colour: shown.colour.map(|c| format!("#{:06x}", ottospace_core::theme::identity(Some(c)))),
+            colour: shown
+                .colour
+                .map(|c| format!("#{:06x}", crate::look::hex(ottospace_core::theme::identity(Some(c))))),
         });
         // Pasted images are `images`, each with its thumbnail.
         let attached = m.compose_attached().into_iter().filter(|a| !matches!(a, Attached::Image(_)));
