@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
-use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Status, commit_id, parse_change, ref_name};
+use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, commit_id, parse_change, ref_name};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -264,12 +264,7 @@ impl Workspace {
                                 let file = &files[*file];
                                 let ticked = read.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
-                                let letter = match file.status {
-                                    Status::Added => "A",
-                                    Status::Modified => "M",
-                                    Status::Removed => "D",
-                                    Status::Renamed => "R",
-                                };
+                                let letter = file.status.letter();
                                 // In the city's colours (`Status::colour`): one change, one colour.
                                 let colour = file.status.colour();
                                 let counts = if file.binary {
@@ -393,6 +388,7 @@ fn file_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ottospace_core::review::Status;
     use std::process::Command;
 
     struct Dir(std::path::PathBuf);

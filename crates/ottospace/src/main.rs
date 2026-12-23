@@ -2748,6 +2748,11 @@ impl Workspace {
         if self.side_rail_box_window(window) {
             return self.dispatch_in_main(action, origin, cx);
         }
+        if self.side_rail_opens(&action, window) {
+            let sent = self.dispatch_in_main(action, origin, cx);
+            self.side_rail_main_forward(cx);
+            return sent;
+        }
         // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
         // is not one that stopped.
         if self.quit_done {

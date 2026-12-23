@@ -194,6 +194,16 @@ pub enum Status {
 }
 
 impl Status {
+    /// As git's: its row's letter in a list.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Status::Added => "A",
+            Status::Modified => "M",
+            Status::Removed => "D",
+            Status::Renamed => "R",
+        }
+    }
+
     /// Its colour in the city's changes layer: added green, modified (and renamed) blue, removed
     /// red. Amber is "needs you", never a change; apart from the roof caps' and the tasks' colours.
     pub fn colour(self) -> u32 {

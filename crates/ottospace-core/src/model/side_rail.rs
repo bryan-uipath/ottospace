@@ -377,7 +377,7 @@ impl Model {
                 let since = *self.side_rail.since.get_or_insert(now);
                 if now.saturating_sub(since) >= if rail.out { LEAVE_MS } else { DWELL_MS } {
                     // The grid closes with it; under one, a pinned rail stays.
-                    (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned || rail.code, None);
+                    (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned, None);
                     self.side_rail.grid = false;
                 }
             }

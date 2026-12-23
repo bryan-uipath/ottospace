@@ -5,15 +5,19 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px, rgb, svg};
+use gpui::{
+    AnyElement, App, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px,
+    rgb, svg, uniform_list,
+};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
 use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, SLIVER, Shown, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
-use ottospace_core::review::Status;
+use ottospace_core::review::{File, Listing};
 use ottospace_core::settings::Installed;
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::{icon, input, wheel};
@@ -26,9 +30,9 @@ use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};
 /// A press on the rail, carried out on the next tick in the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
-    /// A pinned app, by its place in the list.
     /// The code panel.
     Code,
+    /// A pinned app, by its place in the list.
     App(usize),
     Grid,
     Comment,
@@ -67,10 +71,9 @@ fn box_frame(rail: Shown, screen: Frame) -> Frame {
 const DRAG: f64 = 4.;
 const CHIP_WIDTH: f64 = 220.;
 const CHIP_HIGH: f64 = 32.;
-/// The code panel's headings, a changed file's row, the most of them, and the list's most height.
+/// The code panel's headings, a changed file's row, and the list's most height.
 const CODE_HEAD: f32 = 32.;
 const CODE_ROW: f32 = 24.;
-const CODE_FILES: usize = 200;
 const CODE_LIST: f32 = 320.;
 
 impl Press {
@@ -154,6 +157,7 @@ pub(crate) struct SideRail {
     /// The grid's scroll, and the code panel's.
     bars: Bars,
     code_bars: Bars,
+    code_list: UniformListScrollHandle,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -206,6 +210,8 @@ impl Workspace {
             || !rail.chosen.is_empty()
             || rail.icons_due
             || !test_run() && self.model.side_rail_waits()
+            // The code panel opens, then the tooltips' strip over it.
+            || !test_run() && self.model.side_rail_code_frame().is_some() && !(self.opened(2) && self.opened(6))
     }
 
     /// Each tick: what was pressed, where the pointer is, then the panels.
@@ -274,6 +280,7 @@ impl Workspace {
             }
             Press::Code => {
                 self.side_rail.code_bars = Bars::default();
+                self.side_rail.code_list = UniformListScrollHandle::default();
                 self.dispatch(Action::SideRail(Act::Code), Origin::User, window, cx);
             }
             Press::Grid => {
@@ -391,6 +398,9 @@ impl Workspace {
             let (f, w) = (rail.frame, f64::from(BESIDE));
             Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
         });
+        let code = self.model.side_rail_code_frame();
+        // Opened after the code panel, so its tooltips are over it.
+        let beside = beside.filter(|_| code.is_none() || self.opened(6));
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
@@ -404,7 +414,6 @@ impl Workspace {
         let chip = self.side_rail.held.filter(|_| self.side_rail.dragged && shown.is_some());
         let chip = chip.map(|[x, y]| Frame { x: x + 12., y: y + 10., w: CHIP_WIDTH, h: CHIP_HIGH });
         let grid = self.model.side_rail_grid_frame();
-        let code = self.model.side_rail_code_frame();
         let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed, chip, grid, code];
         self.side_rail.panels[5].clicks = true;
         self.side_rail.panels[6].clicks = true;
@@ -483,7 +492,7 @@ impl Workspace {
         });
         let code = self.model.side_rail_code_frame().and_then(|code| {
             let view = self.side_rail_code_view(cx)?;
-            Some(from_edge(WIDTH as f32, code.w as f32).text_color(rgb(theme::TEXT)).child(view))
+            Some(from_edge(WIDTH as f32, code.w as f32).child(view))
         });
         let view =
             div().absolute().inset_0().child(rail).children(code).children(beside).children(grid).children(boxed);
@@ -493,8 +502,7 @@ impl Workspace {
     /// The front workspace's code: its checkout's city, and the files of its change from its base; a click
     /// on one opens its diff in ottospace.
     fn side_rail_code_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let rail = self.model.side_rail()?;
-        self.model.side_rail_code_frame()?;
+        let rail = self.model.side_rail().filter(|rail| rail.code)?;
         self.side_rail.code_bars.begin();
         let muted = |says: String| div().text_xs().text_color(rgb(theme::MUTED)).child(says);
         let panel = div().id("side-rail-code").size_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
@@ -510,75 +518,77 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
-        let Some((dir, files)) = self.city_for(At::Rail).map(|city| (city.dir.to_string(), city.changes.to_vec()))
+        let Some((dir, files)): Option<(String, Rc<[File]>)> =
+            self.city_for(At::Rail).map(|city| (city.dir.to_string(), Rc::from(city.changes)))
         else {
             let none = div().size_full().flex().items_center().justify_center().p_4();
             let says = "This workspace has no checkout: its city shows here once you open one from Repos.";
             return Some(panel.child(none.child(muted(says.into()))).into_any_element());
         };
-        let name = dir.trim_end_matches('/').rsplit('/').next().unwrap_or(&dir).to_string();
         let head = div().flex_none().h(px(CODE_HEAD)).px_3().flex().items_center().text_sm();
-        let head = head.border_b_1().border_color(rgb(theme::BORDER)).child(crate::cut_text(name));
+        let head = head
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .child(crate::cut_text(ottospace_core::repos::name_of(&dir)));
         let floor = crate::home::Floor::Rail;
         let city = self.render_city(floor, At::Rail, div().into_any_element(), cx);
         let city = div().relative().flex_1().min_h_0().overflow_hidden().child(city);
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
-        let says = match files.len() {
-            0 => "No changes from the base".to_string(),
-            1 => format!("1 changed file · +{added} −{removed}"),
-            n => format!("{n} changed files · +{added} −{removed}"),
+        let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
+            None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
+            Some(Listing::NoBase) => "No base branch to compare with".into(),
+            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Read { .. }) if files.is_empty() => "No changes from the base".into(),
+            Some(Listing::Read { cut, .. }) => {
+                let (n, more) = (files.len(), if *cut { "+" } else { "" });
+                let noun = if n == 1 { "file" } else { "files" };
+                format!("{n}{more} changed {noun} · +{added} −{removed}")
+            }
         };
         let changes = div().flex_none().h(px(CODE_HEAD)).px_3().flex().items_center();
         let changes = changes.border_t_1().border_color(rgb(theme::BORDER)).child(muted(says));
-        let more = files.len().saturating_sub(CODE_FILES);
-        let rows: Vec<AnyElement> = (files.into_iter().take(CODE_FILES).enumerate())
-            .map(|(at, file)| self.side_rail_file(at, file, cx).into_any_element())
-            .collect();
-        let list = (!rows.is_empty()).then(|| {
-            let tall = (rows.len() as f32 * CODE_ROW + 8.).min(CODE_LIST);
-            let list = div().id("side-rail-files").size_full().overflow_y_scroll().pb_2().children(rows);
-            let list = list.children((more > 0).then(|| div().px_3().py_1().child(muted(format!("and {more} more")))));
-            let fade = Fade::to(theme::BACKGROUND);
-            let list = self.side_rail.code_bars.rounded("side-rail-files", list, fade);
+        let list = (!files.is_empty()).then(|| {
+            let tall = (files.len() as f32 * CODE_ROW).min(CODE_LIST);
+            let count = files.len();
+            let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range.map(|at| this.side_rail_file(at, &files[at], cx).into_any_element()).collect()
+            });
+            let handle = self.side_rail.code_list.clone();
+            let list = uniform_list("side-rail-files", count, rows).track_scroll(handle.clone()).size_full();
+            let handle = handle.0.borrow().base_handle.clone();
+            let list =
+                self.side_rail.code_bars.tracked_fade("side-rail-files", list, &handle, Fade::to(theme::BACKGROUND));
             div().flex_none().h(px(tall)).flex().flex_col().child(list)
         });
         Some(panel.child(head).child(city).child(changes).children(list).into_any_element())
     }
 
     /// A changed file: its change's letter in its colour, its name, its folder, its lines.
-    fn side_rail_file(
-        &self,
-        at: usize,
-        file: ottospace_core::review::File,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let letter = match file.status {
-            Status::Added => "A",
-            Status::Modified => "M",
-            Status::Removed => "D",
-            Status::Renamed => "R",
-        };
+    fn side_rail_file(&self, at: usize, file: &File, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
         let count = |says: String, colour| div().flex_none().text_xs().text_color(rgb(colour)).child(says);
-        let gone = file.status == Status::Removed;
-        let row = div().id(("side-rail-file", at)).h(px(CODE_ROW)).px_3().flex().items_center().gap_2().text_sm();
+        let row =
+            div().id(("side-rail-file", at)).h(px(CODE_ROW)).w_full().px_3().flex().items_center().gap_2().text_sm();
         let row = row
-            .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(file.status.colour())).child(letter))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(10.))
+                    .text_xs()
+                    .text_color(rgb(file.status.colour()))
+                    .child(file.status.letter()),
+            )
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(crate::cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
+            .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
             .children((file.added > 0).then(|| count(format!("+{}", file.added), theme::PICK)))
             .children((file.removed > 0).then(|| count(format!("−{}", file.removed), theme::ERROR)))
             .children(test_run().then(|| self.controls.mark(format!("side-rail:file-{at}"))));
-        let path = file.path;
-        // A removed file has no diff to open.
-        row.when(!gone, |row| {
-            row.cursor_pointer().hover(|s| s.bg(rgb(theme::RAISED))).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
-                    this.dispatch(diff, this.input, window, cx);
-                },
-            ))
-        })
+        let path = file.path.clone();
+        row.cursor_pointer().hover(|s| s.bg(rgb(theme::RAISED))).on_click(cx.listener(move |this, _, window, cx| {
+            let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
+            this.dispatch(diff, this.input, window, cx);
+        }))
     }
 
     /// Every app, those running first (a dot under each, as in the Dock); its pin at its corner.
@@ -753,6 +763,28 @@ impl Workspace {
             });
         });
         Vec::new()
+    }
+
+    fn opened(&self, panel: usize) -> bool {
+        self.side_rail.panels[panel].handle().is_some()
+    }
+
+    /// From the code panel, `action` opens something in ottospace's window: a diff, a file, a task.
+    pub(crate) fn side_rail_opens(&self, action: &Action, window: &Window) -> bool {
+        self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
+            && match action {
+                Action::CityDiff { at, id, .. } => self.model.city_diff_base(*at, id.trim_end_matches('/')).is_some(),
+                Action::CityOpen { .. } | Action::TaskGo { .. } | Action::SessionOpen { .. } => true,
+                _ => false,
+            }
+    }
+
+    /// Next, after what `dispatch_in_main` sent: ottospace forward, to show what was opened.
+    pub(crate) fn side_rail_main_forward(&self, cx: &mut Context<Self>) {
+        let (main, ws) = (self.main_window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| ws.update(cx, |ws, cx| ws.side_rail_to_main(window, cx)));
+        });
     }
 
     /// ottospace's window forward, from the Dock too, with the keyboard.

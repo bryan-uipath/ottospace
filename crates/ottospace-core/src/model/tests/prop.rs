@@ -4635,11 +4635,7 @@ fn check(m: &Model) -> Result<(), String> {
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
-        let tab = match at {
-            crate::model::city::At::Tab(id) => Some(id),
-            crate::model::city::At::Pane(pane) => m.tab_of(pane),
-            crate::model::city::At::Rail => m.tabs.get(m.active).map(|tab| tab.id),
-        };
+        let tab = m.tab_at(at);
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
         // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
