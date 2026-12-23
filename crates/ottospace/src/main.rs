@@ -2156,6 +2156,7 @@ impl Workspace {
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
+                        this.tell_disk(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
@@ -3324,14 +3325,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }
@@ -8904,8 +8905,14 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, taken, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // What a call's member is told of its worktree, or its call why it has none.
+            let why = result.as_ref().err().cloned();
+            if why.is_some() || !left.is_empty() {
+                let said = Action::CallWorktree { asked: asked.clone(), left, why };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
                 // A bug report's repository need not be listed (`developer.ottospace_repo`): made
