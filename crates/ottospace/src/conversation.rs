@@ -3171,7 +3171,7 @@ impl Workspace {
     }
 
     /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    /// counts; its snippet; a chip for each piece of older code. A click opens a piece beside.
     fn proof_shelf(
         &self,
         id: ottospace_core::tasks::TaskId,
@@ -3188,10 +3188,35 @@ impl Workspace {
                 .text_xs()
                 .child(s.text)
         });
-        let stale = (shelf.stale > 0).then(|| {
-            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
-            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
-            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
+        // Named, never a bare count: each opens the copy kept then.
+        let chips: Vec<_> = shelf
+            .stale
+            .into_iter()
+            .map(|s| {
+                let n = s.n;
+                div()
+                    .id(ElementId::Name(format!("talk:proof:{n}").into()))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .text_xs()
+                    .cursor_pointer()
+                    .child(self.controls.mark(format!("talk:proof:{n}")))
+                    .child(div().text_color(rgb(theme::MUTED)).child(s.glyph))
+                    .child(crate::cut_text(s.label).max_w(px(260.)))
+                    .children(s.commit.map(|commit| div().text_color(rgb(theme::MUTED)).child(commit)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)),
+                    )
+            })
+            .collect();
+        let stale = (!chips.is_empty()).then(|| {
+            let words = div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::chat_page::STALE_WORDS);
+            div().flex().flex_col().gap_1().child(words).child(div().flex().flex_wrap().gap_1().children(chips))
         });
         div()
             .pt_1()
@@ -5340,5 +5365,5 @@ pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde
         .iter()
         .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
         .collect();
-    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale.len() })
 }
