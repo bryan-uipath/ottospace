@@ -12342,6 +12342,28 @@ fn a_permission_after_its_agent_exited_puts_up_no_card() {
     .unwrap();
 }
 
+/// A tab opened by ottospace took the keys from a put-away task's conversation, and closed it (seed 1175).
+#[test]
+fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .into(),
+        restore_tasks("[]", 1000000000).into(),
+        Action::ComposeEnter.into(),
+        Action::TaskAwait { id: 1000000001, until: None }.into(),
+        Action::FocusCycle { delta: 1 }.into(),
+        by(Origin::System, Action::NewEmptyTab),
+    ])
+    .unwrap();
+}
+
 /// Key counts read back from keys.json are the user's again; a client's count adds nothing.
 #[test]
 fn key_counts_read_back_and_a_clients_count_adds_nothing() {
