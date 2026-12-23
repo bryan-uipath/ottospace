@@ -1827,7 +1827,7 @@ impl Workspace {
     /// Viewer `id`'s selection and commented rows, as its rows draw them.
     fn row_notes(&self, id: PaneId) -> RowNotes {
         let picked = self.model.viewer(id).and_then(|view| view.selected());
-        let threads = self.model.viewer_comments(id).into_iter().filter(|c| !c.outdated);
+        let threads = self.model.drawn_comments(id).into_iter();
         let mut noted: Vec<_> = threads.map(|c| (c.rows, colour(c.to))).collect();
         noted.extend(self.model.typed_comment(id).map(|typed| (typed.rows, colour(typed.to))));
         let body = self.viewers.get(&id).map(|view| &view.body).filter(|_| !noted.is_empty());
@@ -1859,7 +1859,7 @@ impl Workspace {
 
     /// Over viewer `id`'s rows, moving with them: what of its threads takes the pointer or types.
     fn threads_over(&self, id: PaneId, cx: &mut Context<Self>) -> ThreadsOver {
-        let folded = self.model.viewer_comments(id).into_iter().filter(|c| c.folded && !c.outdated);
+        let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
         let chips = folded.map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
@@ -1872,8 +1872,7 @@ impl Workspace {
             let does = does(&workspace, id, thread, act);
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| does(window, cx)
         };
-        // An editor's own keys type, but for vim's Normal mode.
-        let keys = self.model.viewer(id).is_some_and(|view| view.caret.is_none() || view.vim.is_some());
+        let keys = self.model.thread_keys_shown(id);
         let button = |n: u8, label: gpui::Div| {
             label
                 .id(("thread-foot", n as usize))
@@ -1882,9 +1881,7 @@ impl Workspace {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(crate::shown_mark(&self.marks, crate::Mark::ThreadFoot(n)))
         };
-        let key = |key: &'static str| {
-            div().px(px(4.)).rounded(px(3.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED)).child(key)
-        };
+        let key = |key: &'static str| crate::ui::dialog::cap(key, false);
         let boxed =
             || div().w_full().px(px(BOX_SIDE - 1.)).py(px(1.)).rounded(px(4.)).border_1().bg(rgb(theme::BACKGROUND));
         let Some(typed) = foot.typed else {
@@ -2542,7 +2539,7 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
 /// the one in focus, and the comment being typed. One outdated has no lines to open under.
 fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, window: &Window) -> Vec<Said> {
     let typed = model.typed_comment(id);
-    let threads: Vec<_> = model.viewer_comments(id).into_iter().filter(|c| !c.outdated).collect();
+    let threads: Vec<_> = model.drawn_comments(id);
     let new = typed.filter(|typed| threads.iter().all(|c| c.id != typed.id));
     let gutter = if threads.is_empty() && new.is_none() { None } else { gutter(model, id, body) };
     let Some(gutter) = gutter else { return Vec::new() };
@@ -2647,6 +2644,7 @@ struct Label {
 impl Label {
     fn of(c: &DiffComment) -> Self {
         let state = match c.to {
+            _ if c.outdated => "outdated",
             Audience::Me => "",
             Audience::Agent if c.waits() => "draft",
             Audience::Agent => "sent",
@@ -2893,7 +2891,9 @@ impl gpui::UniformListDecoration for ThreadsOver {
                 let Some([first, _]) = drawn.insets.span(said.inset.id) else { continue };
                 let y = first as f32 * LINE + drawn.shift_inset(index) + f32::from(scroll.y);
                 let tall = (said.inset.rows as f32 * LINE - covered).max(0.);
-                if !shows(y, tall) {
+                // One typed in is painted off the view too: its field takes the keys.
+                let typing = said.foot.is_some_and(|foot| foot.typed.is_some());
+                if !shows(y, tall) && !typing {
                     continue;
                 }
                 let foot = said.foot.map(|foot| {
@@ -2905,7 +2905,6 @@ impl gpui::UniformListDecoration for ThreadsOver {
                         .top(px(foot.y))
                 });
                 // What is typed there takes its own clicks.
-                let typing = said.foot.is_some_and(|foot| foot.typed.is_some());
                 over.push(
                     at(y, tall)
                         .overflow_hidden()

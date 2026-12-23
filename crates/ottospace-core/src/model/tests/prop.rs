@@ -5784,7 +5784,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         }
         let typing = m.keyboard_viewer() == Some(*id);
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
-        ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
+        ensure!(typing || !(view.delete || view.fold), "viewer {id} waits for dc's c or z's key with no keys");
         if let Some([a, b]) = view.select {
             ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }

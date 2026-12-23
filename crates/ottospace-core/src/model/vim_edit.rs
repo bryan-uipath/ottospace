@@ -104,12 +104,14 @@ impl Model {
                 }
             }
             Command::Comment => {
-                let line = buffer.line_of(was.head) as u32;
+                // Visual's end may be on the empty row after the last break: its last line then.
+                let (line, rows) = (buffer.line_of(was.head) as u32, view.rows());
+                let line = if visual { line.min(rows.saturating_sub(1)) } else { line };
                 self.viewer_comment(id, line, effects);
                 return true;
             }
-            Command::CommentStep { forward } => {
-                let step = self.comment_step(id, forward);
+            Command::CommentStep { forward, count } => {
+                let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);
                 return true;
             }
@@ -305,10 +307,37 @@ mod tests {
         assert_eq!(line(&m), Some(3));
         keys(&mut m, &["[", "n"]);
         assert_eq!((line(&m), m.viewer(id).and_then(|v| v.select)), (Some(1), None));
+        // A count goes that many on, or to the last.
+        keys(&mut m, &["g", "g", "2", "]", "n"]);
+        assert_eq!(line(&m), Some(3));
+        keys(&mut m, &["9", "[", "n"]);
+        assert_eq!(line(&m), Some(1));
         // `gm` on it writes it again.
         keys(&mut m, &["g", "m"]);
         comment(&mut m, "!");
         assert_eq!(m.viewer_comments(id).len(), 2);
+    }
+
+    #[test]
+    fn gm_takes_visuals_lines_to_the_files_end_and_bracket_n_keeps_the_caret_on_show() {
+        let long: String = (0..60).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long, true);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 50, page: 10 }.sent_by(Origin::System));
+        let kept = |m: &mut Model| {
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+            m.update(Action::MarkSubmit);
+        };
+        // A comment on more lines than the view has.
+        keys(&mut m, &["2", "1", "G", "V", "2", "0", "j", "g", "m"]);
+        kept(&mut m);
+        for from in ["gg", "G"] {
+            keys(&mut m, if from == "gg" { &["g", "g", "]", "n"] } else { &["G", "[", "n"] });
+            assert_eq!(m.viewers[&id].top, 19, "from {from}: line 20 a row clear of the edge");
+        }
+        keys(&mut m, &["5", "5", "G", "V", "cmd-down", "g", "m"]);
+        assert!(m.mark_input.is_some(), "the caret on the empty row after the last break");
+        kept(&mut m);
+        assert_eq!(m.viewer_comments(id).last().map(|c| c.rows), Some([54, 59]));
     }
 
     #[test]

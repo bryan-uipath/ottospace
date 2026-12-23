@@ -104,6 +104,7 @@ pub enum Command {
     /// `]n`, `[n`: the caret to the next comment, or the one before.
     CommentStep {
         forward: bool,
+        count: Option<u32>,
     },
     /// `za`: the thread here folded, or open again; `zM`, `zR`: every one.
     Fold(Option<bool>),
@@ -169,9 +170,9 @@ impl Vim {
             return Command::Pending;
         }
         if let Some(forward) = self.bracket.take() {
-            self.count = None;
+            let count = self.count.take();
             return match key {
-                "n" => Command::CommentStep { forward },
+                "n" => Command::CommentStep { forward, count },
                 "escape" => Command::Cleared,
                 _ => Command::Unbound,
             };
@@ -558,8 +559,8 @@ mod tests {
         assert_eq!(press(&mut vim, &["g", "m"]), [Command::Pending, Command::Comment]);
         assert_eq!(vim.press("]"), Command::Pending);
         assert_eq!(vim.pending().as_deref(), Some("]"));
-        assert_eq!(vim.press("n"), Command::CommentStep { forward: true });
-        assert_eq!(press(&mut vim, &["[", "n"])[1], Command::CommentStep { forward: false });
+        assert_eq!(vim.press("n"), Command::CommentStep { forward: true, count: None });
+        assert_eq!(press(&mut vim, &["[", "n"])[1], Command::CommentStep { forward: false, count: None });
         assert_eq!(press(&mut vim, &["]", "escape"]), [Command::Pending, Command::Cleared]);
         assert_eq!(press(&mut vim, &["]", "j"]), [Command::Pending, Command::Unbound]);
         assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: None });

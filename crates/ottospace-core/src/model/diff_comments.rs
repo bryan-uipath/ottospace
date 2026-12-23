@@ -60,7 +60,7 @@ pub struct DiffComment {
     /// The file's lines its rows are, from 1, if any (a hunk's header is none).
     #[serde(skip)]
     pub lines: Option<[u32; 2]>,
-    /// Its rows are no longer in the file as quoted: not drawn on any, sent marked outdated.
+    /// Its rows are no longer in the file as quoted: drawn where they were, said so, as it is sent.
     pub outdated: bool,
 }
 
@@ -164,6 +164,12 @@ impl DiffComment {
         self.sent > 0
     }
 
+    /// The words `was` had that it has not, after its own: unsent, as they were.
+    fn take_back(&mut self, was: DiffComment) {
+        let same = self.said.iter().zip(&was.said).take_while(|(now, was)| now == was).count();
+        self.said.extend(was.said.into_iter().skip(same));
+    }
+
     /// On the rows `view` of `path` shows, in `space`.
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
         self.space == *space && self.path == path && self.diff == view.diff && self.base == base(view)
@@ -179,7 +185,7 @@ fn base(view: &Viewer) -> Option<String> {
     })
 }
 
-fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
+pub(super) fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
     rows[0] <= with[1] && with[0] <= rows[1]
 }
 
@@ -205,11 +211,24 @@ impl Model {
         on
     }
 
+    /// Those of viewer `pane` on rows it has: drawn, and gone to.
+    pub fn drawn_comments(&self, pane: PaneId) -> Vec<&DiffComment> {
+        let rows = self.viewers.get(&pane).map_or(0, Viewer::rows);
+        self.viewer_comments(pane).into_iter().filter(|c| c.rows[1] < rows).collect()
+    }
+
+    /// The row viewer `pane`'s caret, else its selection's start, is on.
+    pub(super) fn viewer_on(&self, pane: PaneId) -> Option<u32> {
+        let view = self.viewers.get(&pane)?;
+        let caret = view.caret.as_ref().zip(self.viewer_buffer(pane)).map(|(c, b)| b.line_of(c.head) as u32);
+        caret.or(view.selected().map(|[first, _]| first))
+    }
+
     /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
     /// overlaps. What the foot shows, `c` writes again and `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
-        let comments: Vec<_> = self.viewer_comments(pane).into_iter().filter(|c| !c.outdated).collect();
+        let comments = self.drawn_comments(pane);
         let exact = comments.iter().find(|c| c.rows == rows);
         exact.or_else(|| comments.iter().find(|c| overlaps(c.rows, rows))).copied()
     }
@@ -319,6 +338,8 @@ impl Model {
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == to.id) else { continue };
             match to.rows.filter(|[a, b]| a <= b && *b < rows) {
                 Some(at) => (c.rows, c.lines, c.outdated) = (at, to.lines, false),
+                // Where it was, or the end of a file now shorter.
+                None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
             }
         }
@@ -389,30 +410,34 @@ impl Model {
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
-    /// selected and on show. With a caret (vim's), from its line, and it goes there instead.
-    pub(super) fn comment_step(&mut self, id: PaneId, forward: bool) -> Vec<Effect> {
+    /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
+    pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        let caret = view.caret.as_ref().zip(self.viewer_buffer(id)).map(|(c, b)| b.line_of(c.head) as u32);
         // From the thread in focus: the caret may be on any of its lines.
-        let picked = self.focused_thread(id).map(|c| c.rows[0]).or(caret).or(view.selected().map(|[first, _]| first));
+        let picked = self.focused_thread(id).map(|c| c.rows[0]).or(self.viewer_on(id));
         let from = picked.map_or((view.insets.row(view.top), false), |first| (first, true));
-        let rows = view.rows();
-        // One past the file's end since a read: not stepped to (part 2 anchors it again).
-        let comments: Vec<_> =
-            self.viewer_comments(id).into_iter().filter(|c| !c.outdated && c.rows[1] < rows).collect();
-        let to = match forward {
-            true => comments.iter().find(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
-            false => comments.iter().rev().find(|c| c.rows[0] < from.0),
-        };
+        let mut comments = self.drawn_comments(id);
+        match forward {
+            true => comments.retain(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
+            false => {
+                comments.retain(|c| c.rows[0] < from.0);
+                comments.reverse();
+            }
+        }
+        let to = comments.get((count.max(1) as usize).min(comments.len()).saturating_sub(1));
         let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
         self.thread_focus(id, comment);
+        let [lead, _] = self.viewer_clear(id);
         let Some(view) = self.viewers.get_mut(&id) else { return Vec::new() };
-        // Its words too, clear of the foot; with no room for its lines and them, from its last line.
+        // Its words too, clear of the foot; with no room for its lines and them, from its last line. A
+        // caret is on its first: that shows, clear of the edge.
         let [first, line] = rows.map(|row| view.insets.shown(row));
         let last = view.insets.span(comment).map_or(line, |[_, last]| last);
         let clear = view.clear();
-        if first < view.top || last >= view.top.saturating_add(clear) {
-            let to = if line - first + 1 < clear { first } else { line };
+        let caret = view.caret.is_some();
+        let start = first.saturating_sub(if caret { lead } else { 0 });
+        if start < view.top || last >= view.top.saturating_add(clear) {
+            let to = if caret || line - first + 1 < clear { start } else { line };
             view.top = view.most.map_or(to, |most| to.min(most));
             return vec![Effect::ViewerScroll { pane: id, top: view.top }];
         }
@@ -482,16 +507,18 @@ impl Model {
         }
     }
 
-    /// The box holding `boxed` was submitted: they are sent. Still open (a time that has passed),
-    /// it holds them on.
-    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>) {
+    /// The box holding `boxed` was submitted with `line`: those whose words it still has are sent.
+    /// Still open (a time that has passed), it holds them on.
+    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>, line: &str) {
         if self.compose.is_some() {
             self.compose_comments = boxed;
             return;
         }
         for (id, said) in boxed {
-            if let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) {
-                (c.to, c.sent) = (Audience::Agent, c.sent.max(said.min(c.said.len())));
+            let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { continue };
+            let said = said.min(c.said.len());
+            if said > c.sent && c.said[c.sent..said].iter().all(|words| line.contains(words.as_str())) {
+                (c.to, c.sent) = (Audience::Agent, said);
             }
         }
     }
@@ -524,11 +551,14 @@ impl Model {
         if comments.is_empty() {
             return;
         }
-        // One Undo for all of a while: a thread as the first act found it.
+        // One Undo for all of a while: a thread with all each act took from it.
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == space) {
-            let first = self.comments_discarded.remove(at).comments;
-            comments.retain(|c| first.iter().all(|old| old.id != c.id));
-            comments.extend(first);
+            for was in self.comments_discarded.remove(at).comments {
+                match comments.iter_mut().find(|c| c.id == was.id) {
+                    Some(c) => c.take_back(was),
+                    None => comments.push(was),
+                }
+            }
         }
         let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
         self.comments_discarded.push(Discarded { space, count: comments.len(), comments, until });
@@ -537,9 +567,13 @@ impl Model {
     /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
-            let back = self.comments_discarded.remove(at).comments;
-            self.diff_comments.retain(|c| back.iter().all(|was| was.id != c.id));
-            self.diff_comments.extend(back);
+            for was in self.comments_discarded.remove(at).comments {
+                // Cut, not closed: what was answered or sent since stays.
+                match self.diff_comments.iter_mut().find(|c| c.id == was.id) {
+                    Some(c) => c.take_back(was),
+                    None => self.diff_comments.push(was),
+                }
+            }
             self.comments_anchor_all(effects);
         }
     }
@@ -854,7 +888,7 @@ mod tests {
         assert_eq!(anchor(&quote(&["x", "y"]), &rows, [6, 7]), Some([5, 6]), "the nearest");
         assert_eq!(anchor(&quote(&["z"]), &rows, [0, 0]), None);
         assert_eq!(anchor(&[], &rows, [4, 4]), Some([4, 4]), "no quote: stays");
-        // The shell's answer: moved, or outdated and no longer stepped to.
+        // The shell's answer: moved, or outdated: where it was, still gone to and closed.
         let (mut m, pane) = diff();
         comment(&mut m, pane, [3, 4], "first");
         comment(&mut m, pane, [9, 9], "second");
@@ -867,10 +901,18 @@ mod tests {
         let now: Vec<_> = m.viewer_comments(pane).iter().map(|c| (c.rows, c.outdated)).collect();
         assert_eq!(now, [([5, 6], false), ([9, 9], true)]);
         keys(&mut m, &["]", "n", "]", "n"]);
-        assert_eq!(m.viewers[&pane].select, Some([5, 6]), "an outdated one is no step");
+        assert_eq!(m.focused_thread(pane).map(|c| c.id), Some(ids[1]), "an outdated one is a step");
         let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
         let effects = m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         assert!(effects.contains(&Effect::CommentsAnchor { pane }), "read again: found again");
+        // A file now shorter: at its end.
+        let read = Read::Diff { rows: 6, hunks: vec![0], added: 3, removed: 1, cut: false };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        let moved = vec![Anchored { id: ids[1], rows: None, lines: None }];
+        m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
+        assert_eq!(m.drawn_comments(pane).iter().map(|c| c.rows).collect::<Vec<_>>(), [[5, 5]]);
+        m.update(Action::Thread { pane, thread: ids[1], act: crate::model::threads::ThreadAct::Close });
+        assert_eq!(m.viewer_comments(pane).len(), 1);
     }
 
     #[test]

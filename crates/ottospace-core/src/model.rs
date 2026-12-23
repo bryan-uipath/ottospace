@@ -414,6 +414,8 @@ struct KeptDraft {
     routine: bool,
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
+    /// The diff comments it was opened with (`compose_comments`).
+    comments: Vec<(u32, usize)>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -8295,6 +8297,12 @@ impl Model {
             {
                 Some(spaces::CHAT_TYPING)
             }
+            // Nor sends the user's comments by the box they are in.
+            Action::ComposeSubmit { .. } | Action::ComposeEnter
+                if self.compose.is_some() && !self.compose_comments.is_empty() =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
             Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
                 if self.composing()
@@ -9205,8 +9213,9 @@ impl Model {
             _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
             _ if matches!(action, Action::ComposeSubmit { .. }) => {
                 let boxed = std::mem::take(&mut self.compose_comments);
+                let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
                 self.act(action, &mut effects);
-                self.comments_boxed(boxed);
+                self.comments_boxed(boxed, &line);
             }
             _ => self.act(action, &mut effects),
         }
@@ -9939,6 +9948,7 @@ impl Model {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
+                    self.comment_typed(effects);
                 }
                 Some("cookie") => {
                     if let Some(dialog) = &mut self.cookie_import {
@@ -12860,7 +12870,9 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent });
+            let comments = std::mem::take(&mut self.compose_comments);
+            self.compose_kept =
+                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments });
         }
         self.compose_reset();
     }
@@ -12984,6 +12996,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
+            self.compose_comments = kept.comments;
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();

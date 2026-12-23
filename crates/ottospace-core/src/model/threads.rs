@@ -4,8 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::diff_comments::{DiffComment, MAX_COMMENT};
-use super::{Effect, Model, PaneId};
+use super::diff_comments::{DiffComment, MAX_COMMENT, overlaps};
+use super::{Action, Effect, Model, PaneId};
 use crate::caret::Caret;
 use crate::edit::Field;
 use crate::marks::MarkInput;
@@ -81,6 +81,14 @@ impl Model {
         self.diff_comments.iter().find(|c| c.id == id)
     }
 
+    /// A thread's keys work in viewer `pane`: not where the editor types.
+    pub fn thread_keys_shown(&self, pane: PaneId) -> bool {
+        self.viewers.get(&pane).is_some_and(|view| match &view.caret {
+            None => true,
+            Some(_) => view.vim.as_ref().is_some_and(|vim| vim.mode == Mode::Normal),
+        })
+    }
+
     /// Its keys are the thread's in focus: not while the editor types, or vim waits for more.
     fn thread_keys(&self, pane: PaneId) -> Option<&DiffComment> {
         let view = self.viewers.get(&pane)?;
@@ -101,7 +109,7 @@ impl Model {
     /// alone, as each goes to the agent under their name.
     pub(super) fn thread_keyed(&self, key: &str) -> bool {
         self.keyboard_viewer().is_some_and(|id| {
-            let on = |view: &Viewer| view.delete || (view.select.is_some() && view.bracket.is_none());
+            let on = |view: &Viewer| view.delete || (view.select.is_some() && (view.bracket.is_none() || !view.diff));
             let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
             comments || (key != "escape" && self.thread_takes(id, key))
         })
@@ -136,8 +144,12 @@ impl Model {
             }
             return;
         }
-        if !self.viewer_comments(pane).iter().any(|c| c.id == id && !c.outdated) {
+        if !self.drawn_comments(pane).iter().any(|c| c.id == id) {
             return;
+        }
+        // A click on one takes the keyboard there, as one on a line does.
+        if self.keyboard_viewer() != Some(pane) {
+            self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
         match act {
@@ -167,7 +179,6 @@ impl Model {
                 }
             }
         }
-        self.comments_anchor_all(effects);
     }
 
     /// Thread `id` in focus: open, the caret (or the selection) on its lines, its words on show.
@@ -177,6 +188,8 @@ impl Model {
         let rows = c.rows;
         let head = self.viewer_buffer(pane).map(|b| vim_edit::first_non_blank(b, rows[0] as usize));
         let Some(view) = self.viewers.get_mut(&pane) else { return };
+        // What was typed of another command is not its first key.
+        view.drop_typed();
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
@@ -194,10 +207,9 @@ impl Model {
     /// folded or open again. `zM`, `zR`: every thread of the view.
     pub(super) fn threads_fold(&mut self, pane: PaneId, all: Option<bool>) {
         let Some(view) = self.viewers.get(&pane) else { return };
-        let caret = view.caret.as_ref().zip(self.viewer_buffer(pane)).map(|(c, b)| b.line_of(c.head) as u32);
-        let at = caret.or(view.selected().map(|[first, _]| first)).unwrap_or(view.insets.row(view.top));
-        let here = |c: &&&DiffComment| c.rows[0] <= at && at <= c.rows[1];
-        let comments: Vec<&DiffComment> = self.viewer_comments(pane).into_iter().filter(|c| !c.outdated).collect();
+        let at = self.viewer_on(pane).unwrap_or(view.insets.row(view.top));
+        let here = |c: &&&DiffComment| overlaps(c.rows, [at, at]);
+        let comments = self.drawn_comments(pane);
         let one = self.focused_thread(pane).or_else(|| comments.iter().find(here).copied());
         let ids: Vec<u32> = match all {
             Some(_) => comments.iter().map(|c| c.id).collect(),
@@ -208,11 +220,11 @@ impl Model {
         }
     }
 
-    /// After every step: a thread loses the focus once closed, folded, outdated, or the caret or the
+    /// After every step: a thread loses the focus once closed, folded, or the caret or the
     /// selection is elsewhere.
     pub(super) fn settle_threads(&mut self) {
         let on = |view: &Viewer, (id, at): (u32, usize)| {
-            let Some(c) = self.diff_comments.iter().find(|c| c.id == id && !c.folded && !c.outdated) else {
+            let Some(c) = self.diff_comments.iter().find(|c| c.id == id && !c.folded) else {
                 return false;
             };
             match &view.caret {
@@ -380,6 +392,11 @@ mod tests {
         assert_eq!(m.refusal(&c, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         keys(&mut m, "escape ]");
         assert_eq!(m.refusal(&c, Origin::Socket), None);
+        keys(&mut m, "escape ] n ]");
+        assert!(!m.thread_keyed("c"));
+        m.viewers.get_mut(&pane).unwrap().diff = false;
+        assert!(m.thread_keyed("c"), "a file has no `]c`: it writes one");
+        m.viewers.get_mut(&pane).unwrap().diff = true;
         // Nor into the field the user has open.
         keys(&mut m, "escape ] n r");
         for typed in [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::MarkSubmit, Action::MarkCancel]
@@ -391,6 +408,97 @@ mod tests {
         assert!(m.diff_comments.is_empty() && m.space_discarded().is_some_and(|gone| gone.count == 1));
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.viewer_comments(pane).len(), 1);
+    }
+
+    #[test]
+    fn undo_keeps_what_was_answered_since() {
+        let (mut m, pane) = diff(&[[2, 2]]);
+        m.diff_comments[0].sent = 1;
+        let answer = |m: &mut Model, words: &str| {
+            act(m, pane, 1, ThreadAct::Reply);
+            write(m, words);
+        };
+        answer(&mut m, "cut");
+        m.update(Action::DiffCommentsDiscard);
+        answer(&mut m, "since");
+        m.diff_comments[0].sent = 2;
+        m.update(Action::DiffCommentsUndo);
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said.join(" "), c.sent), ("first since cut".into(), 2));
+        // Closed after it: all of it back.
+        m.update(Action::DiffCommentsDiscard);
+        answer(&mut m, "then");
+        act(&mut m, pane, 1, ThreadAct::Close);
+        m.update(Action::DiffCommentsUndo);
+        assert_eq!(m.diff_comments[0].said, ["first", "since", "then", "cut"]);
+    }
+
+    #[test]
+    fn boxed_a_comment_is_sent_only_with_its_words_by_the_user_also_from_a_draft_put_aside() {
+        let boxed = || {
+            let (mut m, _) = diff(&[[2, 2]]);
+            m.update(Action::DiffCommentsSend);
+            m
+        };
+        let sent = |m: &Model| m.diff_comments[0].sent;
+        let mut m = boxed();
+        m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
+        let submit = Action::ComposeSubmit { open: false };
+        assert_eq!(m.refusal(&submit, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        // Its words replaced: a task without them.
+        m.update(Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: Edit::Insert("fix the build".into()) });
+        m.update(submit.clone());
+        assert_eq!((m.compose.is_none(), sent(&m)), (true, 0));
+        // Put aside, then taken back.
+        let mut m = boxed();
+        m.put_compose_aside();
+        assert_eq!((m.compose.is_none(), sent(&m)), (true, 0));
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(submit);
+        assert_eq!((m.compose.is_none(), sent(&m)), (true, 1));
+    }
+
+    #[test]
+    fn a_click_on_a_thread_takes_the_keyboard_and_drops_what_was_typed() {
+        let (mut m, pane) = diff(&[[2, 2]]);
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: crate::model::Kind::Terminal });
+        let other = m.focused.unwrap();
+        m.update(Action::Focus { pane });
+        keys(&mut m, "z");
+        m.update(Action::Focus { pane: other });
+        assert!(!m.viewers[&pane].fold, "nothing typed waits in a pane with no keys");
+        act(&mut m, pane, 1, ThreadAct::Focus);
+        assert_eq!(m.focused, Some(pane));
+        // `]z`: `]` waits no more.
+        keys(&mut m, "] z a");
+        assert_eq!((m.diff_comments[0].folded, m.viewers[&pane].bracket), (true, None));
+        keys(&mut m, "3 ]");
+        act(&mut m, pane, 1, ThreadAct::Focus);
+        assert!(m.thread_takes(pane, "r"));
+    }
+
+    #[test]
+    fn a_field_typed_in_off_the_view_comes_back_and_shows_in_a_thread_taller_than_it() {
+        let (mut m, pane) = diff(&[[20, 20]]);
+        let scrolled = |top| Action::ViewerScrolled { pane, top, most: 40, page: 10 }.sent_by(Origin::System);
+        let inset = |rows| {
+            let insets = vec![crate::insets::Inset { id: 1, after: 20, rows }];
+            Action::ViewerInsets { pane, insets }.sent_by(Origin::System)
+        };
+        m.update(inset(2));
+        keys(&mut m, "] n r");
+        m.update(inset(15));
+        m.update(scrolled(18));
+        let view = &m.viewers[&pane];
+        // Its last row, 35, clear of the foot.
+        assert_eq!(view.top, 36 - view.clear());
+        for away in [0, 40] {
+            m.update(scrolled(away));
+            m.update(Action::FieldEdit { edit: Edit::Insert("x".into()) });
+            let view = &m.viewers[&pane];
+            assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
+        }
     }
 
     #[test]

@@ -1365,7 +1365,7 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Vim's keys** (`editor`, setting `editor.vim`; off by default): a file opens in Normal mode,
   the caret a block. `h j k l`, `w b e`, `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
   `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following. `gm`
-  comments on the line, or the lines selected (on a comment not sent, writes it again; on one sent, answers it); `]n` / `[n` go to the next and previous comment, where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
+  comments on the line, or the lines selected (on a comment not sent, writes it again; on one sent, answers it); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
   a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
   search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `visual`, `visual_line`)
@@ -1431,7 +1431,7 @@ says so.
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
   box, sent once its task is added) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
-  again by its quoted lines, else marks it outdated (drawn on none, sent saying so). Unsent ones are
+  again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones are
   a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
   box they are its draft, and in `compose` as any box text is.
 - **Review changes** on a Repos row's right click (or **Review Changes**

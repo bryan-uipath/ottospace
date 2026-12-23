@@ -444,6 +444,12 @@ impl Viewer {
         self.page.saturating_sub(FOOT_ROWS).max(1)
     }
 
+    /// Drops what is typed of a command.
+    pub(crate) fn drop_typed(&mut self) {
+        (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);
+        self.vim.as_mut().map(crate::vim_edit::Vim::clear);
+    }
+
     /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
     /// top and its bottom edge. `Some`: its new top.
     pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
