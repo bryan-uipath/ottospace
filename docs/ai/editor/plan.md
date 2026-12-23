@@ -121,7 +121,7 @@ read and posted, with back-and-forth navigation.
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
 | 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |
 | 10 | `feat(review)`: threads in needs-you; hand a thread to the agent | e2e fixture PR |
-| 11 | `feat(review)`: post replies, comments, resolve as one pending review | stand-in `gh` records argv; nothing posted in tests |
+| 11 | `feat(review)`: post replies and comments as one pending review; then resolve, on its own | stand-in `gh` records argv; nothing posted in tests |
 
 1–3 alone are a usable editor. 3 is the point of no return: the viewer starts writing files.
 

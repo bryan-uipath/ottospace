@@ -21,18 +21,8 @@ pub enum Audience {
     Agent,
     /// The user alone: never sent.
     Me,
-    /// A pull request's, read from GitHub (`pr_comments`): never one the user picks.
+    /// A pull request's: read from GitHub (`pr_comments`), or written for it (`pr_post`).
     Pr,
-}
-
-impl Audience {
-    pub fn other(self) -> Self {
-        match self {
-            Audience::Agent => Audience::Me,
-            Audience::Me => Audience::Agent,
-            Audience::Pr => Audience::Pr,
-        }
-    }
 }
 
 /// What the user does to a thread.
@@ -68,6 +58,13 @@ pub struct Typed {
 }
 
 impl Model {
+    /// Who sees thread `id` of viewer `pane` after ⇥, `to` before it.
+    pub fn audience_next(&self, pane: PaneId, id: u32, to: Audience) -> Audience {
+        let all = self.audiences(pane, id);
+        let at = all.iter().position(|on| *on == to).map_or(0, |at| at + 1);
+        all[at % all.len()]
+    }
+
     /// What is typed in viewer `pane`: its field is in the inset of thread `id`.
     pub fn typed_comment(&self, pane: PaneId) -> Option<Typed> {
         let Some(MarkInput::Comment { pane: on, comment, reply, to, tall, .. }) = &self.mark_input else { return None };
@@ -81,6 +78,14 @@ impl Model {
             adds: *reply || comment.is_none(),
             tall: *tall,
         })
+    }
+
+    /// The comment written again or answered in the field.
+    pub(super) fn typed_on(&self) -> Option<u32> {
+        match &self.mark_input {
+            Some(MarkInput::Comment { comment, .. }) => *comment,
+            _ => None,
+        }
     }
 
     /// The thread in focus in viewer `pane`.
@@ -131,7 +136,7 @@ impl Model {
         match key {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
-            "tab" => self.thread_act(pane, id, ThreadAct::To(to.other()), effects),
+            "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
@@ -143,7 +148,9 @@ impl Model {
 
     /// `Action::Thread`: the user's act on thread `id` of viewer `pane`.
     pub(super) fn thread_act(&mut self, pane: PaneId, id: u32, act: ThreadAct, effects: &mut Vec<Effect>) {
-        if act == ThreadAct::To(Audience::Pr) {
+        if let ThreadAct::To(to) = act
+            && !self.audiences(pane, id).contains(&to)
+        {
             return;
         }
         let typed = self.typed_comment(pane);
@@ -172,10 +179,18 @@ impl Model {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
-        // Read only: nothing of it is the user's to answer, delete or show to another yet.
+        let c = &self.diff_comments[at];
         let act = match act {
-            ThreadAct::Reply | ThreadAct::To(_) if self.diff_comments[at].github.is_some() => return,
-            ThreadAct::Close if self.diff_comments[at].github.is_some() => {
+            ThreadAct::Reply if !self.writes(c) => return,
+            // On its way to GitHub.
+            ThreadAct::To(_) | ThreadAct::Close if self.being_posted(c) => return,
+            // Another's to delete or show: `x` takes back the user's answer, else folds it.
+            ThreadAct::To(_) if c.github.is_some() => return,
+            ThreadAct::Close if let Some(reply) = self.reply_on(c).cloned() => {
+                self.reply_keep(id, "");
+                return self.comments_stash(reply.space.clone(), Vec::new(), vec![reply]);
+            }
+            ThreadAct::Close if c.github.is_some() => {
                 self.diff_comments[at].folded = true;
                 return;
             }
@@ -188,20 +203,23 @@ impl Model {
                     return;
                 }
                 self.thread_focus(pane, id);
-                let to = self.diff_comments[at].to;
-                let rows = self.diff_comments[at].rows;
+                let c = &self.diff_comments[at];
+                let (to, rows) = (c.to, c.rows);
+                // One comment, or one answer, for a pull request: written again.
+                let again = c.said.last().filter(|_| c.for_pr() || c.answered()).cloned();
+                let text =
+                    again.as_ref().map_or_else(|| Field::lines(MAX_COMMENT), |on| Field::lines_of(on, MAX_COMMENT));
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     view.select = Some(rows);
                 }
-                let text = Field::lines(MAX_COMMENT);
-                self.mark_input =
-                    Some(MarkInput::Comment { pane, comment: Some(id), reply: true, to, tall: false, text });
+                let reply = again.is_none();
+                self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply, to, tall: false, text });
             }
             ThreadAct::Tall => {}
             ThreadAct::Fold => self.diff_comments[at].folded ^= true,
             ThreadAct::Close => {
                 let gone = self.diff_comments.remove(at);
-                self.comments_stash(gone.space.clone(), vec![gone]);
+                self.comments_stash(gone.space.clone(), vec![gone], Vec::new());
             }
             ThreadAct::To(to) => {
                 let c = &mut self.diff_comments[at];

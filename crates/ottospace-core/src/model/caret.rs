@@ -31,7 +31,8 @@ impl Model {
     /// rendered markdown). A comment is typed in its inset; a thread in focus says its own keys.
     pub fn comment_foot_shows(&self, id: PaneId) -> bool {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
-        let tray = !self.space_comments().is_empty() || self.space_discarded().is_some();
+        let review = self.posting.is_some() || self.review_drafts().is_some();
+        let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
         !typing
             && self
                 .viewer(id)
