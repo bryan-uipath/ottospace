@@ -7196,10 +7196,11 @@ fn a_pane_opened_or_closed_slides_its_edge_once() {
     ended(&otto, 1);
     otto.call(json!({"cmd": "split", "axis": "down"}));
     ended(&otto, 2);
-    // Another tab, with fewer panes, and back.
+    // Another tab (a task's own, with no pane), and back.
     let active = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["active"].clone();
     let here = active(&otto);
-    otto.call(json!({"cmd": "new_tab"}));
+    otto.call(json!({"cmd": "task_new", "line": "write docs"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
     otto.drawn();
     assert_ne!(active(&otto), here);
     otto.call(json!({"cmd": "focus", "pane": 1}));
