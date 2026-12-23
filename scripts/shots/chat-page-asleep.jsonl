@@ -1,5 +1,6 @@
 # An agent that set its own wake-up 12 minutes on, its turn over: the conversation's end says when it
-# wakes and why, with Wake now (`asleep`); its row is under Sleeping (`row`).
+# wakes and why, with Wake now (`asleep`); its row is under Sleeping (`row`,
+# the selection on its heading: a selected row shows its buttons in place of its time).
 # The stand-in `claude` replays chat-page-asleep/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
@@ -13,5 +14,7 @@
 {"settle":1500}
 {"shot":"asleep"}
 {"section":"tasks"}
+{"cmd":"key","keys":"k","as":"user"}
+{"hover":{"rect":"drawer.body"},"at":[0.9,0.6]}
 {"settle":500}
 {"shot":"row"}
