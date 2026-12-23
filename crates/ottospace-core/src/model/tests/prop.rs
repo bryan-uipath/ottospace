@@ -751,6 +751,10 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Windows {
+                windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
+                whole: self.rng.coin(),
+            },
             11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -1996,7 +2000,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '!', '~', '%']);
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
         let names =
             ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
         let name = g.rng.coin().then(|| g.name(&names));
@@ -2042,6 +2046,7 @@ const MAKERS: &[Make] = &[
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
+    |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
@@ -2342,8 +2347,14 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(11) {
+        let step = match g.rng.below(13) {
             9 => CameraStep::Tour,
+            10 => CameraStep::Ask {
+                caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
+                path: g.name(&["src", ""]),
+                trail: String::new(),
+            },
+            11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
             1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
@@ -3125,6 +3136,18 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| {
+        use crate::model::side_rail::Act;
+        let (x, y) =
+            (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
+        let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
+        Action::SideRail(match g.rng.below(6) {
+            0 => Act::Pin,
+            1 => Act::Drop { x, y, window },
+            2 => Act::Box { beside: g.rng.coin() },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+        })
+    },
     |g| g.desktop_windows(),
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
@@ -4458,6 +4481,11 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The side rail is never on ottospace's display, and pinned it is out.
+    if let Some(rail) = m.side_rail() {
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+    }
     check_run_folds(m)?;
     check_recordings(m)?;
     let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
@@ -8437,6 +8465,12 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // ottospace moves only at the user's drop of the side rail.
+                Effect::MoveMain { .. } => ensure!(
+                    origin == Origin::User
+                        && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
+                    "{origin:?}'s {action:?} moved ottospace"
+                ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
@@ -8672,6 +8706,11 @@ impl Run {
                         waited && matches!(action, Action::AgentEvents { .. }) && m.agent_runs(task),
                         "{origin:?}'s {action:?} switched {task:?} to {model}: no pick waited"
                     );
+                }
+                // The limits are read by the clock alone, of an agent that runs.
+                Effect::AgentReadLimits { task } => {
+                    let clock = origin == Origin::System && matches!(action, Action::LimitsAsk { .. });
+                    ensure!(clock && m.agent_runs(task), "{origin:?}'s {action:?} read {task:?}'s limits");
                 }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
@@ -10056,6 +10095,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
@@ -10431,6 +10471,15 @@ fn event_code(event: &Said) -> String {
         ),
         Said::Compaction => "Said::Compaction".into(),
         Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
+        Said::Windows { windows, whole } => {
+            let of = |w: &crate::limits::Window| {
+                format!("crate::limits::Window {{ mins: {}, used: {}, resets: {:?} }}", w.mins, w.used, w.resets)
+            };
+            format!(
+                "Said::Windows {{ windows: vec![{}], whole: {whole} }}",
+                windows.iter().map(of).collect::<Vec<_>>().join(", ")
+            )
+        }
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -15442,6 +15491,24 @@ fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
     steps.push(Action::FieldEdit { edit: crate::edit::Edit::Insert("h".into()) }.into());
     steps.into_iter().for_each(|step| drop(m.update(step)));
     assert!(m.talk.as_ref().is_some_and(|talk| talk.keys) && m.inspector.as_ref().is_some_and(|i| !i.filtering));
+}
+
+/// A slot's pane behind the inspector's, which then closes: the slot offers its window at once.
+#[test]
+fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "Fixture".into() }.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":false,\"windows\":[{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 18446744073709551615, was: Some(crate::slot::Seen { pid: 2, window: 12, title: "SLOTSEEN general".into(), identifier: None, subrole: "AXStandardWindow".into(), frame: Frame { x: 2000.0, y: 0.0, w: 400.0, h: 300.0 }, sheet: false }) }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":1,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 2, zone: Zone::Center }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":11,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN שלום'مرحبا\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":11}").sent_by(Origin::System),
+        Action::InspectorClose.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
 
 /// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.

@@ -19,7 +19,7 @@ pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
-fn resume_time(at: u64) -> String {
+pub(crate) fn resume_time(at: u64) -> String {
     use ottospace_core::calendar::{clock, day_name};
     let (now, offset) = (crate::now_ms(), crate::calendar::zone_offset(at));
     let today = day_name(now, crate::calendar::zone_offset(now)) == day_name(at, offset);

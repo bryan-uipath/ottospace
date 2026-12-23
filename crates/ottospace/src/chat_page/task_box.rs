@@ -143,7 +143,7 @@ impl Workspace {
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { TAG_KEYS.to_vec() } else { Vec::new() },
                 goes,
-                note: asks.or_else(|| m.compose_note().map(str::to_string)).or_else(|| m.compose_machine_note()),
+                note: asks.or_else(|| m.compose_note().map(str::to_string)),
                 tags: if native {
                     Vec::new()
                 } else {

@@ -1,5 +1,5 @@
-//! The new-task box's pickers, in its field's bottom edge: project (`#`), repository (`>`) and
-//! agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
+//! The new-task box's pickers, in its field's bottom edge: project (`#`), repository (`>`), machine
+//! (`%`, once a worker is paired) and agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
 //! row is the picker's choice (`Picked`), kept off the line, so the line is only what is asked (typed
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
@@ -12,10 +12,8 @@ use super::{Action, Effect, Model};
 use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
-use crate::features::Feature;
 use crate::later::{CLOCKS, Clock};
 use crate::runner::RunnerId;
-use crate::workers::{Worker, os_name};
 
 /// Why a client's ⌥↵ in the agent list is refused: it writes the user's settings.
 pub const DEFAULT_USERS: &str = "only the user sets the default agent";
@@ -26,6 +24,8 @@ pub const DEFAULT_USERS: &str = "only the user sets the default agent";
 pub struct Choices {
     pub project: Option<String>,
     pub place: Option<String>,
+    /// The machine's picker, while a worker is paired: its name, else `this Mac`.
+    pub machine: Option<String>,
     pub agent: String,
     pub default: bool,
     /// The effort's picker, while it shows: `high effort`, `effort` (the CLI's own).
@@ -80,9 +80,6 @@ impl Attached {
     }
 }
 
-/// This machine, as its picker names it.
-const THIS_MAC: &str = "this Mac";
-
 /// A `PLACE` row's name in `compose_picker`: a line break is in no repository's.
 fn place_key(row: &Row) -> String {
     format!("\n{}", row.name)
@@ -99,6 +96,9 @@ fn picker_mark(name: &str) -> Option<char> {
     PICKER_NAMES.iter().find(|(_, n)| *n == name).map(|(mark, _)| *mark)
 }
 
+/// The machine picker's first row.
+const HERE: &str = "this Mac";
+
 impl Model {
     /// The pickers the open box shows, in the order drawn, Tab's too. The quick note has no clock (its ↵ files it).
     pub fn compose_pickers(&self) -> Vec<char> {
@@ -114,24 +114,15 @@ impl Model {
             ('@', true),
             ('!', !self.compose_efforts().is_empty()),
             ('~', timed),
-            ('%', self.machines_offered().next().is_some()),
+            // One picked and removed since still shows, to pick another.
+            ('%', self.box_machines() || self.compose_picked.machine.is_some()),
             ('#', self.compose_offers_project()),
         ];
         shown.into_iter().filter(|(_, on)| *on).map(|(mark, _)| mark).collect()
     }
 
-    /// The paired workers a task can be sent to: none with the flag off, or in a box that writes a file here.
-    fn machines_offered(&self) -> impl Iterator<Item = &Worker> {
-        let on = self.features.on(Feature::Workers) && self.compose_agent.is_none() && !self.compose_routine;
-        self.workers.iter().filter(move |w| on && !self.leaving(w.id) && compose::taggable('%', &w.name))
-    }
-
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
     pub(super) fn compose_efforts(&self) -> Vec<String> {
-        // A worker's task (`%atlas`): its `Start` carries no level.
-        if self.compose_draft().is_some_and(|draft| draft.machine.is_some()) {
-            return Vec::new();
-        }
         let Some(plan) = self.compose_plan() else { return Vec::new() };
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(Some(&plan.agent), default, models, saved, String::new());
@@ -159,7 +150,9 @@ impl Model {
             None => "effort".into(),
         });
         let project = if self.quick.is_some() { self.quick_project() } else { draft.project };
-        Some(Choices { project, place, agent: plan.agent, default, effort, when })
+        let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
+        let machine = self.compose_pickers().contains(&'%').then_some(machine);
+        Some(Choices { project, place, machine, agent: plan.agent, default, effort, when })
     }
 
     /// The box's row of pickers, in the order drawn: where, who, how hard, when, on which machine, and
@@ -177,9 +170,9 @@ impl Model {
                 }
                 '!' => shown(choices.effort.clone()?, draft.effort.is_some()),
                 '~' => shown(choices.when.clone()?, self.compose_picked.when != Clock::Now),
-                '%' => match self.worker_named(draft.machine.as_deref().unwrap_or_default()) {
-                    Some(worker) => shown(format!("on {}", worker.name), true),
-                    None => shown(THIS_MAC.into(), false),
+                '%' => match &draft.machine {
+                    Some(name) => shown(format!("on {name}"), true),
+                    None => shown(HERE.into(), false),
                 },
                 _ => shown(choices.project.clone().unwrap_or_else(|| "no project".into()), choices.project.is_some()),
             })
@@ -194,7 +187,7 @@ impl Model {
             Some(choice) if choice.new => Some(choice.repo),
             // An agent's or routine's own folder is no choice to show.
             _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
-            _ if draft.machine.is_some() => draft.repo.clone(),
+            _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
             _ => self.compose_plan().and_then(|plan| plan.dir),
         };
         match (place, self.compose_where()) {
@@ -208,7 +201,9 @@ impl Model {
     /// Where it goes is the user's choice, not the box's default.
     fn place_set(&self, draft: &compose::Draft) -> bool {
         let stays = self.compose_where().is_some() && !self.compose_worktree;
-        stays || draft.repo.is_some() || self.compose_picked.no_repo || self.compose_folder().is_some()
+        // One a machine fills in is not the user's.
+        let named = draft.machine.is_none() && draft.repo.is_some() || self.compose_picked.repo.is_some();
+        stays || named || self.compose_picked.no_repo || self.compose_folder().is_some()
     }
 
     /// The colour Agents gives it; none for a plain runner that is not the default.
@@ -230,43 +225,6 @@ impl Model {
         self.compose_tip()
     }
 
-    /// Why the machine chosen will not have the task, which then runs here: said in the box.
-    pub fn compose_machine_note(&self) -> Option<String> {
-        let mut draft = self.draft(self.compose_line()?);
-        self.with_picks(&mut draft);
-        let worker = self.worker_named(draft.machine.as_deref()?)?;
-        // Only the user's own line goes to a worker.
-        if self.compose_theirs {
-            return Some(format!("An agent wrote in this line, so {} won't take it: it runs on this Mac", worker.name));
-        }
-        let choice = self.machine_for(&draft);
-        let why = choice.reason.strip_prefix("→ this Mac · ").filter(|_| choice.machine.is_none())?;
-        Some(format!("{why}: it runs on this Mac"))
-    }
-
-    /// The machine the user picked; with no repository chosen, that of the workspace, if the worker has it: it needs one.
-    pub(super) fn pick_machine(&mut self, name: Option<String>) {
-        let picked = &mut self.compose_picked;
-        picked.machine = name.clone();
-        // The last machine's: filled in for it, or a folder only it has.
-        let here = self.compose_picked.repo.as_deref().is_none_or(|repo| self.repo_named(repo).is_some());
-        if std::mem::take(&mut self.compose_picked.repo_filled) || !here {
-            self.compose_picked.repo = None;
-        }
-        (self.known.paths, self.known_line) = (Vec::new(), None);
-        // The one picked, not the line's tag, which goes only after.
-        let Some(worker) = name.as_deref().and_then(|name| self.worker_named(name)) else { return };
-        if self.compose_draft().is_some_and(|draft| draft.repo.is_some()) || self.compose_picked.no_repo {
-            return;
-        }
-        let (Some(at), _) = self.box_shared_place() else { return };
-        let repo = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == at));
-        let repo = repo.map(|repo| repo.name.clone());
-        let repo = repo.filter(|name| worker.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name)));
-        self.compose_picked.repo_filled = repo.is_some();
-        self.compose_picked.repo = repo;
-    }
-
     /// What the box's task will point at, in the order drawn.
     pub fn compose_attached(&self) -> Vec<Attached> {
         if self.compose.is_none() {
@@ -280,7 +238,7 @@ impl Model {
         pills.chain(folder).chain(snapshots).chain(images).collect()
     }
 
-    /// The heading over row `at` of the open list: the user's agents, then the runners alone; a worker's folders.
+    /// The heading over row `at` of the open list: the user's agents, then the runners alone.
     pub fn picker_heading(&self, menu: &Dropdown, at: usize) -> Option<String> {
         let row = menu.rows.get(at)?;
         let before = at.checked_sub(1).and_then(|at| menu.rows.get(at));
@@ -292,10 +250,6 @@ impl Model {
                     (None | Some(true), false) => Some("Without an agent's instructions".into()),
                     _ => None,
                 }
-            }
-            '>' if row.kind == "repo" && before.is_none_or(|row| row.kind != "repo") => {
-                let draft = self.compose_draft()?;
-                Some(format!("Folders on {}", self.worker_named(draft.machine.as_deref()?)?.name))
             }
             _ => None,
         }
@@ -314,9 +268,9 @@ impl Model {
             '#' if self.quick.is_some() => self.quick_project(),
             '#' => draft.and_then(|draft| draft.project.clone()),
             '>' => draft.and_then(|draft| draft.repo.clone()),
+            '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
-            '%' => draft.and_then(|draft| draft.machine.clone()),
             ADD_MENU | ATTACHED_MENU | MORE_MENU => None,
             // Now is the none row.
             '~' => Some(self.compose_picked.when).filter(|when| *when != Clock::Now).map(|when| when.name().into()),
@@ -341,6 +295,11 @@ impl Model {
                 }
                 rows
             }
+            '%' => std::iter::once(none(HERE)).chain(named("machine")).collect(),
+            // On a worker: its folders alone, always one.
+            '>' if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) => {
+                named("repo").collect()
+            }
             // Repositories, not their worktrees (the box's worktree choice is its own); a worktree
             // the line names is still the one chosen.
             '>' => {
@@ -357,17 +316,7 @@ impl Model {
                     return rows;
                 }
                 rows.push(none("no repository"));
-                // Another machine's are the folders it shares.
-                let machine = self.compose_draft().and_then(|draft| draft.machine);
-                match self.worker_named(machine.as_deref().unwrap_or_default()) {
-                    Some(worker) => {
-                        let shared = worker.aliases.iter().filter(|alias| compose::taggable('>', alias));
-                        rows.extend(shared.map(|alias| row("repo", alias.clone(), String::new())));
-                    }
-                    None => {
-                        rows.extend(self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path))))
-                    }
-                }
+                rows.extend(self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path))));
                 let typed = self.picker_current('>');
                 let listed = |row: &Row| row.kind == "repo" && row.name.eq_ignore_ascii_case(&typed);
                 if !typed.is_empty() && !rows.iter().any(listed) {
@@ -413,12 +362,6 @@ impl Model {
                     false => self.agent_kind(name),
                 };
                 names.into_iter().map(|name| row("agent", name.clone(), detail(&name))).collect()
-            }
-            // This Mac, then each worker: one away takes its task once it is back.
-            '%' => {
-                let said = |w: &Worker| format!("{} · {}", os_name(w.os), w.state(self.now).word());
-                let workers = self.machines_offered().map(|w| row("machine", w.name.clone(), said(w)));
-                std::iter::once(none(THIS_MAC)).chain(workers).collect()
             }
             ADD_MENU => {
                 let keys = ["", "⌘⇧M", "⌃G"];

@@ -899,6 +899,7 @@ impl Workspace {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
+            NativeInput::ReadLimits => Input::ReadLimits,
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -919,7 +920,11 @@ impl Workspace {
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
-        if let Err(err) = native.driver.send(input) {
+        // The limits' read is ours: one that fails is not the user's to know.
+        let quiet = matches!(input, Input::ReadLimits);
+        if let Err(err) = native.driver.send(input)
+            && !quiet
+        {
             self.broke(err.to_string());
             return !sends;
         }
@@ -1511,6 +1516,14 @@ impl Workspace {
                 .children(self.chat_ended(subject, chat, cx))
                 .children(self.chat_cover(subject, cx))
                 .into_any_element();
+        }
+        // No Chromium to draw it: why, in the transcript's place. Its cards and composer stay native.
+        if let Some((why, again)) = self.web.off() {
+            let rows = self.chromium_off_body(why, again, cx);
+            let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
+            let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
+            let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+            return self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx);
         }
         self.chat_body_native(subject, chat, cx)
     }
@@ -4490,6 +4503,7 @@ pub enum NativeInput {
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
     SetModel(String),
+    ReadLimits,
 }
 
 impl Native {
@@ -4594,6 +4608,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Compaction => Event::Compaction,
         Said::Limit { resets } => Event::Limit { resets },
+        Said::Windows { windows, whole } => Event::Windows { windows, whole },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.

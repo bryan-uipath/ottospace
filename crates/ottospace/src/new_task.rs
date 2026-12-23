@@ -11,7 +11,7 @@ use gpui::{
 };
 use ottospace_core::complete::{self, Dropdown, Row};
 use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
-use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
+use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, dialog, new_task_key, ui};
@@ -28,6 +28,7 @@ pub fn tag_color(mark: char) -> u32 {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
         '@' => theme::VISUAL,
+        '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
         _ => theme::TEXT,
@@ -254,7 +255,7 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             // A tag's row says what it is; a picker's needs not (its picker says it).
             .when(self.model.picker_menu().is_none(), |d| {
-                d.child(div().w(px(46.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
+                d.child(div().w(px(54.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
             })
             .when_some(dot, |d, dot| d.child(div().w(px(8.)).flex_none().children(dot)))
             .child(
@@ -308,7 +309,7 @@ impl Workspace {
     /// The tags a line may hold, under it: each mark in a small cap, then its word, e.g. [>] repo.
     /// A click types the mark at the cursor, as the user's key would, and its dropdown opens.
     fn tag_caps(&self, cx: &mut Context<Self>) -> Div {
-        let tags = TAG_KEYS.iter().map(|&(key, word)| {
+        let tags = self.model.tag_keys().map(|(key, word)| {
             let mark = key.chars().next().filter(|_| key.chars().count() == 1);
             let id = format!("compose:tag:{key}");
             div()
@@ -601,7 +602,7 @@ impl Workspace {
             )
     }
 
-    /// The project and repository pickers, and where there is a choice, this checkout or a new
+    /// The project and repository pickers, the machine's once a worker is paired, and where there is a choice, this checkout or a new
     /// worktree (⌥⌘N).
     fn pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         // The quick note: its project's alone, × leaves it untagged.
@@ -692,7 +693,7 @@ impl Workspace {
     pub fn new_task_content(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let menu = self.model.dropdown().map(|menu| self.render_dropdown(&menu, cx));
         // What the box could not do: a name with no room, files left out.
-        let note = self.model.compose_note().map(str::to_string).or_else(|| self.model.compose_machine_note());
+        let note = self.model.compose_note().map(str::to_string);
         let note = note.map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note));
         let panel = self.field.clone();
         let tip = |text: &'static str| {
@@ -948,7 +949,7 @@ impl Workspace {
     }
 
     /// The native box: its body lifted off what is under it.
-    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(crate) fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         ui::lifted(div())
             .id("new-task-centred")
             .relative()

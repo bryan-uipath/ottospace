@@ -468,7 +468,7 @@ pub fn completing(line: &str) -> Option<(char, String)> {
     if let Some(typed) = word.strip_prefix('^') {
         return Some(('^', unescape(typed)));
     }
-    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '$'))?;
+    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '%' | '$'))?;
     let typed = &word[1..];
     typed.chars().next().is_none_or(char::is_alphabetic).then(|| (mark, typed.to_string()))
 }
@@ -920,6 +920,7 @@ mod tests {
                     '#' => draft.project.as_ref() == Some(name),
                     '>' => draft.repo.as_ref() == Some(name),
                     '@' => draft.agent.as_ref() == Some(name),
+                    '%' => draft.machine.as_ref() == Some(name),
                     '$' => draft.skills.contains(name),
                     _ => draft.paths.contains(name),
                 };
@@ -940,7 +941,8 @@ mod tests {
         let workers = |mark: char, name: &str| mark == '%' && ["atlas", "mini"].contains(&name);
         let draft = parse("build %atlas the .exe at 50% %mini, %5 %nope", workers);
         assert_eq!((draft.machine.as_deref(), draft.title.as_str()), (Some("mini"), "build the .exe at 50% %5 %nope"));
-        assert_eq!(completing("run on %at"), None, "no dropdown yet");
+        assert_eq!(completing("run on %at"), Some(('%', "at".into())));
+        assert_eq!(completing("at 50%"), None);
     }
 
     /// The line with every name known.

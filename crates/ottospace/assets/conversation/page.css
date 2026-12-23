@@ -284,7 +284,7 @@ body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
 .mid .art .x:hover { color: var(--fg); background: var(--hover); }
 .mid .over { flex: none; height: 28px; line-height: 28px; padding: 0 8px; border-radius: 6px; background: var(--overlay); font-size: 12px; color: var(--fg-2); cursor: pointer; }
 .mid .over:hover { background: var(--hover); color: var(--fg); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 6px; }
 .tools > * { flex: none; }
 .tools > .mid { flex: 1; }
