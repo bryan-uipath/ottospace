@@ -484,6 +484,7 @@ impl Gen<'_> {
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
+            5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
             5 => MenuOf::Pane(self.pane()),
             3 => {
                 let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
@@ -705,7 +706,9 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
-                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
+                3 if self.rng.coin() => {
+                    Said::Peer { name: crate::transcript::Text::new("s-1"), text, msg: Some("m-1".into()) }
+                }
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -1860,6 +1863,11 @@ const MAKERS: &[Make] = &[
             return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
         }
         if g.rng.one_in(3) {
+            let (runner, id) = g.session();
+            let found = g.rng.coin().then(|| Found { runner: runner.clone(), id: id.clone(), ..g.found() });
+            return Action::CallGo { go: Go::Session { runner, id, found: found.map(Box::new) } };
+        }
+        if g.rng.one_in(3) {
             return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
         }
         let opened = if g.rng.coin() {
@@ -2521,6 +2529,14 @@ const MAKERS: &[Make] = &[
         };
         let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
         Action::ViewerInsets { pane: g.file_pane(), insets }
+    },
+    |g| {
+        let mut one = crate::outline::Outline::default();
+        let all = one.push("mod", "m".into(), [0, 40], None);
+        for at in 0..g.rng.below(4) as u32 {
+            one.push("fn", "f".into(), [at * 9, at * 9 + 5], g.rng.coin().then_some(all));
+        }
+        Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
@@ -5646,6 +5662,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
+            MenuOf::Crumb(pane, _) => m.shown_panes().contains(pane) && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             // The bar over an agent's file, on show.
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
@@ -8526,6 +8543,9 @@ impl Run {
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
                 }
+                Effect::MenuOpen { row } => {
+                    ensure!(user && !m.menu_items(row).is_empty(), "{origin:?}'s {action:?} opens {row:?}, empty");
+                }
                 Effect::DiffFolded { pane, .. } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} folds {pane}, no diff");
                 }
@@ -10737,7 +10757,9 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
-        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
+        Said::Peer { name, text: t, msg } => {
+            format!("Said::Peer {{ name: {}, text: {}, msg: {msg:?}.map(Into::into) }}", text(name), text(t))
+        }
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()

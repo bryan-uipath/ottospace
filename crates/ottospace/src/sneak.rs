@@ -746,6 +746,15 @@ impl Workspace {
                 None
             }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
+            // A breadcrumb's list (`crumb:3:1`), the keys in it.
+            ("crumb", _) => {
+                if let Some((pane, at)) =
+                    name.split_once(':').and_then(|(p, at)| Some((p.parse().ok()?, at.parse().ok()?)))
+                {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Crumb(pane, at), true, window, cx);
+                }
+                None
+            }
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

@@ -59,12 +59,23 @@ pub(crate) struct Live {
     making: Option<Receiver<(Option<Made>, Arc<str>)>>,
     /// The buffer's version being coloured.
     sent: Option<u64>,
+    /// The last text could not be parsed: `base`'s parts are where they were in another.
+    unparsed: bool,
 }
 
 impl Live {
     pub(crate) fn new(base: Base, based: Arc<str>) -> Self {
         let (text, lines) = (based.to_string(), identity(&based));
-        Live { base, based, text, version: None, lines, making: None, sent: None }
+        Live { base, based, text, version: None, lines, making: None, sent: None, unparsed: false }
+    }
+
+    /// The parts of the text its colours are of.
+    pub(crate) fn outline(&self) -> Option<Arc<[ottospace_core::outline::Outline; 2]>> {
+        match &self.base {
+            Base::Tree(_) if self.unparsed => Some(Arc::default()),
+            Base::Tree(colours) => Some(colours.outline.clone()),
+            Base::Lexed(..) => None,
+        }
     }
 
     /// Line `at`'s runs, by byte within it.
@@ -103,6 +114,7 @@ impl Live {
             Err(TryRecvError::Disconnected) => (None, self.based.clone()),
         };
         self.making = None;
+        self.unparsed = made.is_none();
         // None: past its budget. The moved colours stay; a text changed since is tried.
         let Some(made) = made else {
             if self.sent != self.version {
@@ -257,7 +269,7 @@ fn reparse(lang: ottospace_core::viewer::Lang, mut old: Tree, was: &str, text: &
         new_end_position: point(text, at + inserted),
     });
     let tree = syntax::reparse(lang, text, &old, syntax::deadline(syntax::BUDGET))?;
-    let colours = Colours::new(lang, tree, text.to_string());
+    let colours = Colours::new(lang, tree, text.to_string()).outlined();
     let row = point(text, at).row;
     colours.warm(row.saturating_sub(SCREEN)..row + SCREEN);
     Some(colours)
