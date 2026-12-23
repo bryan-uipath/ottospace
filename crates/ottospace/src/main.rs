@@ -141,6 +141,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod local_access;
 mod machines;
 mod markdown;
 mod marks;
@@ -1580,6 +1581,8 @@ struct Workspace {
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
+    /// When each local access card was first drawn (`local_access`).
+    local_seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
@@ -2477,6 +2480,7 @@ impl Workspace {
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             cookie_reader: cookie_import::Reader::new(),
+            local_seen: Default::default(),
             folder_picks: 0,
             filing: Vec::new(),
             ask_filing: Vec::new(),
@@ -2568,6 +2572,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.local_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -3112,6 +3117,8 @@ impl Workspace {
                 Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
                 Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
                 Effect::CookieImportEnd => self.cookie_reader.end(),
+                Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
+                Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
@@ -5978,6 +5985,8 @@ impl Workspace {
             "terminals": terminals,
             // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
             "page_stops": self.page_stops(),
+            // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
+            "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -10293,7 +10302,11 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
-            self.web_body(id, url, cx)
+            let body = self.web_body(id, url, cx);
+            match self.render_local_ask(id, cx) {
+                Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                None => body,
+            }
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
