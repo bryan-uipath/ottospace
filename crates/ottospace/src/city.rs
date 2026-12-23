@@ -783,7 +783,7 @@ pub(crate) struct Ease {
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
         Floor::Pane(pane) => Some(pane),
-        Floor::Main => None,
+        Floor::Main | Floor::Rail => None,
     }
 }
 
@@ -1830,6 +1830,7 @@ impl Workspace {
         match floor {
             Floor::Pane(id) => At::Pane(id),
             Floor::Main => At::Tab(self.model.tabs[self.model.active].id),
+            Floor::Rail => At::Rail,
         }
     }
 
@@ -1838,6 +1839,7 @@ impl Workspace {
         match at {
             At::Pane(id) => Floor::Pane(id),
             At::Tab(_) => Floor::Main,
+            At::Rail => Floor::Rail,
         }
     }
 
@@ -2208,7 +2210,7 @@ impl Workspace {
             }
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
-        let centred = self.model.dedicated_city(at);
+        let centred = at == At::Rail || self.model.dedicated_city(at);
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2242,7 +2244,7 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                let live = in_main && !small && !over_behind;
+                let live = in_main && floor != Floor::Rail && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
@@ -2406,6 +2408,7 @@ impl Workspace {
         // click opens the file or folder under it.
         let id = match floor {
             Floor::Main => "tab".to_string(),
+            Floor::Rail => "rail".to_string(),
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
@@ -2999,6 +3002,7 @@ impl Workspace {
         floors.sort_by_key(|(floor, _)| match floor {
             Floor::Main => (0, 0),
             Floor::Pane(id) => (1, *id),
+            Floor::Rail => (2, 0),
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
@@ -3379,7 +3383,7 @@ impl Workspace {
         self.model.city_at(at).or_else(|| match at {
             At::Pane(pane) => under(pane),
             At::Tab(tab) if self.model.behind_tab() == Some(tab) => self.model.city_behind().map(|(_, city)| city),
-            At::Tab(_) => None,
+            At::Tab(_) | At::Rail => None,
         })
     }
 
@@ -3451,6 +3455,7 @@ fn on(floor: Floor) -> serde_json::Value {
     match floor {
         Floor::Pane(id) => serde_json::json!({ "pane": id }),
         Floor::Main => serde_json::json!("tab"),
+        Floor::Rail => serde_json::json!("rail"),
     }
 }
 

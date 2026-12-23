@@ -30,6 +30,9 @@ pub const GRID_CELL: (f64, f64) = (76., 72.);
 pub const GRID_PAD: f64 = 8.;
 /// A heading of it: `Recent`, `All apps`.
 pub const GRID_HEAD: f64 = 24.;
+/// The code panel beside the rail: its share of the display's width, and its least and most.
+const CODE_SHARE: f64 = 0.36;
+const CODE_WIDTH: (f64, f64) = (320., 760.);
 const GRID_OFF: f64 = 8.;
 const GRID_DOWN: f64 = 24.;
 const GRID_MOST: f64 = 0.7;
@@ -68,6 +71,8 @@ pub enum Act {
         /// The apps last used, by path, the last one first.
         recent: Vec<String>,
     },
+    /// The code panel (the front workspace's city and changes) opens beside the rail, or closes. The user's.
+    Code,
     /// `app` pinned to the rail, or unpinned. The user's.
     PinApp { app: String },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
@@ -93,6 +98,8 @@ pub struct SideRail {
     /// The grid is open, and its apps.
     grid: bool,
     listed: Vec<(Installed, bool)>,
+    /// The code panel is open.
+    code: bool,
     /// The apps last used as the grid opened, by path; and how many of `listed` they are, its first.
     recent: (Vec<String>, usize),
 }
@@ -109,6 +116,8 @@ pub struct Shown {
     pub boxed: bool,
     /// The grid of every app is open beside it: pinned too, it follows the pointer until that closes.
     pub grid: bool,
+    /// The code panel is open beside it: it stays out.
+    pub code: bool,
     /// Where it is while out.
     pub frame: Frame,
 }
@@ -116,7 +125,7 @@ pub struct Shown {
 impl Shown {
     /// It comes and goes with the pointer.
     fn follows(&self) -> bool {
-        !self.boxed && (!self.pinned || self.grid)
+        !self.boxed && (!(self.pinned || self.code) || self.grid)
     }
 }
 
@@ -193,11 +202,12 @@ impl Model {
         self.desktop_window(app, None).is_none()
     }
 
-    /// Where an app fills the rail's display: beside the rail while that is pinned.
+    /// Where an app fills the rail's display: beside the rail while that is pinned, and the code panel.
     pub(super) fn side_rail_fill(&self) -> Option<Frame> {
         let rail = self.side_rail()?;
         let area = self.side_rail_area(rail.display);
-        let inset = if rail.pinned { WIDTH } else { 0. };
+        let code = self.side_rail_code_frame().map(|code| WIDTH + code.w);
+        let inset = code.unwrap_or(if rail.pinned { WIDTH } else { 0. });
         let x = area.x + if rail.side == Side::Left { inset } else { 0. };
         Some(Frame { x, w: area.w - inset, ..area })
     }
@@ -225,16 +235,16 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, grid, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, code, .. } = self.side_rail;
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
-        let out = self.side_rail.out || boxed;
+        let out = self.side_rail.out || boxed || code;
         let area = self.side_rail_area(display);
         let x = match side {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
         };
         let grid = grid && out && !boxed;
-        Some(Shown { display, side, out, pinned, boxed, grid, frame: Frame { x, w: WIDTH, ..area } })
+        Some(Shown { display, side, out, pinned, boxed, grid, code, frame: Frame { x, w: WIDTH, ..area } })
     }
 
     /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
@@ -279,6 +289,14 @@ impl Model {
             Side::Right => at.x - GRID_OFF - w,
         };
         Some(Frame::new(x, at.y + GRID_DOWN, w, h))
+    }
+
+    /// Where the code panel is, while it is open: beside the rail, as tall.
+    pub fn side_rail_code_frame(&self) -> Option<Frame> {
+        let rail = self.side_rail().filter(|rail| rail.code)?;
+        let (at, area) = (rail.frame, self.side_rail_area(rail.display));
+        let w = (area.w * CODE_SHARE).clamp(CODE_WIDTH.0, CODE_WIDTH.1).min(area.w - WIDTH).floor();
+        Some(Frame { x: if rail.side == Side::Left { at.x + at.w } else { at.x - w }, w, ..at })
     }
 
     /// The new-task box is drawn on the rail's display, not in ottospace's window. The rail gone (one display,
@@ -337,9 +355,13 @@ impl Model {
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
             Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
-            Act::Pin | Act::Box { .. } | Act::App { .. } | Act::Grid { .. } | Act::PinApp { .. } | Act::Drop { .. } => {
-                (origin != Origin::User).then_some(USERS_ALONE)
-            }
+            Act::Pin
+            | Act::Code
+            | Act::Box { .. }
+            | Act::App { .. }
+            | Act::Grid { .. }
+            | Act::PinApp { .. }
+            | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
         }
     }
 
@@ -355,7 +377,7 @@ impl Model {
                 let since = *self.side_rail.since.get_or_insert(now);
                 if now.saturating_sub(since) >= if rail.out { LEAVE_MS } else { DWELL_MS } {
                     // The grid closes with it; under one, a pinned rail stays.
-                    (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned, None);
+                    (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned || rail.code, None);
                     self.side_rail.grid = false;
                 }
             }
@@ -364,6 +386,12 @@ impl Model {
                     let pinned = !self.side_rail.pinned;
                     self.side_rail.pinned = pinned;
                     (self.side_rail.out, self.side_rail.since) = (true, None);
+                }
+            }
+            Act::Code => {
+                if self.side_rail().is_some() {
+                    self.side_rail.code = !self.side_rail.code;
+                    (self.side_rail.grid, self.side_rail.out, self.side_rail.since) = (false, true, None);
                 }
             }
             Act::App { app, bundle } => {
@@ -459,6 +487,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::city::At;
     use crate::model::displays::Display;
 
     fn display(uid: &str, x: f64, y: f64) -> Display {
@@ -747,6 +776,26 @@ mod tests {
         user(&mut m, Act::Grid { recent: Vec::new() });
         user(&mut m, Act::Grid { recent: ["F", "E", "D", "C", "B", "A"].map(path).to_vec() });
         assert_eq!((names(&m), m.side_rail_recent()), ("FEDCBGA".into(), 5));
+    }
+
+    #[test]
+    fn the_code_panel_keeps_the_rail_out_and_an_app_fills_what_it_leaves() {
+        let (mut m, displays) = two();
+        user(&mut m, Act::Code);
+        let code = m.side_rail_code_frame().unwrap();
+        assert_eq!(code, Frame::new(-1920. + WIDTH, 30., 691., 1050.));
+        assert!(at(&mut m, -500., 0) && at(&mut m, -500., 5000));
+        windows(&mut m, vec![window(3, "Mail")]);
+        let from = code.x + code.w;
+        assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, Frame::new(from, 30., -from, 1050.))]);
+        // Its city is the front workspace's: a place on show, while there is a rail.
+        assert!(m.empty_places().contains(&At::Rail));
+        on(&mut m, &displays[1..], "b");
+        assert!(!m.empty_places().contains(&At::Rail));
+        on(&mut m, &displays, "b");
+        user(&mut m, Act::Code);
+        assert_eq!(m.side_rail_code_frame(), None);
+        assert!(at(&mut m, -500., 6000) && !at(&mut m, -500., 6000 + LEAVE_MS));
     }
 
     #[test]

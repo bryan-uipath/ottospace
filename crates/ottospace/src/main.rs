@@ -633,6 +633,7 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
+            "icons/city.svg" => Some(include_bytes!("../assets/icons/city.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
             "icons/codicons/file.svg" => Some(include_bytes!("../assets/icons/codicons/file.svg")),
@@ -12887,6 +12888,7 @@ impl Render for Workspace {
         self.caps_drawn.set(held);
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
+            home::Floor::Rail => false,
             // An empty pane's alone: one filled since (a city pane) keeps no hints' bounds.
             home::Floor::Pane(id) => self.model.pane(id).is_some_and(|p| p.kind == Kind::Empty),
         });

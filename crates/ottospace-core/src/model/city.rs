@@ -307,11 +307,13 @@ struct Grab {
     folder_was: Option<View>,
 }
 
-/// An empty place on show: a tab with no pane (by its id), or an empty pane.
+/// An empty place on show: a tab with no pane (by its id), or an empty pane; or the side rail's code
+/// panel, whose city is the tab's on show, whatever that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum At {
     Tab(u32),
     Pane(PaneId),
+    Rail,
 }
 
 /// A session's call's station, as its reader names it (a quiet one running sub-agents: `agents`).
@@ -343,13 +345,16 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes; then the
+    /// side rail's code panel.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        match &self.layout {
+        let mut places: Vec<At> = match &self.layout {
             None => vec![At::Tab(tab.id)],
             Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
-        }
+        };
+        places.extend(self.side_rail_code_frame().map(|_| At::Rail));
+        places
     }
 
     /// An empty pane, or a city pane: either draws its tab's folder's city.
@@ -392,10 +397,7 @@ impl Model {
     /// pane keeps none), its tab's (opened in a checkout, `open_repo`), its space's (a task's
     /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none.
     pub fn empty_folder(&self, at: At) -> Option<&str> {
-        let tab_id = match at {
-            At::Tab(id) => id,
-            At::Pane(pane) => self.tab_of(pane)?,
-        };
+        let tab_id = self.tab_at(at)?;
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         own.or_else(|| match &tab.space {
@@ -413,6 +415,7 @@ impl Model {
         let empty = match at {
             At::Tab(id) => self.tabs.iter().position(|tab| tab.id == id).is_some_and(|i| self.tree_at(i).is_none()),
             At::Pane(id) => self.is_empty_pane(id),
+            At::Rail => self.side_rail_code_frame().is_some(),
         };
         if !empty {
             return None;
@@ -475,12 +478,7 @@ impl Model {
 
     pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
         let dir = self.empty_folder(at)?;
-        let space = match at {
-            At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
-            At::Pane(pane) => {
-                self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space)
-            }
-        };
+        let space = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space);
         let own: Option<TaskId> = match space {
             Some(Owner::Task { id }) => Some(*id),
             _ => None,
@@ -690,7 +688,7 @@ impl Model {
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
         let behind = self.behind_tab().map(At::Tab);
-        let places = self.empty_places().into_iter().chain(behind);
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Rail).chain(behind);
         places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
@@ -1088,6 +1086,7 @@ impl Model {
         self.cameras.places.retain(|(place, _), _| match place {
             At::Tab(id) => tabs.contains(id),
             At::Pane(id) => panes.contains(id),
+            At::Rail => true,
         });
         let behind = self.behind_tab().map(At::Tab);
         for other in self.empty_places().into_iter().chain(behind).filter(|other| *other != at) {
@@ -1126,6 +1125,7 @@ impl Model {
             At::Pane(pane) => Some(pane),
             At::Tab(tab) if self.tabs.get(self.active).is_some_and(|shown| shown.id == tab) => None,
             At::Tab(_) => return,
+            At::Rail => None,
         };
         if folder {
             if let Some(pane) = pane {
@@ -1168,7 +1168,7 @@ impl Model {
         } else {
             let pane = match at {
                 At::Pane(pane) => Some(pane),
-                At::Tab(_) => None,
+                At::Tab(_) | At::Rail => None,
             };
             self.open_diff(path.clone(), pane, Some(base), effects);
         }
@@ -1209,6 +1209,7 @@ impl Model {
         match at {
             At::Tab(tab) => Some(tab),
             At::Pane(pane) => self.tab_of(pane),
+            At::Rail => self.tabs.get(self.active).map(|tab| tab.id),
         }
     }
 
