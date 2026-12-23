@@ -63,7 +63,7 @@ fn sample(from: i64, to: i64, offset: impl Fn(i64) -> i64) -> Vec<(i64, i64)> {
 pub enum Call {
     InCall,
     NotInCall,
-    /// No microphone, or CoreAudio did not answer.
+    /// CoreAudio did not answer, or not whose a microphone in use is.
     Unknown,
 }
 
@@ -99,35 +99,28 @@ const fn code(name: &[u8; 4]) -> u32 {
 }
 
 /// In a call: some process records from a microphone, as CoreAudio says of each audio process
-/// (`kAudioProcessPropertyIsRunningInput`, macOS 14.2; before it, any input device running,
-/// `kAudioDevicePropertyDeviceIsRunningSomewhere`). Zoom, Meet in a browser and Teams all record.
+/// (`kAudioProcessPropertyIsRunningInput`, macOS 14.2). Zoom, Meet in a browser and Teams all record.
 /// Nothing of another app is read: no name, window, title or log, and no permission is asked.
 /// Another app's microphone in use for something else (a recording) counts as a call too; ottospace's
 /// own (dictation, a transcript) does not. A read that fails makes the answer `Unknown`, unless
 /// another one already says `InCall`.
 pub fn call() -> Call {
-    // No process list (before 14.2): the input devices. None of those: no microphone to tell by.
-    let (list, flag, unknown) = match objects(b"prs#") {
-        Some(list) => (list, b"piri", false),
-        None => {
-            let inputs: Vec<u32> =
-                objects(b"dev#").unwrap_or_default().into_iter().filter(|id| has_input(*id)).collect();
-            let none = inputs.is_empty();
-            (inputs, b"gone", none)
-        }
-    };
-    // Ours is left out by its pid, which only a process has.
-    let own = std::process::id();
-    let others = list.into_iter().filter(|id| flag != b"piri" || read_u32(*id, b"ppid") != Some(own));
-    judge(others.map(|id| read_u32(id, flag).map(|on| on != 0)), unknown)
+    let Some(list) = objects(b"prs#") else { return Call::Unknown };
+    let recorders = list.into_iter().map(|id| (read_u32(id, b"ppid"), read_u32(id, b"piri").map(|on| on != 0)));
+    judge(recorders, std::process::id())
 }
 
-/// Whether a call is on, by what each recorder says (`None`: not read).
-fn judge(recording: impl IntoIterator<Item = Option<bool>>, unknown: bool) -> Call {
-    let (mut running, mut failed) = (false, unknown);
-    for on in recording {
-        running |= on == Some(true);
-        failed |= on.is_none();
+/// Whether a call is on, by each audio process's pid and whether it records (`None`: not read).
+/// `own` is no call. A recorder with no pid may be ours: `Unknown`.
+fn judge(recorders: impl IntoIterator<Item = (Option<u32>, Option<bool>)>, own: u32) -> Call {
+    let (mut running, mut failed) = (false, false);
+    for (pid, on) in recorders {
+        match (pid, on) {
+            (Some(pid), _) if pid == own => {}
+            (_, Some(false)) => {}
+            (Some(_), Some(true)) => running = true,
+            _ => failed = true,
+        }
     }
     match (running, failed) {
         (true, _) => Call::InCall,
@@ -151,7 +144,7 @@ fn address(selector: &[u8; 4], scope: &[u8; 4]) -> PropertyAddress {
     PropertyAddress { selector: code(selector), scope: code(scope), element: 0 }
 }
 
-/// A list of audio object ids the system object has (`prs#` processes, `dev#` devices).
+/// A list of audio object ids the system object has (`prs#`: its processes).
 fn objects(selector: &[u8; 4]) -> Option<Vec<u32>> {
     let (system, what) = (1, address(selector, b"glob"));
     let mut size = 0u32;
@@ -162,12 +155,6 @@ fn objects(selector: &[u8; 4]) -> Option<Vec<u32>> {
     let read =
         unsafe { AudioObjectGetPropertyData(system, &what, 0, std::ptr::null(), &mut size, ids.as_mut_ptr().cast()) };
     (read == 0).then(|| ids.into_iter().take(size as usize / 4).collect())
-}
-
-fn has_input(device: u32) -> bool {
-    let mut size = 0u32;
-    let streams = address(b"stm#", b"inpt");
-    unsafe { AudioObjectGetPropertyDataSize(device, &streams, 0, std::ptr::null(), &mut size) == 0 && size > 0 }
 }
 
 fn read_u32(object: u32, selector: &[u8; 4]) -> Option<u32> {
@@ -209,13 +196,17 @@ pub fn open_in_browser(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_recorder_is_a_call_and_one_not_read_leaves_it_unknown() {
+    fn another_apps_recorder_is_a_call_ours_is_not_and_one_not_read_is_unknown() {
         use super::{Call, judge};
-        assert_eq!(judge([], false), Call::NotInCall, "ours alone, left out");
-        assert_eq!(judge([Some(false), Some(true)], false), Call::InCall);
-        assert_eq!(judge([None, Some(true)], true), Call::InCall);
-        assert_eq!(judge([Some(false), None], false), Call::Unknown);
-        assert_eq!(judge([], true), Call::Unknown, "no microphone");
+        const OWN: u32 = 7;
+        let ours = (Some(OWN), Some(true));
+        assert_eq!(judge([ours, (Some(8), Some(false))], OWN), Call::NotInCall, "our dictation");
+        assert_eq!(judge([ours, (Some(8), Some(true))], OWN), Call::InCall);
+        assert_eq!(judge([(None, Some(true)), (Some(8), Some(true))], OWN), Call::InCall);
+        // Whose it is, or whether it records, was not read.
+        assert_eq!(judge([(None, Some(true))], OWN), Call::Unknown);
+        assert_eq!(judge([(Some(8), None), (Some(9), Some(false))], OWN), Call::Unknown);
+        assert_eq!(judge([], OWN), Call::NotInCall, "no audio process");
     }
 
     #[test]

@@ -1155,7 +1155,8 @@ the way.
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
   window's bottom right (◷, indigo: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
-  you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on; and a system notification with the
+  you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on
+  (one that began less than 10 minutes before may be this meeting's: then for 10 minutes); and a system notification with the
   alert sound, so you see it when ottospace is behind other windows. Once more 2 minutes later
   if you have not joined; never a third time. Only in a meeting's first 10 minutes: one you
   leave early alerts nothing. `calendar_notify: false` turns alerts off; `calendar_notify_for:

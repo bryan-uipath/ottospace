@@ -660,7 +660,7 @@ its own schedule: the request never makes it fetch, and a span outside those day
 `{"ok":true,"configured":false}` and nothing else. Otherwise:
 
 - `updated`: when the feed was last read whole; `stale` true: the last read failed, and what
-  you get is of the read before. `in_call`: a microphone is in use (null: not known).
+  you get is of the read before. `in_call`: another app uses a microphone (null: not known).
 - `from`, `to`: the span, local midnight to local midnight. Every time is RFC 3339 with the
   user's offset then (`2026-11-16T09:00:00-08:00`).
 - `meetings`, by start, at most 200 (`more` counts the rest): `start`, `end`, `all_day`,

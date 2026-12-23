@@ -279,7 +279,8 @@ whose predecessor ran over alerted nothing, unless that call ended in its first 
   forgotten when one is seen off or not known. A call first seen at least `JOINED_EARLY` (10
   minutes) before a start, or before its last minute while another meeting ran (a short one
   overrunning), is another call: the meeting alerts, and its banner shows in that call
-  until it ends (its first 10 minutes only, before 2026-12-23). One seen later, or after the start, is taken for this meeting: no alert.
+  until the meeting ends when the call is surely an earlier one (first seen `JOINED_EARLY` before,
+  since 2026-12-23), else for its first 10 minutes: it may be this meeting's, joined early. One seen later, or after the start, is taken for this meeting: no alert.
 - A call that is on is watched (every 2 seconds) until it is seen off, not only near a meeting,
   so `call_since` is of this call: a call that ended unseen and a new one would otherwise read
   as the old one.
@@ -288,7 +289,8 @@ whose predecessor ran over alerted nothing, unless that call ended in its first 
 - Limits: leaving one call and joining the next between two looks (2 seconds) reads as one call,
   so the joined meeting alerts (one Dismiss). Joining early
   while another meeting's slot still runs reads as another call too. A call with no meeting
-  before it is first looked at a minute before the start, so it is taken for this meeting.
+  before it is first looked at a minute before the start, so it is taken for this meeting. Another
+  recorder on since before (a voice memo) hides the join: every recorder is one yes or no.
 
 ## Declined meetings
 

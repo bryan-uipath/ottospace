@@ -791,7 +791,7 @@ pub struct Calendar {
     last_failure: Option<fetch::Failure>,
     /// The user's Retry asked for the fetch that runs or comes next: the band slides for it.
     retried: bool,
-    /// Whether the user is in a call (a microphone is in use), as last seen. `None`: not known.
+    /// Whether the user is in a call (another app uses a microphone), as last seen. `None`: not known.
     pub in_call: Option<bool>,
     /// When the call that is on was first seen (ms).
     call_since: Option<u64>,
@@ -1100,8 +1100,13 @@ impl Calendar {
         let other = |e: &Event| {
             e.id != event.id && !e.all_day && e.start.saturating_sub(WATCH_BEFORE) <= since && since < e.end
         };
-        since.saturating_add(JOINED_EARLY) <= event.start
-            || (since.saturating_add(WATCH_BEFORE) <= event.start && self.today().any(other))
+        self.in_earlier_call(event) || (since.saturating_add(WATCH_BEFORE) <= event.start && self.today().any(other))
+    }
+
+    /// The call on was first seen `JOINED_EARLY` before `event`: surely not this meeting's.
+    fn in_earlier_call(&self, event: &Event) -> bool {
+        self.in_call == Some(true)
+            && self.call_since.is_some_and(|since| since.saturating_add(JOINED_EARLY) <= event.start)
     }
 
     /// The alerts due now: (event, whether it is the second).
@@ -1148,8 +1153,11 @@ impl Calendar {
     pub fn banner(&self, now: u64) -> Option<&Event> {
         let shown = |e: &&Event| {
             let alerted = self.alerts.iter().any(|a| a.id == e.id && !a.done);
-            // In an earlier call it stays too: only the user, this meeting's call or its end takes it away.
-            alerted && stage(e, now) == Stage::Running && (self.in_call != Some(true) || self.in_other_call(e))
+            // In a call that is surely an earlier one it stays; one begun just before may be this
+            // meeting's, joined early: only in the first minutes.
+            let other =
+                self.in_earlier_call(e) || (self.in_other_call(e) && now < e.start.saturating_add(ALERT_WINDOW));
+            alerted && stage(e, now) == Stage::Running && (self.in_call != Some(true) || other)
         };
         self.events.iter().rfind(shown)
     }
