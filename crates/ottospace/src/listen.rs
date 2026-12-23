@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, Context, Div, Stateful, Window, actions, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, Div, Stateful, Window, actions, div, prelude::*, px};
 use ottospace_core::listen::file::PastLine;
 use ottospace_core::listen::{self, Heard, Record, Row, Speaker, Status};
 use ottospace_core::{Action, Effect, Origin, PaneId, theme};
@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::ear::Ear;
 use crate::listen_live::{self, Live};
 use crate::listen_meter::{Hearing, Meter};
+use crate::look::rgb;
 use crate::overlays::Kept;
 use crate::{Workspace, config, listen_file, now_ms, rect, ui};
 
@@ -175,7 +176,7 @@ fn dot(paused: bool) -> Div {
 /// The red dot pulsing with the sound: a halo as wide as the level.
 fn pulse(level: f32) -> Div {
     let halo = 8. + 6. * level.clamp(0., 1.);
-    let colour = gpui::Rgba { a: 0.45, ..gpui::rgb(theme::RECORDING) };
+    let colour = gpui::Rgba { a: 0.45, ..crate::look::rgb(theme::RECORDING) };
     let ring = div().flex_none().size(px(halo)).rounded_full().bg(colour).flex().items_center().justify_center();
     div().flex_none().size(px(14.)).flex().items_center().justify_center().child(ring.child(dot(false)))
 }

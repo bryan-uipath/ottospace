@@ -3,12 +3,13 @@
 
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, KeyDownEvent, MouseButton, SharedString, Stateful, Styled, Window,
-    black, div, point, prelude::*, px, rgb,
+    black, div, point, prelude::*, px,
 };
 use ottospace_core::keys::{self, FilterKey};
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 use crate::scrollbar::Fade;
 
 /// Corner radius of a panel, and of what sits inside one.
@@ -27,7 +28,7 @@ pub fn shadow() -> Vec<BoxShadow> {
 }
 
 /// A floating panel: raised, rounded, bordered in `border`, with the shared shadow.
-pub fn panel(border: u32) -> Div {
+pub fn panel(border: theme::Token) -> Div {
     div().rounded(px(RADIUS)).bg(rgb(theme::RAISED)).border_1().border_color(rgb(border)).shadow(shadow())
 }
 

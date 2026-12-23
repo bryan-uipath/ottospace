@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 use gpui::{
     AnyElement, Context, CursorStyle, Div, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
+use crate::look::rgb;
 use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
@@ -466,7 +467,7 @@ fn page_notice(
     detail: String,
     button: Option<impl IntoElement>,
 ) -> Div {
-    let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+    let line = |text: String, color: theme::Token| div().text_sm().text_color(rgb(color)).child(text);
     let detail =
         div().text_xs().font_family(crate::terminal::font_family()).text_color(rgb(theme::MUTED)).child(detail);
     div()
@@ -1086,7 +1087,7 @@ impl Workspace {
             t.said,
             turn,
             verb,
-            t.waiting().map(|(open, more)| (open.since, &open.label, more)),
+            (t.waiting().map(|(open, more)| (open.since, &open.label, more)), t.sleeping().map(|w| (w.at, &w.reason))),
             still,
             chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone()),
             read.count(),
@@ -1972,6 +1973,7 @@ impl Workspace {
             Ask::Offer("offer-resume-cancel") => {
                 drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
             }
+            Ask::Offer("offer-wake") => drop(self.dispatch(Action::TalkWake, Origin::User, window, cx)),
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
@@ -2166,9 +2168,11 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
-            "working": view.working.as_ref().is_some_and(|working| !working.waits),
+            "working": view.working.as_ref().is_some_and(|working| !working.waits && working.wakes.is_none()),
             // Its turn over, a background task runs; never the task's words.
             "waiting": view.working.as_ref().is_some_and(|working| working.waits),
+            // It sleeps until its own wake; never why.
+            "asleep": view.working.as_ref().is_some_and(|working| working.wakes.is_some()),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.

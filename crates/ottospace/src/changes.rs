@@ -6,11 +6,12 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, short_path, trees};
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
 
+use crate::look::{hex, rgb};
 use crate::{Mark, Workspace, cut_text, now_ms, rect, sidebar_row};
 
 /// How long `git status` may take, and how much of what it says is read.
@@ -433,8 +434,8 @@ fn folder_row(name: String, depth: usize) -> gpui::Div {
 /// A file's icon colour: its status's; a rename violet (the city's blue is a modification's), untracked its own.
 fn tint(area: Area, status: Status) -> u32 {
     match (area, status) {
-        (Area::Untracked, _) => theme::COMPOSE,
-        (_, Status::Renamed) => theme::VISUAL,
+        (Area::Untracked, _) => hex(theme::COMPOSE),
+        (_, Status::Renamed) => hex(theme::VISUAL),
         _ => status.colour(),
     }
 }

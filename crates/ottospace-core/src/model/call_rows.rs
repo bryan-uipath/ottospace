@@ -119,6 +119,7 @@ fn stands(state: State) -> &'static str {
     match state.group() {
         Some(Group::Captured) => "not started",
         Some(Group::Running) => "running",
+        Some(Group::Sleeping) => "sleeping",
         Some(Group::NeedsYou) => "needs you",
         Some(Group::OnHold) => "on hold",
         Some(Group::Done) | None => "done",

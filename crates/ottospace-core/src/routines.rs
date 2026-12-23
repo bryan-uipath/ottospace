@@ -953,13 +953,13 @@ mod tests {
         assert!(told.contains(REPORT_CSS) && REPORT_CSS.contains("--bg:#09090b"), "{told}");
         assert!(REPORT_CSS.starts_with(REPORT_MARK), "a report in it is drawn clear");
         // Its colours are the UI's (`theme`): a change there changes reports too.
-        use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, PICK, SNEAK, TEXT, notice};
+        use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, PICK, SNEAK, TEXT, Theme, notice};
         let (info_bg, info) = notice(crate::notice::Level::Info);
         for (var, colour) in [("bg", BACKGROUND), ("line", BORDER), ("fg", TEXT), ("muted", MUTED), ("err", ERROR)]
             .into_iter()
             .chain([("ok", PICK), ("warn", SNEAK), ("info", info), ("info-bg", info_bg), ("link", info)])
         {
-            assert!(REPORT_CSS.contains(&format!("--{var}:#{colour:06x}")), "--{var}");
+            assert!(REPORT_CSS.contains(&format!("--{var}:#{:06x}", Theme::DARK.hex(colour))), "--{var}");
         }
         assert!(told.ends_with("Made up."), "the routine's body still comes last");
     }

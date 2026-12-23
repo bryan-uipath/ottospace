@@ -426,6 +426,9 @@ pub struct Working {
     pub tokens: Option<String>,
     /// No turn runs: it waits on a background task (`Transcript::waiting`). Still, nothing to stop.
     pub waits: bool,
+    /// No turn runs: it sleeps, and wakes itself then (ms since 1970; the page counts down).
+    /// `label` is why. Its Wake now is `TalkWake`.
+    pub wakes: Option<u64>,
 }
 
 /// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
@@ -512,6 +515,7 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
         waits: false,
+        wakes: None,
     });
     // The agent's own wait, not a sub-agent's drilled into.
     let waiting = t.waiting().filter(|_| look.drilled.is_none()).map(|(open, more)| Working {
@@ -519,8 +523,16 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         elapsed_ms: look.now.saturating_sub(open.since),
         tokens: None,
         waits: true,
+        wakes: None,
     });
-    let working = turn.or(waiting);
+    let asleep = t.sleeping().filter(|_| look.drilled.is_none()).map(|wake| Working {
+        label: wake.reason.clone(),
+        elapsed_ms: 0,
+        tokens: None,
+        waits: false,
+        wakes: Some(wake.at),
+    });
+    let working = turn.or(waiting).or(asleep);
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
     // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
@@ -854,7 +866,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
                 name: to.name.clone(),
                 on: id.is_some_and(|id| m.handover_own(id, &to.key)),
                 next: id.and_then(|id| m.handing(id)).is_some_and(|handing| handing.to.key == to.key),
-                colour: to.colour.map(|colour| format!("#{:06x}", crate::theme::identity(Some(colour)))),
+                colour: to.colour.map(|colour| css(crate::theme::identity(Some(colour)))),
                 handover: true,
             }
         }),
@@ -1241,10 +1253,15 @@ impl RowAct {
     }
 }
 
+/// `token` as the page reads it, `#rrggbb`.
+fn css(token: crate::theme::Token) -> String {
+    format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
+}
+
 /// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
 fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
     let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
-    format!("#{:06x}", crate::theme::identity(colour))
+    css(crate::theme::identity(colour))
 }
 
 /// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
@@ -1313,7 +1330,7 @@ pub fn from_session(name: &str) -> String {
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
 fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
     let who = from_session(name.text());
-    let colour = format!("#{:06x}", crate::theme::identity(None));
+    let colour = css(crate::theme::identity(None));
     MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
 }
 
@@ -1538,7 +1555,7 @@ pub struct Mentions {
 /// The shown composer's `@` dropdown as the page draws it.
 pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
     let menu = m.mention_menu()?;
-    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let colour = |name: &str| m.mention_colour(name).map(|c| css(crate::theme::identity(Some(c))));
     let rows = menu.rows.iter().map(|row| MenuRow {
         name: format!("@{}", row.name),
         on: false,
@@ -2663,6 +2680,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             };
             Ok(Ask::Brief(act))
         }
+        Some("offer") if value["do"] == "wake" => match view.working.as_ref().is_some_and(|w| w.wakes.is_some()) {
+            true => Ok(Ask::Offer("offer-wake")),
+            false => Err("not asleep".into()),
+        },
         Some("offer") => {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
@@ -2864,7 +2885,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let head = view.head.as_ref();
             let known = |name: &str| {
                 if let Some(talk) = name.strip_prefix("talk:") {
-                    let footed = foot.is_some_and(|foot| foot_control(foot, talk));
+                    let wakes = talk == "offer-wake" && view.working.as_ref().is_some_and(|w| w.wakes.is_some());
+                    let footed = wakes || foot.is_some_and(|foot| foot_control(foot, talk));
                     let headed = head.is_some_and(|head| head_control(head, talk));
                     let carded = view.card.as_ref().is_some_and(|card| card_control(card, talk))
                         || view.ask.as_ref().is_some_and(|ask| ask_control(ask, talk));
@@ -3470,6 +3492,29 @@ mod tests {
         assert_eq!(view(&t, &drilled).working, None, "a sub-agent's view does not say its parent's wait");
         t.fold(ended("a"), 51_000);
         assert_eq!(shown(&t), (None, true));
+    }
+
+    /// An agent asleep: when it wakes and why, in place of how long ago it spoke; Wake now is offered
+    /// only then.
+    #[test]
+    fn a_sleeping_agents_line_says_when_it_wakes_and_why() {
+        let mut t = transcript();
+        t.started(false);
+        t.fold(Event::TurnStarted, 1_000);
+        let wakes = |at| Event::Wakes { slot: "wakeup".into(), at, reason: Text::new("checking\nthe CI run") };
+        t.fold(wakes(500_000), 2_000);
+        t.fold(wakes(900_000), 2_000);
+        t.fold(Event::TurnFinished { outcome: transcript::Outcome::Completed }, 3_000);
+        let never = |_| false;
+        let shown = |t: &Transcript| view(t, &look(&never, &never));
+        let asleep = shown(&t);
+        let line = asleep.working.as_ref().map(|w| (w.label.as_str(), w.wakes, w.waits));
+        assert_eq!((line, asleep.said), (Some(("checking the CI run", Some(900_000), false)), None), "the last set");
+        let mut drilled = look(&never, &never);
+        drilled.drilled = Some("a");
+        assert_eq!(view(&t, &drilled).working, None);
+        t.fold(Event::WakeOver { slot: Some("wakeup".into()) }, 4_000);
+        assert!(shown(&t).working.is_none() && shown(&t).said.is_some());
     }
 
     #[test]

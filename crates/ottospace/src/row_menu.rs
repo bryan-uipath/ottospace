@@ -2,12 +2,13 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb, svg};
+use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::row_menu::{Item, MenuOf, crumb_key, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, rect, status_bar};
 
 thread_local! {
