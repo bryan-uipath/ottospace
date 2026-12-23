@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::marks::{self, Extra, PaneRecord, RecordKind, TabRecord, Target};
+use crate::model::kept_comments::{SavedComment, SavedReply, readable};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
 use crate::sidebar;
 use crate::talk::{self, Talk};
@@ -28,6 +29,9 @@ const MAX_FOLDED: usize = 256;
 
 /// Why a client's request does nothing: Start Fresh, or an app a restored pane names.
 pub const USERS_ALONE: &str = "only the user starts fresh or opens a restored pane's app";
+
+/// Why no one else says the file is written.
+pub const SHELLS_ALONE: &str = "only ottospace writes the layout";
 
 /// `layout.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +74,9 @@ pub struct Layout {
     /// Each code city's camera the user moved, by its checkout (`code_city`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cameras: Vec<SavedCamera>,
+    /// The last comment's number: an agent may still answer one by it, so none is given twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_comment: Option<u32>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -135,6 +142,11 @@ pub struct SavedSpace {
     /// and in an older file: then the row says (`Workbooks::arrange`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
+    /// Its comments on files and diffs, and its answers to a pull request's threads not posted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    pub comments: Vec<SavedComment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    pub replies: Vec<SavedReply>,
 }
 
 /// The right drawer. Its conversation is shown, to go on with; agents that ran are in `running`.
@@ -439,6 +451,7 @@ impl Model {
             let kept = self.canvases.get(&space.of);
             let canvas = kept.map(|(cam, _)| [cam.scale, cam.center[0], cam.center[1]]);
             let canvas_tiles = kept.map(|(_, tabs)| tabs.len());
+            let (comments, replies) = self.saved_comments(&space.of);
             let saved = SavedSpace {
                 kind: kind.into(),
                 task,
@@ -453,6 +466,8 @@ impl Model {
                 canvas_tiles,
                 from_task: space.of.task().map(|_| space.from_task),
                 order,
+                comments,
+                replies,
             };
             Some((space.of.clone(), space.last, saved))
         };
@@ -617,6 +632,7 @@ impl Model {
             agents_folded,
             fill,
             cameras,
+            last_comment: Some(self.next_comment).filter(|last| *last > 0),
             extra,
         };
         // What is written always reads back: the last histories go first, then the last tabs.
@@ -624,7 +640,15 @@ impl Model {
             let held = layout.tabs.iter_mut().flat_map(|saved| saved.tab.panes.iter_mut()).rev();
             match held.into_iter().find(|pane| pane.extra.contains_key("history")) {
                 Some(pane) => drop(pane.extra.remove("history")),
-                None => drop(layout.tabs.pop()),
+                None => {
+                    // Comments alone are over it: the last go.
+                    if layout.tabs.pop().is_none() {
+                        let held = layout.spaces.iter_mut().rfind(|space| !space.comments.is_empty());
+                        if held.is_none_or(|space| space.comments.pop().is_none()) {
+                            break;
+                        }
+                    }
+                }
             }
         }
         layout.selected = layout.selected.filter(|at| *at < layout.tabs.len());
@@ -803,7 +827,9 @@ impl Model {
         for space in &mut self.spaces {
             space.last = None;
         }
+        self.next_comment = layout.last_comment.unwrap_or(0).min(u32::MAX - 1);
         for (of, saved) in owners.iter().zip(&layout.spaces) {
+            self.restore_comments(of, &saved.comments, &saved.replies);
             let live = |id: &TaskId| self.tasks.live(*id).is_some();
             let joined: Vec<TaskId> = saved.tasks.iter().copied().filter(live).collect();
             // Its canvas's camera, over its tabs as restored if as many were kept over (a tab id
@@ -1072,6 +1098,62 @@ mod tests {
     }
 
     /// A tile the user placed zoomed out (`zoom_out`) is kept with its tab, and comes back.
+    #[test]
+    fn a_workspaces_comments_come_back_with_it_and_a_quit_asks_of_none_kept() {
+        use crate::model::pr_comments::Of;
+        use crate::model::pr_post::{Reply, Spot};
+        use crate::model::threads::Audience;
+        use crate::pr_threads::Side;
+        let mut m = workspace();
+        m.update(Action::SelectTab { index: 0 });
+        let space = m.space().clone();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let place = m.comment_place(m.focused.unwrap_or_default()).unwrap();
+        let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abc".into() };
+        let spot = Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]) };
+        let one = |id: u32, to, said: &[&str]| crate::model::diff_comments::DiffComment {
+            id,
+            rows: [2, 3],
+            to,
+            said: said.iter().map(|said| said.to_string()).collect(),
+            quote: vec!["+x".into(), " y".into()],
+            lines: Some([3, 4]),
+            ..place.clone()
+        };
+        let mut sent = one(4, Audience::Agent, &["why?", "so", "and this"]);
+        (sent.sent, sent.agents, sent.asked) = (2, vec![1], Some(1));
+        let posted =
+            crate::model::diff_comments::DiffComment { spot: Some(spot), ..one(6, Audience::Pr, &["for all"]) };
+        m.diff_comments = vec![sent, one(5, Audience::Me, &["mine"]), posted];
+        m.pr_replies = vec![Reply { space: space.clone(), ..Reply::new(of, "a.rs", "T", "yes") }];
+        m.next_comment = 8;
+        assert!(m.layout_moved());
+        let asks = |m: &Model| m.unsent().iter().any(|row| row.kind == crate::model::quit::Kind::Comments);
+        assert!(asks(&m), "the file is not written");
+        m.update(Action::LayoutSaved { on: true }.sent_by(Origin::System));
+        assert!(!asks(&m));
+        let text = write(&m.layout_file(&[], &[], 0));
+        let (back, _) = restored(&m, parse(&text).unwrap(), &[], false);
+        assert_eq!((&back.diff_comments, &back.pr_replies), (&m.diff_comments, &m.pr_replies));
+        assert_eq!(back.next_comment, 8, "no number is given twice");
+        assert_eq!(back.comment_unanswerable(1, 4, "done"), None);
+        // Start Fresh: nothing keeps them.
+        m.update(Action::StartFresh);
+        assert!(asks(&m));
+        // What this build could not have written, or cannot read, is left out; the layout stands.
+        for (from, to) in [
+            (r#""slug": "o/notes""#, r#""slug": "--web/x""#),
+            (r#""to": "agent""#, r#""to": "me""#),
+            (r#""sent": 2"#, r#""sent": 9"#),
+            (r#""sent": 2"#, r#""sent": "two""#),
+        ] {
+            let file = parse(&text.replace(from, to)).unwrap();
+            assert!(text.contains(from), "{from}");
+            let (back, _) = restored(&m, file, &[], false);
+            assert!(back.diff_comments.len() < 3 && back.tabs.len() == m.tabs.len(), "{to}");
+        }
+    }
+
     #[test]
     fn a_placed_tile_is_kept_with_its_tab() {
         let mut m = workspace();

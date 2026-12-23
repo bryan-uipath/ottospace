@@ -571,7 +571,7 @@ impl Model {
     }
 
     /// A comment with no rows or words yet, on what viewer `pane` shows.
-    pub(super) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
+    pub(crate) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
         let (view, path) = (self.viewers.get(&pane)?, self.file_path(pane)?);
         // The agent reads it by its place in the checkout.
         let file = std::path::Path::new(&path);

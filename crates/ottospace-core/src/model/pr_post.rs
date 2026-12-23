@@ -18,7 +18,7 @@ pub const USERS_ALONE: &str = "only the user submits a review";
 pub const SHELLS_ALONE: &str = "only ottospace posts a review";
 
 /// Where a comment is on a pull request's diff.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Spot {
     pub of: Of,
     /// The file, from the repository's top.

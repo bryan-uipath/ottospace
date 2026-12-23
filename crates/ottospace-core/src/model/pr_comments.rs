@@ -11,7 +11,7 @@ use crate::pr_threads::Thread;
 pub const SHELLS_ALONE: &str = "only ottospace reads a pull request's threads";
 
 /// A pull request at the commit a viewer's diff of it ends at.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Of {
     /// The checkout the diff is read in.
     pub root: String,

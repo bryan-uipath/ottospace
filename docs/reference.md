@@ -1074,6 +1074,9 @@ written a second after a change and at quit, readable by you alone.
   secret of another shape is kept as printed. The program
   itself did not survive. The grey lines are kept once: a start in which you typed nothing there
   keeps them as they were; one in which you did adds what it printed below a second divider.
+- **Comments** on files and diffs come back with their workspace, sent or not, with the agent's answers and yours to a
+  pull request's threads not posted, each on its lines where they are now (`outdated` if they are gone). Quitting asks
+  of none of them. A session's that is no task's is not kept: that one it asks of. Start Fresh forgets them.
 - **The Settings tab** (Open Settings) is kept as a mark on its pane, never as a command and with
   none of its screen. It comes back running your editor on `settings.json` again, built as ⌘,
   builds it from `$VISUAL` or `$EDITOR` now; ⌘, brings it forward. An editor that is gone exits
@@ -1426,7 +1429,7 @@ says so.
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field under its rows (↵ keeps it, no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
-  and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, in memory.
+  and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** a bigger box and back), **⇥** says who sees it
   (**Agent**, or **Only me**: never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
@@ -1435,7 +1438,7 @@ says so.
   box, sent once its task is added; that task's agent answers in each comment, under your words, by the
   number its message gives: `comment_reply`) and **×** (discards them; **Undo** brings them back for a few seconds). Each moves with its
   lines as you edit (its lines all deleted: `outdated`, until undone). A reload finds each
-  again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones are
+  again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones the layout does not keep are
   a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
   box they are its draft, and in `compose` as any box text is.
   With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and

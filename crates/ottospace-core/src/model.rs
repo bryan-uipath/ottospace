@@ -1499,6 +1499,10 @@ pub enum Action {
         id: TaskId,
         text: String,
     },
+    /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
+    LayoutSaved {
+        on: bool,
+    },
     /// Task `task`'s agent answers `comment` in its thread (`comment_reply`, checked by
     /// `Model::comment_unanswerable`). Only a client's, with the task's pass.
     CommentReply {
@@ -4282,6 +4286,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5124,6 +5129,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -6423,6 +6429,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+pub mod kept_comments;
 mod later_start;
 pub mod local_access;
 mod memory;
@@ -7094,6 +7101,8 @@ pub struct Model {
     /// False after Start Fresh: no change is told to the shell.
     #[serde(skip)]
     pub(crate) layout_kept: bool,
+    /// The shell writes that file (`Action::LayoutSaved`).
+    pub(crate) layout_saved: bool,
     /// The meeting timeline. Not in the state: its text is other people's (`calendar_snapshot`).
     #[serde(skip)]
     pub calendar: Calendar,
@@ -7509,6 +7518,7 @@ impl Default for Model {
             next_tab: 0,
             layout_seen: None,
             layout_kept: true,
+            layout_saved: false,
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
@@ -7733,6 +7743,7 @@ impl Model {
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -9691,6 +9702,7 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
@@ -17382,6 +17394,7 @@ mod tests {
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
+        Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -18051,6 +18064,7 @@ mod tests {
             },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -19451,6 +19465,7 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -30043,6 +30058,7 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

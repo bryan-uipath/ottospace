@@ -184,12 +184,12 @@ impl Model {
         }
         // A workspace's comments: one row, by its name.
         let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
-        // The user's own too: nothing else keeps them.
+        // The user's own too. Not those the layout's file keeps.
         let unsent =
             |c: &&super::diff_comments::DiffComment| c.waits() || c.for_pr() || c.to == super::threads::Audience::Me;
         let own = self.diff_comments.iter().filter(unsent).map(|c| &c.space);
         for space in own.chain(self.pr_replies.iter().map(|reply| &reply.space)) {
-            if !spaces.contains(&space) {
+            if !spaces.contains(&space) && !self.comments_kept(space) {
                 spaces.push(space);
             }
         }

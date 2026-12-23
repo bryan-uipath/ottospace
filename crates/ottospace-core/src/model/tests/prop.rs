@@ -1855,6 +1855,7 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::LayoutSaved { on: g.rng.coin() },
     |g| Action::CommentReply {
         task: g.task(),
         comment: g.rng.below(6) as u32,

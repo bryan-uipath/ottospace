@@ -25,6 +25,8 @@ pub struct Kept {
     /// The text last read or written: the same text is not written again.
     stored: String,
     pending: Option<Receiver<io::Result<String>>>,
+    /// What the core was last told (`Action::LayoutSaved`).
+    said: Option<bool>,
     /// What was wrong with the file at start.
     pub notice: Option<String>,
     /// Why it could not be written, until a write succeeds.
@@ -96,6 +98,15 @@ impl Workspace {
         restored
     }
 
+    /// The core is told whether the file is written: what it keeps is not asked about at a quit.
+    fn say_layout_saved(&mut self) {
+        let on = self.kept_layout.writing && self.kept_layout.unsaved.is_none();
+        if self.kept_layout.said != Some(on) {
+            self.kept_layout.said = Some(on);
+            self.model.update(Action::LayoutSaved { on }.sent_by(Origin::System));
+        }
+    }
+
     /// The file does not read: it goes aside, and this run starts empty.
     fn layout_unread(&mut self, why: String) -> bool {
         self.kept_layout.notice = Some(match config::layout_aside(Some("bad")) {
@@ -119,6 +130,7 @@ impl Workspace {
     /// and text change with no action, so the quit reads them again.
     pub(crate) fn store_layout(&mut self, quitting: bool) {
         self.kept_layout.finish(quitting);
+        self.say_layout_saved();
         let due = self.kept_layout.next_write().is_some_and(|at| at <= Instant::now());
         if !self.kept_layout.writing || !(due || quitting) {
             return;

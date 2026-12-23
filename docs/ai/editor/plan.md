@@ -24,6 +24,8 @@ read and posted, with back-and-forth navigation.
   who sees it and its state sit at the right of its first line, its actions on the reply's row.
 - **The agent answers** in the comment (`comment_reply`, by the number its message gives), only the task's it was
   last sent to, never closing it. No notice: its turn's end is one already.
+- **Kept** in `layout.json`, with their workspace: they live and go as it does. A number is never given twice, so an
+  agent's late answer cannot reach another comment.
 - **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
   back, and pressed twice would change what others see.
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
