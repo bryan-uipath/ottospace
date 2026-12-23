@@ -402,6 +402,7 @@ mod tests {
                 added: 2,
                 removed: 1,
                 cut: false,
+                gone: false,
                 folds: vec![],
             };
             let path = format!("{ROOT}/src/{name}");

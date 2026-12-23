@@ -1275,6 +1275,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     }
     conn.send(&start(Some(work.clone())));
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    conn.until(|m| matches!(m, ToMain::Landed { branch, .. } if branch == "ottospace/fix-the-thing"), 10);
 
     let made = w.work.join(".ottospace/worktrees/fix-the-thing");
     assert_eq!(git(&made, &["rev-parse", "HEAD"]), head, "its changes are not committed there");

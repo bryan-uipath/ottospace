@@ -2100,12 +2100,11 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// Why Chromium does not run, and whether starting the app again may help. None while it runs,
-        /// and in a test run that starts none, whose conversations are still drawn natively.
+        /// Why Chromium does not run, and whether starting the app again may help. None while it runs.
         pub(crate) fn off(&self) -> Option<(&'static str, bool)> {
             match self {
-                Pages::Off(why) if *why != TEST_RUN => Some((why, *why != NO_FRAMEWORK)),
-                _ => None,
+                Pages::Off(why) => Some((why, ![TEST_RUN, NO_FRAMEWORK].contains(why))),
+                Pages::Idle | Pages::Running(_) => None,
             }
         }
 
