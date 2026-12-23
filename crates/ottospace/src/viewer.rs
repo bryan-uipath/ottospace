@@ -2278,7 +2278,8 @@ impl Workspace {
                 "syntax": colours.as_ref().map(|colours| colours.lang().grammar().name),
                 "marked_rect": marked(id),
                 "styled": std::env::var_os("OTTOSPACE_E2E").map(|_| view.styled.borrow().clone()),
-                "numbers": std::env::var_os("OTTOSPACE_E2E").map(|_| view.numbers.borrow().clone()),
+                "numbers": (std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id))
+                    .then(|| view.numbers.borrow().clone()),
             }),
             _ => serde_json::Value::Null,
         };

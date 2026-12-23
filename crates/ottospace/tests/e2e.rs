@@ -26943,7 +26943,7 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
 }
 
 /// `editor.relative_numbers`: lines numbered from the caret's, which keeps its own; each move counts
-/// again, and a diff or the setting off numbers lines as they are.
+/// again, and the setting off numbers lines as they are; none said of a viewer not on show.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_viewers_lines_are_numbered_from_the_carets_by_the_setting() {
@@ -26959,6 +26959,8 @@ fn a_viewers_lines_are_numbered_from_the_carets_by_the_setting() {
     otto.wait_for("their own numbers", |o| {
         (numbers(&o.drawn()) == json!([[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]])).then_some(())
     });
+    otto.call(json!({"cmd": "new_tab"}));
+    assert_eq!(numbers(&otto.drawn()), Value::Null);
 }
 
 /// The editor: letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
