@@ -55,7 +55,7 @@ Agent ── Task?           (a live session: a task's, or none's)
 | `agent` | string or null | Its `@agent` tag, as typed |
 | `runner` | string or null | `claude`, `codex`: who runs or would run it |
 | `doing` | string or null | What its agent does now: the call it waits on, `Working`, or null while no turn runs |
-| `card` | number or null | The ticket of the card it waits on |
+| `card` | number or null | The ticket of the card its own agent waits on (a member's: `cards`, by `host`) |
 | `needs` | bool | A needs line shows: its words are in its Brief |
 
 Writes:
@@ -118,6 +118,7 @@ named by its task, and its `ticket` says which ask.
 | Field | Type | Meaning |
 |---|---|---|
 | `task` | number | Its task, and the card's id in paths |
+| `host` | number | The task it shows under: `task`, or the one `task` is a member of (`docs/ai/agents-call.md`) |
 | `ticket` | number | Which ask of its agent's run this is |
 | `run` | number | Which run of its agent asked it: a restarted agent counts its tickets again. An answer names both |
 | `title` | string | Its task's title |

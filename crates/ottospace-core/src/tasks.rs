@@ -508,6 +508,10 @@ pub struct Task {
     /// the last step (`Model::settle_asks`): it needs the user whatever its agent does.
     #[serde(skip)]
     pub asks: bool,
+    /// What its members ask or do, as of the last step (`Model::settle_calls`): shown over its own
+    /// agent's `state`. `None`: none does.
+    #[serde(skip)]
+    pub call: Option<State>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -684,7 +688,7 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, ..self.clone() }
+        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, call: None, ..self.clone() }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -808,6 +812,12 @@ impl Task {
         !self.dismissed && !matches!(self.state, State::Done | State::Cleaned)
     }
 
+    /// Its state as shown: its call's (`call`) while open, not on hold or snoozed for a time, else its own.
+    pub fn shown(&self) -> State {
+        let open = self.undone() && self.state != State::Parked && self.snoozed_until().is_none();
+        self.call.filter(|_| open).unwrap_or(self.state)
+    }
+
     /// The folder its captures are in, inside the materials folder. `None`: it has none.
     pub fn materials_dir(&self) -> Option<&str> {
         let note = || self.note.as_deref().filter(|dir| own_dir(self.id, dir));
@@ -816,7 +826,7 @@ impl Task {
 
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
-        let group = self.state.group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
+        let group = self.shown().group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
         Some(if self.asks && self.undone() { Group::NeedsYou } else { group })
     }
 
@@ -1017,6 +1027,11 @@ impl Tasks {
         self.live(self.host(id)).and_then(|_| self.get(id)).filter(|task| !task.dismissed)
     }
 
+    /// Open, and so is the task it shows as.
+    pub fn open(&self, id: TaskId) -> bool {
+        [id, self.host(id)].into_iter().all(|id| self.there(id).is_some_and(Task::undone))
+    }
+
     /// The task `id` shows as: the one whose call it is in, else itself.
     pub fn host(&self, id: TaskId) -> TaskId {
         self.get(id).and_then(|task| task.member_of).unwrap_or(id)
@@ -1127,6 +1142,7 @@ impl Tasks {
             drafts: Vec::new(),
             to_answer: Default::default(),
             asks: false,
+            call: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1817,6 +1833,7 @@ mod tests {
             drafts: Vec::new(),
             to_answer: Default::default(),
             asks: false,
+            call: None,
             images: Vec::new(),
             created: None,
             session: None,

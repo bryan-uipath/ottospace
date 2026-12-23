@@ -718,7 +718,7 @@ impl Workspace {
                     rows.push(hint("No tasks on it."));
                 }
                 for task in tasks {
-                    let group = task.state.group().map_or("", |g| g.title());
+                    let group = task.shown().group().map_or("", |g| g.title());
                     let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
                     let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
