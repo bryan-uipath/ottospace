@@ -492,9 +492,6 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
         .child(text)
 }
 
-/// How wide a notice's coloured edge is, in points.
-const NOTICE_EDGE: f32 = 3.;
-
 /// A notice's line (a toast card's): a neutral card, its left edge and glyph in the level's colour,
 /// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
 /// cross beside the text that could read as the ×.
@@ -510,7 +507,7 @@ pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl 
     };
     // An element has one border colour, so the edge is another over it, as round, its left border alone.
     let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
-    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(NOTICE_EDGE)).border_color(ink);
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(ink);
     div()
         .relative()
         .rounded(px(theme::RADIUS_MD))
