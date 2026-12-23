@@ -19245,11 +19245,10 @@ fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_agent_box_page_keeps_its_workspace_choice() {
-    let Some(bin) = web_bin() else { return };
     let (root, _record, mut env) = native_setup("agent-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(&bin, "agent-box-page", &env);
+    let otto = Otto::launch_with("agent-box-page", &env);
     // A workspace with a pane: an empty one is taken by the task, no choice.
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
