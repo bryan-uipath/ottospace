@@ -1,4 +1,5 @@
-//! File roofs show types and functions in source order, with edits aligned above them.
+//! A near file's roof is a page of its code: its types and functions, top to bottom, as long as their
+//! lines, a nested one indented; its edits in a gutter beside the lines they are at.
 use super::*;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
@@ -209,22 +210,17 @@ fn read(
     }
     let lines = text.lines().count().max(1);
     let mut parts = scopes(rel, &text).unwrap_or_default();
-    if let (Some(base), Some((ancestor, head))) = (base, &revisions) {
-        let rels: Vec<_> = base
-            .from
-            .as_deref()
-            .filter(|s| s.split('/').all(ottospace_core::explorer::listable))
-            .into_iter()
-            .chain([rel])
-            .collect();
-        if let Ok(patch) = crate::viewer::git_patch(
-            top.to_str()?,
-            &["-M", ancestor, head],
-            &rels,
-            crate::viewer::Show { space: true, whole: false },
-        ) {
-            parts.extend(edits(patch, lines));
-        }
+    // The reviewed change's edits, else what is not committed yet.
+    let from = base.as_ref().and_then(|b| b.from.as_deref());
+    let from = from.filter(|s| s.split('/').all(ottospace_core::explorer::listable));
+    let rels: Vec<_> = from.into_iter().chain([rel]).collect();
+    let between = match &revisions {
+        Some((ancestor, head)) => vec!["-M", ancestor.as_str(), head.as_str()],
+        None => vec!["HEAD"],
+    };
+    let show = crate::viewer::Show { space: true, whole: false };
+    if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &between, &rels, show) {
+        parts.extend(edits(patch, lines));
     }
     Some((parts, lines, revisions))
 }
@@ -353,9 +349,10 @@ impl Workspace {
 }
 
 impl Roof {
-    /// What was read of its file. With none (half an edit does not parse) what it showed stays.
+    /// What was read of its file. With no section (half an edit does not parse) what it showed stays.
     fn take(&mut self, parts: Vec<Part>, lines: usize, revisions: Option<(String, String)>) {
-        if parts.is_empty() {
+        let sections = |parts: &[Part]| parts.iter().any(|p| p.hunk.is_none());
+        if !sections(&parts) && sections(&self.parts) {
             return;
         }
         let still = |of: Lines| parts.iter().any(|p| p.hunk.is_none() && p.lines() == of);
@@ -399,6 +396,17 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
         roof.visible.set(Some((camera, v)));
         v
     })
+}
+
+/// The room at each end of a page, a share of it.
+const TOP: f32 = 0.03;
+
+/// How far down a page of `lines` its `line` is (0 to 1), after `headed` of its `sections` began: each
+/// has a row for its name too, all of them half as long as the code.
+fn down(line: usize, headed: usize, lines: usize, sections: usize) -> f32 {
+    let names = if sections == 0 { 0. } else { 0.5 };
+    let headed = names * headed as f32 / sections.max(1) as f32;
+    (line as f32 / lines.max(1) as f32 + headed) / (1. + names)
 }
 
 type Face = [Point<Pixels>; 4];
@@ -452,87 +460,81 @@ pub(super) fn paint(
         let (x, y) = camera.project([p(0, a), block.max[1], p(2, c)])?;
         Some(b.origin + point(b.size.width * x, b.size.height * y))
     };
-    let rows = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.depth + 1).max().unwrap_or(0);
-    let edits = roof.parts.iter().any(|p| p.hunk.is_some());
-    let mut remaining = [0usize; 2];
-    for p in &roof.parts {
-        if p.hunk.is_some() {
-            remaining[usize::from(p.color == theme::PICK)] += 1;
-        }
+    // The page, over the rows of code of a roof worked on; its lit rim left.
+    let face =
+        |[l, r]: [f32; 2], [t, d]: [f32; 2]| Some([project(l, t)?, project(r, t)?, project(r, d)?, project(l, d)?]);
+    if let Some(page) = face([0., 1.], [0., 1.]) {
+        fill_face(&page, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.94 * shown), window);
     }
-    let mut prev = [0.025; 2];
-    let span = project(0., 0.).zip(project(1., 0.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
-    let minimum = remaining.map(|n| (5. / span).min(0.95 / n.max(1) as f32));
+    let edited = roof.parts.iter().any(|p| p.hunk.is_some());
+    let mut remaining = [0usize; 2];
+    for p in roof.parts.iter().filter(|p| p.hunk.is_some()) {
+        remaining[usize::from(p.color == theme::PICK)] += 1;
+    }
+    let mut prev = [TOP; 2];
+    let tall = project(0., 0.).zip(project(0., 1.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
+    let minimum = remaining.map(|n| (5. / tall).min((1. - 2. * TOP) / n.max(1) as f32));
+    let starts: Vec<usize> = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.start).collect();
+    let down = |line: usize, headed: usize| TOP + (1. - 2. * TOP) * down(line, headed, roof.lines, starts.len());
+    let mut section = 0;
     let mut tiles = Vec::new();
 
     for part in &roof.parts {
-        let lane = if part.hunk.is_some() { usize::from(part.color == theme::PICK) } else { part.depth };
-        let x = |n: usize| 0.025 + 0.95 * n as f32 / roof.lines as f32;
-        let y = |n: usize| {
-            if part.hunk.is_some() {
-                0.04 + 0.06 * n as f32
-            } else {
-                let start = if edits { 0.17 } else { 0.04 };
-                start + (0.96 - start) * n as f32 / rows.max(1) as f32
-            }
-        };
-        let (mut l, mut r, t, d) =
-            (x(part.start), x(part.end), y(lane), y(if part.hunk.is_some() { lane + 1 } else { rows }));
-        if part.hunk.is_some() {
+        let (across, along) = if part.hunk.is_some() {
+            let lane = usize::from(part.color == theme::PICK);
+            let headed = |line: usize| starts.partition_point(|s| *s <= line);
+            let (mut t, mut d) = (down(part.start, headed(part.start)), down(part.end, headed(part.end - 1)));
             // Reserve a separate hit area for every edit, even on adjacent lines.
             let min = minimum[lane];
             remaining[lane] -= 1;
-            let limit = 0.975 - remaining[lane] as f32 * min;
-            l = ((l + r - min) * 0.5).min(l).max(prev[lane]).min(limit - min);
-            r = r.max(l + min).min(limit);
-            prev[lane] = r;
-        }
-        let (Some(a), Some(c), Some(e), Some(f)) = (project(l, t), project(r, t), project(r, d), project(l, d)) else {
-            continue;
+            let limit = 1. - TOP - remaining[lane] as f32 * min;
+            t = ((t + d - min) * 0.5).min(t).max(prev[lane]).min(limit - min);
+            d = d.max(t + min).min(limit);
+            prev[lane] = d;
+            ([TOP + 0.03 * lane as f32, TOP + 0.03 * (lane + 1) as f32], [t, d])
+        } else {
+            section += 1;
+            let left = if edited { 0.11 } else { 0.03 } + 0.05 * part.depth as f32;
+            let end = starts.partition_point(|s| *s < part.end);
+            ([left, 0.97 - 0.01 * part.depth as f32], [down(part.start, section - 1), down(part.end, end)])
         };
-        let center = a + (e - a) * 0.5;
-        let width = f32::from(c.x - a.x).abs();
-        let height = f32::from(f.y - a.y).abs();
-        if ((c - a).magnitude() as f32) < 0.1 || ((f - a).magnitude() as f32) < 2. {
+        let Some([a, c, e, f]) = face(across, along) else { continue };
+        let (width, height) = ((c - a).magnitude() as f32, (f - a).magnitude() as f32);
+        if width < 2. || height < 0.5 {
             continue;
         }
-        let tile = Tile { face: [a, c, e, f].map(|p| p + (center - p) * 0.04), lines: part.lines(), hunk: part.hunk };
+        // A gap between sections, never more than a point or two.
+        let gap = (f - a) * (1.5 / height).min(0.12);
+        let tile = Tile { face: [a, c, e - gap, f - gap], lines: part.lines(), hunk: part.hunk };
         let over = place.pointer.is_some_and(|p| tile.contains(p));
-
         let color = Hsla::from(rgb(part.color));
-        // Faint at first, over the rows of code of a roof worked on.
-        fill_face(&tile.face, Hsla::from(rgb(theme::BACKGROUND)).opacity(shown), window);
-        fill_face(
-            &tile.face,
-            color.opacity(
-                if over || (part.hunk.is_none() && roof.selected == Some(tile.lines)) {
-                    0.8
-                } else if part.hunk.is_some() {
-                    0.65
-                } else {
-                    0.32
-                } * shown,
-            ),
-            window,
-        );
-        if height > 17. && width > 23. && b.contains(&center) {
-            let text = if width > part.label.len() as f32 * 6.2 + 5. {
-                part.label.as_str()
-            } else if let Some((_, name)) = part.label.split_once(' ') {
-                name
-            } else {
-                &part.label
-            };
-            let sized = format!("{text}  ·  {}", part.end - part.start);
-            let label = if part.hunk.is_none() && width > sized.len() as f32 * 7. + 6. { &sized } else { text };
-            let line = shape(label, gpui::white().opacity(shown), 12., window);
-            let center = if part.hunk.is_none() && part.depth + 1 < rows {
-                a + (c - a) * 0.5 + (f - a) * (0.5 / (rows - part.depth) as f32)
-            } else {
-                center
-            };
-            if f32::from(line.width) < width - 4. {
-                let _ = line.paint(center - point(line.width * 0.5, px(8.)), px(16.), window, cx);
+        let chosen = over || (part.hunk.is_none() && roof.selected == Some(tile.lines));
+        let share = match part.hunk {
+            _ if chosen => 0.6,
+            Some(_) => 0.85,
+            None => 0.24,
+        };
+        fill_face(&tile.face, color.opacity(share * shown), window);
+        if part.hunk.is_none() {
+            // Its left edge lit, as a line of code begins.
+            let edge = (c - a) * (2. / width);
+            fill_face(&[a, a + edge, f + edge - gap, f - gap], color.opacity(0.9 * shown), window);
+            // Its name on its first row: over what is nested in it.
+            let next = starts.get(section).filter(|s| **s < part.end).map(|s| down(*s, section));
+            let room = next.map_or(height, |next| height * (next - along[0]) / (along[1] - along[0]).max(1e-6));
+            let at = a + (f - a) * (room.min(22.) / 2. / height) + point(px(8.), px(-8.));
+            // None while it fades in, on a roof still seen from the side.
+            if shown >= 1. && room > 13. && b.contains(&at) {
+                let sized = format!("{}  ·  {}", part.label, part.end - part.start);
+                let name = part.label.split_once(' ').map_or(part.label.as_str(), |(_, name)| name);
+                let ink = gpui::white().opacity(0.9);
+                let line = [sized.as_str(), &part.label, name]
+                    .into_iter()
+                    .map(|text| shape(text, ink, 12., window))
+                    .find(|line| f32::from(line.width) < width - 14.);
+                if let Some(line) = line {
+                    let _ = line.paint(at, px(16.), window, cx);
+                }
             }
         }
         tiles.push(tile);
@@ -641,6 +643,20 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Down the page: sections in order, a nested one inside its own, under its name's row; all in it.
+    #[test]
+    fn a_page_goes_down_as_its_code_does() {
+        // `impl A` (0 to 5) holding `fn go` (1 to 4), then `fn next` (5 to 6).
+        let (outer, inner, next) = (
+            [down(0, 0, 6, 3), down(5, 2, 6, 3)],
+            [down(1, 1, 6, 3), down(4, 2, 6, 3)],
+            [down(5, 2, 6, 3), down(6, 3, 6, 3)],
+        );
+        assert!(outer[0] < inner[0] && inner[0] < inner[1] && inner[1] < outer[1] && outer[1] <= next[0]);
+        assert_eq!((outer[0], next[1]), (0., 1.));
+        assert_eq!(down(3, 0, 6, 0), 0.5);
+    }
 
     /// A file read again after an edit: its new parts; half an edit, which does not parse, keeps the
     /// old ones; a section chosen stays chosen while its lines are still one.

@@ -1,0 +1,34 @@
+# The roof of a file an agent edits as the camera nears it: its rows of code, its own sections fading
+# in over them, then the sections alone, named.
+{"write": "repos/app/src/east.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"write": "repos/app/src/west.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"write": "repos/app/routes/east.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"write": "repos/app/routes/west.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"write": "repos/app/lib/a.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"write": "repos/app/lib/b.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    status: String,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"commit": "repos/app"}
+{"write": "repos/app/src/east.rs", "text": "struct Route {\n    name: String,\n    stops: Vec<Stop>,\n}\n\nimpl Route {\n    fn announce(&self) {\n        for stop in &self.stops {\n            if stop.closed {\n                continue;\n            }\n            broadcast(stop);\n        }\n    }\n\n    fn destination(&self) -> Option<&Stop> {\n        if self.stops.is_empty() {\n            return None;\n        }\n        self.stops.last()\n    }\n}\n\nstruct Stop {\n    name: String,\n    closed: bool,\n}\n\nfn broadcast(stop: &Stop) {\n    println!(\"{}\", stop.name);\n}\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "tidy the routes >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.agents.0.rows.0", "timeout_ms": 30000}
+{"settle": 3000}
+{"shot": "far"}
+{"wheel": {"rect": "city.lit.0"}, "at": [0.5, 0.5], "dy": 1, "as": "user"}
+{"settle": 1800}
+{"wheel": {"rect": "city.lit.0"}, "at": [0.5, 0.5], "dy": 1, "as": "user"}
+{"settle": 1800}
+{"wheel": {"rect": "city.lit.0"}, "at": [0.5, 0.5], "dy": 1, "as": "user"}
+{"settle": 1800}
+{"shot": "fading"}
+{"wheel": {"rect": "city.lit.0"}, "at": [0.5, 0.5], "dy": 2, "as": "user"}
+{"settle": 1800}
+{"shot": "whole"}
+{"wheel": {"rect": "city.lit.0"}, "at": [0.5, 0.5], "dy": 1, "as": "user"}
+{"settle": 1800}
+{"shot": "nearer"}
