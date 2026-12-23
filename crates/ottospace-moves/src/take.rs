@@ -267,6 +267,20 @@ mod tests {
         (scratch, app)
     }
 
+    /// The user's filters run, as in their own `git add`; a job's config starts no program.
+    #[test]
+    fn a_jobs_checkout_is_taken_with_no_filter() {
+        let (_scratch, app) = repo();
+        git(&app, &["config", "filter.up.clean", "tr a-z A-Z"]);
+        git(&app, &["config", "filter.up.required", "true"]);
+        std::fs::write(app.join(".gitattributes"), "*.txt filter=up\n").unwrap();
+        std::fs::write(app.join("b.txt"), "made up\n").unwrap();
+        for (whose, stored) in [(Whose::User, "MADE UP"), (Whose::Job, "made up")] {
+            let work = snapshot(&app, whose).unwrap();
+            assert_eq!(git(&app, &["show", &format!("{}:b.txt", work.commit)]), stored, "{whose:?}");
+        }
+    }
+
     /// The whole checkout goes, and the user's index, branch and files are as they were.
     #[test]
     fn a_snapshot_is_the_checkout_as_it_is_and_changes_nothing_of_it() {
