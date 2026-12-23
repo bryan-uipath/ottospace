@@ -40,6 +40,31 @@ impl Stage {
     }
 }
 
+/// The most moves agents propose in an hour, taken or refused.
+const PROPOSALS_PER_HOUR: usize = 6;
+
+fn within_hour(at: u64, now: u64) -> bool {
+    at.saturating_add(crate::sessions::HOUR_MS) > now
+}
+
+/// A move its task's agent proposes, waiting for the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveAsk {
+    pub task: TaskId,
+    pub to: WorkerId,
+    /// The agent's words: data.
+    pub why: String,
+    /// One more for each newer proposal: a click names the one it was shown.
+    pub revision: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MoveAsks {
+    pub pending: Vec<MoveAsk>,
+    recent: Vec<u64>,
+    revisions: u32,
+}
+
 /// A worker as what a task may go on with: `%atlas`.
 fn as_target(w: &Worker) -> Handover {
     Handover { key: format!("%{}", w.name), tag: String::new(), name: w.name.clone(), colour: None }
@@ -94,24 +119,34 @@ impl Model {
         Ok(self.alias_there(w, &repo).to_string())
     }
 
+    /// `move_fits`, and its agent can hand over now: what *Move* asks. A refusal says why.
+    fn move_ready(&self, id: TaskId, worker: WorkerId) -> Result<String, String> {
+        let alias = self.move_fits(id, worker)?;
+        let subject = Subject::Task(id);
+        let live = self.chat(&subject).is_some_and(|chat| chat.transcript.live);
+        Err(if self.sending.iter().any(|m| m.task == id) {
+            "it is moving already"
+        } else if self.is_ending(&subject) {
+            "its agent is stopping: try again once it has"
+        } else if self.session_away(id) {
+            "its session is open elsewhere: end it there first"
+        } else if self.agent_runs(&subject) && !live {
+            "its agent runs in a terminal: end it first"
+        } else if !live && self.tasks.get(id).is_some_and(|t| t.session.is_some()) {
+            // What it knows is in its session alone: only it can hand that over.
+            "its agent does not run: resume it first, so it can save a handoff"
+        } else {
+            return Ok(alias);
+        }
+        .into())
+    }
+
     /// The user's Move: its agent is asked for a handoff first, at its turn's end. False: it stays, said why.
     pub(crate) fn task_move(&mut self, id: TaskId, worker: WorkerId, effects: &mut Vec<Effect>) -> bool {
         let Some(to) = self.workers.iter().find(|w| w.id == worker).map(as_target) else { return false };
         let subject = Subject::Task(id);
         let live = self.chat(&subject).is_some_and(|chat| chat.transcript.live);
-        let why = match self.move_fits(id, worker) {
-            Err(why) => Some(why),
-            Ok(_) if self.sending.iter().any(|m| m.task == id) => Some("it is moving already".into()),
-            Ok(_) if self.is_ending(&subject) => Some("its agent is stopping: try again once it has".into()),
-            Ok(_) if self.session_away(id) => Some("its session is open elsewhere: end it there first".into()),
-            Ok(_) if self.agent_runs(&subject) && !live => Some("its agent runs in a terminal: end it first".into()),
-            // What it knows is in its session alone: only it can hand that over.
-            Ok(_) if !live && self.tasks.get(id).is_some_and(|t| t.session.is_some()) => {
-                Some("its agent does not run: resume it first, so it can save a handoff".into())
-            }
-            Ok(_) => None,
-        };
-        if let Some(why) = why {
+        if let Err(why) = self.move_ready(id, worker) {
             effects.push(Effect::Notice { text: format!("Not moved to {}: {why}", to.name) });
             return false;
         }
@@ -128,6 +163,70 @@ impl Model {
         }
         self.send_queued(&subject, effects);
         true
+    }
+
+    /// The machine named `name` for a move of `task` its agent proposes, or why it is refused.
+    pub fn move_proposable(&self, task: TaskId, name: &str, why: &str, now: u64) -> Result<WorkerId, String> {
+        if self.move_asks.recent.iter().filter(|at| within_hour(**at, now)).count() >= PROPOSALS_PER_HOUR {
+            return Err(format!("{PROPOSALS_PER_HOUR} proposals in the last hour: wait"));
+        }
+        if crate::capture::plain(why, crate::setting_ask::MAX_WHY).is_empty() {
+            return Err("say why, in one line".into());
+        }
+        let name = name.trim_start_matches('%');
+        let to = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: `machines` lists them"))?.id;
+        if self.handing(task).is_some() {
+            return Err("it is handed over already".into());
+        }
+        self.move_ready(task, to).map(|_| to)
+    }
+
+    /// One a task: a newer one takes its place, the same again changes nothing. A refused one counts too.
+    pub(super) fn move_propose(&mut self, task: TaskId, name: &str, why: &str, now: u64) {
+        let to = self.move_proposable(task, name, why, now);
+        let asks = &mut self.move_asks;
+        asks.recent.retain(|at| within_hour(*at, now));
+        if asks.recent.len() < PROPOSALS_PER_HOUR {
+            asks.recent.push(now);
+        }
+        let Ok(to) = to else { return };
+        let why = crate::capture::plain(why, crate::setting_ask::MAX_WHY);
+        if asks.pending.iter().any(|ask| (ask.task, ask.to, &ask.why) == (task, to, &why)) {
+            return;
+        }
+        asks.revisions = asks.revisions.saturating_add(1);
+        asks.pending.retain(|ask| ask.task != task);
+        asks.pending.push(MoveAsk { task, to, why, revision: asks.revisions });
+    }
+
+    /// The user's click on the card on show: Move is as their own *Move to…*.
+    pub(super) fn move_answer(&mut self, revision: u32, go: bool, effects: &mut Vec<Effect>) {
+        let ask = self.move_asks.pending.iter().find(|ask| ask.revision == revision).cloned();
+        let Some(ask) = ask.filter(|ask| self.foot_on_show(ask.task)) else { return };
+        // One that cannot go now stays, to be answered once it can.
+        if !go || self.task_move(ask.task, ask.to, effects) {
+            self.move_asks.pending.retain(|ask| ask.revision != revision);
+            self.end_snooze(&Subject::Task(ask.task));
+        }
+    }
+
+    /// What task `task`'s agent proposes: the machine's name, and whether it can go now.
+    pub fn move_ask(&self, task: TaskId) -> Option<(&MoveAsk, &str, Result<String, String>)> {
+        let ask = self.move_asks.pending.iter().find(|ask| ask.task == task)?;
+        let to = self.workers.iter().find(|w| w.id == ask.to)?;
+        Some((ask, &to.name, self.move_ready(task, ask.to)))
+    }
+
+    /// A card leaves with its machine, or once its task moves, ends or goes on with another agent; one only
+    /// picked, with nothing sent, may be taken back.
+    pub(super) fn settle_move_asks(&mut self) {
+        let mut asks = std::mem::take(&mut self.move_asks.pending);
+        asks.retain(|ask| {
+            let there = self.movers(ask.task).iter().any(|w| w.id == ask.to);
+            let handed = self.handing(ask.task).is_some_and(|handing| handing.armed || handing.moves());
+            there && !handed && !self.sending.iter().any(|m| m.task == ask.task)
+        });
+        self.move_asks.pending = asks;
     }
 
     fn move_row(&mut self, subject: &Subject, to: &str, stage: MoveStage) {
@@ -629,6 +728,95 @@ mod tests {
         assert!(why(&|w| w.link = Link::Lost { since: 0 }).contains("atlas"));
         let effects = m.update(Action::TaskMove { task: id, to: ATLAS }.sent_by(Origin::Socket));
         assert!(effects.is_empty(), "the user's alone");
+    }
+
+    /// Its agent only proposes: the card waits, the user's Move alone moves it, at the card they were shown.
+    #[test]
+    fn an_agent_proposes_a_move_and_only_the_users_click_moves_it() {
+        let (mut m, two, id) = live();
+        assert_eq!(m.move_proposable(id, "%Atlas", "x", 0), Ok(ATLAS));
+        assert!(m.move_proposable(id, "nope", "x", 0).is_err_and(|why| why.contains("nope")));
+        let propose = |m: &mut Model, why: &str, now| {
+            m.update(
+                Action::MovePropose { task: id, machine: "atlas".into(), why: why.into(), now }.sent_by(Origin::Socket),
+            )
+        };
+        assert!(propose(&mut m, "a long build", 1).is_empty() && rows(&m, &two).is_empty(), "nothing moves");
+        let card = crate::chat_page::foot_rows(&m, &two).pop().expect("a card");
+        assert_eq!((card.asks.of, card.asks.id, card.asks.why.as_str()), ("move", 1, "a long build"));
+        assert!(card.asks.ready && m.tasks.get(id).is_some_and(|t| t.asks), "it needs the user");
+        let answer = |m: &mut Model, revision, go, by| m.update(Action::MoveAnswer { revision, go }.sent_by(by));
+        assert!(!asked(&answer(&mut m, 1, true, Origin::Socket)), "never an agent's");
+        propose(&mut m, "and a quieter Mac", 2);
+        assert!(!asked(&answer(&mut m, 1, true, Origin::User)), "a newer one took its place");
+        answer(&mut m, 2, false, Origin::User);
+        assert!(m.move_ask(id).is_none() && rows(&m, &two).is_empty(), "stays");
+        propose(&mut m, "again", 3);
+        m.workers[0].moves = false;
+        assert!(crate::chat_page::foot_rows(&m, &two).pop().is_some_and(|c| !c.asks.ready), "dimmed, saying why");
+        answer(&mut m, 3, true, Origin::User);
+        assert!(m.move_ask(id).is_some(), "refused, it waits");
+        m.workers[0].moves = true;
+        assert!(asked(&answer(&mut m, 3, true, Origin::User)));
+        assert_eq!(rows(&m, &two), [MoveStage::Asking]);
+        assert!(m.move_ask(id).is_none() && m.move_proposable(id, "atlas", "x", 4).is_err());
+        let (mut m, _, id) = live();
+        for n in 0..9 {
+            // A refused one counts too.
+            let machine = if n % 2 == 0 { "atlas" } else { "nope" }.to_string();
+            m.update(Action::MovePropose { task: id, machine, why: n.to_string(), now: n });
+        }
+        assert_eq!(m.move_ask(id).map(|(ask, ..)| ask.revision), Some(3), "six an hour");
+        assert!(m.move_proposable(id, "atlas", "x", 9).is_err_and(|why| why.contains("hour")));
+    }
+
+    /// The card says what a click would: its agent gone or in a terminal, no Move. An answer ends a snooze, and
+    /// an agent only picked, then taken back, leaves the card.
+    #[test]
+    fn a_proposed_moves_card_offers_only_what_can_go() {
+        let propose = |m: &mut Model, id, why: &str| {
+            m.update(Action::MovePropose { task: id, machine: "atlas".into(), why: why.into(), now: 1 });
+        };
+        let (mut m, two, id) = live();
+        assert!(m.move_proposable(id, "atlas", " ", 1).is_err_and(|why| why.contains("why")));
+        propose(&mut m, id, "a long build");
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.session = Some(of_session());
+        }
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let card = crate::chat_page::foot_rows(&m, &two).pop().expect("a card");
+        assert!(!card.asks.ready && card.asks.advice.contains("resume it first"), "{card:?}");
+        assert!(m.tasks.get(id).is_some_and(|t| !t.asks));
+        assert!(m.move_proposable(id, "atlas", "x", 1).is_err_and(|why| why.contains("resume it first")));
+        let (mut m, two, id) = live();
+        propose(&mut m, id, "a long build");
+        let to = Handover { key: "bob".into(), tag: String::new(), name: "bob".into(), colour: None };
+        m.handing.push(Handing { task: id, to, armed: false, from: 0, asked: None, again: false });
+        m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        m.handing.clear();
+        assert!(m.move_ask(id).is_some(), "only picked");
+        m.update(Action::TaskSnooze { id, until: 99 }.sent_by(Origin::User));
+        let snoozed = |m: &Model| m.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some());
+        assert!(snoozed(&m));
+        m.update(Action::TaskTalk { id });
+        let revision = m.move_ask(id).unwrap().0.revision;
+        m.update(Action::MoveAnswer { revision, go: false }.sent_by(Origin::User));
+        assert!(!snoozed(&m) && m.move_ask(id).is_none() && rows(&m, &two).is_empty());
+    }
+
+    /// Another task's move ends, so this one's card can go: it needs the user in the same step.
+    #[test]
+    fn a_card_is_the_users_as_soon_as_its_machine_is_free() {
+        let (mut m, _, id) = live();
+        let other = m.tasks.all().map(|t| t.id).find(|t| *t != id).unwrap();
+        let (name, alias) = ("atlas".into(), "app".into());
+        m.sending.push(Sending { task: other, worker: ATLAS, name, alias, stage: Stage::Sending });
+        m.move_asks.pending.push(MoveAsk { task: id, to: ATLAS, why: "x".into(), revision: 1 });
+        m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        assert!(m.tasks.get(id).is_some_and(|t| !t.asks), "another is moving there");
+        m.tasks.set_state(other, State::Done);
+        m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
+        assert!(m.tasks.get(id).is_some_and(|t| t.asks));
     }
 
     /// Each machine in the task's menu and its conversation's: one that cannot take it greyed, saying why.

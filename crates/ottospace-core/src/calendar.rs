@@ -258,7 +258,7 @@ fn rule_for<'a>(title: &str, rules: &'a [ColorRule]) -> Option<&'a ColorRule> {
 /// How an entry is drawn: its colour, how strongly (0 to 1), and the colour's name for the state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
-    pub color: u32,
+    pub color: crate::theme::Token,
     pub alpha: f32,
     pub name: &'static str,
 }

@@ -909,8 +909,12 @@ impl Model {
         }
         // Put away, it is never in front: still the one shown while the user is in its pane, its agent
         // gone, so its composer can resume it. Left, the next one takes neither its keys nor a pane.
+        // Nor does another's step (a tab opened beside it) close it while the user types in it.
+        let typed = origin != Origin::User && self.talk.as_ref().is_some_and(|talk| talk.keys);
         let left = match self.away_talk() {
-            Some(s) if !self.is_ending(s) && self.focused.is_some() && self.focused == self.talk_pane(s) => return,
+            Some(s) if !self.is_ending(s) && (typed || self.focused.is_some() && self.focused == self.talk_pane(s)) => {
+                return;
+            }
             away => away.is_some(),
         };
         if left {

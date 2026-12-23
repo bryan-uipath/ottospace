@@ -3,12 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, svg};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Origin, theme};
 
 use ottospace_core::ax::Shortcut;
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace, commands};
 
 /// The width of ‹ and › with their margins: the top row's spaces make room for them.

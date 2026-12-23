@@ -5,7 +5,7 @@
 //! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
-use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
 use ottospace_core::model::ask_bar::{Step, USER};
@@ -13,6 +13,7 @@ use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::hotkey;
 
+use crate::look::rgb;
 use crate::{Mark, Marks, Workspace, float_panel, mark, ui};
 
 /// The card's width.

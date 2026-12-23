@@ -393,6 +393,13 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 ## Later
 
 - **Local approvals** (`AskLocal`): the robot asks on the worker.
+- **Claude cloud** (the owner, 2026-12-23), after *Bring back*: a place to send a task, not a worker. Tried with
+  `claude` 2.1.356: `claude --cloud "<task>"` needs a terminal and prints the session's id and link in about 5 s;
+  a repository with no GitHub is uploaded once its user allows it, changes to tracked files too, new files not.
+  `claude -p "<text>" --cloud <id> --output-format json` sends a follow-up from a script (1.7 s) and never the reply.
+  Attaching (`--cloud <id>`) may be off for an account. `claude --teleport <id>` opens the conversation here, with
+  none of the files it left uncommitted: its brief must say to commit and push. So: *Sent to Claude cloud*, Open,
+  follow-ups, *Bring back* by teleport; no live rows, approvals or needs-you.
 - **What a machine has** (the owner, 2026-12-23): beyond its OS, runners and folders, each worker says what it
   has: tools (`docker`, `xcode`), and what is attached (an Android phone, a simulator). Its user allows each, as
   a folder is; `Hello` carries the names, untrusted. A task or a routine's `machine:` may ask for one

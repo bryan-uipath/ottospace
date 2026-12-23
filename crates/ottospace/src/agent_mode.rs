@@ -10,13 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::pass::Pass;
 use crate::{Tooltip, Workspace, control, dialog, now_ms, rect};
 
@@ -258,7 +259,7 @@ fn picked(
     (Some((pick, limits)), (None, None))
 }
 
-fn colour(level: Level) -> u32 {
+fn colour(level: Level) -> theme::Token {
     match level {
         Level::Off => theme::MUTED,
         Level::See => theme::AGENT_SEE,
@@ -306,7 +307,7 @@ impl Workspace {
 
     /// The colour of the pane's header line where a task may use it: See's blue, See and act's
     /// amber. None at Off.
-    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<u32> {
+    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<theme::Token> {
         let grant = self.model.agent.panes.get(&pane)?;
         (grant.level != Level::Off).then(|| colour(grant.level))
     }

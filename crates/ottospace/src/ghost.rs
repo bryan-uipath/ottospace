@@ -6,12 +6,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
-use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, rgb};
+use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px};
 use ottospace_core::act::{self, Ghost, Mark, Place, Point, Spots};
 use ottospace_core::{PaneId, theme};
 
 use crate::Workspace;
 use crate::dial::colour;
+use crate::look::rgb;
 
 /// The cursor's arrow, in points from its tip, and the badge beside it.
 const ARROW: [(f32, f32); 7] = [(0., 0.), (0., 16.), (4., 12.5), (7., 19.), (9.5, 18.), (6.5, 11.5), (12., 11.5)];

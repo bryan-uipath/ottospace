@@ -6,7 +6,7 @@
 
 use gpui::{
     AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
-    rgb, rgba,
+    rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -20,6 +20,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
+use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
@@ -538,7 +539,8 @@ impl Workspace {
                 None => ottospace_mac::image::png_from_rgba(pw, ph, &vec![0x30; pw * ph * 4]),
             };
             let shape = ottospace_core::capture::Shape::Box { rect };
-            let drawn = png.and_then(|png| ottospace_mac::image::annotate(&png, &[shape], theme::SNEAK, 1.0));
+            let drawn =
+                png.and_then(|png| ottospace_mac::image::annotate(&png, &[shape], crate::look::hex(theme::SNEAK), 1.0));
             let drawn =
                 drawn.filter(|png| crate::conversation::fitting(png, crate::conversation::MAX_PASTED).is_some());
             let kept = drawn.ok_or("no picture of the window could be taken").and_then(|png| {
@@ -629,7 +631,7 @@ impl Workspace {
                 .rounded(px(theme::RADIUS_SM))
                 .border_2()
                 .border_color(rgb(theme::PRIMARY))
-                .bg(rgba((theme::PRIMARY << 8) | 0x1a))
+                .bg(rgba((crate::look::hex(theme::PRIMARY) << 8) | 0x1a))
         });
         let comment = self.model.comment.as_ref();
         let reading = comment.is_some_and(|c| c.reading);

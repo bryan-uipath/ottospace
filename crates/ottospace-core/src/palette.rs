@@ -1,7 +1,9 @@
 //! Terminal colours as `0xRRGGBB`, matched to the future-dark UI theme.
 
-pub const FOREGROUND: u32 = crate::theme::TEXT;
-pub const BACKGROUND: u32 = crate::theme::BACKGROUND;
+use crate::theme::{self, Theme};
+
+pub const FOREGROUND: u32 = Theme::DARK.hex(theme::TEXT);
+pub const BACKGROUND: u32 = Theme::DARK.hex(theme::BACKGROUND);
 
 /// The 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then bright.
 const ANSI: [u32; 16] = [

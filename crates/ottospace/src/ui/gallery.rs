@@ -1,11 +1,13 @@
 //! Every component in every state, for a test run only (`ui_gallery`, `control::test_refusal`):
 //! `scripts/shot ui-gallery` pictures it, so `scripts/shot --compare` shows any change to one.
 
-use gpui::{AnyElement, Div, ElementId, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Div, ElementId, SharedString, div, prelude::*, px};
 use ottospace_core::features::Stage;
 use ottospace_core::{Mode, notice, theme};
 
 use super::{Button, Face, Pill, Row, Side, State, Tip, dialog};
+
+use crate::look::rgb;
 
 /// A component's name over its row of cases.
 fn group(name: &'static str, cases: impl IntoIterator<Item = AnyElement>) -> Div {
@@ -192,9 +194,10 @@ fn notices() -> Div {
     ];
     let lines = levels.map(|(level, glyph, name)| {
         let text = format!("A made-up {name} line");
+        let close = super::button(name, Button::Ghost(Face::Label("×".into())), State::Rest);
         div()
             .w(px(420.))
-            .child(super::notice_line(level, glyph, div().flex_1().child(text)).child("×"))
+            .child(super::notice_line(level, glyph, div().flex_1().child(text)).child(close))
             .into_any_element()
     });
     group("notice line", lines)
