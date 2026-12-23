@@ -2165,7 +2165,7 @@ fn cmd_shift_o_opens_the_explorer_below() {
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
 /// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
 /// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
-/// the rows and hunks, never a line. With the editor (`editor`), the diff's Edit opens its after
+/// the rows and hunks, never a line. The diff's Edit opens its after
 /// beside it to type into, which draws no Edit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -2192,12 +2192,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     let home = user_folder("review-diff", &settings);
     let otto = Otto::launch_with(
         "review-diff",
-        &[
-            ("OTTOSPACE_HOME", home.to_str().unwrap()),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("OTTOSPACE_FEATURES", "editor"),
-        ],
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
     );
     let app_path = app.to_string_lossy().into_owned();
     otto.wait_for("the checkout listed", |o| {
@@ -7367,7 +7362,7 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
 }
 
 /// The bar over an agent's file (✎ in Agents) picks its runner, model and effort, each the user's
-/// click on a chip and an item: written into its frontmatter, the rest kept; its Agents row follows.
+/// click on a chip and an item: put in its frontmatter, unsaved, the rest kept; saved, its Agents row follows.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
@@ -7420,6 +7415,9 @@ fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
     };
     let written = |o: &Otto, has: &str| {
         let has = has.to_string();
+        assert!(!std::fs::read_to_string(&bob).unwrap().contains(&has), "written before a save");
+        assert_eq!(view(&o.drawn(), pane)["dirty"], true);
+        o.user_key("cmd-s");
         o.wait_for("the file written", |_| std::fs::read_to_string(&bob).ok().filter(|text| text.contains(&has)))
     };
     pick("runner", Some("codex"));
@@ -7516,7 +7514,9 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
     });
     let state = viewer_read(&otto, pane, line_count(&bob));
     assert_eq!(view(&state, pane)["shows"], "code");
-    otto.user_key("shift-v c t e r s e r enter");
+    // The bubble in the gutter: a comment on the caret's line.
+    otto.user_click(centre(&otto.drawn()["viewers"][pane.to_string()]["plus_rect"]));
+    otto.user_key("t e r s e r enter");
     let reply = otto.user_key("cmd-enter");
     assert_eq!(reply["compose_agent"], "bob");
     assert!(reply["state"]["compose"].as_str().is_some_and(|line| line.contains("terser")), "{reply}");
@@ -26813,35 +26813,53 @@ fn line_count(path: &Path) -> u64 {
     std::fs::read_to_string(path).unwrap().lines().count() as u64
 }
 
-/// Diff comments: in a file's viewer `V` selects a line and moves extend it, `c` writes a comment
+/// Diff comments: in a diff `V` selects a line and moves extend it, `c` writes a comment
 /// there (drawn, its words never in the state), `]n` and `[n` select each again, `dc` deletes one.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
+fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let dir = support::temp(&format!("ottospace-e2e-diff-comments-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, "made up\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let path = file.to_str().unwrap();
-    let otto = Otto::launch("diff-comments");
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": path}));
-    viewer_read(&otto, 2, 80);
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-comments", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-comments", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let pane = otto.wait_for("the diff read", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let views = s["state"]["viewers"].as_object()?.clone();
+        let (id, v) = views.iter().next()?;
+        (v["read"]["status"] == "diff" && v["most"].is_u64()).then(|| id.parse::<u64>().unwrap())
+    });
     let reply = otto.user_key("2 j shift-v 3 j");
-    assert_eq!(view(&reply, 2)["select"], json!([2, 5]));
+    assert_eq!(view(&reply, pane)["select"], json!([2, 5]));
     let reply = otto.user_key("c");
     assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
     let reply = otto.user_key("r e n a m e - S E C R E T enter");
     assert_eq!(reply["state"]["mark_input"], Value::Null);
     let kept = json!([{
-        "id": 1, "diff": false, "rows": [2, 5], "said": 1, "sent": 0, "to": "agent", "folded": false, "outdated": false,
+        "id": 1, "diff": true, "rows": [2, 5], "said": 1, "sent": 0, "to": "agent", "folded": false, "outdated": false,
     }]);
     assert_eq!(reply["state"]["diff_comments"], kept);
-    assert_eq!(view(&reply, 2)["select"], json!([2, 5]), "kept, it is in focus");
-    assert_eq!(view(&otto.user_key("j"), 2)["select"], Value::Null, "a move leaves it");
+    assert_eq!(view(&reply, pane)["select"], json!([2, 5]), "kept, it is in focus");
+    assert_eq!(view(&otto.user_key("j"), pane)["select"], Value::Null, "a move leaves it");
     // A second, further down; `[n` and `]n` select each.
-    let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
+    let at = |keys: &str| view(&otto.user_key(keys), pane)["select"].clone();
     let second = at("4 0 j shift-v");
     assert!(second[0].as_u64() > Some(5), "{second}");
     otto.user_key("c o k enter");
@@ -26853,9 +26871,9 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
 }
 
-/// The editor's caret in a viewer (`editor`): a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
+/// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
 /// (the user's alone), a double click a word, a drag across lines; read again shorter, it stays
-/// within. Off, no caret. Never the file's text in the state.
+/// within. Never the file's text in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
@@ -26865,7 +26883,7 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
     let text = "fn alpha() {}\nlet beta = 2;\n\tgamma();\n";
     std::fs::write(&file, text).unwrap();
     let path = file.to_str().unwrap();
-    let otto = Otto::launch_with("viewer-caret", &[("OTTOSPACE_FEATURES", "editor")]);
+    let otto = Otto::launch("viewer-caret");
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": path}));
     viewer_read(&otto, 2, 3);
@@ -26922,16 +26940,9 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
     otto.wait_for("the caret within the shorter file", |o| {
         (view(&o.call(json!({"cmd": "state"})), 2)["selection"] == json!([0, 5])).then_some(())
     });
-    drop(otto);
-    // Off: no caret, and arrows scroll as before.
-    let otto = Otto::launch("viewer-caret-off");
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": path}));
-    let state = viewer_read(&otto, 2, 1);
-    assert_eq!((&view(&state, 2)["cursor"], &state["viewers"]["2"]["caret_rect"]), (&Value::Null, &Value::Null));
 }
 
-/// The editor (`editor`): letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
+/// The editor: letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
 /// through its symlink (a client's writes nothing); a write by another while clean reads again,
 /// while dirty shows the conflict foot and saves nothing until Keep mine or Take theirs.
 #[test]
@@ -26944,10 +26955,7 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     std::fs::write(&real, "let a = 1;\n").unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let home = dir.join("home");
-    let otto = Otto::launch_with(
-        "viewer-edit",
-        &[("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", home.to_str().unwrap())],
-    );
+    let otto = Otto::launch_with("viewer-edit", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": link.to_str().unwrap()}));
     viewer_read(&otto, 2, 1);
@@ -27017,7 +27025,7 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "closed unasked");
 }
 
-/// Typed in a Rust file (`editor`): the frame after each key keeps the grammar's colours
+/// Typed in a Rust file: the frame after each key keeps the grammar's colours
 /// (`viewers[n].styled`), never plain or the lexer's (no `function`); once parsed again, what was
 /// typed is the grammar's too.
 #[test]
@@ -27028,10 +27036,7 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     let file = dir.join("sow.rs");
     std::fs::write(&file, "fn sow() -> u32 {\n    let name = \"kale\";\n    3\n}\n").unwrap();
     let home = dir.join("home");
-    let otto = Otto::launch_with(
-        "viewer-colours",
-        &[("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", home.to_str().unwrap())],
-    );
+    let otto = Otto::launch_with("viewer-colours", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 4);
@@ -27074,7 +27079,7 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     });
 }
 
-/// The editor's motion (`editor`): a key moves the caret and the view at once in the model; the
+/// The editor's motion: a key moves the caret and the view at once in the model; the
 /// caret glides and the view eases there (`counts.editor_frames`), none once at rest, and none at
 /// all under Reduce Motion. `caret_rect` is where it lands. A long line's end scrolls the text
 /// sideways to the caret, and its start back.
@@ -27092,7 +27097,7 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
         .collect();
     std::fs::write(&file, &text).unwrap();
     for calm in [false, true] {
-        let mut env = vec![("OTTOSPACE_FEATURES", "editor")];
+        let mut env = vec![];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(if calm { "viewer-glide-calm" } else { "viewer-glide" }, &env);
         otto.call(json!({"cmd": "split"}));
@@ -27139,7 +27144,7 @@ fn a_viewers_caret_glides_and_the_view_follows_it_down_and_sideways() {
     }
 }
 
-/// A viewer (pane 2) on `file`, `lines` long, with the editor's caret (`editor`), drawn; and where
+/// A viewer (pane 2) on `file`, `lines` long, with the editor's caret, drawn; and where
 /// its lines are drawn.
 fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64; 4]) {
     editor_viewer_with(name, file, lines, if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] })
@@ -27147,8 +27152,7 @@ fn editor_viewer(name: &str, file: &Path, lines: u64, calm: bool) -> (Otto, [f64
 
 /// `editor_viewer` with more of the instance's environment (`OTTOSPACE_HOME`).
 fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]) -> (Otto, [f64; 4]) {
-    let env = [&[("OTTOSPACE_FEATURES", "editor")], more].concat();
-    let otto = Otto::launch_with(name, &env);
+    let otto = Otto::launch_with(name, more);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, lines);
@@ -27340,7 +27344,7 @@ fn store_commit(app: &Path, text: &str) {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_pull_requests_review_threads_show_in_its_diff() {
-    let (_root, app, otto) = pull_request("pr-threads", "editor,pr_threads");
+    let (_root, app, otto) = pull_request("pr-threads", "pr_threads");
     let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
     let all =
         otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
@@ -27387,7 +27391,7 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_is_posted_from_a_pull_requests_diff() {
-    let (root, _app, otto) = pull_request("pr-post", "editor,pr_threads,pr_post");
+    let (root, _app, otto) = pull_request("pr-post", "pr_threads,pr_post");
     let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();
     let said = |o: &Otto| threads(o).iter().map(|t| t["said"].as_u64().unwrap()).sum::<u64>();
     otto.wait_for("four threads", |o| (threads(o).len() == 4).then_some(()));
@@ -27483,7 +27487,6 @@ fn a_comment_comes_back_after_a_restart_on_its_lines() {
     otto.user_key("cmd-q");
     exits(&mut otto);
     std::fs::write(&file, format!("one more\n{text}")).unwrap();
-    let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
     let otto = Otto::launch_with("comment-kept-2", &env);
     let state = otto.wait_for("the comment on its line", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -27520,7 +27523,6 @@ fn unsaved_text_is_back_after_the_app_is_killed() {
     });
     // Dropped: killed.
     drop(otto);
-    let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
     let back = |otto: &Otto, conflict: Value| {
         otto.wait_for("the text back", |o| {
             let state = o.call(json!({"cmd": "state"}));
@@ -27561,7 +27563,6 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
     let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     set["editor"] = json!({"vim": true});
     std::fs::write(&settings, set.to_string()).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "editor".into()));
     env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
     let otto = launch_env("comment-reply", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -27749,7 +27750,7 @@ fn numbered(n: usize, newline: bool) -> String {
     text
 }
 
-/// Both ends of a long file (`editor`): ⌘↓ and ⌘↑ put the caret there at once, each eases a
+/// Both ends of a long file: ⌘↓ and ⌘↑ put the caret there at once, each eases a
 /// comparable number of frames (neither looks instant), the caret is drawn within the lines every
 /// frame on the way, and lands there whole. With and without a newline at the end.
 #[test]
@@ -27785,7 +27786,7 @@ fn both_file_ends_land_visible() {
     }
 }
 
-/// A long last line, no newline (`editor`): ⌘↓ shows its end, the view scrolled down and across;
+/// A long last line, no newline: ⌘↓ shows its end, the view scrolled down and across;
 /// ⌘← its start, ⌘→ its end again, the caret whole each time.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27802,7 +27803,7 @@ fn long_eof_reveals_both_axes() {
     }
 }
 
-/// Scrolled sideways away from the caret at a long line's end, ⌘↓ again (`editor`): the caret's
+/// Scrolled sideways away from the caret at a long line's end, ⌘↓ again: the caret's
 /// place is unchanged, but the view follows it back into sight.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27824,7 +27825,7 @@ fn same_goal_restores_follow() {
     caret_shows(&otto, "cmd-down again");
 }
 
-/// Scrolled past its caret (`editor`), a glow at the edge says which way it is, over its column;
+/// Scrolled past its caret, a glow at the edge says which way it is, over its column;
 /// the caret stays, and the next key brings it back with no glow.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27855,7 +27856,7 @@ fn a_caret_scrolled_out_of_sight_glows_at_its_edge() {
     }
 }
 
-/// ⌘↓ and ⌘↑ in quick turns (`editor`): each reply has the latest place, the motion never
+/// ⌘↓ and ⌘↑ in quick turns: each reply has the latest place, the motion never
 /// queues, and the last lands whole.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27877,7 +27878,7 @@ fn rapid_file_end_reversals() {
     assert_eq!(v["top"], v["most"]);
 }
 
-/// Pages while a jump plays (`editor`): ⌘↑ from the end, then two pages down before it lands:
+/// Pages while a jump plays: ⌘↑ from the end, then two pages down before it lands:
 /// the view two pages from the start, the caret with it at its column, and no later return.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27900,7 +27901,7 @@ fn page_down_retargets_jump() {
     assert_eq!(view(&otto.call(json!({"cmd": "state"})), 2)["top"], 2 * page, "no later return");
 }
 
-/// A file shorter than its view (`editor`): the caret moves and glides, the view never scrolls.
+/// A file shorter than its view: the caret moves and glides, the view never scrolls.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn tiny_file_moves_without_scroll() {
@@ -27922,7 +27923,7 @@ fn tiny_file_moves_without_scroll() {
     }
 }
 
-/// ⇧⌘↓ from line 3 (`editor`): the selection from where it was to the end; copied, the file's
+/// ⇧⌘↓ from line 3: the selection from where it was to the end; copied, the file's
 /// rest; the caret whole at the end.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27940,7 +27941,7 @@ fn selection_survives_far_jump() {
     assert_eq!(otto.user_key("cmd-c")["copied"], text[from..]);
 }
 
-/// Typing while a jump plays (`editor`): the letter lands at the end at once, the colours on show
+/// Typing while a jump plays: the letter lands at the end at once, the colours on show
 /// stay the grammar's; ⌘Z takes it back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27970,7 +27971,7 @@ fn typing_interrupts_jump_with_colour() {
     assert!(coloured(&otto), "the grammar's colours on show after ⌘Z");
 }
 
-/// Under Reduce Motion (`editor`): jumps, pages, a long line's ends and a selection each land at
+/// Under Reduce Motion: jumps, pages, a long line's ends and a selection each land at
 /// once: drawn where they land in the reply itself, no trail, no frame of motion.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -27993,7 +27994,7 @@ fn reduce_motion_has_no_editor_frames() {
     assert_eq!(editor_rest(&otto), 0);
 }
 
-/// Slow springs in `developer` (`editor`): ⌘↓ still moves 600 ms on, where the defaults have landed
+/// Slow springs in `developer`: ⌘↓ still moves 600 ms on, where the defaults have landed
 /// by 400, then lands where the model put it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -28097,7 +28098,7 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     caret_shows(&otto, "a search's match");
 }
 
-/// The caret at a long line's end, then its pane narrowed by a split (`editor`): the view follows
+/// The caret at a long line's end, then its pane narrowed by a split: the view follows
 /// it sideways again, the caret whole in the narrower lines.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -28117,7 +28118,7 @@ fn resize_refollows_long_line() {
     assert!(narrow[2] < wide[2] - 100., "narrowed: {wide:?} to {narrow:?}");
 }
 
-/// One file in two viewers (`editor`), one through a link: typed in one, the other's text and dot
+/// One file in two viewers, one through a link: typed in one, the other's text and dot
 /// follow at once, its caret shifted; saved from the other, both clean. Closing one of them asks
 /// nothing; the last asks.
 #[test]
@@ -28130,10 +28131,7 @@ fn two_viewers_on_one_file_share_its_text_and_save() {
     std::fs::write(&real, "one\ntwo\n").unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let home = dir.join("home");
-    let otto = Otto::launch_with(
-        "viewer-shared",
-        &[("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", home.to_str().unwrap())],
-    );
+    let otto = Otto::launch_with("viewer-shared", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": real.to_str().unwrap()}));
     otto.call(json!({"cmd": "open_file", "path": link.to_str().unwrap()}));
@@ -28190,12 +28188,13 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=40).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let otto = Otto::launch("comment-tray");
+    let home = user_folder("comment-tray", &json!({"editor": {"vim": true}}).to_string());
+    let otto = Otto::launch_with("comment-tray", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 40);
-    otto.user_key("2 j shift-v j c f i r s t - S E C R E T enter");
-    otto.user_key("1 0 j shift-v c s e c o n d enter");
+    otto.user_key("2 j shift-v j g m f i r s t - S E C R E T enter");
+    otto.user_key("escape 1 0 j g m s e c o n d enter");
     let tray = |reply: &Value| reply["viewers"]["2"]["tray"].clone();
     let comments = |reply: &Value| reply["state"]["diff_comments"].as_array().map_or(0, Vec::len);
     let reply = otto.drawn();
@@ -28269,12 +28268,27 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
     let state = viewer_read(&otto, 2, line_count(&file));
     assert_eq!(view(&state, 2)["top"], 5);
 
-    // ⌃G: the user's editor on the file, in a terminal beside the viewer.
-    let reply = otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
+    // ⌃G: its source beside it, to type into; there ⌃G opens nothing.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
+    let reply = viewer_read(&otto, 3, line_count(&file));
     assert_eq!((pane_ids(&reply), reply["state"]["focused"].as_u64()), (vec![1, 2, 3], Some(3)));
-    assert_eq!(reply["state"]["panes"][2]["kind"]["type"], "terminal");
+    assert_eq!((&view(&reply, 3)["shows"], &view(&reply, 3)["cursor"]), (&json!("code"), &json!(0)));
+    assert_eq!(pane_ids(&otto.user_key("ctrl-g")), [1, 2, 3]);
+    otto.call(json!({"cmd": "close", "pane": 3}));
+    // A file no viewer takes: the user's editor on it, in a terminal beside.
+    let raw = dir.join("raw.txt");
+    std::fs::write(&raw, b"a\0b").unwrap();
+    let reply = otto.call(json!({"cmd": "open_file", "path": raw, "beside": 1}));
+    let id = pane_ids(&reply).into_iter().max().unwrap();
+    otto.wait_for("it read", |o| {
+        (view(&o.call(json!({"cmd": "state"})), id)["read"]["status"] == "binary").then_some(())
+    });
+    let reply = otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
+    let last = reply["state"]["panes"].as_array().unwrap().last().unwrap();
+    assert_eq!((&last["kind"]["type"], &last["id"]), (&json!("terminal"), &reply["state"]["focused"]));
     let args = dir.join("args");
-    otto.wait_for("the editor", |_| std::fs::read_to_string(&args).ok().filter(|a| *a == format!("{path}\n")));
+    let given = format!("{}\n", raw.display());
+    otto.wait_for("the editor", |_| std::fs::read_to_string(&args).ok().filter(|a| *a == given));
 
     // Gone from disk: "File not found", and back when it is.
     std::fs::remove_file(&file).unwrap();

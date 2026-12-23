@@ -1,4 +1,4 @@
-# A long last line, no newline (`editor` flag): ⌘↓ shows its end, the view down and across;
+# A long last line, no newline: ⌘↓ shows its end, the view down and across;
 # ⌘← its start, ⌘→ its end, ⌘↑ the top.
 {"write": "code/long.rs", "text": "let made_up_{N} = {N};\n", "repeat": 5999, "tail": "let tide = \"tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide \"; // END_OF_FILE", "first": true}
 {"cmd": "open_file", "path": "{ROOT}/code/long.rs"}

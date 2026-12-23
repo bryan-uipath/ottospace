@@ -1,4 +1,4 @@
-# Typing a line of Rust in a viewer (`editor` flag, on in its settings), a key at a time:
+# Typing a line of Rust in a viewer, a key at a time:
 # the colours stay the grammar's on every frame, and what was typed is coloured as it lands.
 # For `--record`. Made-up code.
 {"cmd": "open_file", "path": "{ROOT}/code/harbour.rs"}

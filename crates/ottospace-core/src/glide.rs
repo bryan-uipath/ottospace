@@ -1,4 +1,4 @@
-//! The editor's motion (`editor`): where its drawn caret and view are on their way to the place the
+//! The editor's motion: where its drawn caret and view are on their way to the place the
 //! model already moved them to, on a damped spring. The shell keeps the clock and draws
 //! (`viewer.rs`); under Reduce Motion it snaps. Design: `docs/ai/editor/plan.md`.
 
@@ -138,7 +138,7 @@ impl Glide {
     }
 }
 
-/// The caret as drawn over the view (`editor`): its place from the view's top-left corner, and
+/// The caret as drawn over the view: its place from the view's top-left corner, and
 /// its trail's tail, each axis on a spring. Over the view, not the text: while the text scrolls on
 /// its own spring, the caret goes straight from where it showed to where it lands, in sight.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

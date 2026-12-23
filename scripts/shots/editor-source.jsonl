@@ -1,0 +1,10 @@
+# Edit on drawn markdown: its source beside it, to type into; typed there and saved, the drawn one follows.
+{"env":{"VISUAL":"/usr/bin/vi"}}
+{"write":"notes/plan.md","text":"# Tide tables\n\nA made-up plan.\n\n- Read the tides\n- Draw the **curve**\n- Say when it turns\n"}
+{"cmd":"open_file","path":"{ROOT}/notes/plan.md"}
+{"until":"viewers.1.body","is":"markdown"}
+{"settle":300}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
+{"settle":900}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"source"}

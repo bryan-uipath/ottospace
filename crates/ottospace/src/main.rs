@@ -954,9 +954,9 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
-    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
-    /// Where it is drawn this frame, and its trail's span (`editor`): a test run's
+    /// Where it is drawn this frame, and its trail's span: a test run's
     /// `drawn_caret_rect` and `trail_rect`.
     ViewerDrawn(PaneId),
     ViewerTrail(PaneId),
@@ -965,7 +965,7 @@ enum Mark {
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
-    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
@@ -5690,7 +5690,7 @@ impl Workspace {
                 return Some(why);
             }
         }
-        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        // A file the user edits: what changes or saves it is theirs alone, typing too.
         if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
             let m = key.modifiers;
             let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
@@ -9094,7 +9094,7 @@ impl Workspace {
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
                 format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
-            // Unsaved changes (`editor`): a dot after its name.
+            // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
                 format!("{} ●", viewer::name_and_dir(path).0)
             }
@@ -10184,8 +10184,8 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): the user's editor beside it, or a diff's after in ours. None on a
-        // picture, nor where the editor types in place.
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
         let edit = self.model.viewer_edit_shown(id).then(|| {
             div()
                 .id(("edit", id))

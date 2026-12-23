@@ -1,4 +1,4 @@
-# Under Reduce Motion (`editor` flag): a long last line's ends and a selection land at
+# Under Reduce Motion: a long last line's ends and a selection land at
 # once: no glide, no trail, no bounce.
 {"env": {"OTTOSPACE_REDUCE_MOTION": "1"}}
 {"write": "code/long.rs", "text": "let made_up_{N} = {N};\n", "repeat": 5999, "tail": "let tide = \"tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide tide \"; // END_OF_FILE", "first": true}

@@ -23,7 +23,6 @@ use gpui::{
 use ottospace_core::buffer::Buffer;
 use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
-use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
@@ -95,7 +94,7 @@ enum Loaded {
     /// Markdown parsed, or text split into lines, off the main thread: a large file does not
     /// stall the window.
     Markdown(Vec<Block>),
-    /// And the text whole and the file's real path, for the editor's caret (`editor`).
+    /// And the text whole and the file's real path, for the editor's caret.
     Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<(Arc<str>, String)>),
     Picture(Picture),
     Diff(review::Patch, Vec<Vec<Mark>>),
@@ -132,11 +131,11 @@ pub struct FileView {
     dragged: Cell<Option<Point<Pixels>>>,
     /// When its last read began: its spinner fades in after `SPIN_DELAY`.
     asked: Instant,
-    /// Its text goes to the core for the editor's caret (`editor`).
+    /// Its text goes to the core for the editor's caret.
     keep: bool,
     /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
     pressed: bool,
-    /// Its text as read, and its colours once edited (`editor`).
+    /// Its text as read, and its colours once edited.
     text: Option<Arc<str>>,
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
@@ -153,7 +152,7 @@ pub struct FileView {
 /// as they are (tabs, fallback glyphs) before layout.
 type Shaper = (Arc<gpui::WindowTextSystem>, gpui::Font, Pixels);
 
-/// A viewer's motion (`editor`): its view's top and left edge eased to where the model put them
+/// A viewer's motion: its view's top and left edge eased to where the model put them
 /// (`glide`), and its caret riding over the view from where it showed to where it lands, a trail
 /// behind it; at once under Reduce Motion. Shared with what paints its rows.
 #[derive(Default)]
@@ -176,7 +175,7 @@ struct Motion {
     keyed: Cell<bool>,
     /// The pointer drags the caret: it follows at once.
     dragging: Cell<bool>,
-    /// This frame's clock, and no motion (Reduce Motion, `editor` off).
+    /// This frame's clock, and no motion (Reduce Motion).
     now: Cell<u64>,
     still: Cell<bool>,
     /// As its rows were last painted: the text area's top-left at no scroll, its size (width, the
@@ -781,10 +780,9 @@ impl Workspace {
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
-        let editor = self.model.features.on(Feature::Editor);
         for (id, (path, shows, diff, base)) in &files {
             // Code and text, not a diff: its text for the editor's caret.
-            let keep = editor && !*diff && matches!(shows, Shows::Code | Shows::Text);
+            let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
             let view = (self.viewers.entry(*id))
                 .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep));
             view.keep = keep;
@@ -834,7 +832,7 @@ impl Workspace {
                     (view.live, view.text) = (None, Some(text.clone()));
                     actions.push(Action::ViewerText { pane: *id, path: path.clone(), file, text, stamp });
                 } else if view.keep && !kept && matches!(view.body, Body::Lines(..)) {
-                    // Read before `editor` was on: again, for its text.
+                    // Its read began while it was drawn: again, for its text.
                     view.read(*shows);
                 }
                 cx.notify();
@@ -1019,11 +1017,11 @@ impl Workspace {
         true
     }
 
-    /// The core moved a view (a key): there it eases (`editor`), from where it is drawn; at once
+    /// The core moved a view (a key): there it eases, from where it is drawn; at once
     /// under Reduce Motion, and for an edit's follow (typing snaps).
     pub(crate) fn viewer_scroll(&mut self, pane: PaneId, top: u32, cx: &mut Context<Self>) {
         let edited = self.model.viewer_buffer(pane).map(Buffer::version);
-        let still = self.viewer_still();
+        let still = crate::dial::calm();
         if let Some(view) = self.viewers.get_mut(&pane) {
             let (handle, m) = (view.handle(), &view.motion);
             let (max, height) = (f32::from(handle.max_offset().height), f32::from(handle.bounds().size.height));
@@ -1051,11 +1049,6 @@ impl Workspace {
         }
     }
 
-    /// No motion: Reduce Motion, or `editor` off.
-    fn viewer_still(&self) -> bool {
-        crate::dial::calm() || !self.model.features.on(Feature::Editor)
-    }
-
     /// This frame's motion of viewer `id`: its scroll eased (or given way to the wheel); its
     /// caret's place measured and followed sideways, and its ride over the view aimed there: a
     /// key's move glides, an edit, a drag or the wheel snaps. All before its rows are laid out, so
@@ -1063,7 +1056,7 @@ impl Workspace {
     fn viewer_motion(&self, id: PaneId, view: &FileView, cx: &gpui::App) {
         let (m, handle, now) = (&view.motion, view.handle(), crate::loop_ms());
         m.now.set(now);
-        m.still.set(self.viewer_still());
+        m.still.set(crate::dial::calm());
         m.head.set(false);
         m.widest.set(0.);
         if let Some(set) = m.set.get() {
@@ -1082,7 +1075,7 @@ impl Workspace {
         m.shown_top.set(-f32::from(handle.offset().y));
         let caret = self.model.viewer(id).and_then(|view| view.caret.as_ref());
         let (Some(caret), Some(buffer)) = (caret, self.model.viewer_buffer(id)) else {
-            // No caret (`editor` off): no text left scrolled sideways.
+            // No caret : no text left scrolled sideways.
             m.aimed.set(None);
             m.left.set(snapped(0.));
             m.shown_left.set(0.);
@@ -1187,7 +1180,7 @@ impl Workspace {
         }
     }
 
-    /// Viewer `id`'s colours brought up to its text once edited (`editor`): moved with each edit,
+    /// Viewer `id`'s colours brought up to its text once edited: moved with each edit,
     /// made again off the main thread (`recolour`). Before an edit the read's colours hold.
     fn follow_colours(&mut self, id: PaneId) {
         let Some(buffer) = self.model.viewer_buffer(id).filter(|b| b.version() > 0) else { return };
@@ -1254,7 +1247,7 @@ impl Workspace {
         takes
     }
 
-    /// The pointer over viewer `id`'s `line` at byte `column` (`editor`): a press, then its moves
+    /// The pointer over viewer `id`'s `line` at byte `column`: a press, then its moves
     /// as a drag until it is let go; moves with none pressed are nothing.
     fn viewer_point(
         &mut self,
@@ -1460,7 +1453,7 @@ impl Workspace {
             }
             Some(Body::Lines(lines, marks, colours)) => {
                 let (lines, marks, colours) = (lines.clone(), marks.clone(), colours.clone());
-                // The editor's caret (`editor`): rows as its text has them, a last empty one too.
+                // The editor's caret: rows as its text has them, a last empty one too.
                 let caret = self.model.viewer(id).and_then(|view| view.caret.clone());
                 let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
                 // The gutter's bubble on the caret's line: a comment there.
@@ -1805,7 +1798,7 @@ impl Workspace {
         Some(foot.children(search).child(crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour))))
     }
 
-    /// A sideways wheel or swipe over viewer `id`'s text (`editor`): it follows at once, no further
+    /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
     /// than the widest line on show goes.
     fn viewer_wheel_across(&mut self, id: PaneId, e: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
         let Some(view) = self.viewers.get(&id) else { return };
@@ -2050,7 +2043,7 @@ impl Workspace {
             None => 0..n,
         };
         match &self.viewers.get(&id)?.body {
-            // Edited (`editor`): its text's lines as they are now.
+            // Edited: its text's lines as they are now.
             Body::Lines(..) if let Some(buffer) = self.model.viewer_buffer(id) => {
                 let range = range(buffer.lines());
                 (range.end <= buffer.lines()).then(|| range.map(|n| buffer.line(n).to_string()).collect())
@@ -2366,7 +2359,7 @@ fn snapped(at: f32) -> Glide {
     glide
 }
 
-/// What the editor's caret lights on a row (`editor`): its selected bytes, its line break
+/// What the editor's caret lights on a row: its selected bytes, its line break
 /// selected, the caret's byte. Bytes within the row's line.
 #[derive(Clone)]
 struct Lit {

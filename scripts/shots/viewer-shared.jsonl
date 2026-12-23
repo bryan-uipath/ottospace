@@ -1,4 +1,4 @@
-# One code file in two viewers side by side (`editor` flag, on in its settings): typed in the
+# One code file in two viewers side by side: typed in the
 # left, the right shows it at once, its title's dot too. For `--record`. Made-up code.
 {"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
 {"until":"state.viewers.1.most","exists":true}

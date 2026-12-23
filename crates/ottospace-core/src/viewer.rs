@@ -277,18 +277,18 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
-    /// The editor's caret and selection in the file's text (`editor`, code and text read, no
+    /// The editor's caret and selection in the file's text (code and text read, no
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
     /// Vim's keys in it (`editor.vim`, with a caret): its mode, in the state `vim.mode`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vim: Option<crate::vim_edit::Vim>,
-    /// Its file's real path, as the shell found it, links followed (`editor`): every pane on one
+    /// Its file's real path, as the shell found it, links followed: every pane on one
     /// file shares its text (`Model::buffers`).
     #[serde(skip)]
     pub(crate) file: Option<String>,
-    /// Its file's text differs from the file as last read or saved (`editor`): its title has a dot.
+    /// Its file's text differs from the file as last read or saved: its title has a dot.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dirty: bool,
     /// The file and its unsaved text disagree: the foot asks Keep mine or Take theirs. The file's,
@@ -426,7 +426,7 @@ impl Viewer {
     }
 
     /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
-    /// last line rests clear of the bottom edge (`editor`). `clear`: as `follow`'s (a key's
+    /// last line rests clear of the bottom edge. `clear`: as `follow`'s (a key's
     /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
     pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
         let moved = self.follow(row, clear);

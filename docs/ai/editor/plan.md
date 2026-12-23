@@ -45,7 +45,8 @@ read and posted, with back-and-forth navigation.
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
 - **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
-  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
+  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it
@@ -118,7 +119,7 @@ read and posted, with back-and-forth navigation.
   fixed argv, user-started only.
 - **Needs you**: one item per PR with threads awaiting the user, never one per comment.
 
-## Stack (flag `editor`, each PR shippable, core tests + e2e + pictures)
+## Stack (its flag, `editor`, retired; each PR shippable, core tests + e2e + pictures)
 
 | # | PR | Evidence |
 |---|---|---|

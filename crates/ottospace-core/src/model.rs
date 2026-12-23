@@ -2379,7 +2379,7 @@ pub enum Action {
         path: String,
         read: crate::viewer::Read,
     },
-    /// The text of the file viewer `pane` shows, as read (`editor`): its buffer, the caret kept
+    /// The text of the file viewer `pane` shows, as read: its buffer, the caret kept
     /// within it. Never in the state. The shell's alone.
     ViewerText {
         pane: PaneId,
@@ -2390,7 +2390,7 @@ pub enum Action {
         /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
         stamp: crate::caret::Stamp,
     },
-    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// Text into the focused editable viewer at `at` (ms): typed, the input method's,
     /// or pasted. The user's alone.
     ViewerInput {
         input: crate::caret::Input,
@@ -2427,7 +2427,7 @@ pub enum Action {
         thread: u32,
         act: threads::ThreadAct,
     },
-    /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
+    /// The pointer over viewer `pane`: pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
     ViewerPoint {
         pane: PaneId,
@@ -2586,8 +2586,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit: the user's editor on the viewer's file (default: the focused pane's), in a
-    /// terminal beside it.
+    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
+    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },
@@ -4795,13 +4795,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::ViewerText { .. }
-            | Action::ViewerPoint { .. }
-            | Action::ViewerInput { .. }
-            | Action::ViewerSaved { .. }
-            | Action::ViewerRecovered { .. }
-            | Action::ViewerConflict { .. }
-            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4899,6 +4892,13 @@ impl Action {
             | Action::ProfileRulesStep { .. }
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -5850,7 +5850,7 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
-    /// Write `text` to file `file` (a real path; `editor`, the user's ⌘S), as save `save` (an id
+    /// Write `text` to file `file` (a real path; the user's ⌘S), as save `save` (an id
     /// of its own): only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`,
     /// "Writing safely"); then `ViewerSaved`.
     SaveFile {
@@ -7185,8 +7185,8 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each file's text the shell read and what editing it keeps, by its real path (`editor`,
-    /// `Viewer::file`), shared by every viewer on it: never in the state.
+    /// Each file's text the shell read and what editing it keeps, by its real path
+    /// (`Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
     /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
@@ -12209,7 +12209,6 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
-        let editor = self.features.on(Feature::Editor);
         self.features = features;
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -12221,9 +12220,6 @@ impl Model {
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
-        }
-        if !editor && self.features.on(Feature::Editor) {
-            self.editor_on(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {

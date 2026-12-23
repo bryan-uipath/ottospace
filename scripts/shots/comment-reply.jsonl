@@ -1,6 +1,6 @@
 # The agent's answers inside a comment (`comment_reply`): two comments sent to a task's stand-in agent, one answered
 # and in focus, the user's next words under it; the other answered while folded. Made-up code.
-{"env":{"FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"editor"}}
+{"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/tides/tides.rs","text":"//! Made-up tide tables.\n\npub struct Tide {\n    pub at: u32,\n    pub metres: f32,\n}\n\n/// The next high tide after `now`.\npub fn next(tides: &[Tide], now: u32) -> Option<&Tide> {\n    tides.iter().find(|tide| tide.at > now)\n}\n\npub fn highest(tides: &[Tide]) -> Option<&Tide> {\n    tides.iter().max_by(|a, b| a.metres.total_cmp(&b.metres))\n}\n"}
 {"commit":"repos/tides"}
 {"cmd":"repo_add","path":"{ROOT}/repos/tides"}
