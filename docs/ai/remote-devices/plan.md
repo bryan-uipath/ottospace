@@ -717,7 +717,7 @@ GET tasks
  "repos":["app","web"],"seq":4,"epoch":"cbc020ff5f5a90d7"}
 
 GET cards
-{"cards":[{"task":1,"ticket":7,"run":2,"title":"fix the login","since":1765390000000,
+{"cards":[{"task":1,"host":1,"ticket":7,"run":2,"title":"fix the login","since":1765390000000,
   "questions":[{"header":"Scope","question":"Which login?","multi":false,
     "options":[{"label":"Web","description":"the site"},{"label":"CLI","description":""}]}]}],
  "seq":4,"epoch":"..."}

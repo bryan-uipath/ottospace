@@ -1,0 +1,24 @@
+# A page on the internet (made-up: `OTTOSPACE_E2E_WEB_SPACES`) loads from a server on this Mac: the
+# card asks; after ×, failed; asked again and allowed, loaded; its ⋯ then offers to ask again.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WEB_SPACES":"127.0.0.1:38931=public"}}
+{"serve":"page.html","as":"URL","port":38931}
+{"serve":"bundle.js","as":"BUNDLE","port":38932}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2500}
+{"shot":"asks"}
+{"click":"local-later:2"}
+{"sleep_ms":800}
+{"shot":"put-off"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}again"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2500}
+{"click":"local-allow:2"}
+{"sleep_ms":800}
+{"shot":"allowed"}
+{"click":"slot-dots:2"}
+{"settle":300}
+{"shot":"menu"}

@@ -141,6 +141,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod local_access;
 mod machines;
 mod markdown;
 mod marks;
@@ -673,6 +674,7 @@ impl AssetSource for Assets {
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
             "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
+            "icons/go-forward.svg" => Some(include_bytes!("../assets/icons/go-forward.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -1136,7 +1138,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-}", NextTab, None),
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("ctrl--", GoBack, None),
-        // ⌃⇧-: macOS reports the shifted key, `_`.
+        // The first is the one shown. ⌃⇧= and ⌃⇧-: macOS reports the shifted keys, `+` and `_`.
+        KeyBinding::new("ctrl-=", GoForward, None),
+        KeyBinding::new("ctrl-+", GoForward, None),
         KeyBinding::new("ctrl-_", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
@@ -1577,6 +1581,8 @@ struct Workspace {
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
+    /// When each local access card was first drawn (`local_access`).
+    local_seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
@@ -2474,6 +2480,7 @@ impl Workspace {
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             cookie_reader: cookie_import::Reader::new(),
+            local_seen: Default::default(),
             folder_picks: 0,
             filing: Vec::new(),
             ask_filing: Vec::new(),
@@ -2565,6 +2572,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.local_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -2661,7 +2669,7 @@ impl Workspace {
 
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
-    /// ⌃- / ⌃⇧-: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
+    /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
@@ -3109,6 +3117,8 @@ impl Workspace {
                 Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
                 Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
                 Effect::CookieImportEnd => self.cookie_reader.end(),
+                Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
+                Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
@@ -5381,6 +5391,7 @@ impl Workspace {
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            row["state"] = serde_json::json!(task.shown());
             // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {
@@ -6078,6 +6089,8 @@ impl Workspace {
             "terminals": terminals,
             // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
             "page_stops": self.page_stops(),
+            // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
+            "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -10393,7 +10406,11 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
-            self.web_body(id, url, cx)
+            let body = self.web_body(id, url, cx);
+            match self.render_local_ask(id, cx) {
+                Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                None => body,
+            }
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
@@ -10781,6 +10798,7 @@ impl Workspace {
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let back = self.render_back(cx);
+        let forward = self.render_forward(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -11149,6 +11167,7 @@ Open the conversation (⌘⇧R)"
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
+                    .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))

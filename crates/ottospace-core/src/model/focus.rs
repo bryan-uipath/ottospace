@@ -99,7 +99,7 @@ impl Model {
     /// Why task `task`'s agent may not propose `key` set to `value` now, or `None`.
     pub fn setting_refusal(&self, task: TaskId, key: &str, value: &str, now: u64) -> Option<String> {
         // No open conversation to ask in: nothing waits unseen.
-        if !self.tasks.live(task).is_some_and(crate::tasks::Task::undone) {
+        if !self.tasks.open(task) {
             return Some(format!("no open task {task} to ask the user in"));
         }
         self.setting_asks.refusal(key, value, now)
@@ -110,7 +110,7 @@ impl Model {
     pub(super) fn settle_focus_edit(&mut self) {
         // Its task over, a proposal has no conversation to be answered in.
         let tasks = &self.tasks;
-        self.setting_asks.pending.retain(|p| tasks.live(p.task).is_some_and(crate::tasks::Task::undone));
+        self.setting_asks.pending.retain(|p| tasks.open(p.task));
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;

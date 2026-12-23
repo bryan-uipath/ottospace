@@ -26,6 +26,7 @@ use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
+use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
@@ -527,6 +528,8 @@ impl Gen<'_> {
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: self.rng.coin().then(|| "high".into()),
+            told: self.rng.coin().then(|| "Be brief.".into()),
             stage,
             stopped: self.rng.coin(),
         }
@@ -1082,6 +1085,7 @@ impl Gen<'_> {
             drafts: Vec::new(),
             to_answer: Default::default(),
             asks: false,
+            call: None,
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -1742,6 +1746,24 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::WebAt { pane: g.pane(), url }
     },
+    |g| {
+        let target = g.rng.pick(&[LocalTarget::ThisMac, LocalTarget::Network]);
+        let (pane, id) = (g.pane(), g.rng.below(4) as u64);
+        Action::LocalAsk { pane, id, site: g.text(), target, users: g.rng.coin(), now: g.m.now }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        let answer = g.rng.pick(&[LocalAnswer::Allow, LocalAnswer::Block, LocalAnswer::NotNow]);
+        Action::LocalAnswer { pane, id, answer }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        Action::LocalGone { pane, id }
+    },
+    |g| Action::LocalKept { pane: g.pane(), kept: g.rng.coin() },
+    |g| Action::LocalForget { pane: g.pane() },
     |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
@@ -4074,7 +4096,7 @@ fn check_needs(m: &Model) -> Result<(), String> {
         true => foot(id).iter().any(|row| row.asks.ready),
         false => m.foot_asks(id),
     };
-    for task in &m.tasks.list {
+    for task in m.tasks.all() {
         ensure!(task.asks == acts(task.id), "task {} asks: {}, its foot {:?}", task.id, task.asks, foot(task.id));
         let needs = task.asks && task.undone() && task.snoozed_until().is_none() && task.group().is_some();
         ensure!(
@@ -4085,7 +4107,9 @@ fn check_needs(m: &Model) -> Result<(), String> {
         );
     }
     let next = m.next_task().and_then(|id| m.tasks.get(id));
-    let asks = |task: &Task| task.asks || ids.contains(&task.id);
+    // A member's shows on its task.
+    let hosts: Vec<TaskId> = ids.iter().map(|id| m.tasks.host(*id)).collect();
+    let asks = |task: &Task| hosts.contains(&task.id) || m.asks_user(task.id);
     let any = m.task_inbox().iter().any(|(_, task)| asks(task) && !m.snoozed(task.id));
     ensure!(!any || next.is_some_and(asks), "a task asks, and ⌘J goes to {:?}", next.map(|task| task.id));
     Ok(())
@@ -4271,6 +4295,36 @@ fn check_members(m: &Model) -> Result<(), String> {
         "a draft is a member's"
     );
     ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
+    // A task shows what its call says; the user's Done, hold or dismissal stays.
+    for task in &m.tasks.list {
+        let open = task.undone() && task.state != State::Parked && task.snoozed_until().is_none();
+        let said = m.call_state(task).filter(|_| open);
+        ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
+        // The same said from its members alone.
+        let of = |id: TaskId| m.tasks.members.iter().filter(move |t| t.member_of == Some(id) && !t.dismissed);
+        let card = |t: &Task| {
+            m.chat(&Subject::Task(t.id)).is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+        };
+        let asks = of(task.id).any(|t| t.asks || card(t));
+        ensure!(!(open && asks) || task.shown() == State::NeedsYou, "task {} does not say a member asks", task.id);
+        let works = of(task.id).any(|t| t.state == State::Running);
+        ensure!(!(open && works) || matches!(task.shown(), State::NeedsYou | State::Running), "task {} works", task.id);
+    }
+    // A member's question that waits is in the queue once, and its task is one that asks.
+    let queue = m.cards_waiting();
+    for chat in m.chats.iter().filter(|chat| chat.transcript.live && chat.form().is_some()) {
+        let Some(id) = chat.subject.task().filter(member) else { continue };
+        let Some(ticket) = chat.transcript.cards.front().map(|card| card.ticket) else { continue };
+        let times = queue.iter().filter(|w| (w.task, w.ticket) == (id, ticket)).count();
+        let free = |id: TaskId| {
+            let task = m.tasks.there(id).filter(|task| task.undone());
+            task.is_some_and(|task| m.back_at(task).is_none_or(|until| until <= m.now)) && !m.put_away(id)
+        };
+        let host = m.tasks.host(id);
+        let waits = free(id) && free(host);
+        ensure!(times == usize::from(waits), "member {id}'s question {ticket} is in the queue {times} times");
+        ensure!(!waits || m.asks_user(host), "task {host} does not ask, its member {id} does");
+    }
     Ok(())
 }
 
@@ -4288,6 +4342,8 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+    ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
     check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
@@ -5075,7 +5131,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
-            Some(id) => m.agent_runs(&Subject::Task(id)),
+            Some(id) => m.call_runs(id),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
@@ -8717,6 +8773,12 @@ impl Run {
                     let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
                     ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
+                // A site is let onto this Mac, blocked or forgotten by the user alone.
+                Effect::LocalAnswer { answer, .. } => {
+                    let theirs = user && matches!(action, Action::LocalAnswer { .. });
+                    ensure!(theirs || *answer == LocalAnswer::NotNow, "{origin:?}'s {action:?} answered {answer:?}");
+                }
+                Effect::LocalForget { .. } => ensure!(user, "{origin:?}'s {action:?} forgot a site's answer"),
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
                     // An agent ends its own task's alone.

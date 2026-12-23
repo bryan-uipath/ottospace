@@ -95,6 +95,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(worktree|worktrees|warm_target|repos|prs)(\.rs|/)                     worktree|repo|pull_request
 /src/(.*/)?clone\.rs                                                          clone|repo
 /src/(.*/)?cookie_import\.rs                                                  -
+/src/(.*/)?local_access\.rs                                                  a_public_page_loads
 /src/(.*/)?profile_rules\.rs                                                  agent_permissions|web_profiles
 /src/(.*/)?(workers|machines)(\.rs|/)                                       machines
 /src/(.*/)?repo_dots(\.rs|/)                                                 checkouts_dot|repo

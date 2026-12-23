@@ -958,7 +958,7 @@ pub enum Action {
     SpaceCycle {
         delta: i32,
     },
-    /// ⌃- (negative) and ⌃⇧-: back or forward that many spaces through those visited.
+    /// ⌃- (negative) and ⌃=: back or forward that many spaces through those visited.
     SpaceHistory {
         steps: i32,
     },
@@ -1386,6 +1386,36 @@ pub enum Action {
     PageReload {
         pane: Option<PaneId>,
         stop: web::PageStop,
+    },
+    /// Web pane `pane`'s page asks to load from this Mac or the local network (`local_access`), as
+    /// Chromium's prompt `id`, at `now`. `users`: the user took the page where it is.
+    LocalAsk {
+        pane: PaneId,
+        id: u64,
+        site: String,
+        target: local_access::LocalTarget,
+        users: bool,
+        now: u64,
+    },
+    /// The user's answer on its card.
+    LocalAnswer {
+        pane: PaneId,
+        id: u64,
+        answer: local_access::LocalAnswer,
+    },
+    /// Chromium withdrew ask `id`: its page went elsewhere.
+    LocalGone {
+        pane: PaneId,
+        id: u64,
+    },
+    /// Whether the profile of `pane` keeps an answer for its page's site (the shell's read).
+    LocalKept {
+        pane: PaneId,
+        kept: bool,
+    },
+    /// The user's Ask Again About Local Access in `pane`'s ⋯: the site's kept answers go.
+    LocalForget {
+        pane: PaneId,
     },
     /// The shell: web pane `pane`'s page went to `url` (a link, its history). Never in the state.
     WebAt {
@@ -4181,6 +4211,11 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::WebAt { .. }
+            | Action::LocalAsk { .. }
+            | Action::LocalAnswer { .. }
+            | Action::LocalGone { .. }
+            | Action::LocalKept { .. }
+            | Action::LocalForget { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -4879,6 +4914,11 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::WebAt { .. }
+            | Action::LocalAsk { .. }
+            | Action::LocalAnswer { .. }
+            | Action::LocalGone { .. }
+            | Action::LocalKept { .. }
+            | Action::LocalForget { .. }
             | Action::ZoomOut
             | Action::ZoomMove { .. }
             | Action::ZoomEnter { .. }
@@ -5621,6 +5661,16 @@ pub enum Effect {
     },
     /// The import ended: drop Chrome's copy and every value kept.
     CookieImportEnd,
+    /// Answer Chromium's prompt `id` of `pane`'s page (`local_access`).
+    LocalAnswer {
+        pane: PaneId,
+        id: u64,
+        answer: local_access::LocalAnswer,
+    },
+    /// Drop what `pane`'s profile keeps for its page's site: it asks again.
+    LocalForget {
+        pane: PaneId,
+    },
     /// The user's Save in Agent Permissions…: what they changed of web profile `profile`'s rule in
     /// `web_profiles`, the rest of the file as it is. The model takes it once the file is read again.
     SaveProfileRule {
@@ -6290,6 +6340,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod call_rows;
+mod calls;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -6306,6 +6357,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+pub mod local_access;
 mod memory;
 pub mod mention;
 mod names;
@@ -7012,6 +7064,13 @@ pub struct Model {
     pub evidence: crate::evidence::Evidence,
     /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
     pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
+    /// Pages asking to load from this Mac or the local network, oldest first. Not in the state:
+    /// their sites are the user's.
+    #[serde(skip)]
+    pub local_asks: Vec<local_access::LocalAsk>,
+    /// Web panes whose site has an answer kept (`LocalKept`).
+    #[serde(skip)]
+    pub local_kept: std::collections::BTreeSet<PaneId>,
     /// The week's focus. Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -7380,6 +7439,8 @@ impl Default for Model {
             changes_bar: crate::changes::Changes::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
+            local_asks: Vec::new(),
+            local_kept: Default::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -8026,6 +8087,13 @@ impl Model {
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
+            Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+            Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(local_access::SHELLS_ALONE)
+            }
             // An import reads the user's Chrome and writes a profile's logins: the user's alone.
             Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
@@ -8187,11 +8255,9 @@ impl Model {
             // A done task's Clear (its word, or `x` on it) is the user's.
             Action::RowDismiss { id } if self.done_row(*id) => Some(tasks::CLEAR_USERS),
             Action::ListDismiss if self.selected_task().is_some_and(|id| self.done_row(id)) => Some(tasks::CLEAR_USERS),
-            // Dismissing a task whose agent runs would stop the agent: the user is asked.
-            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.agent_runs(&Subject::Task(*id)) => {
-                Some(agents::USERS_ALONE)
-            }
-            Action::ListDismiss if self.selected_task().is_some_and(|id| self.agent_runs(&Subject::Task(id))) => {
+            // Dismissing a task whose agent, or a member's, runs would stop the agent: the user is asked.
+            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.call_runs(*id) => Some(agents::USERS_ALONE),
+            Action::ListDismiss if self.selected_task().is_some_and(|id| self.call_runs(id)) => {
                 Some(agents::USERS_ALONE)
             }
             // Which space a tab is of is the user's to say.
@@ -8706,6 +8772,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -8769,6 +8836,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_local(&mut effects);
         self.settle_page_uses(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
@@ -9221,7 +9289,7 @@ impl Model {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
-                Some(id) => self.agent_runs(&Subject::Task(id)),
+                Some(id) => self.call_runs(id),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -9424,6 +9492,14 @@ impl Model {
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
+            Action::LocalAsk { pane, id, site, target, users, now } => {
+                let until = now.saturating_add(local_access::ASK_MS);
+                self.local_ask(local_access::LocalAsk { pane, id, site, target, users, until }, effects)
+            }
+            Action::LocalAnswer { pane, id, answer } => self.local_answer(pane, id, answer, effects),
+            Action::LocalGone { pane, id } => self.local_gone(pane, id),
+            Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
+            Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
@@ -11011,7 +11087,7 @@ impl Model {
             Action::QuitConfirm if let Some(id) = self.confirm.as_ref().and_then(|confirm| confirm.dismiss) => {
                 self.confirm = None;
                 let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
-                self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+                self.stop_call(id, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
             // Yes to "Close <title>?": the pane closes, and its window with it.
@@ -11801,10 +11877,9 @@ impl Model {
             }
             // Every run of it: `TaskStop` ends an agent, or a resume still on its way.
             Action::RoutineStop { name } => {
-                let runs =
-                    self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| Subject::Task(task.id));
+                let runs = self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| task.id);
                 for id in runs.collect::<Vec<_>>() {
-                    self.act(Action::TaskStop { id }, effects);
+                    self.stop_call(id, effects);
                 }
             }
             Action::RoutineArmsChanged => {
@@ -13709,21 +13784,23 @@ impl Model {
     /// A routine run whose turn just ended (running before this step, needing the user now): its
     /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
-    /// permission prompt: its verdict is read when it exits.
+    /// permission prompt: its verdict is read when it exits. One with a call at work: once that is over (`settle_calls`).
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
         let ran = |id: TaskId| before.contains(&(id, State::Running));
-        let ended = |id: TaskId| {
-            let run = Subject::Task(id);
-            let idle = |chat: &chat::Chat| {
-                let t = &chat.transcript;
-                t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
-            };
-            !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
-        };
         let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
-        let reads: Vec<Effect> =
-            runs.filter(|t| ended(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
+        let runs = runs.filter(|t| t.call.is_none() && self.call_state(t).is_none() && self.run_over(t.id));
+        let reads: Vec<Effect> = runs.map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
         effects.extend(reads);
+    }
+
+    /// Run `id`'s own agent is known to be done: idle with no card waiting, or gone.
+    fn run_over(&self, id: TaskId) -> bool {
+        let run = Subject::Task(id);
+        let idle = |chat: &chat::Chat| {
+            let t = &chat.transcript;
+            t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+        };
+        !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
     }
 
     /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
@@ -13737,7 +13814,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         use crate::routines::{Level, Verdict};
-        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
+        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou && self.call_state(t).is_none();
         // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
         if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
@@ -13772,10 +13849,10 @@ impl Model {
         }
     }
 
-    /// Run `id`'s agent runs, or a start or resume of it is on its way.
+    /// Run `id`'s agent or a member's runs, or a start or resume of it is on its way.
     fn run_at_work(&self, id: TaskId) -> bool {
         let run = Subject::Task(id);
-        self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
+        self.call_runs(id) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
     }
 
     /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
@@ -13948,12 +14025,13 @@ impl Model {
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
-    /// asks the user). One whose turn ended, its process idle, is not.
+    /// asks the user), or a member of it. One whose turn ended, its process idle, is not.
     fn routine_at_work(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
             let run = Subject::Task(task.id);
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
-            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+            let own = self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn);
+            own || self.call_state(task).is_some()
         })
     }
 
@@ -14138,7 +14216,7 @@ impl Model {
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.state, level, report: task.report }
+            crate::routines::Run { task: task.id, state: task.shown(), level, report: task.report }
         };
         self.routine_last(name).map(run)
     }
@@ -14203,6 +14281,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
     }
 
@@ -14230,6 +14309,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let local = self.local_ends();
         let page_use = self.page_use_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
@@ -14251,6 +14331,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            local,
             page_use,
             self.resume_next(),
         ]
@@ -14343,7 +14424,7 @@ impl Model {
     /// Dismisses a task. One whose agent runs is asked about first (`Confirm::dismiss`): a
     /// client's dismissal of it is refused. `moved`: the move the notice offers back.
     fn dismiss(&mut self, id: TaskId, moved: Option<Moved>, effects: &mut Vec<Effect>) {
-        if self.agent_runs(&Subject::Task(id)) && self.tasks.live(id).is_some() {
+        if self.call_runs(id) && self.tasks.live(id).is_some() {
             // The question is ottospace's own UI: a live window would cover it.
             self.leave(effects);
             self.confirm = Some(Confirm { dismiss: Some(id), ..Confirm::default() });
@@ -16232,7 +16313,7 @@ impl Model {
     fn repo_busy(&self, repo: &Repo) -> bool {
         let paths: Vec<&str> =
             std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|w| w.path.as_str())).collect();
-        let busy = |task: &&Task| !task.dismissed && matches!(task.state, State::Running | State::NeedsYou);
+        let busy = |task: &&Task| !task.dismissed && matches!(task.shown(), State::Running | State::NeedsYou);
         self.tasks.list.iter().filter(busy).any(|task| self.task_checkout(task).is_some_and(|dir| paths.contains(&dir)))
     }
 
@@ -17146,6 +17227,11 @@ mod tests {
         Action::WebStep { .. },
         Action::PageReload { .. },
         Action::WebAt { .. },
+        Action::LocalAsk { .. },
+        Action::LocalAnswer { .. },
+        Action::LocalGone { .. },
+        Action::LocalKept { .. },
+        Action::LocalForget { .. },
         Action::LinkOpen { .. },
         Action::CallGo { .. },
         Action::RestoreTasks { .. },
@@ -17789,6 +17875,18 @@ mod tests {
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
+            Action::LocalAsk {
+                pane: 1,
+                id: 1,
+                site: text(),
+                target: local_access::LocalTarget::ThisMac,
+                users: true,
+                now: 0,
+            },
+            Action::LocalAnswer { pane: 1, id: 1, answer: local_access::LocalAnswer::Allow },
+            Action::LocalGone { pane: 1, id: 1 },
+            Action::LocalKept { pane: 1, kept: true },
+            Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
@@ -19151,6 +19249,12 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+                    Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(local_access::SHELLS_ALONE)
+                    }
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
@@ -29858,6 +29962,12 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+                    Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(local_access::SHELLS_ALONE)
+                    }
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }

@@ -111,6 +111,16 @@ sends requests as the signed-in user. So it is never implied by act.
   Private Network Access is the inline guard). None for a service worker's response (no address:
   refusing them would blank every app with one), a WebSocket's, or the user's own navigation; nor
   a cross-site frame's or worker's (their own DevTools targets; `Target.setAutoAttach` would reach them).
+- Local Network Access: a page on the internet that loads from this Mac or the local network is asked of the
+  user, on a card over it (`model/local_access.rs`; `on_show_permission_prompt`). Chromium keeps Allow and Block per
+  profile and site; ×, or a minute with no answer, fails the request and keeps nothing. No task answers: the core
+  takes the user's word alone. A page a task holds, not where the user took it, is asked only within its
+  profile's `reach`: past it the request fails unasked, and an Allow kept from before is checked only as 4b does, once
+  the request was sent. A hidden page (not on show, no agent using it:
+  "Live behind" in `agent-mode.md`) asks only once shown or used: until then its request waits.
+  Within it a task's script on an allowed site reaches those servers too, as `web_go` could.
+  Every other permission prompt (notifications, geolocation, clipboard reads, MIDI) also hung; with no card
+  yet, each is refused at once.
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 
