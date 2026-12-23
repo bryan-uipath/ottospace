@@ -1,0 +1,2 @@
+{"query":"query($id:ID!){node(id:$id){... on PullRequestReview{state pullRequest{headRefOid} comments(first:100){nodes{path body}}}}}","variables":{"id":"R"}}
+{"query":"mutation($input:DeletePullRequestReviewInput!){deletePullRequestReview(input:$input){pullRequestReview{id}}}","variables":{"input":{"pullRequestReviewId":"R"}}}
