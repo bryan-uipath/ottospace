@@ -151,6 +151,7 @@ mod models_read;
 mod motion;
 mod new_task;
 mod notices;
+mod outline;
 mod overlays;
 mod pane_record;
 mod pane_tabs;
