@@ -512,7 +512,7 @@ mod cef_pages {
         went: Option<String>,
         /// Chromium's prompts to load from this Mac or the local network, until answered, and what
         /// the workspace has not heard of them yet (`Pages::take_local`).
-        prompts: Vec<(u64, String, u32, Live<PermissionPromptCallback>)>,
+        prompts: Vec<(u64, String, Live<PermissionPromptCallback>)>,
         local_said: Vec<super::LocalSaid>,
         /// The conversation page's messages not yet taken (`Pages::chat_take`).
         posted: Vec<(String, std::time::Instant)>,
@@ -2007,32 +2007,39 @@ mod cef_pages {
         }
     }
 
-    /// The permission bits of `LocalTarget`s: the older one, of both, asks as the local network.
     fn local_target(requested: u32) -> Option<LocalTarget> {
-        let bit = |kind: PermissionRequestTypes| kind.get_raw();
-        let mac = bit(PermissionRequestTypes::LOOPBACK_NETWORK);
-        let network =
-            bit(PermissionRequestTypes::LOCAL_NETWORK) | bit(PermissionRequestTypes::LOCAL_NETWORK_ACCESS_DEPRECATED);
+        let mac = PermissionRequestTypes::LOOPBACK_NETWORK.get_raw();
+        let network = PermissionRequestTypes::LOCAL_NETWORK.get_raw();
         match requested {
             0 => None,
-            _ if requested & !mac == 0 => Some(LocalTarget::ThisMac),
+            _ if requested == mac => Some(LocalTarget::ThisMac),
             _ if requested & !(mac | network) == 0 => Some(LocalTarget::Network),
             _ => None,
         }
     }
 
-    /// Both answers a profile keeps for a site (`LocalAnswer`), each with its permission.
-    const LOCAL_KEPT: [(PermissionRequestTypes, ContentSettingTypes); 2] = [
-        (PermissionRequestTypes::LOOPBACK_NETWORK, ContentSettingTypes::LOOPBACK_NETWORK),
-        (PermissionRequestTypes::LOCAL_NETWORK, ContentSettingTypes::LOCAL_NETWORK),
-    ];
+    /// Both answers a profile keeps for a site (`LocalAnswer`).
+    const LOCAL_KEPT: [ContentSettingTypes; 2] =
+        [ContentSettingTypes::LOOPBACK_NETWORK, ContentSettingTypes::LOCAL_NETWORK];
 
-    /// `site`'s answers to the permissions `asked` (bits) dropped from `browser`'s profile: it asks again.
-    fn local_drop(browser: &Browser, site: &str, asked: u32) {
+    /// What `browser`'s profile keeps for `site`, by permission.
+    fn local_settings(browser: &Browser, site: &str) -> Vec<(ContentSettingTypes, ContentSettingValues)> {
+        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return Vec::new() };
+        let site = CefString::from(site);
+        LOCAL_KEPT.into_iter().map(|kind| (kind, context.content_setting(Some(&site), Some(&site), kind))).collect()
+    }
+
+    fn is_kept(value: ContentSettingValues) -> bool {
+        value == ContentSettingValues::ALLOW || value == ContentSettingValues::BLOCK
+    }
+
+    /// `site`'s answers in `browser`'s profile put as `settings` says: with none kept, it asks again.
+    fn local_put(browser: &Browser, site: &str, settings: Vec<(ContentSettingTypes, ContentSettingValues)>) {
         let Some(context) = browser.host().and_then(|host| host.request_context()) else { return };
         let site = CefString::from(site);
-        for (_, kind) in LOCAL_KEPT.into_iter().filter(|(bit, _)| asked & bit.get_raw() != 0) {
-            context.set_content_setting(Some(&site), Some(&site), kind, ContentSettingValues::DEFAULT);
+        for (kind, value) in settings {
+            let value = if is_kept(value) { value } else { ContentSettingValues::DEFAULT };
+            context.set_content_setting(Some(&site), Some(&site), kind, value);
         }
     }
 
@@ -2044,18 +2051,15 @@ mod cef_pages {
 
     /// Whether `page`'s profile keeps an answer for its site: said at the next look.
     fn local_read(page: &Page) {
-        let kept = page_site(page).is_some_and(|site| local_kept(&page.browser, &site));
+        let kept = page_site(page)
+            .is_some_and(|site| local_settings(&page.browser, &site).into_iter().any(|(_, value)| is_kept(value)));
         page.frame.borrow_mut().local_said.push(super::LocalSaid::Kept(kept));
         super::PAINTED.ring();
     }
 
-    fn local_kept(browser: &Browser, site: &str) -> bool {
-        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return false };
-        let site = CefString::from(site);
-        LOCAL_KEPT.into_iter().any(|(_, kind)| {
-            let value = context.content_setting(Some(&site), Some(&site), kind);
-            value == ContentSettingValues::ALLOW || value == ContentSettingValues::BLOCK
-        })
+    /// As `local_read`, for every web page: an answer is its site's in each pane of its profile.
+    fn local_read_all(pages: &HashMap<PaneId, Page>) {
+        pages.values().filter(|page| page.local.is_none() && page.inspects.is_none()).for_each(local_read);
     }
 
     wrap_permission_handler! {
@@ -2082,7 +2086,7 @@ mod cef_pages {
                 let site = site.trim_end_matches('/').to_string();
                 let mut frame = self.painter.frame.borrow_mut();
                 let users = frame.guard.users_page();
-                frame.prompts.push((prompt_id, site.clone(), requested_permissions, Live::new(callback.clone())));
+                frame.prompts.push((prompt_id, site.clone(), Live::new(callback.clone())));
                 frame.local_said.push(super::LocalSaid::Ask { id: prompt_id, site, target, users });
                 drop(frame);
                 super::PAINTED.ring();
@@ -3111,24 +3115,25 @@ mod cef_pages {
         }
 
         /// The user's answer to prompt `id`, or none in time. Chromium keeps Allow and Block for the site in
-        /// its profile. Put off, Block's record is dropped: Chromium's own dismissal would, after three,
+        /// its profile. Put off, what it kept before stays: Chromium's own dismissal would, after three,
         /// stop asking for a week.
         pub(crate) fn local_answer(&self, pane: PaneId, id: u64, answer: LocalAnswer) {
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
             let mut frame = page.frame.borrow_mut();
             let Some(at) = frame.prompts.iter().position(|(of, ..)| *of == id) else { return };
-            let (_, site, asked, callback) = frame.prompts.remove(at);
+            let (_, site, callback) = frame.prompts.remove(at);
             // Chromium calls back into the frame as it is answered.
             drop(frame);
+            let kept = local_settings(&page.browser, &site);
             callback.cont(match answer {
                 LocalAnswer::Allow => PermissionRequestResult::ACCEPT,
                 LocalAnswer::Block | LocalAnswer::NotNow => PermissionRequestResult::DENY,
             });
             if answer == LocalAnswer::NotNow {
-                local_drop(&page.browser, &site, asked);
+                local_put(&page.browser, &site, kept);
             }
-            local_read(page);
+            local_read_all(pages);
         }
 
         /// The page's site asks again (its ⋯).
@@ -3136,9 +3141,10 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
             if let Some(site) = page_site(page) {
-                local_drop(&page.browser, &site, u32::MAX);
+                let none = LOCAL_KEPT.map(|kind| (kind, ContentSettingValues::DEFAULT));
+                local_put(&page.browser, &site, none.to_vec());
             }
-            local_read(page);
+            local_read_all(pages);
         }
 
         /// Where each page went since the last look.

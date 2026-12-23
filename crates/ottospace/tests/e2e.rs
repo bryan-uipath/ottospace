@@ -191,9 +191,13 @@ fn fake_worktree(root: &Path, repo: &str, name: &str, branch: &str) {
 
 /// Waits for the app's process to end.
 fn exits(otto: &mut Otto) {
+    exits_within(otto, Duration::from_secs(5));
+}
+
+fn exits_within(otto: &mut Otto, limit: Duration) {
     let start = Instant::now();
     while otto.child.try_wait().expect("wait").is_none() {
-        assert!(start.elapsed() < Duration::from_secs(5), "quit did not exit the app");
+        assert!(start.elapsed() < limit, "quit did not exit the app");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -17026,45 +17030,16 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_public_page_loads_from_this_mac_in_chromium_once_the_user_allows_it() {
-    use std::io::{BufRead, BufReader, Write};
     let Some(bin) = web_bin() else { return };
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let server = |body: String, kept: std::sync::Arc<std::sync::Mutex<Vec<String>>>| {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (body, kept) = (body.clone(), kept.clone());
-                std::thread::spawn(move || {
-                    let (mut line, mut path) = (String::new(), String::new());
-                    let mut reader = BufReader::new(&stream);
-                    while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
-                        if let Some(rest) = line.strip_prefix("GET ") {
-                            path = rest.split(' ').next().unwrap_or_default().to_string();
-                        }
-                        line.clear();
-                    }
-                    if path.is_empty() {
-                        return;
-                    }
-                    kept.lock().unwrap().push(path);
-                    let head = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n";
-                    let _ =
-                        (&stream).write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
-                });
-            }
-        });
-        port
-    };
-    let mac = server("made-up bundle".into(), Default::default());
+    let (mac, _) = page_server_seen("made-up bundle");
     // Taken as another machine's on the local network.
-    let lan = server("made-up bundle".into(), Default::default());
+    let (lan, _) = page_server_seen("made-up bundle");
     let page = format!(
         "<h1>made-up page</h1><script>const at = location.pathname;
-        fetch('http://127.0.0.1:' + (at == '/lan' ? {lan} : {mac}) + '/').then(r => r.text()).then(() => fetch('/loaded' + at), () => fetch('/failed' + at));
+        setTimeout(() => {{ fetch('/asking' + at); fetch('http://127.0.0.1:' + (at == '/lan' ? {lan} : {mac}) + '/').then(r => r.text()).then(() => fetch('/loaded' + at), () => fetch('/failed' + at)) }}, at == '/behind' ? 2000 : 0);
         Notification.requestPermission().then(said => fetch('/' + said + at))</script>"
     );
-    let public = server(page, seen.clone());
+    let (public, seen) = page_server_seen(page);
     let home = user_folder("web-local", "{}");
     let spaces = format!("127.0.0.1:{public}=public,127.0.0.1:{lan}=local");
     let env =
@@ -17124,6 +17099,36 @@ fn a_public_page_loads_from_this_mac_in_chromium_once_the_user_allows_it() {
     otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
     otto.wait_for("the answer forgotten", |o| (local(o)["kept"] == json!([])).then_some(()));
+    // The same site in a second pane: Allow in the first answers both, and both offer to ask again.
+    go(&otto, "/one");
+    asked(&otto, "/one");
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let second = go(&otto, "/two");
+    assert_ne!(second, pane);
+    otto.wait_for("both cards", |o| (asks(o) == 2).then_some(()));
+    // By the card's sneak label, as by its click.
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    otto.user_key(&letters(&labels[&format!("local-allow:{pane}")]));
+    ends(&otto, "/loaded/one");
+    ends(&otto, "/loaded/two");
+    otto.wait_for("kept in both", |o| (local(o)["kept"] == json!([pane, second])).then_some(()));
+    otto.call(json!({"cmd": "close", "pane": second}));
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    otto.wait_for("forgotten again", |o| (local(o)["kept"] == json!([])).then_some(()));
+    // Asked while its tab is away, it waits as Chromium has it, and asks once shown.
+    go(&otto, "/behind");
+    otto.user_key("cmd-t");
+    otto.wait_for("the ask, off show", |_| has("/asking/behind").then_some(()));
+    std::thread::sleep(Duration::from_secs(2));
+    let off_show = asks(&otto);
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    asked(&otto, "/behind");
+    assert_eq!(off_show, 0, "Chromium asks for a hidden page now: say so in web-agent-tools.md");
+    answer(&otto, "later", pane);
+    ends(&otto, "/failed/behind");
     go(&otto, "/block");
     asked(&otto, "/block");
     answer(&otto, "block", pane);
@@ -17135,11 +17140,7 @@ fn a_public_page_loads_from_this_mac_in_chromium_once_the_user_allows_it() {
     });
     otto.call(json!({"cmd": "quit"}));
     // Longer than `exits`: on a busy machine Chromium's shutdown may take its watchdog's 10 s.
-    let quit = Instant::now();
-    while otto.child.try_wait().expect("wait").is_none() {
-        assert!(quit.elapsed() < Duration::from_secs(30), "quit did not exit the app");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    exits_within(&mut otto, Duration::from_secs(30));
     let otto = launch_web(&bin, "web-local", &env);
     otto.call(json!({"cmd": "split", "kind": "terminal"}));
     go(&otto, "/again");
@@ -23356,24 +23357,29 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
 }
 
 /// A page served on 127.0.0.1, the same `body` for every path; each path asked, kept.
-fn page_server_seen(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Write};
+    let body = body.into();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = seen.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
-                if let Some(rest) = line.strip_prefix("GET ") {
-                    kept.lock().unwrap().push(rest.split(' ').next().unwrap_or_default().to_string());
+            let (body, kept) = (body.clone(), kept.clone());
+            // A thread each: Chromium may open a connection it sends nothing on.
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if let Some(rest) = line.strip_prefix("GET ") {
+                        kept.lock().unwrap().push(rest.split(' ').next().unwrap_or_default().to_string());
+                    }
+                    line.clear();
                 }
-                line.clear();
-            }
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n";
-            let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n";
+                let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+            });
         }
     });
     (port, seen)

@@ -9514,7 +9514,7 @@ impl Model {
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LocalAsk { pane, id, site, target, users, now } => {
                 let until = now.saturating_add(local_access::ASK_MS);
-                self.local_ask(local_access::LocalAsk { pane, id, site, target, until }, users, effects)
+                self.local_ask(local_access::LocalAsk { pane, id, site, target, users, until }, effects)
             }
             Action::LocalAnswer { pane, id, answer } => self.local_answer(pane, id, answer, effects),
             Action::LocalGone { pane, id } => self.local_gone(pane, id),

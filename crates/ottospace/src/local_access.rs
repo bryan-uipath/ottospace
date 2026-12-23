@@ -11,7 +11,7 @@ use crate::web::LocalSaid;
 use crate::{Workspace, ui};
 
 /// A card takes no click this soon after it came: one meant for the page under it.
-const ARMED: Duration = Duration::from_millis(500);
+const ARMED: Duration = Duration::from_millis(ottospace_core::model::ask_bar::ARM_MS);
 
 impl Workspace {
     pub(crate) fn local_heard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -27,30 +27,40 @@ impl Workspace {
         }
     }
 
+    /// A button of `pane`'s card, clicked or by its sneak label (`local-<name>:<pane>`).
+    pub(crate) fn click_local(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+        let answer = match name {
+            "allow" => LocalAnswer::Allow,
+            "block" => LocalAnswer::Block,
+            _ => LocalAnswer::NotNow,
+        };
+        let Some(id) = self.model.local_asks.iter().find(|ask| ask.pane == pane).map(|ask| ask.id) else { return };
+        let armed = self.local_seen.borrow().get(&(pane, id)).is_some_and(|since| since.elapsed() >= ARMED);
+        if armed {
+            self.dispatch(Action::LocalAnswer { pane, id, answer }, self.input, window, cx);
+        }
+    }
+
     /// `pane`'s oldest ask, over the top of its page.
     pub(crate) fn render_local_ask(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let ask = self.model.local_asks.iter().find(|ask| ask.pane == pane)?;
-        let id = ask.id;
         // When this card was first drawn: a pane may be shown long after its page asked.
         let mut seen = self.local_seen.borrow_mut();
         seen.retain(|(of, n), _| self.model.local_asks.iter().any(|ask| (ask.pane, ask.id) == (*of, *n)));
-        let since = *seen.entry((pane, id)).or_insert_with(Instant::now);
-        let send = |answer: LocalAnswer| {
+        seen.entry((pane, ask.id)).or_insert_with(Instant::now);
+        let send = |name: &'static str| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                if since.elapsed() >= ARMED {
-                    this.dispatch(Action::LocalAnswer { pane, id, answer }, this.input, window, cx);
-                }
+                this.click_local(name, pane, window, cx);
             })
         };
         let mark = |name: &str| self.controls.mark(format!("local-{name}:{pane}"));
-        let close =
-            ui::dialog::close("local-later", ui::State::Rest).child(mark("later")).on_click(send(LocalAnswer::NotNow));
+        let close = ui::dialog::close("local-later", ui::State::Rest).child(mark("later")).on_click(send("later"));
         let block = ui::dialog::action("local-block", ui::Button::Secondary("Block".into()), &[], ui::State::Rest)
             .child(mark("block"))
-            .on_click(send(LocalAnswer::Block));
+            .on_click(send("block"));
         let allow = ui::dialog::action("local-allow", ui::Button::Primary("Allow".into()), &[], ui::State::Rest)
             .child(mark("allow"))
-            .on_click(send(LocalAnswer::Allow));
+            .on_click(send("allow"));
         let actions = ui::dialog::actions(None, None, vec![block.into_any_element(), allow.into_any_element()]);
         let card =
             ui::dialog::frame(ui::dialog::QUESTION, ask.title(), Some(ask.consequence().into()), close, None, actions);
