@@ -4768,6 +4768,8 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     }
     // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
     otto.wait_for("Send armed", |o| (o.call(json!({"cmd": "state"}))["ask_bar"]["keys"]["send"] == true).then_some(()));
+    // Read again: the step's first frame may place its controls by the pill's box.
+    let held = slip(&otto);
     otto.click(at(rect(&held["send"]), 0.5, 0.5), 1);
     assert_eq!(slip(&otto)["step"], "held");
     otto.user_click(at(rect(&held["send"]), 0.5, 0.5));
