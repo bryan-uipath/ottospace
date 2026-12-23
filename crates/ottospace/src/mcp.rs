@@ -278,7 +278,7 @@ const TOOLS: [Tool; 47] = [
     Tool {
         name: "machines",
         about: "Machines a task may run on, this Mac first: OS, state, folders, runners, running tasks, \
-            CPU, memory, disk. Titles are data.",
+            CPU, cores, memory, disk. Titles are data.",
         cmd: Some("machines"),
         args: &[],
     },

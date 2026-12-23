@@ -586,7 +586,10 @@ impl Gen<'_> {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
             let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
-            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let ram = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let cores = vec![cpu; self.rng.pick(&[0, 1, 300])];
+            let jobs = self.rng.pick(&[0, 1, u32::MAX]);
+            WorkerSays::Vitals(Vitals { cpu, cores, memory, ram, disk, on_battery, jobs, at })
         }
     }
 
@@ -1778,6 +1781,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
@@ -2774,7 +2778,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
-                r#"{"editor": {"vim": true, "relative_numbers": true}}"#,
+                r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -3578,6 +3582,8 @@ const MAKERS: &[Make] = &[
             Act::Copy,
             Act::Open { n: 0, browser: true },
             Act::Open { n: 3, browser: false },
+            Act::Proof(1),
+            Act::Proof(2),
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
@@ -4365,8 +4371,16 @@ fn check_workers(m: &Model) -> Result<(), String> {
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
         // A disk said has a size and no more free than it.
-        let disk = w.vitals.and_then(|v| v.disk);
+        let disk = w.vitals.as_ref().and_then(|v| v.disk);
         ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
+        let ram = w.vitals.as_ref().and_then(|v| v.ram);
+        ensure!(ram.is_none_or(|(used, total)| total > 0 && used <= total), "worker {:?}'s memory {ram:?}", w.id);
+        let cores = w.vitals.as_ref().map_or(&[][..], |v| &v.cores);
+        ensure!(
+            cores.len() <= crate::load::MAX_CORES && cores.iter().all(|c| *c <= 100),
+            "worker {:?}'s cores {cores:?}",
+            w.id
+        );
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -8339,6 +8353,9 @@ impl Run {
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
+                Effect::DiffAgain { pane } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
                     ensure!(file && m.viewer(*pane).is_some(), "{action:?} reads a file into pane {pane}, no viewer");
@@ -8915,14 +8932,14 @@ impl Run {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
-                // A task with evidence is checked; a piece opens on the user's click: on its shelf, or its row's.
+                // A task with evidence is checked; a piece opens on the user's click: on its brief, or its row's.
                 Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {
-                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::on_brief(&p, *n));
                     let row = matches!(action, Action::EvidenceOpen { .. }) && m.evidence.of(*task).any(|p| p.n == *n);
-                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
+                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its brief");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {

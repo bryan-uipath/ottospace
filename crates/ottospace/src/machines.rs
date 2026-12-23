@@ -3,6 +3,7 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
 use ottospace_core::hosts::{Ask, Login};
+use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
@@ -56,6 +57,9 @@ fn state_colour(worker: &Worker, now: u64) -> u32 {
     }
 }
 
+/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar.
+const CORES_WIDE: usize = 24;
+
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
@@ -70,7 +74,7 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% · memory 40% · 120 GB free`), or how long its jobs
+/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% of 8 cores · memory 6.4/16 GB · 120 GB free`), or how long its jobs
 /// go on without this Mac.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
@@ -89,11 +93,14 @@ fn detail_line(worker: &Worker, now: u64) -> String {
             None => format!("{os} · no folder shared yet: on {}, Add folder…", worker.name),
         };
     }
-    match worker.vitals.filter(|_| up) {
+    match worker.vitals.as_ref().filter(|_| up) {
         Some(v) => {
             let battery = if v.on_battery { " · on battery" } else { "" };
             let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
-            format!("{os} · CPU {}% · memory {}%{disk}{battery}", v.cpu, v.memory)
+            // An older worker says neither its cores nor its memory's size.
+            let cores = if v.cores.is_empty() { String::new() } else { format!(" of {}", cores_text(v.cores.len())) };
+            let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
+            format!("{os} · CPU {}%{cores} · memory {memory}{disk}{battery}", v.cpu)
         }
         None => os,
     }
@@ -700,6 +707,12 @@ impl Workspace {
                 }));
             rows.push(row.into_any_element());
             rows.push(hint(detail_line(worker, now)));
+            // Each core a dot, by how pegged it is.
+            let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
+            if let Some(v) = worker.vitals.as_ref().filter(|v| up && !v.cores.is_empty()) {
+                let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
+                rows.push(div().px_2().pb_1().child(dots).into_any_element());
+            }
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();

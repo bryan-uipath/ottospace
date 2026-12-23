@@ -208,7 +208,7 @@ Permissions:
   "Screen & System Audio Recording". The responsible process holds it: the terminal that started
   a bare `ottospace` binary, or the app bundle.
 - **Microphone**: asked only when the user turns the mic on, the first time. The bundle needs
-  `NSMicrophoneUsageDescription` (`scripts/bundle.sh`); a bare binary inherits its terminal's.
+  `NSMicrophoneUsageDescription` (`scripts/web-bundle`); a bare binary inherits its terminal's.
 - **Speech recognition**: `SFSpeechRecognizer` needs `requestAuthorization` and
   `NSSpeechRecognitionUsageDescription`. `SpeechAnalyzer` does not: Apple's "Asking Permission to
   Use Speech Recognition" (read 2026-11-16 through its JSON,
