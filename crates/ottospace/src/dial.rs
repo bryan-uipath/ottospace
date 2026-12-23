@@ -12,7 +12,7 @@ use gpui::{
 };
 use ottospace_core::activity::{Dial, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
-use ottospace_core::transcript::{FACES, Face};
+use ottospace_core::transcript::{FACES, Face, Work};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace};
@@ -37,22 +37,31 @@ const SWITCHER: f32 = 300.;
 const SWITCHER_TALL: f32 = 260.;
 /// The context bar's height, on the header's bottom edge.
 const CONTEXT_BAR: f32 = 3.;
-/// The tool stations, in the lights' order, each with its glyph.
+/// The tool stations, in the lights' order, each with its icon.
 const LIGHTS: [(Station, &str); 9] = [
-    (Station::Files, "▤"),
-    (Station::Shell, "❯"),
-    (Station::Network, "◍"),
-    (Station::Mcp, "⌁"),
-    (Station::Apps, "▣"),
-    (Station::Agents, "⁂"),
-    (Station::Skills, "✦"),
-    (Station::Memory, "◈"),
-    (Station::Hooks, "↪"),
+    (Station::Files, "read"),
+    (Station::Shell, "shell"),
+    (Station::Network, "web"),
+    (Station::Mcp, "mcp"),
+    (Station::Apps, "apps"),
+    (Station::Agents, "agents"),
+    (Station::Skills, "skills"),
+    (Station::Memory, "memory"),
+    (Station::Hooks, "hooks"),
 ];
 
-/// A tool station's glyph, as its light shows it (the city's icon shows its agent's call by it).
-pub(crate) fn glyph(station: Station) -> Option<&'static str> {
-    LIGHTS.iter().find(|(of, _)| *of == station).map(|(_, glyph)| *glyph)
+/// The icon of a call at `station`, as its light shows it; a file's by what the call does to it.
+pub(crate) fn tool(station: Station, work: Option<Work>) -> Option<&'static str> {
+    match (station, work) {
+        (Station::Files, Some(Work::Edit { .. })) => Some("edit"),
+        (Station::Files, Some(Work::Search)) => Some("search"),
+        _ => LIGHTS.iter().find(|(of, _)| *of == station).map(|(_, tool)| *tool),
+    }
+}
+
+/// Where `tool`'s icon is (`main`'s assets).
+pub(crate) fn tool_icon(tool: &str) -> gpui::SharedString {
+    format!("icons/tool-{tool}.svg").into()
 }
 
 fn at(centre: Point<Pixels>, r: f32, angle: f32) -> Point<Pixels> {
@@ -328,7 +337,7 @@ impl Workspace {
             .child(div().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(now))
             .children(timer.map(|timer| div().flex_none().text_color(rgb(theme::MUTED)).child(timer)))
             .when(!tip.is_empty(), |d| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))));
-        let lights = LIGHTS.iter().filter_map(|(station, glyph)| {
+        let lights = LIGHTS.iter().filter_map(|(station, tool)| {
             let spot = dial.spot(*station)?;
             let hue = theme::station(*station);
             let used = spot.calls > 0;
@@ -355,12 +364,9 @@ impl Workspace {
                     .rounded(px(5.))
                     .flex()
                     .justify_center()
-                    .pt(px(3.))
-                    .text_size(px(11.))
-                    .line_height(px(11.))
-                    .text_color(ink)
+                    .pt(px(2.))
                     .when(spot.lit, |d| d.bg(rgb(theme::SELECTED)))
-                    .child(*glyph)
+                    .child(gpui::svg().path(tool_icon(tool)).size(px(13.)).text_color(ink))
                     .when(used, |d| d.child(bar))
                     .children(failed)
                     .child(self.controls.mark(format!("talk:{name}")))

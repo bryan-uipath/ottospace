@@ -121,7 +121,7 @@ const ICON: f32 = 26.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
-const STATION: f32 = 12.;
+const STATION: f32 = 16.;
 /// How far a network call's waves rise over its icon, in points.
 const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
@@ -1021,6 +1021,8 @@ struct Icon {
     started: Vec<String>,
     /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
+    /// Its call's icon (`dial::tool`).
+    tool: Option<&'static str>,
     /// The green and red rows of code on its roof; none with no rows there.
     rows: Option<[usize; 2]>,
 }
@@ -1033,6 +1035,7 @@ struct SubIcon {
     rect: Bounds<Pixels>,
     cone: bool,
     station: Option<Station>,
+    tool: Option<&'static str>,
     rows: Option<[usize; 2]>,
 }
 
@@ -1738,14 +1741,14 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "rows": i.rows,
+                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
                     "context_level": i.context.map(|(_, level)| level),
                     "mood": i.mood,
                     "subs": i.subs.iter().map(|sub| serde_json::json!({
-                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()), "rows": sub.rows,
+                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()), "tool": sub.tool, "rows": sub.rows,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -2203,7 +2206,10 @@ impl Workspace {
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked = own
+            .chain(subs)
+            .filter(|(.., work)| *work != Work::Search)
+            .map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
@@ -4526,12 +4532,11 @@ fn agents(
             if let Some((roof, pool)) = &foot {
                 shine(window, at, SUB_ICON / 2., (*roof, pool), colour, !paged(*block));
             }
+            let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.work));
             discs.push(Box::new(move |window, cx| {
                 glass(window, small, 1.5, colour);
-                if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
-                    let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
-                    let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
-                    let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+                if let Some((station, tool)) = sub.station.zip(tool) {
+                    paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, station);
                 }
             }));
             let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
@@ -4539,7 +4544,7 @@ fn agents(
                 motion.reads(&sub.key, faces, ink);
             }
             let (key, cone, rows) = (sub.key.clone(), foot.is_some(), rows.map(|(counts, _)| counts));
-            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, rows });
+            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, tool, rows });
         }
         let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
         if more > 0 {
@@ -4550,19 +4555,17 @@ fn agents(
             );
             let _ = more.paint(at, px(14.), window, cx);
         }
-        // The call it runs: its station's glyph on the icon's corner, in its colour, as on the dial.
-        let glyph = agent.station.and_then(|station| Some((station, crate::dial::glyph(station)?)));
+        // The call it runs: its icon on the icon's corner, in its colour, as on the dial.
+        let tool = agent.station.and_then(|station| crate::dial::tool(station, agent.work));
         let dot = Bounds::centered_at(point(rect.right(), rect.top()), gpui::size(px(STATION), px(STATION)));
         // Inside the picture, as the icon is: else not drawn.
         let room = bounds.contains(&dot.origin) && bounds.contains(&dot.bottom_right());
-        if let Some((station, glyph)) = glyph.filter(|_| room) {
+        if let Some((station, tool)) = agent.station.zip(tool).filter(|_| room) {
             let hue = Hsla::from(rgb(theme::station(station)));
             discs.push(Box::new(move |window, cx| {
                 let disc = fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.));
                 window.paint_quad(disc.border_widths(px(1.)).border_color(hue));
-                let sign = shape(glyph, hue, STATION * 0.6, window);
-                let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
-                let _ = sign.paint(at, px(STATION * 0.8), window, cx);
+                paint_tool(window, cx, dot.center(), STATION * 0.72, tool, station);
             }));
         }
         if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1) {
@@ -4588,6 +4591,7 @@ fn agents(
             started: agent.subs.iter().map(|sub| sub.key.clone()).collect(),
             needs: agent.needs,
             rows: rows.map(|(counts, _)| counts),
+            tool,
         });
     }
     discs.into_iter().for_each(|paint| paint(window, cx));
@@ -4694,6 +4698,13 @@ fn shine(
     }
     ring.close();
     crate::dial::stroke(window, ring, colour.opacity(0.7));
+}
+
+/// `tool`'s icon, `side` wide round `at`, in its station's colour.
+fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32, tool: &str, station: Station) {
+    let bounds = Bounds::centered_at(at, gpui::size(px(side), px(side)));
+    let hue = Hsla::from(rgb(theme::station(station)));
+    let _ = window.paint_svg(bounds, crate::dial::tool_icon(tool), Default::default(), hue, cx);
 }
 
 /// An agent's disc: dark glass, its ring lit in `colour`.

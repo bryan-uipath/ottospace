@@ -1132,6 +1132,8 @@ pub enum Work {
     Read { now: bool },
     /// Lines, as its card counts them.
     Edit { added: usize, removed: usize },
+    /// At what it searches, not a file: no rows.
+    Search,
 }
 
 /// The most running shell calls whose lines are kept.
@@ -1347,6 +1349,7 @@ impl Transcript {
                         let held = ended.is_some_and(|at| now < at + crate::activity::HOLD_MS);
                         Some(Work::Read { now: *state == Call::Running || held })
                     }
+                    (None, "Grep" | "Glob") => Some(Work::Search),
                     _ => None,
                 }
             }

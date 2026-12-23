@@ -1318,7 +1318,7 @@
   // ---- The task header (mockup §7) ----
 
   // Each station's icon, by the core's id; the matrix's three folded ones (apps, hooks, other) too.
-  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "agent", hooks: "skill", other: "tool" };
+  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "apps", hooks: "hooks", other: "tool" };
   const LED = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
   // The flip's length, and the least a line shows before the next replaces it (several calls a
   // second coalesce: never a flicker).

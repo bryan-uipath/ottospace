@@ -31708,7 +31708,8 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
         // Green and red rows: none for the read, one each for an edit of 2 lines for 1.
         let rows = |n: [u32; 2]| subs.iter().any(|s| s["rows"] == json!(n));
         let placed = subs.len() == 3 && is("files", true) && is("shell", false);
-        (placed && rows([0, 0]) && rows([1, 1])).then_some(())
+        let tools = ["read", "shell", "edit"].iter().all(|tool| subs.iter().any(|s| s["tool"] == json!(tool)));
+        (placed && rows([0, 0]) && rows([1, 1]) && tools).then_some(())
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
