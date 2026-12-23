@@ -876,7 +876,7 @@ mod tests {
                 assert_eq!((choose(&mut m), m.keyboard_web()), (open, Some(open)), "from {from}");
             }
             m.update(Action::WebAt { pane: page, url: "about:blank".into() }.sent_by(Origin::System));
-            assert_eq!(m.menu_items(&row), [Item::CookieImport]);
+            assert_eq!(m.menu_items(&row), [Item::CookieImport, Item::ProfileRules]);
         }
     }
 

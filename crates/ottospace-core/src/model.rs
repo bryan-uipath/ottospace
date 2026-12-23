@@ -1327,6 +1327,28 @@ pub enum Action {
     },
     /// Esc or Cancel in the dialog. Only the user's.
     CookieImportClose,
+    /// The user's Agent Permissions… on web pane `pane` (`profile_rules`): what agents may do in
+    /// its profile. Only the user's, as the five below.
+    ProfileRulesOpen {
+        pane: PaneId,
+    },
+    /// ↓ ↑: the row the keys are on.
+    ProfileRulesMove {
+        delta: i32,
+    },
+    /// → ←: that row's next or previous option.
+    ProfileRulesStep {
+        delta: i32,
+    },
+    /// A click on an option.
+    ProfileRulesPick {
+        row: crate::profile_rules::Row,
+        option: usize,
+    },
+    /// Save: written to `web_profiles` (`Effect::SaveProfileRule`).
+    ProfileRulesSave,
+    /// Esc or Cancel.
+    ProfileRulesClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
@@ -4026,6 +4048,13 @@ impl Action {
             | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose
+            // And a profile's rule.
+            | Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -4744,7 +4773,13 @@ impl Action {
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => None,
+            | Action::CookieImportClose
+            | Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -5569,6 +5604,12 @@ pub enum Effect {
     },
     /// The import ended: drop Chrome's copy and every value kept.
     CookieImportEnd,
+    /// The user's Save in Agent Permissions…: what they changed of web profile `profile`'s rule in
+    /// `web_profiles`, the rest of the file as it is. The model takes it once the file is read again.
+    SaveProfileRule {
+        profile: String,
+        change: crate::profile_rules::Change,
+    },
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -6256,6 +6297,7 @@ pub mod personas;
 mod pick;
 pub mod pickers;
 mod place_box;
+mod profile_rules;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -6702,6 +6744,9 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
+    #[serde(skip)]
+    pub profile_rules: Option<crate::profile_rules::Dialog>,
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
@@ -7215,6 +7260,7 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            profile_rules: None,
             workers: Vec::new(),
             pairing: None,
             hosts: Default::default(),
@@ -7451,8 +7497,9 @@ impl Model {
     }
 
     pub fn keyboard_terminal(&self) -> Option<PaneId> {
-        // The week's focus editor over it has the keys: ⌘V types into no terminal under it.
-        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.focus_edit.is_none())?;
+        // The week's focus editor or Agent Permissions… over it has the keys: ⌘V types into no terminal under it.
+        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !over)?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
 
@@ -7478,6 +7525,7 @@ impl Model {
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
         let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
+        let boxed = boxed || self.profile_rules.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         let menu = self.row_menu.is_some();
         let bug = self.bug.is_some();
@@ -7958,6 +8006,12 @@ impl Model {
             | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+            Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
             Action::CookieImportListed { .. }
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -8342,6 +8396,11 @@ impl Model {
         if self.bug.is_some() && !action.bugs() && !named_close && (for_panes || picker || action.takes_keyboard()) {
             return Some(crate::bug::OPEN);
         }
+        // Agent Permissions… too: no ⌘W, ⌘E or ⌘N acts behind it, or takes the ↵ meant for its Save.
+        let boxes = matches!(action, Action::OpenCompose { .. } | Action::QuickOpen { .. } | Action::RoutineNew);
+        if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
+            return Some(crate::profile_rules::OPEN);
+        }
         // The key reference covers the workspace, so pane actions wait behind it, and the
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
@@ -8375,7 +8434,7 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen | Action::HostClone { .. }) && held {
+        if matches!(action, Action::CloneOpen | Action::HostClone { .. } | Action::ProfileRulesOpen { .. }) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -9279,6 +9338,12 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
+            action @ (Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose) => self.profile_rules_act(action, effects),
             // A page by its address; a local file (`file:///…`) by its path.
             Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
                 Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
@@ -16996,6 +17061,12 @@ mod tests {
         Action::CookieImportWritten { .. },
         Action::CookieImportFailed { .. },
         Action::CookieImportClose,
+        Action::ProfileRulesOpen { .. },
+        Action::ProfileRulesMove { .. },
+        Action::ProfileRulesStep { .. },
+        Action::ProfileRulesPick { .. },
+        Action::ProfileRulesSave,
+        Action::ProfileRulesClose,
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -17631,6 +17702,12 @@ mod tests {
             Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
             Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
             Action::CookieImportClose,
+            Action::ProfileRulesOpen { pane: 1 },
+            Action::ProfileRulesMove { delta: 1 },
+            Action::ProfileRulesStep { delta: 1 },
+            Action::ProfileRulesPick { row: crate::profile_rules::Row::Agents, option: 0 },
+            Action::ProfileRulesSave,
+            Action::ProfileRulesClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -19005,6 +19082,12 @@ mod tests {
                     | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::ProfileRulesOpen { .. }
+                    | Action::ProfileRulesMove { .. }
+                    | Action::ProfileRulesStep { .. }
+                    | Action::ProfileRulesPick { .. }
+                    | Action::ProfileRulesSave
+                    | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -19952,7 +20035,7 @@ mod tests {
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         let effects = m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.agent.level(page), Level::See);
-        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
+        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("Agent Permissions") && !text.contains("work"));
         assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
         let names: Vec<(&str, Level, Devtools, WebReach)> =
@@ -29559,6 +29642,12 @@ mod tests {
                     | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::ProfileRulesOpen { .. }
+                    | Action::ProfileRulesMove { .. }
+                    | Action::ProfileRulesStep { .. }
+                    | Action::ProfileRulesPick { .. }
+                    | Action::ProfileRulesSave
+                    | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }

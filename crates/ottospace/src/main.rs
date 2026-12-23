@@ -159,6 +159,7 @@ mod pass;
 mod pick;
 mod picture;
 mod pop_ups;
+mod profile_rules;
 mod progress;
 mod projects;
 mod prs;
@@ -3066,6 +3067,11 @@ impl Workspace {
                 }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
+                Effect::SaveProfileRule { profile, change } => {
+                    if let Err(why) = config::save_profile_rule(profile, *change) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
@@ -5978,6 +5984,7 @@ impl Workspace {
             // Test runs only: the clone dialog (its rows, the destination line, what it says) and the clone on its way.
             "clone": std::env::var_os("OTTOSPACE_E2E").map(|_| self.clone_json()),
             "cookie_import": std::env::var_os("OTTOSPACE_E2E").map(|_| self.cookie_import_json()),
+            "profile_rules": std::env::var_os("OTTOSPACE_E2E").map(|_| self.profile_rules_json()),
             // The text field that has the keyboard (the new-task box's line or the picker's
             // filter), or null: its text, cursor and selection.
             "field": self.field_snapshot(),
@@ -7191,6 +7198,10 @@ impl Workspace {
             self.clone_key(event, window, cx);
             return;
         }
+        if self.model.profile_rules.is_some() {
+            self.profile_rules_key(event, window, cx);
+            return;
+        }
         if self.model.cookie_import.is_some() {
             self.cookie_import_key(event, window, cx);
             return;
@@ -7446,7 +7457,7 @@ impl Workspace {
     }
 
     /// Web pane `id`'s profile menu (AppKit's): the default, each profile made, New Profile…
-    /// (a name asked). Shown after this update: AppKit's loops take the events meanwhile.
+    /// (a name asked), Agent Permissions…. Shown after this update: AppKit's loops take the events meanwhile.
     fn web_profile_menu(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         use ottospace_mac::context_menu::{Entry, ask_name, pop_up};
         // A test run shows none: AppKit's menu would take the keyboard and wait for a hand.
@@ -7461,12 +7472,13 @@ impl Workspace {
         let names = self.web.profiles().into_iter().chain(current.clone()).collect::<std::collections::BTreeSet<_>>();
         let names: Vec<String> = names.into_iter().collect();
         const NEW: i32 = 100_000;
+        const RULES: i32 = NEW + 1;
         let item =
             |id: i32, title: &str, checked: bool| Entry::Item { id, title: title.into(), enabled: true, checked };
         let mut entries = vec![item(0, "default", current.is_none())];
         entries
             .extend(names.iter().enumerate().map(|(i, name)| item(i as i32 + 1, name, current.as_ref() == Some(name))));
-        entries.extend([Entry::Separator, item(NEW, "New Profile…", false)]);
+        entries.extend([Entry::Separator, item(NEW, "New Profile…", false), item(RULES, "Agent Permissions…", false)]);
         let by = self.input;
         cx.spawn_in(window, async move |this, cx| {
             // The window's view as it is now (it may have closed since the click).
@@ -7476,6 +7488,13 @@ impl Workspace {
             let profile = match chosen {
                 None => return,
                 Some(0) => None,
+                // What agents may do in the profile it is in now.
+                Some(RULES) => {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.dispatch(Action::ProfileRulesOpen { pane: id }, by, window, cx);
+                    });
+                    return;
+                }
                 Some(NEW) => {
                     // Asked again, saying why, until a name it keeps or Cancel.
                     let mut info = "Its own logins and cookies, by name: letters, digits, - and _.";
@@ -12812,6 +12831,7 @@ impl Render for Workspace {
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.model.cookie_import.as_ref().map(|dialog| self.render_cookie_import(dialog, cx)))
+            .children(self.model.profile_rules.as_ref().map(|dialog| self.render_profile_rules(dialog, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
             .children(self.render_quick_look(window, cx))
