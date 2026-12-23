@@ -146,7 +146,7 @@ pub struct Scene {
     pub agent_room: f32,
     /// The blocks whose files agents work on, each once with its agent's colour: rows of code on
     /// their roofs (`roof_rows`).
-    pub worked: Vec<(usize, u32, Work)>,
+    pub worked: Vec<(usize, u32, [RowOf; ROWS])>,
     /// The least a worked roof's page is on screen, along each side, as a share of the picture's height.
     pub rows_room: f32,
 }
@@ -159,7 +159,7 @@ pub struct Row {
     pub of: RowOf,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RowOf {
     Code,
     Added,
@@ -169,6 +169,9 @@ pub enum RowOf {
 /// Rows on a roof, and each one's indent and length as shares of the roof (made up: a page of code).
 pub const ROWS: usize = 6;
 const PAGE: [(f32, f32); ROWS] = [(0., 0.7), (0.12, 0.8), (0.12, 0.55), (0.24, 0.6), (0.12, 0.7), (0., 0.4)];
+
+/// A page's side seen on edge is grown as if at least this share of the other's length.
+const TURNED: f32 = 2.5;
 
 /// What each row stands for: a read, code alone; an edit, red then green rows, more for a larger
 /// one, shared as its lines are, each colour it has at least once, and a row of code left either side.
@@ -934,28 +937,48 @@ impl Scene {
         Some([a?, b?, c?, d?])
     }
 
+    /// Says what is worked on: each block once (a closed folder stands for its files), an edit's rows
+    /// before a read's.
+    pub fn work_on(&mut self, all: impl IntoIterator<Item = (usize, u32, [RowOf; ROWS])>) {
+        let edits = |rows: &[RowOf; ROWS]| rows.iter().any(|row| *row != RowOf::Code);
+        self.worked.clear();
+        for new in all {
+            match self.worked.iter_mut().find(|(at, ..)| *at == new.0) {
+                Some(old) if edits(&new.2) && !edits(&old.2) => *old = new,
+                Some(_) => {}
+                None => self.worked.push(new),
+            }
+        }
+    }
+
+    /// Box `i`'s top's sides on screen, along x then z, as shares of the picture's height.
+    pub fn roof_edges(&self, i: usize) -> Option<[f32; 2]> {
+        let (aspect, corners) = (self.camera?.aspect, self.outline(i)?);
+        let edge = |j: usize| ((corners[0].0 - corners[j].0) * aspect).hypot(corners[0].1 - corners[j].1);
+        Some([edge(1), edge(3)])
+    }
+
     /// Worked block `i`'s page: its roof on the ground plan (near and far corners), grown about its
     /// middle to `rows_room` on screen, so a thin tower's rows show. None: not worked on, or not drawn.
     pub fn page(&self, i: usize) -> Option<[[f32; 2]; 2]> {
         self.worked.iter().find(|(at, ..)| *at == i)?;
-        let aspect = self.camera?.aspect;
-        let corners = self.outline(i).filter(|_| self.is_shown(i))?;
-        let edge = |j: usize| ((corners[0].0 - corners[j].0) * aspect).hypot(corners[0].1 - corners[j].1);
+        let edges = self.roof_edges(i).filter(|_| self.is_shown(i))?;
         let b = &self.blocks[i];
         let sides = [b.max[0] - b.min[0], b.max[2] - b.min[2]];
-        // On screen a unit of the plan is this long, along the axis least turned away.
-        let unit = (edge(1) / sides[0].max(1e-6)).max(edge(3) / sides[1].max(1e-6)).max(1e-6);
-        let [w, d] = sides.map(|side| side.max(self.rows_room / unit) / 2.);
+        // How long a unit of the plan is on screen along each side; one turned away counts for more
+        // than it is, or a flat camera's page would cover the street.
+        let units: [f32; 2] = std::array::from_fn(|k| edges[k] / sides[k].max(1e-6));
+        let least = units[0].max(units[1]).max(1e-6) / TURNED;
+        let [w, d] = std::array::from_fn(|k| sides[k].max(self.rows_room / units[k].max(least)) / 2.);
         let (x, z) = (b.top()[0], b.top()[2]);
         Some([[x - w, z - d], [x + w, z + d]])
     }
 
     /// The rows on block `i`'s page, along its longer side.
     pub fn roof_rows(&self, i: usize) -> Option<[Row; ROWS]> {
-        let work = self.worked.iter().find(|(at, ..)| *at == i)?.2;
+        let kinds = self.worked.iter().find(|(at, ..)| *at == i)?.2;
         let [min, max] = self.page(i)?;
         let (wide, deep) = (max[0] - min[0], max[1] - min[1]);
-        let kinds = row_kinds(work);
         Some(std::array::from_fn(|k| {
             let ((indent, long), pitch) = (PAGE[k], 0.8 / ROWS as f32);
             let along = [0.1 + indent * 0.8, 0.1 + (indent + long) * 0.8];
@@ -1513,7 +1536,7 @@ mod tests {
             assert_eq!((rows[0], rows[ROWS - 1]), (RowOf::Code, RowOf::Code), "code either side");
             (count(RowOf::Added), count(RowOf::Removed))
         };
-        assert_eq!(row_kinds(Work::Read), [RowOf::Code; ROWS]);
+        assert_eq!(row_kinds(Work::Read { now: true }), [RowOf::Code; ROWS]);
         assert_eq!([of(0, 0), of(1, 0), of(0, 1), of(1, 1)], [(0, 0), (1, 0), (0, 1), (1, 1)]);
         assert_eq!([of(900, 0), of(0, 900), of(900, 1), of(1, 900)], [(4, 0), (0, 4), (3, 1), (1, 3)]);
     }
@@ -1523,7 +1546,9 @@ mod tests {
         let mut s = scene(&many(), &[], 1.6, &View::default());
         let i = s.blocks.iter().position(|b| b.kind == Kind::Building).unwrap();
         assert_eq!(s.roof_rows(i), None, "not worked on");
-        s.worked = vec![(i, 0xffffff, Work::Read)];
+        let (read, edit) = (row_kinds(Work::Read { now: true }), row_kinds(Work::Edit { added: 1, removed: 0 }));
+        s.work_on([(i, 1, read), (i, 2, edit), (i, 3, read)]);
+        assert_eq!(s.worked, vec![(i, 2, edit)], "each block once, an edit's rows first");
         let b = s.blocks[i];
         let rows = s.roof_rows(i).unwrap();
         for row in rows {

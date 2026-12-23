@@ -432,7 +432,7 @@ Design note: `docs/ai/attention/plan.md`.
     the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_motions`: the marks Core Animation moves over the cities on show (a busy
-    agent's ring, a call's beam or waves, a mood, a radar: no frame of the app's; none at rest, none under
+    agent's ring, a call's beam or waves, a mood, a radar, a read's rows: no frame of the app's; none at rest, none under
     Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
     city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing

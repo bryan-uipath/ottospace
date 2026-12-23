@@ -1210,16 +1210,14 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
         seen.push(i);
         let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
         let top = roof_top(b);
-        let page = scene.page(i);
-        let [lo, hi] = page.unwrap_or([[b.min[0], b.min[2]], [b.max[0], b.max[2]]]);
-        let roof = Block { min: [lo[0], b.max[1], lo[1]], max: [hi[0], top, hi[1]], ..*b };
-        out.push(if page.is_some() {
-            page_slab(&roof, colour)
-        } else {
+        // A page of code is its slab (`worked`).
+        if scene.page(i).is_none() {
+            let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
             let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
             let edge = ottospace_core::palette::dim(bright, 0xffffff);
-            instance(&Block { kind: Kind::Lit(colour), ..roof }, -1., Some((bright, edge)), 1., roof.min[1], None)
-        });
+            let lit = Block { kind: Kind::Lit(colour), ..roof };
+            out.push(instance(&lit, -1., Some((bright, edge)), 1., roof.min[1], None));
+        }
         let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
         let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
         let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
@@ -1240,24 +1238,18 @@ pub(crate) fn row_blocks(scene: &Scene, i: usize) -> Vec<(Block, RowOf)> {
     rows.map(block).into()
 }
 
-/// A page of code's slab: dark, edged in its agent's colour.
-fn page_slab(page: &Block, colour: u32) -> [f32; 21] {
-    let dark = (0..4).fold(colour, |c, _| ottospace_core::palette::dim(c, PAGE));
-    instance(&Block { kind: Kind::Lit(colour), ..*page }, -1., Some((dark, colour)), 1., page.min[1], None)
-}
-
-/// Every worked roof's rows: code in its agent's colour, dimmer beside an edit's red and green.
+/// Every worked roof's page, a dark slab edged in its light's colour (amber: one there needs the
+/// person), and its rows: code in that colour, dimmer beside an edit's red and green.
 fn worked(scene: &Scene) -> Vec<[f32; 21]> {
     let mut out = Vec::new();
     for &(i, colour, _) in &scene.worked {
-        let rows = row_blocks(scene, i);
-        // Its page, dark and edged in its colour, unless its beam's glowing slab is there (`perches`).
-        let slab = !scene.perched.iter().any(|(at, _)| *at == i);
-        if let Some([lo, hi]) = scene.page(i).filter(|_| slab) {
-            let b = &scene.blocks[i];
-            let page = Block { min: [lo[0], b.max[1], lo[1]], max: [hi[0], roof_top(b), hi[1]], ..*b };
-            out.push(page_slab(&page, colour));
-        }
+        let Some([lo, hi]) = scene.page(i) else { continue };
+        let (b, rows) = (&scene.blocks[i], row_blocks(scene, i));
+        let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
+        let dark = (0..4).fold(colour, |c, _| ottospace_core::palette::dim(c, PAGE));
+        let (min, max) = ([lo[0], b.max[1], lo[1]], [hi[0], roof_top(b), hi[1]]);
+        let slab = Block { min, max, kind: Kind::Lit(colour), ..*b };
+        out.push(instance(&slab, -1., Some((dark, colour)), 1., min[1], None));
         let edits = rows.iter().any(|(_, of)| *of != RowOf::Code);
         let code = ottospace_core::palette::dim(colour, if edits { PAGE } else { 0xffffff });
         for (block, of) in rows {

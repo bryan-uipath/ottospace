@@ -514,7 +514,7 @@ impl Model {
         let working = chats.iter().filter(|(.., transcript)| transcript.pulse() == Pulse::Running);
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
-                let subs = transcript.sub_agents();
+                let subs = transcript.sub_agents(now);
                 let (at, shell, station) = if subs.is_empty() {
                     (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
                 } else {
@@ -528,7 +528,7 @@ impl Model {
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
-                let work = at.and_then(|at| transcript.work(None, at));
+                let work = at.and_then(|at| transcript.work(at, now, |by| subs.is_empty() || by.is_none()));
                 let (busy, subagents) = (transcript.calling(), subs.len());
                 let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
@@ -769,7 +769,7 @@ impl Model {
             who,
             colour,
             at,
-            work: at.and_then(|at| t.work(None, at)),
+            work: at.and_then(|at| t.work(at, self.now, |_| true)),
             near,
             busy,
             subagents,

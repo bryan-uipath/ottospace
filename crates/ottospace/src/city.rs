@@ -592,6 +592,8 @@ struct Key {
     live: bool,
     /// Names drawn in the picture (`city_wall_names`): the window's scale, in hundredths.
     walls: Option<u32>,
+    /// The window's scale, in hundredths, names drawn or not.
+    scale: u32,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
     /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
@@ -603,7 +605,7 @@ struct Key {
     /// up to the icon, and its roof glowing, in the picture (depth tested), the first agent's.
     perched: Vec<(String, u32)>,
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
-    worked: Vec<(String, u32, Work)>,
+    worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
 }
 
 /// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
@@ -1500,11 +1502,12 @@ fn make(
     let perched = key.perched.iter().filter(|_| key.rise == 1000);
     let perched: Vec<_> = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
     let worked = key.worked.iter().filter(|_| key.rise == 1000);
-    let worked = worked.filter_map(|(id, colour, work)| Some((block(id)?, *colour, *work))).collect();
-    (scene.perched, scene.worked) = (perched, worked);
-    scene.rows_room = ROWS_ROOM * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
+    let worked: Vec<_> = worked.filter_map(|(id, colour, rows)| Some((block(id)?, *colour, *rows))).collect();
+    scene.perched = perched;
+    scene.work_on(worked);
+    scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
-    scene.agent_room = 56. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
+    scene.agent_room = 56. * key.scale as f32 / (100. * h as f32);
     last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
@@ -1542,8 +1545,11 @@ fn make(
             if !key.moving {
                 *picks = boards.iter().map(|s| s.place).collect();
             }
-            // Not over a page of code: it is what to see there.
-            signs.extend(boards.into_iter().filter(|s| !scene.worked.iter().any(|(at, ..)| *at == s.block)));
+            // No file's over its page of code: it is what to see there.
+            let paged = |i: usize| {
+                !matches!(scene.blocks[i].kind, Kind::Plate(_)) && scene.worked.iter().any(|(at, ..)| *at == i)
+            };
+            signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
     }
     let rgba = |hex: u32, a: f32| {
@@ -2195,12 +2201,8 @@ impl Workspace {
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.light(), a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let mut worked: Vec<(String, u32, Work)> = Vec::new();
-        for (at, colour, work) in own.chain(subs) {
-            if !worked.iter().any(|(w, ..)| *w == at) {
-                worked.push((at, colour, work));
-            }
-        }
+        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
@@ -2217,7 +2219,19 @@ impl Workspace {
             let bits = bits(&view);
             let kept = |asked: &Key| {
                 let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(&plan) as usize, lit.clone());
-                let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
+                let (perched, worked) = (perched.clone(), worked.clone());
+                let want = Key {
+                    dir,
+                    plan,
+                    lit,
+                    perched,
+                    worked,
+                    view: bits,
+                    rise: 1000,
+                    moving,
+                    detail_at: 0,
+                    ..asked.clone()
+                };
                 drawn.pictures.contains_key(&want)
             };
             place.and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
@@ -2333,6 +2347,8 @@ impl Workspace {
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
+                // The roof its file's own parts are drawn on (`roof::paint`): no made-up rows under them.
+                let parted = place.roof.as_ref().filter(|_| !place.tiles.is_empty()).map(|roof| roof.path.as_str());
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2351,11 +2367,16 @@ impl Workspace {
                     live,
                     // None behind panes.
                     walls: (!behind).then(|| (scale * 100.).round() as u32),
+                    scale: (scale * 100.).round() as u32,
                     kinds: true,
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
-                    worked: worked.clone(),
+                    worked: worked
+                        .iter()
+                        .filter(|(at, ..)| Some(at.trim_end_matches('/')) != parted)
+                        .cloned()
+                        .collect(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -3887,8 +3908,7 @@ fn paint(
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
-    let parted = drawn.places[&floor].roof.as_ref().filter(|_| !tiles.is_empty()).map(|roof| roof.block);
-    let (icons, gliding) = agents(made, floating, &sub_boxes, parted, &was, live_view, bounds, window, cx, &shape);
+    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
@@ -4305,7 +4325,6 @@ fn agents(
     made: &Made,
     floating: &[Floating],
     sub_boxes: &[Vec<Option<usize>>],
-    parted: Option<usize>,
     was: &[Icon],
     live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
@@ -4331,12 +4350,12 @@ fn agents(
     // A ring this wide on a box's top (its glowing slab's, if an agent is there), and its middle.
     let on_roof = |i: usize, wide: f32| {
         let b = made.scene.blocks.get(i)?;
-        let slab = made.scene.perched.iter().any(|(at, _)| *at == i);
+        let slab = made.scene.perched.iter().any(|(at, _)| *at == i) || made.scene.page(i).is_some();
         let c = [b.top()[0], if slab { crate::city_gpu::roof_top(b) } else { b.max[1] }, b.top()[2]];
         Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
     };
     // A roof's rows: how many are green and red, and each one's top in the window. None under
-    // its file's parts (`parted`).
+    // its file's parts (`Key::worked`).
     let rows_on = |i: usize| {
         let rows = crate::city_gpu::row_blocks(&made.scene, i);
         let count = |of| rows.iter().filter(|(_, is)| *is == of).count();
@@ -4347,7 +4366,7 @@ fn agents(
             Some([p?, q?, r?, s?])
         };
         let faces: Option<Vec<_>> = rows.iter().map(|(b, _)| top(b)).collect();
-        faces.filter(|f| !f.is_empty() && parted != Some(i)).map(|faces| (counts, faces))
+        faces.filter(|f| !f.is_empty()).map(|faces| (counts, faces))
     };
     let paged = |i: Option<usize>| i.is_some_and(|i| made.scene.page(i).is_some());
     // Every disc over every light: painted once all are placed.
@@ -4425,8 +4444,10 @@ fn agents(
         match (effect, agent.mood) {
             (Some(_), _) => {}
             _ if agent.needs => {}
-            // Its file read, row by row, also while it is held after a read too short to see.
-            _ if let (Some(Work::Read), Some((_, faces))) = (agent.work, &rows) => motion.reads("", faces, ink),
+            // Its file read, row by row; not over another's edit of it.
+            _ if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (agent.work, &rows) => {
+                motion.reads(&format!("{:?}", mark.over), faces, ink)
+            }
             (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
             (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
             (_, Some(Mood::Sent)) => motion.sent(shown, ICON, colour, agent.sent_at.unwrap_or(0)),
@@ -4512,8 +4533,8 @@ fn agents(
                 }
             }));
             let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
-            if let (Some(Work::Read), Some((_, faces))) = (sub.work, &rows) {
-                motion.reads(&sub.key, faces, ink);
+            if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (sub.work, &rows) {
+                motion.reads(&format!("{}{block:?}", sub.key), faces, ink);
             }
             let (key, cone, rows) = (sub.key.clone(), foot.is_some(), rows.map(|(counts, _)| counts));
             subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, rows });
@@ -5105,6 +5126,7 @@ mod tests {
             calm: false,
             live: false,
             walls: None,
+            scale: 100,
             kinds: false,
             dots: false,
             changes: Changes::default(),
@@ -5218,6 +5240,7 @@ mod tests {
             live: false,
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
             walls: Some(200),
+            scale: 200,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -5411,6 +5434,7 @@ mod tests {
             calm: false,
             live: false,
             walls: Some(200),
+            scale: 200,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -5454,6 +5478,7 @@ mod tests {
             calm: false,
             live: false,
             walls: None,
+            scale: 100,
             kinds: false,
             dots: false,
             changes: Changes::default(),

@@ -11,8 +11,8 @@ use std::{io::Read, os::unix::fs::OpenOptionsExt};
 pub(super) struct Roof {
     plan: std::sync::Weak<Atlas>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
-    pub(super) block: usize,
-    path: String,
+    block: usize,
+    pub(super) path: String,
     turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
@@ -379,13 +379,7 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
 }
 
 fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
-    made.scene.outline(i).is_some_and(|corners| {
-        let edge = |j: usize| {
-            ((corners[0].0 - corners[j].0) * f32::from(b.size.width))
-                .hypot((corners[0].1 - corners[j].1) * f32::from(b.size.height))
-        };
-        edge(1).min(edge(3)) > 140.
-    })
+    made.scene.roof_edges(i).is_some_and(|[x, z]| x.min(z) * f32::from(b.size.height) > 140.)
 }
 
 type Face = [Point<Pixels>; 4];
