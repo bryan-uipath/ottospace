@@ -2229,10 +2229,12 @@ task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a 
 handoff as its turn ends, then stops; its work goes over the same link; the agent there starts from the handoff. The
 conversation says each step in a row: asked, sending, then **Moved to atlas** with the commits and changed files that
 went, what stayed and the branch there. What goes is the checkout as it is: commits, changes not committed (still not
-committed there) and new files. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.
-Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
-its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. If a step fails the
-task stays here, and the row says why. A worker an older ottospace installed: Set up again… first. Only you move a task.
+committed there) and new files. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay,
+and files you told git to assume unchanged go as committed. A repository inside it that git does not track stops the move: ignore or
+move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
+its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
+the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs

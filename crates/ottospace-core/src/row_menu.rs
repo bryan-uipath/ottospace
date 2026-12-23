@@ -1023,7 +1023,7 @@ impl Model {
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
-            Action::TaskMove { task, to } => self.task_move(task, to, effects),
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }

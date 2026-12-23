@@ -9045,6 +9045,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_moves(&mut effects);
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
@@ -11824,7 +11825,9 @@ impl Model {
                 if let Some(place) = self.starting.iter().position(|(id, _)| *id == subject) {
                     let (_, runner) = self.starting.remove(place);
                     self.agents.push(subject.clone());
-                    self.sending.retain(|m| Some(m.task) != subject.task());
+                    if let Some(task) = subject.task() {
+                        self.move_started(task);
+                    }
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };

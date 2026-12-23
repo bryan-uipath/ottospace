@@ -18,8 +18,6 @@ use ottospace_core::review::commit_id;
 use ottospace_link::msg::{JobId, MAX_PACK, Work};
 use ottospace_worker_core::jobs::Spec;
 
-/// The most commits an `Offer` may name.
-pub(crate) const MOST: usize = 256;
 /// The longest one git command may run: a large checkout is written by one.
 const WITHIN: Duration = Duration::from_secs(300);
 /// Where moved tasks work, inside their shared folder: its policy's file check holds as it is.

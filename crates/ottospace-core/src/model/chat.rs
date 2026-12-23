@@ -50,6 +50,13 @@ pub struct Handover {
     pub colour: Option<u8>,
 }
 
+impl Handover {
+    /// `%atlas`, not `@bob`.
+    pub(super) fn is_machine(&self) -> bool {
+        self.key.starts_with('%')
+    }
+}
+
 /// A handover the user picked, waiting for their next message.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Handing {
@@ -63,6 +70,13 @@ pub(crate) struct Handing {
     pub asked: Option<Option<u64>>,
     /// A turn ended with none saved: the user's next ↵ asks again (a later handoff still counts).
     pub again: bool,
+}
+
+impl Handing {
+    /// To a machine, not another agent here.
+    pub(super) fn moves(&self) -> bool {
+        self.to.is_machine()
+    }
 }
 
 /// One conversation drawn natively.
@@ -564,7 +578,11 @@ impl Model {
             Some(key) => return self.handover_pick(id, &key, effects),
         };
         let Some(tag) = tag else { return };
-        // The card's Continue takes over from a handover picked.
+        // The card's Continue takes over from a handover picked, not from work on its way to a machine.
+        if self.move_holds(id) {
+            return effects.push(Effect::Notice { text: "It is moving to a machine: stop that first".into() });
+        }
+        self.move_drop(id);
         self.handing.retain(|handing| handing.task != id);
         self.continue_with(id, tag, effects);
     }
@@ -572,8 +590,9 @@ impl Model {
     /// The model menu's pick of a handover: it waits for the user's next message (`handing`); its
     /// own agent takes the pick back, the messages held going to it. An ask already sent stays sent.
     fn handover_pick(&mut self, id: crate::tasks::TaskId, key: &str, effects: &mut Vec<Effect>) {
+        let Some(to) = self.talk_agents(&Subject::Task(id)).into_iter().find(|to| to.key == key) else { return };
+        self.move_drop(id);
         let was = self.handing(id).cloned();
-        let Some(to) = self.talk_targets(&Subject::Task(id)).into_iter().find(|to| to.key == key) else { return };
         self.handing.retain(|handing| handing.task != id);
         if self.handover_own(id, key) {
             return self.send_queued(&Subject::Task(id), effects);
@@ -621,7 +640,7 @@ impl Model {
         let busy = self.chat(&subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Only a handoff newer than the ask.
         if saved.is_none() || saved <= before {
-            if ended && to.key.starts_with('%') {
+            if ended && to.is_machine() {
                 return self.move_failed(id, &to.name, "its agent saved no handoff".into(), effects);
             }
             if ended {
@@ -1075,8 +1094,7 @@ impl Model {
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         // A move needs no message to go on.
-        let moving =
-            subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.to.key.starts_with('%'));
+        let moving = subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.moves());
         let Some(chat) = self.chat_mut(subject) else { return };
         if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving) {
             return;
@@ -2115,6 +2133,7 @@ impl Model {
                 let turn = chat.transcript.turn.is_some();
                 // It takes back a handover picked: the messages held go to the agent it runs.
                 if let Some(id) = subject.task().filter(|id| self.handing(*id).is_some()) {
+                    self.move_drop(id);
                     self.handing.retain(|handing| handing.task != id);
                     self.send_queued(&subject, effects);
                 }

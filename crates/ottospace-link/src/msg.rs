@@ -77,6 +77,8 @@ pub const LIMITS: u32 = 4;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
+/// The most commits an `Offer` names.
+pub const MAX_OFFER: usize = 256;
 
 /// What a moved task's agent works on, its commits by their whole hex names. `commit`: the checkout as it
 /// was, changes not committed included; `head`: the commit under those (`commit` itself with none).

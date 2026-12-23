@@ -1,10 +1,11 @@
 //! A started task moved to a worker with its work (`docs/ai/remote-workers/plan.md` §11): its agent saves
-//! a handoff and ends, the shell sends the checkout, and only then does the worker start. A step that fails
-//! leaves the task here, its row saying why.
+//! a handoff and ends, the shell sends the checkout, and only then does the worker start. It is moved once the
+//! worker has it: until then a step that fails leaves the task here, its session its own, its row saying why.
 
 use super::chat::{Handing, Handover, unqueue};
 use super::{Effect, Model};
 use crate::features::Feature;
+use crate::sessions::Link;
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
 use crate::transcript::MoveStage;
@@ -27,7 +28,16 @@ pub(crate) enum Stage {
     /// The shell sends its work (`Effect::WorkSend`).
     Sending,
     /// All there: it starts on it.
-    Starting(Moved),
+    Starting(Moved, Option<Link>),
+    /// Asked to start: the worker may still refuse the work (no room, no history). The session it had here.
+    Landing(Moved, Option<Link>),
+}
+
+impl Stage {
+    /// Its work is not all there yet: nothing of it runs anywhere.
+    fn leaving(&self) -> bool {
+        matches!(self, Stage::Ending | Stage::Sending)
+    }
 }
 
 /// A worker as what a task may go on with: `%atlas`.
@@ -65,8 +75,12 @@ impl Model {
         if task.routine_draft || task.agent_draft.is_some() {
             return Err("it writes a file of this Mac's".into());
         }
-        let named = |path: &Option<String>| path.as_deref().and_then(|path| self.repo_name(path));
-        let Some(repo) = named(&task.repo).or_else(|| named(&task.folder)) else {
+        if task.member_of.is_some() || self.call_waits(id) {
+            return Err("it is in a call".into());
+        }
+        let named = |path: Option<&str>| path.and_then(|path| self.repo_name(path));
+        let repo = named(self.task_moved(id)).or_else(|| named(task.repo.as_deref()));
+        let Some(repo) = repo.or_else(|| named(task.folder.as_deref())) else {
             return Err("it has no repository to work in there".into());
         };
         self.worker_takes(w, Some(&repo), task.agent.as_deref().or(task.persona.as_deref()))?;
@@ -77,12 +91,12 @@ impl Model {
         if self.sending.iter().any(|m| m.worker == worker && m.task != id) {
             return Err(format!("another task is moving to {}: try again once it has", w.name));
         }
-        Ok(self.repo_of(&repo).map_or(repo.clone(), str::to_string))
+        Ok(self.alias_there(w, &repo).to_string())
     }
 
-    /// The user's Move: its agent, if one runs, is asked for a handoff first, at its turn's end.
-    pub(crate) fn task_move(&mut self, id: TaskId, worker: WorkerId, effects: &mut Vec<Effect>) {
-        let Some(to) = self.workers.iter().find(|w| w.id == worker).map(as_target) else { return };
+    /// The user's Move: its agent is asked for a handoff first, at its turn's end. False: it stays, said why.
+    pub(crate) fn task_move(&mut self, id: TaskId, worker: WorkerId, effects: &mut Vec<Effect>) -> bool {
+        let Some(to) = self.workers.iter().find(|w| w.id == worker).map(as_target) else { return false };
         let subject = Subject::Task(id);
         let live = self.chat(&subject).is_some_and(|chat| chat.transcript.live);
         let why = match self.move_fits(id, worker) {
@@ -91,27 +105,29 @@ impl Model {
             Ok(_) if self.is_ending(&subject) => Some("its agent is stopping: try again once it has".into()),
             Ok(_) if self.session_away(id) => Some("its session is open elsewhere: end it there first".into()),
             Ok(_) if self.agent_runs(&subject) && !live => Some("its agent runs in a terminal: end it first".into()),
+            // What it knows is in its session alone: only it can hand that over.
+            Ok(_) if !live && self.tasks.get(id).is_some_and(|t| t.session.is_some()) => {
+                Some("its agent does not run: resume it first, so it can save a handoff".into())
+            }
             Ok(_) => None,
         };
         if let Some(why) = why {
-            return effects.push(Effect::Notice { text: format!("Not moved to {}: {why}", to.name) });
+            effects.push(Effect::Notice { text: format!("Not moved to {}: {why}", to.name) });
+            return false;
         }
         self.handing.retain(|handing| handing.task != id);
         if !live {
-            return self.move_go(id, worker, effects);
+            self.move_go(id, worker, effects);
+            return true;
         }
-        self.move_asked(&subject, &to.name);
+        self.move_row(&subject, &to.name, MoveStage::Asking);
         self.handing.push(Handing { task: id, to, armed: true, from: 0, asked: None, again: false });
         // The user's hold on the queue is not one on this.
         if let Some(chat) = self.chat_mut(&subject) {
             chat.held = false;
         }
         self.send_queued(&subject, effects);
-    }
-
-    /// Its row, once a turn's end is all it waits for.
-    pub(super) fn move_asked(&mut self, subject: &Subject, to: &str) {
-        self.move_row(subject, to, MoveStage::Asking);
+        true
     }
 
     fn move_row(&mut self, subject: &Subject, to: &str, stage: MoveStage) {
@@ -146,12 +162,19 @@ impl Model {
         };
         sending.stage = Stage::Sending;
         let Sending { worker, name, alias, .. } = sending.clone();
-        let Some((dir, title)) = self.tasks.get(id).and_then(|t| Some((t.dir()?.clone(), t.title.clone()))) else {
+        // Where its agent works: the worktree it moved into, else its folder (`agent_start`).
+        let at = self.task_moved(id).map(String::from);
+        let Some((dir, title)) = self.tasks.get(id).and_then(|t| Some((at.or(t.dir().cloned())?, t.title.clone())))
+        else {
             self.move_failed(id, &name, "its folder is gone".into(), effects);
             return true;
         };
-        // It is on its way, not the user's to look at.
-        self.tasks.set_state(id, State::Running);
+        // It is on its way, not the user's to look at. Its link says so too: a quit meanwhile leaves it here,
+        // the user's again (`settle_links`).
+        if self.tasks.get(id).is_some_and(|t| t.session.is_some()) {
+            self.tasks.set_state(id, State::Running);
+            self.tasks.followed(id, State::Running);
+        }
         self.move_row(&Subject::Task(id), &name, MoveStage::Sending);
         effects.push(Effect::WorkSend { task: id, worker, alias, dir, name: title });
         true
@@ -159,17 +182,30 @@ impl Model {
 
     /// The shell's word: its work is all there, or why not.
     pub(super) fn work_sent(&mut self, id: TaskId, sent: Result<Moved, String>, effects: &mut Vec<Effect>) {
-        let Some(at) = self.sending.iter().position(|m| m.task == id && m.stage == Stage::Sending) else { return };
-        let Sending { worker, name, alias, .. } = self.sending[at].clone();
+        let Some(at) = self.sending.iter().position(|m| m.task == id) else {
+            // Refused after a quit: its job alone tells of the move, its session here is not known any more.
+            let job = self.tasks.get(id).and_then(|t| t.job.as_ref()).filter(|job| job.work.is_some());
+            let name = job.and_then(|job| self.workers.iter().find(|w| w.id == job.worker)).map(|w| w.name.clone());
+            if let (Some(name), Err(why)) = (name, sent) {
+                self.tasks.set_machine(id, None);
+                self.tasks.set_alias(id, None);
+                self.move_failed(id, &name, why, effects);
+            }
+            return;
+        };
+        let Sending { worker, name, alias, stage, .. } = self.sending[at].clone();
+        // Not this one's word: its agent has not ended, or it is there already.
+        if stage == Stage::Ending || (sent.is_ok() && stage != Stage::Sending) {
+            return;
+        }
         // Changed meanwhile (done, its machine removed): it stays.
         let sent = sent.and_then(|moved| self.move_fits(id, worker).map(|_| moved));
         let moved = match sent {
             Ok(moved) => moved,
             Err(why) => return self.move_failed(id, &name, why, effects),
         };
-        let stage = MoveStage::Moved { commits: moved.commits, files: moved.files, branch: None };
-        self.move_row(&Subject::Task(id), &name, stage);
-        self.sending[at].stage = Stage::Starting(moved);
+        let session = self.tasks.get(id).and_then(|t| t.session.clone());
+        self.sending[at].stage = Stage::Starting(moved, session);
         self.tasks.set_machine(id, Some(worker));
         self.tasks.set_alias(id, Some(alias));
         self.continuing.retain(|task| *task != id);
@@ -177,14 +213,85 @@ impl Model {
         self.continue_start(id, effects);
     }
 
-    /// It stays here, its messages waiting for the user's ↵.
-    pub(super) fn move_failed(&mut self, id: TaskId, to: &str, why: String, effects: &mut Vec<Effect>) {
-        self.sending.retain(|m| m.task != id);
-        self.handing.retain(|handing| handing.task != id);
-        let subject = Subject::Task(id);
-        if !self.agent_runs(&subject) {
-            self.tasks.set_state(id, State::NeedsYou);
+    /// Its conversation there runs: the worker is asked to start, and may refuse its work yet.
+    pub(super) fn move_started(&mut self, id: TaskId) {
+        if let Some(m) = self.sending.iter_mut().find(|m| m.task == id)
+            && let Stage::Starting(moved, session) = &mut m.stage
+        {
+            m.stage = Stage::Landing(moved.clone(), session.take());
         }
+    }
+
+    /// What the shell keeps of its job: running, the worker has its work, and it is moved; none, it ended
+    /// before the worker had it.
+    pub(super) fn move_landed(&mut self, id: TaskId, job: Option<&crate::workers::Job>, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(id);
+        let landing = self.sending.iter().find(|m| m.task == id).and_then(|m| match &m.stage {
+            Stage::Landing(moved, _) => Some((m.name.clone(), moved.commits, moved.files)),
+            _ => None,
+        });
+        let branch = job.and_then(|job| job.branch.clone());
+        match (landing, job) {
+            (Some((name, commits, files)), Some(job)) if job.stage == crate::workers::JobState::Running => {
+                self.sending.retain(|m| m.task != id);
+                self.move_row(&subject, &name, MoveStage::Moved { commits, files, branch });
+            }
+            (Some((name, ..)), None) => self.move_failed(id, &name, "stopped before it started there".into(), effects),
+            _ => {
+                if let (Some(branch), Some(chat)) = (branch, self.chat_mut(&subject)) {
+                    chat.transcript.moved_branch(&branch);
+                }
+            }
+        }
+    }
+
+    /// After each step: a move that can go no further ends, whatever stopped it (its task done or dismissed,
+    /// its agent gone with no handoff saved, its machine removed, the flag off).
+    pub(super) fn settle_moves(&mut self, effects: &mut Vec<Effect>) {
+        if self.sending.is_empty() && !self.handing.iter().any(Handing::moves) {
+            return;
+        }
+        let on = self.features.on(Feature::Workers);
+        let over = |m: &Model, id: TaskId, paired: bool| match m.tasks.get(id) {
+            _ if !on => Some("remote workers are off"),
+            _ if !paired => Some("it is no longer paired"),
+            Some(task) if task.undone() => None,
+            _ => Some("its task ended"),
+        };
+        let mut ended = Vec::new();
+        for m in &self.sending {
+            let paired = self.workers.iter().any(|w| w.id == m.worker);
+            let why = match &m.stage {
+                stage if stage.leaving() || !paired => over(self, m.task, paired),
+                Stage::Starting(..) if !self.agent_runs(&Subject::Task(m.task)) => Some("it did not start there"),
+                _ => None,
+            };
+            ended.extend(why.map(|why| (m.task, m.name.clone(), why)));
+        }
+        for handing in self.handing.iter().filter(|handing| handing.moves()) {
+            let live = self.chat(&Subject::Task(handing.task)).is_some_and(|chat| chat.transcript.live);
+            let why = over(self, handing.task, self.mover(&handing.to.key).is_some());
+            let why = why.or((!live).then_some("its agent ended before it saved a handoff"));
+            ended.extend(why.map(|why| (handing.task, handing.to.name.clone(), why)));
+        }
+        for (id, name, why) in ended {
+            self.move_failed(id, &name, why.into(), effects);
+        }
+    }
+
+    /// It stays here, its session its own again, its messages waiting for the user's ↵.
+    pub(super) fn move_failed(&mut self, id: TaskId, to: &str, why: String, effects: &mut Vec<Effect>) {
+        let sending = self.sending.iter().position(|m| m.task == id).map(|at| self.sending.remove(at));
+        self.handing.retain(|handing| handing.task != id);
+        if let Some(Stage::Starting(_, session) | Stage::Landing(_, session)) = sending.map(|m| m.stage) {
+            self.tasks.set_machine(id, None);
+            self.tasks.set_alias(id, None);
+            if let Some(task) = self.tasks.get_mut(id).filter(|_| session.is_some()) {
+                task.session = session;
+            }
+        }
+        self.move_stays(id);
+        let subject = Subject::Task(id);
         if let Some(chat) = self.chat_mut(&subject) {
             chat.held = true;
             unqueue(chat);
@@ -193,11 +300,24 @@ impl Model {
         self.move_row(&subject, to, MoveStage::Failed { why });
     }
 
-    /// The user's Stop, or its task's end: no more of the move. Its row says so.
+    /// With no agent of its own at work, it is the user's to look at: not one they ended.
+    fn move_stays(&mut self, id: TaskId) {
+        if self.tasks.get(id).is_some_and(|t| t.undone()) && !self.agent_runs(&Subject::Task(id)) {
+            self.tasks.set_state(id, State::NeedsYou);
+        }
+        self.tasks.followed(id, State::NeedsYou);
+    }
+
+    /// The user's Stop, or another pick: no more of the move, and its row says so. Once the worker is asked
+    /// to start, its answer settles it (`move_landed`).
     pub(super) fn move_drop(&mut self, id: TaskId) {
-        let asked = self.handing(id).filter(|h| h.to.key.starts_with('%')).map(|h| h.to.name.clone());
-        let sending = self.sending.iter().find(|m| m.task == id).map(|m| m.name.clone());
-        self.sending.retain(|m| m.task != id);
+        let asked = self.handing(id).filter(|handing| handing.moves()).map(|h| h.to.name.clone());
+        let sending = self.sending.iter().find(|m| m.task == id && m.stage.leaving()).map(|m| m.name.clone());
+        if sending.is_some() {
+            self.sending.retain(|m| m.task != id);
+            self.move_stays(id);
+        }
+        self.handing.retain(|handing| handing.task != id || !handing.moves());
         if let Some(name) = asked.or(sending) {
             self.move_row(&Subject::Task(id), &name, MoveStage::Failed { why: "stopped".into() });
         }
@@ -206,14 +326,19 @@ impl Model {
     /// The work the shell's `Start` names: its job's id and the commit, all there.
     pub fn work_of(&self, id: TaskId) -> Option<&Moved> {
         self.sending.iter().find(|m| m.task == id).and_then(|m| match &m.stage {
-            Stage::Starting(moved) => Some(moved),
+            Stage::Starting(moved, _) => Some(moved),
             _ => None,
         })
     }
 
     /// Whether its messages wait for the move.
     pub(super) fn move_holds(&self, id: TaskId) -> bool {
-        self.sending.iter().any(|m| m.task == id && !matches!(m.stage, Stage::Starting(_)))
+        self.sending.iter().any(|m| m.task == id && m.stage.leaving())
+    }
+
+    /// Whether the shell still sends its work: a move stopped meanwhile sends no more.
+    pub fn work_goes(&self, id: TaskId) -> bool {
+        self.sending.iter().any(|m| m.task == id && m.stage == Stage::Sending)
     }
 
     /// *Run here*: a moved task goes on from its handoff.
@@ -234,7 +359,7 @@ mod tests {
     use crate::model::{Action, Origin};
     use crate::runner::RunnerId;
     use crate::transcript::{Entry, Event, Notice, Outcome};
-    use crate::workers::{Link, Os, Work};
+    use crate::workers::{JobState, Link, Os, Work};
 
     const ATLAS: WorkerId = WorkerId(9);
 
@@ -323,16 +448,24 @@ mod tests {
         assert_eq!((task.machine, task.alias.as_deref()), (Some(ATLAS), Some("app")));
         assert_eq!(m.work_of(id), Some(&moved()));
         assert_eq!(texts(&m, &two), ["and the docs"], "waits for the agent there");
-        let went = |branch| MoveStage::Moved { commits: 2, files: 3, branch };
-        assert_eq!(rows(&m, &two), [MoveStage::Asking, went(None)]);
+        assert_eq!(rows(&m, &two), [MoveStage::Asking, MoveStage::Sending], "its worker may still refuse it");
         let started = Action::AgentStarted { task: two.clone(), session: None, at: 6 };
         m.update(started.sent_by(Origin::System));
         assert_eq!(m.work_of(id), None);
         let turn = vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }];
         let effects = events(&mut m, &two, turn);
         assert_eq!(effects, [Effect::AgentSend { task: two.clone(), text: "and the docs".into() }]);
-        // The branch, once the worker says it.
-        let job = crate::workers::Job {
+        // Its worker runs it: moved. The branch, once it says it.
+        let went = |branch| MoveStage::Moved { commits: 2, files: 3, branch };
+        for (stage, branch) in [(JobState::Sent, None), (JobState::Running, None), (JobState::Running, Some("fix"))] {
+            m.update(Action::TaskJob { task: id, job: Some(job(stage, branch)) }.sent_by(Origin::System));
+            let row = if stage == JobState::Sent { MoveStage::Sending } else { went(branch.map(String::from)) };
+            assert_eq!(rows(&m, &two)[1], row);
+        }
+    }
+
+    fn job(stage: JobState, branch: Option<&str>) -> crate::workers::Job {
+        crate::workers::Job {
             id: "j".into(),
             worker: ATLAS,
             runner: "claude".into(),
@@ -343,12 +476,105 @@ mod tests {
             effort: None,
             told: None,
             work: Some(moved().work),
-            branch: Some("ottospace/fix".into()),
-            stage: crate::workers::JobState::Running,
+            branch: branch.map(String::from),
+            stage,
             stopped: false,
-        };
-        m.update(Action::TaskJob { task: id, job: Some(job) }.sent_by(Origin::System));
-        assert_eq!(rows(&m, &two)[1], went(Some("ottospace/fix".into())));
+        }
+    }
+
+    /// Its work on its way: its agent handed off and ended.
+    fn sending() -> (Model, Subject, TaskId, Vec<Effect>) {
+        let (mut m, two, id) = live();
+        let session = of_session();
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.session = Some(session);
+        }
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        handoff(&mut m, &two);
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert!(sends(&effects) && m.work_goes(id), "{effects:?}");
+        (m, two, id, effects)
+    }
+
+    fn of_session() -> crate::sessions::Link {
+        crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None }
+    }
+
+    fn failed(m: &Model, of: &Subject) -> String {
+        match rows(m, of).last() {
+            Some(MoveStage::Failed { why }) => why.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Refused once its worker is asked to start: here again, its session its own.
+    #[test]
+    fn work_its_worker_refuses_brings_the_task_back_with_its_session() {
+        let (mut m, two, id, _) = sending();
+        let session = |m: &Model| m.tasks.get(id).and_then(|t| t.session.as_ref()).map(|s| s.id.clone());
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::Running));
+        m.update(Action::WorkSent { task: id, sent: Ok(moved()) }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: two.clone(), session: None, at: 6 }.sent_by(Origin::System));
+        let refused = Action::WorkSent { task: id, sent: Err("no room".into()) };
+        m.update(refused.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!((failed(&m, &two).as_str(), session(&m).as_deref()), ("no room", Some("s1")));
+        let task = m.tasks.get(id).unwrap();
+        assert_eq!((task.machine, &task.alias, task.state), (None, &None, State::NeedsYou));
+        // After a quit its job alone tells of it.
+        let (mut m, two, id, _) = sending();
+        m.sending.clear();
+        m.tasks.set_machine(id, Some(ATLAS));
+        m.tasks.set_job(id, Some(job(JobState::Sent, None)));
+        m.update(Action::WorkSent { task: id, sent: Err("no room".into()) }.sent_by(Origin::System));
+        assert_eq!((failed(&m, &two).as_str(), m.tasks.get(id).and_then(|t| t.machine)), ("no room", None));
+    }
+
+    /// Whatever ends it on its way ends the move too: the shell sends no more, and an ended task stays ended.
+    #[test]
+    fn a_move_ends_with_its_task_its_machine_or_the_flag() {
+        let (mut m, two, id, _) = sending();
+        m.update(Action::TaskStop { id: two.clone() });
+        assert_eq!((failed(&m, &two).as_str(), m.work_goes(id)), ("stopped", false));
+        assert_eq!(m.tasks.get(id).map(|t| t.state), Some(State::NeedsYou));
+        let (mut m, _, id, _) = sending();
+        m.tasks.set_state(id, State::Done);
+        m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        assert_eq!((m.work_goes(id), m.tasks.get(id).map(|t| t.state)), (false, Some(State::Done)));
+        let (mut m, two, id, _) = sending();
+        m.workers.clear();
+        m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        assert_eq!((failed(&m, &two).as_str(), m.work_goes(id)), ("it is no longer paired", false));
+        // Asked for its handoff, its agent ends without one.
+        let (mut m, two, id) = live();
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert!(failed(&m, &two).contains("handoff") && m.handing(id).is_none());
+    }
+
+    /// Its agent works in a worktree it moved into: that is what goes. A stopped one cannot hand over.
+    #[test]
+    fn the_checkout_its_agent_works_in_goes() {
+        let (mut m, two, id) = live();
+        let path = "/code/app-fix".to_string();
+        let tree = crate::repos::Worktree { name: "app-fix".into(), path: path.clone(), branch: None, locked: false };
+        m.repos[0].worktrees = vec![tree];
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.worktree = Some(path);
+        }
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        handoff(&mut m, &two);
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let dir =
+            effects.iter().find_map(|e| if let Effect::WorkSend { dir, .. } = e { Some(dir.as_str()) } else { None });
+        assert_eq!(dir, Some("/code/app-fix"));
+        let (mut m, two, id) = live();
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.session = Some(of_session());
+        }
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let effects = m.update(Action::TaskMove { task: id, to: ATLAS });
+        assert!(matches!(&effects[..], [Effect::Notice { text }] if text.contains("resume it first")), "{effects:?}");
     }
 
     /// Whatever goes wrong, it is still here, said in its conversation, and nothing runs it there.

@@ -768,7 +768,9 @@ impl Worker<'_> {
         if !folder.write {
             return self.reject(main, job, no(READ_ONLY));
         }
-        if commits.len() > moves::MOST || !commits.iter().all(|id| ottospace_core::review::commit_id(id)) {
+        if commits.len() > ottospace_link::msg::MAX_OFFER
+            || !commits.iter().all(|id| ottospace_core::review::commit_id(id))
+        {
             return self.reject(main, job, no("not a list of commits"));
         }
         let path = folder.path.clone();

@@ -14,13 +14,11 @@ use ottospace_agents::Untrusted;
 use ottospace_core::repos::git_said;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{Moved, Work, WorkerId};
-use ottospace_link::msg::{JobId, MAX_PACK, PART, ToMain, ToWorker};
+use ottospace_link::msg::{JobId, MAX_OFFER, MAX_PACK, PART, ToMain, ToWorker};
 
-use crate::child;
+use crate::{child, evidence};
 
-/// The most commits offered: the worker takes no more.
-const MOST: usize = 256;
-/// Of them, `HEAD`'s own line; the rest are the newest of its remotes' branches.
+/// Of the commits offered (`MAX_OFFER`), `HEAD`'s own line; the rest are the newest of its remotes' branches.
 const LINE: usize = 200;
 /// The most bytes of changed and new files, before they are packed.
 const MOST_BYTES: u64 = 512 * 1024 * 1024;
@@ -73,54 +71,52 @@ fn ask(dir: &Path, args: &[&str]) -> Result<String, String> {
     said(git)
 }
 
-/// `dir`'s checkout in one commit, made through an index of its own.
+/// `dir`'s checkout in one commit, made through an index of its own (`evidence::tree_with`).
 pub(crate) fn snapshot(dir: &Path) -> Result<Snapshot, String> {
-    let head = child::git_head(dir).ok_or("its folder is not a git repository with a commit")?;
+    child::git_head(dir).ok_or("its folder is not a git repository with a commit")?;
     let top = PathBuf::from(ask(dir, &["rev-parse", "--show-toplevel"])?.trim_end_matches('\n'));
-    if !ask(&top, &["ls-files", "--unmerged"])?.is_empty() {
-        return Err("a merge there has conflicts: finish it first".into());
-    }
-    small(&top)?;
-    let scratch = Scratch::new()?;
-    let index = scratch.0.join("index");
-    let theirs = ask(&top, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
-    // A copy keeps what git knows of each file, so only changed ones are read again.
-    let theirs = Path::new(theirs.trim_end_matches('\n'));
-    if theirs.exists() {
-        std::fs::copy(theirs, &index).map_err(|e| format!("its index: {e}"))?;
-    }
-    let with = |args: &[&str]| {
-        // The user's own config and filters, as their `git add` (LFS keeps its pointers).
-        let mut git = child::git(&top);
-        git.args(["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"]).args(args);
-        git.env("GIT_INDEX_FILE", &index);
-        said(git)
-    };
-    with(&["add", "--all"])?;
-    let tree = with(&["write-tree"])?.trim().to_string();
-    let was = ask(&top, &["rev-parse", "HEAD^{tree}"])?.trim().to_string();
-    let (commit, files) = match tree == was {
-        true => (head.clone(), 0),
-        false => {
-            let changed = ask(&top, &["diff-tree", "-r", "-z", "--no-renames", "--name-only", &was, &tree])?;
-            let mut git = child::git(&top);
-            git.args(["commit-tree", &tree, "-p", &head, "-m", "Work in progress"]);
-            // Never the user's name or address: it is no commit of theirs.
-            for who in ["AUTHOR", "COMMITTER"] {
-                git.env(format!("GIT_{who}_NAME"), "ottospace");
-                git.env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
-            }
-            (said(git)?.trim().to_string(), changed.split('\0').filter(|name| !name.is_empty()).count())
+    // Someone may commit there meanwhile: its commit's work is then not uncommitted. Read again.
+    for _ in 0..3 {
+        let head = child::git_head(&top).ok_or("git could not say its commit")?;
+        fits(&top)?;
+        let tree = evidence::tree_with(&top, "--all", WITHIN).ok_or("git could not read its changes")?;
+        // Asked after: a merge begun meanwhile too. The tree took a conflict's markers as its answer.
+        if !ask(&top, &["ls-files", "--unmerged"])?.is_empty() {
+            return Err("a merge there has conflicts: finish it first".into());
         }
-    };
-    Ok(Snapshot { commit, offer: offer(&top)?, head, files })
+        if child::git_head(&top).as_ref() != Some(&head) {
+            continue;
+        }
+        let was = ask(&top, &["rev-parse", &format!("{head}^{{tree}}")])?.trim().to_string();
+        let (commit, files) = match tree == was {
+            true => (head.clone(), 0),
+            false => {
+                let changed = ask(&top, &["diff-tree", "-r", "-z", "--no-renames", "--name-only", &was, &tree])?;
+                let mut git = child::git(&top);
+                git.args(["commit-tree", &tree, "-p", &head, "-m", "Work in progress"]);
+                // Never the user's name or address: it is no commit of theirs.
+                for who in ["AUTHOR", "COMMITTER"] {
+                    git.env(format!("GIT_{who}_NAME"), "ottospace");
+                    git.env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
+                }
+                (said(git)?.trim().to_string(), changed.split('\0').filter(|name| !name.is_empty()).count())
+            }
+        };
+        return Ok(Snapshot { commit, offer: offer(&top, &head)?, head, files });
+    }
+    Err("it is being committed to: try again".into())
 }
 
-/// Refused before git reads them: files too large to go.
-fn small(top: &Path) -> Result<(), String> {
+/// Refused before git reads them: files too large to go, and a repository inside it that it does not track,
+/// whose files git would leave out.
+fn fits(top: &Path) -> Result<(), String> {
     let names = ask(top, &["ls-files", "-z", "--modified", "--others", "--exclude-standard"])?;
     let (mut all, mut most) = (0, (0, ""));
     for name in names.split('\0').filter(|name| !name.is_empty()) {
+        // git lists only such a folder whole.
+        if name.ends_with('/') {
+            return Err(format!("{name} is a repository of its own, whose files would stay: ignore or move it first"));
+        }
         let size = std::fs::symlink_metadata(top.join(name)).map_or(0, |m| m.len());
         all += size;
         most = most.max((size, name));
@@ -131,20 +127,15 @@ fn small(top: &Path) -> Result<(), String> {
     }
 }
 
-fn offer(top: &Path) -> Result<Vec<String>, String> {
-    let line = ask(top, &["rev-list", "--first-parent", &format!("--max-count={LINE}"), "HEAD"])?;
-    let count = format!("--count={}", MOST - LINE);
+/// The commits the worker may have: its line's, then its remotes' branches'. One named twice does no harm.
+fn offer(top: &Path, head: &str) -> Result<Vec<String>, String> {
+    let line = ask(top, &["rev-list", "--first-parent", &format!("--max-count={LINE}"), head])?;
+    let count = format!("--count={}", MAX_OFFER - LINE);
     let theirs = ask(
         top,
         &["for-each-ref", "--sort=-committerdate", &count, "--format=%(objecttype) %(objectname)", "refs/remotes"],
     )?;
-    let mut all: Vec<String> = Vec::new();
-    for commit in line.lines().chain(theirs.lines().filter_map(|l| l.strip_prefix("commit "))) {
-        if !all.iter().any(|known| known == commit) {
-            all.push(commit.to_string());
-        }
-    }
-    Ok(all)
+    Ok(line.lines().chain(theirs.lines().filter_map(|l| l.strip_prefix("commit "))).map(String::from).collect())
 }
 
 /// What the worker lacks, packed, and how many of the user's commits that is. `has`: its answer to
@@ -267,6 +258,11 @@ impl Moves {
             let _ = tx.send((job, run()));
             ottospace_mac::wake::post();
         });
+    }
+
+    /// Those stopped meanwhile (`Model::work_goes`) send no more.
+    pub(crate) fn keep(&mut self, goes: impl Fn(TaskId) -> bool) {
+        self.going.retain(|g| goes(g.task));
     }
 
     fn at(&self, job: &JobId) -> Option<usize> {
@@ -453,6 +449,15 @@ mod tests {
         merge.args(["merge", "-q", "other"]);
         assert!(!merge.output().unwrap().status.success());
         assert!(snapshot(&app).unwrap_err().contains("conflicts"));
+        // A repository inside it: git would take its commit alone.
+        git(&app, &["merge", "--abort"]);
+        let inner = app.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        git(&inner, &["init", "-q"]);
+        std::fs::write(inner.join("x"), "x\n").unwrap();
+        git(&inner, &["add", "x"]);
+        git(&inner, &["commit", "-q", "-m", "x"]);
+        assert!(snapshot(&app).unwrap_err().contains("inner/"));
         let empty = scratch.0.join("empty");
         std::fs::create_dir(&empty).unwrap();
         assert!(snapshot(&empty).is_err());
@@ -499,6 +504,10 @@ mod tests {
         let (_, Some((7, Ok(moved)))) = moves.heard(one, &took(1)) else { panic!("not whole") };
         assert_eq!((moved.job.as_str(), moved.commits, moved.files), (job.0.as_str(), 0, 1));
         assert!(moves.lost(one).is_none(), "ended");
+        // Stopped: nothing more of it goes.
+        moves.start((7, one, 3), "app", app.to_str().unwrap(), "Fix it");
+        moves.keep(|_| false);
+        assert!(moves.lost(one).is_none());
     }
 
     #[test]

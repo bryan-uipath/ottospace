@@ -226,7 +226,10 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
-            Action::TaskJob { task, job } => self.keep_job(task, job),
+            Action::TaskJob { task, job } => {
+                self.move_landed(task, job.as_ref(), effects);
+                self.keep_job(task, job);
+            }
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
             Action::RunHere { task } if self.run_here(task) => {
@@ -242,7 +245,7 @@ impl Model {
                 }
             }
             Action::RunHere { .. } => {}
-            Action::TaskMove { task, to } => self.task_move(task, to, effects),
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
@@ -354,11 +357,7 @@ impl Model {
     fn keep_job(&mut self, task: TaskId, job: Option<crate::workers::Job>) {
         let machine = self.tasks.get(task).and_then(|t| t.machine);
         if machine.is_some() && job.as_ref().is_none_or(|j| Some(j.worker) == machine) {
-            let branch = job.as_ref().and_then(|j| j.branch.clone());
             self.tasks.set_job(task, job);
-            if let (Some(branch), Some(chat)) = (branch, self.chat_mut(&Subject::Task(task))) {
-                chat.transcript.moved_branch(&branch);
-            }
         }
     }
 

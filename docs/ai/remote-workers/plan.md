@@ -318,8 +318,8 @@ A task started here goes on on a worker, its work with it. *Bring back* is the s
 - **Who:** the user alone (rule 7): *Move to…* in the task's menu, or `%atlas` in its composer. Its agent may
   only propose it (`task_move`): a card in its conversation with the machine and why; *Move* on it is the user's.
 - **One writer:** as a change of agent here (`handover_ask`): the agent saves a handoff (`task_handoff`), its turn
-  ends, its process ends, and only then does the worker start. A step that fails leaves the task here,
-  and says why. Once the worker may have the `Start`, nothing here runs it again (§7).
+  ends, its process ends, and only then does the worker start. A step that fails, the worker's
+  refusal of the `Start` too, leaves the task here with its session, and says why. Once the worker may have the `Start`, nothing here runs it again (§7).
 - **What goes:** the checkout as it is, in one commit over `HEAD`: changes not committed and new files git does
   not ignore. Made through an index of its own: the user's index, branch and files stay as they are, and nothing
   is pushed anywhere. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.

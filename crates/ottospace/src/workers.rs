@@ -425,6 +425,7 @@ impl Workspace {
     /// pairing's time checked.
     pub(crate) fn tick_workers(&mut self, window: &Window, cx: &mut Context<Self>) {
         let on = self.model.features.on(Feature::Workers);
+        self.workers.moves.keep(|task| self.model.work_goes(task));
         let Some(home) = config::get().home.clone().filter(|_| on) else {
             if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
                 let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
@@ -789,6 +790,8 @@ impl Workspace {
             self.send_to(worker, next.into_iter().collect());
             self.work_ended(ended.into_iter().collect(), window, cx);
             let back = self.workers.jobs.heard(worker, msg);
+            let refused = std::mem::take(&mut self.workers.jobs.unmoved);
+            self.work_ended(refused.into_iter().map(|(task, why)| (task, Err(why))).collect(), window, cx);
             return self.send_to(worker, back);
         }
         if let ToMain::Vitals(v) = msg {

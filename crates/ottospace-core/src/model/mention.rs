@@ -35,12 +35,12 @@ enum Plan {
     Hand { id: crate::tasks::TaskId, key: String, text: String },
     /// The task's own agent: a pick of another waiting is taken back.
     Own { id: crate::tasks::TaskId, key: String },
-    /// A machine: it moves there, the words left its first message there. `alone`: none.
-    Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String, alone: bool },
+    /// A machine: it moves there, the words left (`text`, maybe none) its first message there.
+    Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String },
     /// Two or more: sent as typed, said once.
     Several,
     /// Not sent: why.
-    Refuse(String),
+    Refuse(&'static str),
 }
 
 /// The word an agent is tagged by: `bob`, `worker`, `codex-gpt-6-astra`.
@@ -50,7 +50,7 @@ fn word(to: &Handover) -> &str {
 
 /// The mark it is tagged with: a machine's `%`, else `@`.
 fn mark(to: &Handover) -> char {
-    if to.key.starts_with('%') { '%' } else { '@' }
+    if to.is_machine() { '%' } else { '@' }
 }
 
 /// The agents `text` tags, in order, each once: `@bob, see @ana.` tags bob and ana. A word is a
@@ -231,14 +231,12 @@ impl Model {
         Some(match tags.as_slice() {
             [] => return None,
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
-            [_] if self.is_ending(subject) => Plan::Refuse(STOPPING.into()),
-            [to] if other(&to.key) => Plan::Refuse(TAKEN.into()),
+            [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
+            [to] if other(&to.key) => Plan::Refuse(TAKEN),
             [to] if mark(to) == '%' => {
-                let worker = self.mover(&to.key)?;
-                match self.move_fits(id, worker) {
-                    Err(why) => Plan::Refuse(format!("Not moved to {}: {why}", to.name)),
-                    Ok(_) => Plan::Move { id, worker, text: untagged(text, to), alone: untagged(text, to) == text },
-                }
+                let alone = text.split_whitespace().count() == 1;
+                let text = if alone { String::new() } else { untagged(text, to) };
+                Plan::Move { id, worker: self.mover(&to.key)?, text }
             }
             [to] => Plan::Hand { id, key: to.key.clone(), text: untagged(text, to) },
             _ => Plan::Several,
@@ -255,7 +253,7 @@ impl Model {
         let sent = |m: &Model| m.chat(&subject).is_none_or(|chat| chat.draft.text().trim().is_empty());
         match self.mention_plan() {
             None => self.chat_act(action, effects),
-            Some(Plan::Refuse(why)) => effects.push(Effect::Notice { text: why }),
+            Some(Plan::Refuse(why)) => effects.push(Effect::Notice { text: why.into() }),
             Some(Plan::Own { id, key }) => {
                 if self.handing(id).is_some() {
                     self.handoff_continue(id, Some(key), effects);
@@ -269,17 +267,15 @@ impl Model {
                 }
             }
             // Set going first, so the words wait for the agent there, never this one.
-            Some(Plan::Move { id, worker, text, alone }) => {
-                let left = if alone && text.split_whitespace().count() == 1 { String::new() } else { text };
-                self.task_move(id, worker, effects);
-                if self.handing(id).is_none() && !self.move_holds(id) {
+            Some(Plan::Move { id, worker, text }) => {
+                if !self.task_move(id, worker, effects) {
                     return;
                 }
                 if let Some(chat) = self.chat_mut(&subject) {
                     let all = 0..chat.draft.text().len();
-                    chat.draft.splice(all, &left);
+                    chat.draft.splice(all, &text);
                 }
-                if !left.is_empty() {
+                if !text.is_empty() {
                     self.chat_act(action, effects);
                 }
             }
