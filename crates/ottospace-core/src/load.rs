@@ -1,7 +1,7 @@
 //! A machine's load, this Mac's or a worker's: how busy each core is, and memory in bytes.
 
 /// The most cores a machine is said to have: a worker's own count, so held to a number that draws.
-pub const MAX_CORES: usize = 256;
+pub const MAX_CORES: usize = 1024;
 
 /// The percent busy of all the cores together, then of each, from its ticks since the reading
 /// before (`(busy, all)`). `None`: no tick passed.

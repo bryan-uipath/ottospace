@@ -133,7 +133,7 @@ impl UsageReader {
                 // Only what is shown changing is sent: the bar's text and dots, the hover's spaces, sizes and programs.
                 let lines: Vec<_> =
                     heavy.iter().map(|h| (h.space.clone(), h.bytes / HEAVY_STEP, h.top.clone(), h.count)).collect();
-                let shown = Some((usage.parts(), heats(&usage.cores), lines));
+                let shown = Some((usage.parts(), usage.memory, heats(&usage.cores), lines));
                 if sent != shown {
                     sent = shown;
                     if done.send((usage, heavy)).is_err() {
@@ -218,15 +218,17 @@ impl Workspace {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let reader = self.usage_reader.get_or_insert_with(|| UsageReader::new(!test));
         let read = reader.reads.try_iter().last();
-        let (before, weighed) = (self.status_usage.clone(), read.is_some());
+        let mut changed = read.is_some();
         if let Some((usage, heavy)) = read {
             (self.status_usage, self.status_heavy) = (usage, heavy);
         }
         // A test run never samples the real Mac's load: its stand-in.
         if test {
-            self.status_usage = test_usage();
+            let made_up = test_usage();
+            changed |= self.status_usage != made_up;
+            self.status_usage = made_up;
         }
-        if weighed || self.status_usage != before {
+        if changed {
             cx.notify();
         }
     }

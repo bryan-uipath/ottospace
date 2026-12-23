@@ -57,10 +57,10 @@ fn state_colour(worker: &Worker, now: u64) -> u32 {
     }
 }
 
-/// A muted line under a heading: what is there when nothing is.
-/// How many cores' dots a machine's row draws side by side.
-const CORES_WIDE: usize = 32;
+/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar.
+const CORES_WIDE: usize = 24;
 
+/// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
 }

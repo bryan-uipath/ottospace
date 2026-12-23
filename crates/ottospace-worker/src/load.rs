@@ -2,11 +2,14 @@
 
 use ottospace_core::load;
 
+/// A core's ticks: busy, idle, and waiting on a disk (idle too, but Linux may count it back down).
+type Ticks = [u64; 3];
+
 /// The load as last read. Read on the worker's own beat, so every main is told the same.
 #[derive(Default)]
 pub(crate) struct Load {
-    /// Each core's ticks at the last reading, `(busy, all)`.
-    ticks: Vec<(u64, u64)>,
+    /// Each core's at the last reading.
+    ticks: Vec<Ticks>,
     /// Percent busy: all the cores together, then each.
     pub(crate) cpu: u8,
     pub(crate) cores: Vec<u8>,
@@ -18,32 +21,49 @@ impl Load {
         self.take(ticks());
     }
 
-    fn take(&mut self, now: Vec<(u64, u64)>) {
-        self.ticks.resize(if self.ticks.len() == now.len() { now.len() } else { 0 }, (0, 0));
-        let before = self.ticks.iter().copied().chain(std::iter::repeat((0, 0)));
-        let moved: Vec<_> =
-            now.iter().zip(before).map(|(n, b)| (n.0.saturating_sub(b.0), n.1.saturating_sub(b.1))).collect();
-        if let Some((cpu, cores)) = load::busy(&moved) {
-            (self.cpu, self.cores, self.ticks) = (cpu, cores, now);
+    fn take(&mut self, now: Vec<Ticks>) {
+        if now.is_empty() {
+            return;
         }
+        if self.ticks.len() != now.len() {
+            self.ticks = vec![[0; 3]; now.len()];
+        }
+        let moved = now.iter().zip(&self.ticks).map(|(now, before)| {
+            let [busy, idle, wait] = std::array::from_fn(|n| since(now[n], before[n]));
+            (busy, busy + idle + wait)
+        });
+        if let Some((cpu, cores)) = load::busy(&moved.collect::<Vec<_>>()) {
+            (self.cpu, self.cores) = (cpu, cores);
+        }
+        // Kept even when no tick passed: counters that started over are the next reading's start.
+        self.ticks = now;
+    }
+}
+
+/// A counter's change. A Mac's are 32 bits and wrap (a sum of them likewise); elsewhere one that went down says 0.
+fn since(now: u64, before: u64) -> u64 {
+    if cfg!(target_os = "macos") {
+        u64::from((now as u32).wrapping_sub(before as u32))
+    } else {
+        now.saturating_sub(before)
     }
 }
 
 /// `/proc/stat`'s `cpu<n>` lines: user, nice, system, idle, iowait, irq, softirq, steal. (`guest`, after them, is
 /// in user already.)
 #[cfg(target_os = "linux")]
-fn ticks() -> Vec<(u64, u64)> {
+fn ticks() -> Vec<Ticks> {
     ticks_of(&std::fs::read_to_string("/proc/stat").unwrap_or_default())
 }
 
 #[cfg(target_os = "linux")]
-fn ticks_of(stat: &str) -> Vec<(u64, u64)> {
+fn ticks_of(stat: &str) -> Vec<Ticks> {
     let core = |line: &str| {
         let (name, ticks) = line.split_once(' ')?;
         name.strip_prefix("cpu")?.parse::<u32>().ok()?;
         let ticks: Vec<u64> = ticks.split_whitespace().take(8).map_while(|n| n.parse().ok()).collect();
-        let (all, idle) = (ticks.iter().sum::<u64>(), ticks.iter().skip(3).take(2).sum::<u64>());
-        Some((all - idle, all))
+        let at = |n: usize| ticks.get(n).copied().unwrap_or(0);
+        Some([ticks.iter().sum::<u64>() - at(3) - at(4), at(3), at(4)])
     };
     stat.lines().filter_map(core).collect()
 }
@@ -59,7 +79,7 @@ fn host() -> libc::mach_port_t {
 
 /// Each core's user, system, idle and nice ticks, from the Mach host.
 #[cfg(target_os = "macos")]
-fn ticks() -> Vec<(u64, u64)> {
+fn ticks() -> Vec<Ticks> {
     let (mut cores, mut info, mut len) = (0, std::ptr::null_mut::<libc::c_int>(), 0);
     // SAFETY: the kernel fills `info` with `len` integers, 4 a core, and gives them to this task: read, then freed.
     #[allow(deprecated)] // libc's own port calls: `mach2` is no dependency here.
@@ -73,8 +93,8 @@ fn ticks() -> Vec<(u64, u64)> {
             .0
             .iter()
             .map(|t| {
-                let all = t.iter().map(|n| u64::from(*n)).sum::<u64>();
-                (all - u64::from(t[libc::CPU_STATE_IDLE as usize]), all)
+                let idle = u64::from(t[libc::CPU_STATE_IDLE as usize]);
+                [t.iter().map(|n| u64::from(*n)).sum::<u64>() - idle, idle, 0]
             })
             .collect();
         libc::vm_deallocate(libc::mach_task_self(), info as usize, len as usize * size_of::<libc::c_int>());
@@ -82,32 +102,49 @@ fn ticks() -> Vec<(u64, u64)> {
     }
 }
 
-/// Each core's times (the first 64 cores': one processor group). Kernel time includes idle time.
+/// Each core's times, a processor group (at most 64 cores) at a time. Kernel time includes idle time.
 #[cfg(windows)]
-fn ticks() -> Vec<(u64, u64)> {
-    use windows_sys::Wdk::System::SystemInformation::{
-        NtQuerySystemInformation, SystemProcessorPerformanceInformation,
-    };
+fn ticks() -> Vec<Ticks> {
+    use windows_sys::Wdk::System::SystemInformation::SystemProcessorPerformanceInformation;
+    use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
     use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION as Core;
-    let mut cores = [Core::default(); 64];
-    let mut len = 0;
-    // SAFETY: an array of the structs asked for, with its size in bytes.
-    let got = unsafe {
-        NtQuerySystemInformation(
-            SystemProcessorPerformanceInformation,
-            cores.as_mut_ptr().cast(),
-            size_of_val(&cores) as u32,
-            &mut len,
-        )
-    };
-    if got != 0 {
-        return Vec::new();
+    // Not in windows-sys: `NtQuerySystemInformation` for the group `input` names.
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQuerySystemInformationEx(
+            class: i32,
+            input: *const core::ffi::c_void,
+            input_len: u32,
+            out: *mut core::ffi::c_void,
+            out_len: u32,
+            len: *mut u32,
+        ) -> i32;
     }
-    let core = |c: &Core| {
-        let all = c.KernelTime.max(0) as u64 + c.UserTime.max(0) as u64;
-        (all.saturating_sub(c.IdleTime.max(0) as u64), all)
-    };
-    cores.iter().take(len as usize / size_of::<Core>()).map(core).collect()
+    let mut all = Vec::new();
+    // SAFETY: no arguments.
+    for group in 0..unsafe { GetActiveProcessorGroupCount() } {
+        let mut cores = [Core::default(); 64];
+        let mut len = 0;
+        // SAFETY: the group's number, and an array of the structs asked for, each with its size in bytes.
+        let got = unsafe {
+            NtQuerySystemInformationEx(
+                SystemProcessorPerformanceInformation,
+                (&raw const group).cast(),
+                size_of_val(&group) as u32,
+                cores.as_mut_ptr().cast(),
+                size_of_val(&cores) as u32,
+                &mut len,
+            )
+        };
+        if got != 0 {
+            return Vec::new();
+        }
+        all.extend(cores.iter().take(len as usize / size_of::<Core>()).map(|c| {
+            let [kernel, user, idle] = [c.KernelTime, c.UserTime, c.IdleTime].map(|n| n.max(0) as u64);
+            [(kernel + user).saturating_sub(idle), idle, 0]
+        }));
+    }
+    all
 }
 
 /// Memory used and all there is, in bytes; `(0, 0)`: not read. Used: what a new process could not have.
@@ -166,14 +203,40 @@ mod tests {
     #[test]
     fn a_core_is_as_busy_as_it_was_between_two_readings() {
         let mut load = Load::default();
-        load.take(vec![(10, 100), (30, 100)]);
+        load.take(vec![[10, 90, 0], [30, 60, 10]]);
         assert_eq!((load.cpu, load.cores.clone()), (20, vec![10, 30]), "since boot");
-        load.take(vec![(110, 200), (30, 200)]);
+        load.take(vec![[110, 90, 0], [30, 160, 10]]);
         assert_eq!((load.cpu, load.cores.clone()), (50, vec![100, 0]));
-        load.take(vec![(110, 200), (30, 200)]);
+        load.take(vec![[110, 90, 0], [30, 160, 10]]);
         assert_eq!(load.cpu, 50, "no tick since: as it was");
-        load.take(vec![(1, 4)]);
+        load.take(vec![[1, 3, 0]]);
         assert_eq!((load.cpu, load.cores.clone()), (25, vec![25]), "a core went: since boot");
+        load.take(Vec::new());
+        assert_eq!(load.cores, [25], "not read: as it was");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macs_counter_that_wrapped_still_counts() {
+        let max = u64::from(u32::MAX);
+        let mut load = Load::default();
+        load.take(vec![[50, max - 49, 0]]);
+        load.take(vec![[60, 40, 0]]);
+        assert_eq!(load.cores, [10], "10 busy, 90 idle past the wrap");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn counters_that_started_over_are_read_from_there() {
+        let mut load = Load::default();
+        load.take(vec![[500, 500, 0]]);
+        load.take(vec![[0, 0, 0]]);
+        load.take(vec![[20, 80, 0]]);
+        assert_eq!(load.cores, [20]);
+        // Linux counts a core's wait on a disk back down: its idle time still counts.
+        load.take(vec![[20, 80, 480]]);
+        load.take(vec![[40, 560, 0]]);
+        assert_eq!(load.cores, [4]);
     }
 
     #[test]
@@ -191,8 +254,12 @@ mod tests {
     fn linux_says_its_cores_and_memory_in_proc() {
         let stat =
             "cpu  9 9 9 9 9 9 9 9 0 0\ncpu0 10 0 10 70 10 0 0 0 5 0\ncpu1 90 0 5 0 0 0 0 5 0 0\nintr 5\ncpufreq 1\n";
-        assert_eq!(ticks_of(stat), [(20, 100), (100, 100)], "waiting on a disk is idle; the first line is their sum");
-        assert_eq!(ticks_of(""), []);
+        assert_eq!(
+            ticks_of(stat),
+            [[20, 70, 10], [100, 0, 0]],
+            "waiting on a disk is idle; the first line is their sum"
+        );
+        assert!(ticks_of("").is_empty());
         let read = "MemTotal:        8000 kB\nMemFree:          100 kB\nMemAvailable:    6000 kB\n";
         assert_eq!(ram_of(read), Some((2000 * 1024, 8000 * 1024)));
         assert_eq!(ram_of(""), None);
