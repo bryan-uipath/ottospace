@@ -315,6 +315,8 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `viewers[n].styled`: each coloured run of a viewer's lines on show (`row`, bytes
     `from` and `to` in it, never its text; `token`: `keyword`, `string`, `function` and the rest).
     Null outside a test run.
+  - State field `counts.native_chats`: frames that drew a conversation natively: none while Chromium
+    runs (its page's cover instead). Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`

@@ -70,8 +70,7 @@ const PARTS: [&str; 8] = [
     "talk:chat-ask",
 ];
 
-/// How long a conversation's page has to paint it before the native drawer covers it (a page
-/// stuck or slow).
+/// How long a conversation's page has to paint it before its cover says it is loading.
 const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What the page was last sent, and what it said back.
@@ -163,21 +162,26 @@ impl Sent {
         self.rects.iter().find(|(id, _)| id == name).map(|(_, at)| *at)
     }
 
-    /// Not shown yet: whether the native drawer covers the page, and, as the wait begins, how long
-    /// it lasts. The page is waited for first (`COVER_WAIT`), on its ground: never the native drawer
-    /// flashing before it.
+    /// Not shown yet: whether its cover says it is loading, and, as the wait begins, how long until
+    /// it does (`COVER_WAIT`, on the plain ground). Said once, it stays until the page shows.
     pub(crate) fn cover(&mut self, shown: bool) -> (bool, Option<std::time::Duration>) {
         if shown {
             self.unshown = None;
             return (false, None);
         }
         match self.unshown {
-            Some((began, since)) if began == self.began => (since.elapsed() >= COVER_WAIT, None),
+            Some((_, since)) if since.elapsed() >= COVER_WAIT => (true, None),
+            Some((began, _)) if began == self.began => (false, None),
             _ => {
                 self.unshown = Some((self.began, std::time::Instant::now()));
                 (false, Some(COVER_WAIT))
             }
         }
+    }
+
+    /// The drawer closed under the cover: the next conversation's wait begins anew.
+    pub(crate) fn uncovered(&mut self) {
+        self.unshown = None;
     }
 
     /// The page drew this conversation's view.
@@ -539,12 +543,20 @@ impl Workspace {
     }
 
     /// The drawer lays `subject` out as the page with its composer: the page loaded and holds it,
-    /// the drawer open on it. Until the page painted it (`Sent::shown`) the native drawer covers it.
+    /// the drawer open on it. Until the page painted it (`Sent::shown`) its ground covers it.
     pub(crate) fn chat_page_placed(&self, subject: &Subject) -> bool {
         self.drawer.page.borrow().ready
             && self.web.chat_open(ChatHost::Talk)
             && self.chat_page_subject().as_ref() == Some(subject)
             && self.chat_page_foots(subject)
+    }
+
+    /// The page is where `subject` is drawn, though it may still load: never the native drawer
+    /// meanwhile. Not once its renderer ended (`page_stop_body`).
+    pub(crate) fn chat_page_draws(&self, subject: &Subject) -> bool {
+        self.chat_page_subject().as_ref() == Some(subject)
+            && self.model.chat(subject).is_some()
+            && self.web.chat_stopped(ChatHost::Talk).is_none()
     }
 
     /// The page draws `subject`'s composer: placed, and on show.
@@ -698,17 +710,10 @@ impl Workspace {
         own && !self.model.editor_shown() && self.chat_page_held().as_ref() == Some(subject)
     }
 
-    /// The drawer lays `subject` out with the page's header: the page is drawn (`chat_page_body`),
-    /// so the native header is not drawn above it (until the page painted, the native drawer covers
-    /// the page, its header too).
+    /// The drawer lays `subject` out with the page's header, so the native one is not drawn above it
+    /// (until the page painted, its cover has the header: `chat_cover`).
     pub(crate) fn chat_page_heads(&self, subject: &Subject) -> bool {
-        let drawn = self.chat_page_on()
-            && self.drawer.page.borrow().ready
-            && self.web.chat_open(ChatHost::Talk)
-            && self.chat_page_subject().as_ref() == Some(subject);
-        drawn
-            && self.chat_page_heads_held(ChatHost::Talk, subject)
-            && (self.chat_page_placed(subject) || self.chat_page_shown())
+        self.chat_page_draws(subject) && self.chat_page_heads_held(ChatHost::Talk, subject)
     }
 
     /// The page at `host` lets the city behind its tab show (`city_behind`): its pane is see-through.
@@ -1337,15 +1342,13 @@ impl Workspace {
 
     /// The page in the drawer, in place of the native rows (and, `chat_page_footed`, the composer),
     /// with the pointer handed to it (only the user's hand). None while it is not open or has not
-    /// loaded: the native rows draw meanwhile.
+    /// loaded: its cover alone (`chat_cover`).
     pub(crate) fn chat_page_body(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The flag turned off: the page is hidden, the native rows draw.
         if !self.chat_page_on() || !self.drawer.page.borrow().ready {
             return None;
         }
         let page = self.web.chat_body(ChatHost::Talk, true)?;
-        // Not painted yet: laid out in its place under the native drawer (`chat_page_placed`), which
-        // takes the pointer; else the native drawer alone.
+        // Not painted yet: laid out in its place under its cover, which takes the pointer.
         let shown = self.chat_page_shown();
         if !shown && !self.chat_page_placed(subject) {
             return None;
@@ -1394,10 +1397,32 @@ impl Workspace {
         Some(body.child(input).children(ring).children(strip).into_any_element())
     }
 
+    /// Over `subject`'s page until it painted the conversation at its size: the ground, then
+    /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
+    /// stretched frame, nor the native drawer flashing before the page.
+    pub(crate) fn chat_cover(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let shown = self.chat_page_shown();
+        let (loading, wait) = self.drawer.page.borrow_mut().cover(shown);
+        if let Some(wait) = wait {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                drop(this.update(cx, |_, cx| cx.notify()));
+            })
+            .detach();
+        }
+        let ground = (!shown).then(|| div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND)))?;
+        if !loading {
+            return Some(ground);
+        }
+        let header = self.chat_page_heads(subject).then(|| self.talk_header(subject, cx)).flatten();
+        let line = div().p_4().text_sm().text_color(rgb(theme::MUTED)).child("Loading the conversation…");
+        Some(ground.flex().flex_col().children(header).child(line.child(self.controls.mark("chat-loading"))))
+    }
+
     /// Over a page that draws field `of` (at `field`, its caret at `caret`, in the page's points):
     /// the input method asks the window there, the keys staying the window's. `panel`: the page's
     /// bounds are the new-task box's content (an ⌥-click over it references nothing).
-    fn page_input(
+    pub(crate) fn page_input(
         &self,
         of: &'static str,
         field: Option<[f32; 4]>,

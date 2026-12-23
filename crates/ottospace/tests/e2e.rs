@@ -19550,6 +19550,43 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// With Chromium running, a conversation is never drawn natively, not even while its page loads:
+/// started, closed and opened again, and back in its pane as the app starts again on the same home,
+/// before Chromium loaded anything.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_conversation_opens_in_its_page_with_no_native_frame_before_it_in_chromium() {
+    let web = [("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "pane_tabs")];
+    let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
+    let (root, _, mut env) = native_setup("no-native-flash", &fixtures, &web);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let natives = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["native_chats"].clone();
+    let mut otto = launch_env("no-native-flash-1", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    page_field(&otto);
+    assert_eq!(natives(&otto), 0, "drawn natively before its page");
+    otto.user_key("cmd-shift-r");
+    otto.user_key("cmd-shift-r");
+    page_field(&otto);
+    assert_eq!(natives(&otto), 0, "drawn natively as it opened again");
+    otto.wait_for("the reply", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["turn"].is_null() && chat["replies"].as_array()?.len() == 1).then_some(())
+    });
+    otto.call(json!({"cmd": "quit"}));
+    // Longer than `exits`: Chromium's shutdown may take its watchdog's 10 s.
+    exits_within(&mut otto, Duration::from_secs(30));
+
+    let otto = launch_env("no-native-flash-2", &env);
+    otto.wait_for("its page, back with the layout", |o| page_foot(o)["draft"].is_boolean().then_some(()));
+    assert_eq!(natives(&otto), 0, "drawn natively as the app started");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Each key typed one at a time, its echo's time (key to the frame that shows it) by the app's
 /// own measure (`drawer.page.echo`): the web bundle `bin`'s page composer, or with Chromium not
 /// started its native one; the transcript `turn`'s.
