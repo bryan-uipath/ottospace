@@ -7057,8 +7057,8 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
 }
 
-/// The sidebar and zoom-out each play once a toggle, by the clock's own log: no restart, no cut, none
-/// for a pin or an unpin. Under Reduce Motion neither starts.
+/// The sidebar, zoom-out and the drawer's width each play once a toggle, by the clock's own log: no restart, no cut, none
+/// for a pin or an unpin. Under Reduce Motion none starts.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn each_slide_plays_once_a_toggle() {
@@ -7080,12 +7080,21 @@ fn each_slide_plays_once_a_toggle() {
         plays("zoom", 1);
         otto.user_key("enter");
         plays("zoom", 2);
-        [otto.motions("left_slide"), otto.motions("zoom")]
+        // The drawer pulled out: drawn wider, not only counted.
+        otto.user_key("cmd-shift-r");
+        let wide = |o: &Otto| o.drawn()["overlays"]["drawer"].as_array().and_then(|rect| rect[2].as_f64());
+        let was = otto.wait_for("the drawer", wide);
+        otto.user_key("cmd-alt-r");
+        plays("drawer_width", 1);
+        assert!(wide(otto).is_some_and(|now| now > was + 100.), "pulled out from {was}: {:?}", wide(otto));
+        ["left_slide", "zoom", "drawer_width"].map(|anim| otto.motions(anim))
     };
-    let twice = ["start", "end", "start", "end"];
-    assert_eq!(toggles(&Otto::launch("slides-once"), "end"), [twice, twice]);
+    let [left, zoom, drawer] = toggles(&Otto::launch("slides-once"), "end");
+    assert_eq!((left, zoom), (["start", "end"].repeat(2), ["start", "end"].repeat(2)));
+    assert_eq!(drawer, ["start", "end"]);
     let calm = Otto::launch_with("slides-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
-    assert_eq!(toggles(&calm, "gave_up"), [["gave_up"; 2]; 2]);
+    let [left, zoom, drawer] = toggles(&calm, "gave_up");
+    assert_eq!((left, zoom, drawer), (vec!["gave_up"; 2], vec!["gave_up"; 2], vec!["gave_up"]));
 }
 
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).

@@ -12776,7 +12776,8 @@ impl Render for Workspace {
         } else {
             drawer
         };
-        self.drawer.width = self.slides.drawer_width(to, pulled, window);
+        let drawer = self.slides.drawer_width(to, pulled, window);
+        self.drawer.width = drawer;
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
         let right_start = Instant::now();

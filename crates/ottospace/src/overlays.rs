@@ -28,6 +28,7 @@ pub(crate) enum Kept {
 }
 
 /// Both sides' slides, and the frames they asked for (the state's `counts.overlay_frames`).
+#[derive(Default)]
 pub(crate) struct Slides {
     left: Slide,
     right: Slide,
@@ -49,24 +50,6 @@ pub(crate) struct Slides {
     pub(crate) sidebar: f32,
 }
 
-impl Default for Slides {
-    fn default() -> Self {
-        Self {
-            left: Slide::new(Anim::LeftSlide),
-            right: Slide::new(Anim::DrawerSlide),
-            frames: 0,
-            left_drawn: None,
-            kept: Cell::default(),
-            ghost: None,
-            inner: 0.,
-            grow: None,
-            pulled: false,
-            drawn_width: 0.,
-            sidebar: 0.,
-        }
-    }
-}
-
 impl Slides {
     /// The drawer's width this frame, on its way to `to`: eased from where it was when it was
     /// pulled out or back (`pulled` changed), at once under Reduce Motion or for any other change (a
@@ -74,18 +57,25 @@ impl Slides {
     pub(crate) fn drawer_width(&mut self, to: f32, pulled: bool, window: &Window) -> f32 {
         if pulled != self.pulled {
             self.pulled = pulled;
-            self.grow = (self.drawn_width > 0.).then(|| {
-                let over = Duration::from_secs_f32(SLIDE_MS / 1000.);
-                let mut clock = Clock::new(Anim::DrawerWidth, None, over);
-                clock.begin(Instant::now());
-                (self.drawn_width, clock)
-            });
+            let (from, now) = (self.drawn_width, Instant::now());
+            match &mut self.grow {
+                Some((was, clock)) => {
+                    *was = from;
+                    clock.turn(now);
+                }
+                None if from > 0. => {
+                    let mut clock = Clock::new(Anim::DrawerWidth, None, Duration::from_secs_f32(SLIDE_MS / 1000.));
+                    clock.begin(now);
+                    self.grow = Some((from, clock));
+                }
+                None => {}
+            }
         }
         let share = self.grow.as_mut().and_then(|(from, clock)| Some((*from, clock.frame(window)?)));
         let width = match share {
             Some((from, share)) => {
                 self.frames += 1;
-                from + (to - from) * slide(share * SLIDE_MS, SLIDE_MS)
+                from + (to - from) * slide(share, 1.)
             }
             None => {
                 self.grow = None;
@@ -125,11 +115,11 @@ impl Workspace {
         let left_in = self.model.on_left.is_some();
         // Why a side does not slide: beside the panes already, or nothing of it to draw.
         let calm = calm.then_some(Why::ReduceMotion);
-        let left_not = calm.or(pinned.then_some(Why::Shown)).or((!left && none_kept).then_some(Why::Gone));
+        let left_not = calm.or(pinned.then_some(Why::Docked)).or((!left && none_kept).then_some(Why::Gone));
         let right_not = calm.or((!right && last.is_none()).then_some(Why::Gone));
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.frame(left_in, left_not, SLIDE_MS, window),
-            self.slides.right.frame(right, right_not, SLIDE_MS, window),
+            self.slides.left.frame(Anim::LeftSlide, left_in, left_not, SLIDE_MS, window),
+            self.slides.right.frame(Anim::DrawerSlide, right, right_not, SLIDE_MS, window),
         );
         if left_moves || right_moves {
             self.slides.frames += 1;

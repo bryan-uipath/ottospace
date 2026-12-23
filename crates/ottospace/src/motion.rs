@@ -61,8 +61,17 @@ impl Clock {
     /// From its start at `at`, which may be yet to come: moved before its first frame, it has not
     /// restarted.
     pub(crate) fn begin(&mut self, at: Instant) {
+        self.again(at, Phase::Restart);
+    }
+
+    /// Sent the other way at `at`, from where what it moves is: that takes as long again.
+    pub(crate) fn turn(&mut self, at: Instant) {
+        self.again(at, Phase::Turn);
+    }
+
+    fn again(&mut self, at: Instant, phase: Phase) {
         if self.playing() {
-            note(self.anim, self.pane, Phase::Restart, None);
+            note(self.anim, self.pane, phase, None);
         }
         (self.since, self.done) = (Some(at), false);
     }
@@ -129,9 +138,10 @@ impl Drop for Clock {
     }
 }
 
-/// What slides in and back out, or zooms so: turned midway, it goes back from where it is.
+/// What slides in and back out, or zooms so, out of sight at first: turned midway, it goes back
+/// from where it is.
+#[derive(Default)]
 pub(crate) struct Slide {
-    anim: Anim,
     /// Where it was (milliseconds in), and since when it moves. `None`: at rest.
     from: f32,
     since: Option<Instant>,
@@ -139,11 +149,6 @@ pub(crate) struct Slide {
 }
 
 impl Slide {
-    /// Out of sight.
-    pub(crate) fn new(anim: Anim) -> Self {
-        Self { anim, from: 0., since: None, opening: false }
-    }
-
     /// Whether it is in, or on its way in.
     pub(crate) fn open(&self) -> bool {
         self.opening
@@ -151,29 +156,42 @@ impl Slide {
 
     /// Its share in at `now` (0 out of sight, 1 at rest), and whether it still moves. A close plays
     /// the opening backwards. `at_once`: why it does not play. `ms`: how long the whole slide lasts.
-    pub(crate) fn step(&mut self, now: Instant, shown: bool, at_once: Option<Why>, ms: f32) -> (f32, bool) {
+    fn step(&mut self, anim: Anim, now: Instant, shown: bool, at_once: Option<Why>, ms: f32) -> (f32, bool) {
         let at = self.since.map_or(self.from, |since| {
             travel(self.from, now.saturating_duration_since(since).as_secs_f32() * 1000., self.opening, ms)
         });
-        let (moved, turned) = (self.since.is_some(), shown != self.opening);
-        let rest = if shown { ms } else { 0. };
+        let rest = |shown| if shown { ms } else { 0. };
+        let (mut moved, turned) = (self.since.is_some(), shown != self.opening);
+        // It got there with no frame since: over, not turned midway.
+        if moved && turned && at == rest(self.opening) {
+            note(anim, None, Phase::End, None);
+            moved = false;
+        }
+        let rest = rest(shown);
         self.opening = shown;
         if at_once.is_some() || at == rest {
             (self.from, self.since) = (rest, None);
             if moved || turned {
-                note(self.anim, None, if at_once.is_some() { Phase::GaveUp } else { Phase::End }, at_once);
+                note(anim, None, if at_once.is_some() { Phase::GaveUp } else { Phase::End }, at_once);
             }
         } else if turned {
             (self.from, self.since) = (at, Some(now));
-            note(self.anim, None, if moved { Phase::Turn } else { Phase::Start }, None);
+            note(anim, None, if moved { Phase::Turn } else { Phase::Start }, None);
         }
         let moves = self.since.is_some();
         (slide(if moves { at } else { rest }, ms), moves)
     }
 
     /// `step` now, and the window's next frame while it moves.
-    pub(crate) fn frame(&mut self, shown: bool, at_once: Option<Why>, ms: f32, window: &Window) -> (f32, bool) {
-        let (share, moves) = self.step(Instant::now(), shown, at_once, ms);
+    pub(crate) fn frame(
+        &mut self,
+        anim: Anim,
+        shown: bool,
+        at_once: Option<Why>,
+        ms: f32,
+        window: &Window,
+    ) -> (f32, bool) {
+        let (share, moves) = self.step(anim, Instant::now(), shown, at_once, ms);
         if moves {
             window.request_animation_frame();
         }
@@ -234,8 +252,8 @@ mod tests {
     #[test]
     fn a_slide_plays_once_each_way_and_turns_from_where_it_is() {
         let (t, ms) = (Instant::now(), |n| Duration::from_millis(n));
-        let mut slide = Slide::new(Anim::Zoom);
-        let mut step = |at, shown| slide.step(t + ms(at), shown, None, 200.);
+        let mut slide = Slide::default();
+        let mut step = |at, shown| slide.step(Anim::Zoom, t + ms(at), shown, None, 200.);
         assert_eq!(step(0, false), (0., false));
         assert_eq!(step(0, true), (0., true));
         let half = step(100, true).0;
@@ -245,16 +263,20 @@ mod tests {
         assert_eq!(step(900, false), (0., false));
         step(1000, true);
         assert_eq!((step(1200, true), step(5000, true)), ((1., false), (1., false)));
+        // Closed, and opened again only after it was over, no frame between.
+        step(6000, false);
+        assert_eq!(step(7000, true), (0., true));
         use Phase::{End, Start, Turn};
-        assert_eq!(phases().iter().map(|(phase, _)| *phase).collect::<Vec<_>>(), [Start, Turn, End, Start, End]);
+        let noted: Vec<Phase> = phases().iter().map(|(phase, _)| *phase).collect();
+        assert_eq!(noted, [Start, Turn, End, Start, End, Start, End, Start]);
     }
 
     #[test]
     fn a_slide_that_may_not_play_is_there_at_once() {
-        let (t, mut slide) = (Instant::now(), Slide::new(Anim::LeftSlide));
+        let (t, mut slide) = (Instant::now(), Slide::default());
         let calm = Some(Why::ReduceMotion);
-        assert_eq!(slide.step(t, true, calm, 200.), (1., false));
-        assert_eq!(slide.step(t + OVER, true, calm, 200.), (1., false));
+        assert_eq!(slide.step(Anim::LeftSlide, t, true, calm, 200.), (1., false));
+        assert_eq!(slide.step(Anim::LeftSlide, t + OVER, true, calm, 200.), (1., false));
         assert_eq!(phases(), [(Phase::GaveUp, calm)], "said once");
     }
 

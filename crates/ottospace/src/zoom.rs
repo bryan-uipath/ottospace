@@ -33,6 +33,7 @@ const PER_LINE: f32 = 1.15;
 const PER_POINT: f32 = 1.006;
 
 /// The zoom's state between frames, and what it drew.
+#[derive(Default)]
 pub(crate) struct Zooming {
     /// How far out it is: a side overlay's slide, `ZOOM_MS` long.
     slide: Slide,
@@ -48,20 +49,6 @@ pub(crate) struct Zooming {
     drag: Option<Point<Pixels>>,
     /// A press on a tile: a click goes in, a drag past `MOVES` places it.
     press: Option<Press>,
-}
-
-impl Default for Zooming {
-    fn default() -> Self {
-        Self {
-            slide: Slide::new(Anim::Zoom),
-            area: Rc::default(),
-            tiles: Rc::default(),
-            frames: 0,
-            camera: None,
-            drag: None,
-            press: None,
-        }
-    }
 }
 
 /// A press on tile `tab` at `from`, the pointer now at `now`.
@@ -87,7 +74,7 @@ impl Workspace {
         let shown = self.model.zoom.is_some();
         // How far out (0 the tab, 1 the grid); a toggle mid-way turns it, Reduce Motion cuts.
         let calm = crate::dial::calm().then_some(Why::ReduceMotion);
-        let (t, moving) = self.zooming.slide.frame(shown, calm, ZOOM_MS, window);
+        let (t, moving) = self.zooming.slide.frame(Anim::Zoom, shown, calm, ZOOM_MS, window);
         if moving {
             self.zooming.frames += 1;
         }

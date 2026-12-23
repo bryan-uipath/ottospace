@@ -63,6 +63,8 @@ pub enum Why {
     Late,
     /// What it would bring in shows already.
     Shown,
+    /// Pinned beside the panes: it comes and goes at once.
+    Docked,
     /// Its pane went.
     Gone,
 }
