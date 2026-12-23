@@ -170,6 +170,7 @@ impl Jobs {
             policy_rev: rev,
             effort: record.effort.clone(),
             told: record.told.clone(),
+            work: None,
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -353,7 +354,7 @@ impl Jobs {
             M::Pending { job, .. } | M::Snapshot { job, .. } | M::Gap { job, .. } | M::Survivors { job, .. } => {
                 job.clone()
             }
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => return Vec::new(),
+            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -401,7 +402,7 @@ impl Jobs {
                 self.end(&job, Some((code, signal)));
                 return vec![ack];
             }
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => {}
+            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => {}
         }
         Vec::new()
     }
@@ -572,6 +573,7 @@ fn refused(reason: &Rejection) -> &'static str {
         Rejection::Conflict => "a job of that id is already there",
         Rejection::Stale => "its policy changed: try again",
         Rejection::Policy => "its policy does not allow it",
+        Rejection::Work { .. } => "its work cannot land there",
     }
 }
 
@@ -668,6 +670,7 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
         }
     }
 

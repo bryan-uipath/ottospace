@@ -94,6 +94,11 @@ impl Home {
         Ok(out)
     }
 
+    /// `main`'s pack on its way (`moves`).
+    pub(crate) fn pack(&self, main: &ottospace_link::Key) -> PathBuf {
+        self.dir.join(format!("move-{}.pack", hex(&main[..8])))
+    }
+
     /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
     /// can't be resolved: then the policy grants nothing.
     pub(crate) fn data(&self) -> String {
