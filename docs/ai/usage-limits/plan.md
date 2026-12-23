@@ -32,7 +32,7 @@ the last 15 seconds. How much is used is in the state in a test run only.
 ## Remote workers
 
 - The machine's name before the bars; a narrow bar leaves it to the hover.
-- `ReadLimits` goes to a worker of version 3 or later (`msg::LIMITS`), its link up. An older one ends
+- `ReadLimits` goes to a worker of version 4 or later (`msg::LIMITS`), its link up. An older one ends
   the session at a message it does not know: it is not asked, and the hover says to update it.
 - The worker says `Limits` only to a main that asked on that connection: it is not told a main's
   version, and an older one would end the session. Never in the job's ring, so never replayed.

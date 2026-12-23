@@ -31413,8 +31413,30 @@ fn a_quick_read_holds_its_building_then_lets_go() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The marks Core Animation moves over the cities on show (`counts.city_motions`).
+fn city_motions(state: &Value) -> u64 {
+    state["counts"]["city_motions"].as_u64().unwrap()
+}
+
+/// The city asks for no frame for a second, whatever moves over it: what moves is the window
+/// server's. Its paints less those the conversation's shimmer and the top row's mark asked for (a
+/// request paints once; the pulse's old timer was 15 a second).
+fn assert_city_rests(otto: &Otto, what: &str) {
+    let paints = || {
+        let state = otto.call(json!({"cmd": "state"}));
+        let asked = |count: &str| state["counts"][count].as_i64().unwrap();
+        state["city"]["paints"].as_i64().unwrap() - asked("shimmer_frames") - asked("space_pulse_frames")
+    };
+    let (start, before) = (Instant::now(), paints());
+    std::thread::sleep(Duration::from_secs(1));
+    let (painted, ms) = (paints() - before, start.elapsed().as_millis() as i64);
+    eprintln!("{what}: {painted} paints in {ms} ms");
+    assert!(painted * 1000 < 8 * ms, "{what}: {painted} paints in {ms} ms");
+}
+
 /// A running call draws round its agent's icon: a shell line's beam falling from it, a network
-/// call's antenna rising over it, moving while it runs; under Reduce Motion drawn still, no frame.
+/// call's antenna rising over it, moving while it runs, by Core Animation: the city is not painted
+/// again for it. Under Reduce Motion drawn still.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
@@ -31452,12 +31474,9 @@ fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
-        let frames = |o: &Otto| state(o)["counts"]["city_station_frames"].as_u64().unwrap_or(0);
         otto.wait_for(effect, |o| (state(o)["city"]["agents"][0]["effect"] == json!(effect)).then_some(()));
-        let before = frames(&otto);
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(frames(&otto) > before, !calm, "{effect}: moving unless Reduce Motion");
-        assert_eq!(calm, frames(&otto) == 0, "{effect}: no frame under Reduce Motion");
+        otto.wait_for("its motion", |o| Some(()).filter(|_| (city_motions(&state(o)) > 0) == !calm));
+        assert_city_rests(&otto, effect);
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -31841,38 +31860,14 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
-        let radar = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["city_radar_frames"].as_u64().unwrap();
         let waits = otto.wait_for("it waits on the user, over src/main.rs", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["cone"] == json!(true))
         });
         assert_eq!(waits["pulsing"], json!(false), "{waits}");
-        // A ping, then a rest: frames come, then none for a while. 6.5 s holds a whole rest.
-        let (mut counts, start) = (Vec::new(), Instant::now());
-        while start.elapsed() < Duration::from_millis(6500) {
-            counts.push((start.elapsed(), radar(&otto)));
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let (first, last) = (counts[0].1, counts[counts.len() - 1].1);
-        if calm {
-            assert_eq!((first, last), (0, 0), "a still ring: no frames");
-        } else {
-            assert!(last > first, "frames while it pings: {counts:?}");
-            // The longest stretch with no new frame: the rest.
-            let mut still = Duration::ZERO;
-            let mut since = counts[0];
-            for &(at, n) in &counts[1..] {
-                if n != since.1 {
-                    since = (at, n);
-                }
-                still = still.max(at - since.0);
-            }
-            assert!(still >= Duration::from_millis(2000), "a rest with no frames: {counts:?}");
-            // Left alone (a state asked for draws a frame): the next ping comes by itself, and plays.
-            let before = radar(&otto);
-            std::thread::sleep(Duration::from_millis(4500));
-            let after = radar(&otto);
-            assert!(after >= before + 10, "a ping, unasked: {before} then {after}");
-        }
+        // Its ring stays; the wave that leaves it is the one mark that moves.
+        let moves = |o: &Otto| city_motions(&o.call(json!({"cmd": "state"})));
+        otto.wait_for("its ping", |o| Some(()).filter(|_| moves(o) == u64::from(!calm)));
+        assert_city_rests(&otto, "a radar");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -31880,7 +31875,7 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
 
 /// Shell lines as activity in the code city: while `cd <checkout> && ls src/ui` runs, the agent
 /// stands over that folder's plinth, its cone on it, pulsing; while `git status` (no path) runs, it
-/// hovers, its icon pulsing; its turn over, it waits on the user and no frame pulses. Under Reduce
+/// hovers, its icon pulsing; its turn over, it waits on the user and only its radar moves. Under Reduce
 /// Motion nothing pulses.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31933,7 +31928,7 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
-        let pulses = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["city_pulse_frames"].as_u64().unwrap();
+        let moves = |o: &Otto| city_motions(&o.call(json!({"cmd": "state"})));
         // Over the folder's plinth, its cone on it.
         let over = otto.wait_for("over src/ui", |o| Some(agent(o)).filter(|a| a["cone"] == json!(true)));
         assert_eq!(over["pulsing"], json!(!calm), "{over}");
@@ -31942,39 +31937,19 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             Some(agent(o)).filter(|a| a["cone"] == json!(false) && (calm || a["pulsing"] == json!(true)))
         });
         assert_eq!(hovers["pulsing"], json!(!calm), "{hovers}");
-        // A tool with no beam leaves only the pulse to wake the city.
+        // A tool with no beam leaves only the pulse.
         otto.wait_for("pulse alone", |o| {
             let a = agent(o);
             (a["effect"].is_null() && (calm || a["pulsing"] == true) && a["station"] == "other").then_some(())
         });
-        std::thread::sleep(Duration::from_millis(500));
-        // Each socket request draws a frame. Read both counts together and leave the window alone.
-        let counts = || {
-            let state = otto.call(json!({"cmd": "state"}));
-            (state["city"]["paints"].as_u64().unwrap(), state["counts"]["city_pulse_frames"].as_u64().unwrap())
-        };
-        let start = Instant::now();
-        let (first, before) = counts();
-        std::thread::sleep(Duration::from_secs(1));
-        let (last, after) = counts();
-        let elapsed = start.elapsed().as_millis() as u64;
-        if calm {
-            assert_eq!(after, 0);
-        } else {
-            // The pulse should keep waking, never at display rate. Other activity also paints.
-            let wakes = after - before;
-            let paints = last - first;
-            assert!((4..=1 + elapsed / 66).contains(&wakes), "{wakes} pulse wakes in {elapsed} ms");
-            assert!(paints >= wakes && paints * 1000 < 45 * elapsed, "{paints} paints in {elapsed} ms");
-        }
-        // The turn over: it waits on the user (needs you), no pulse frame.
+        otto.wait_for("its pulse", |o| Some(()).filter(|_| (moves(o) > 0) == !calm));
+        assert_city_rests(&otto, "a pulse");
+        // The turn over: it waits on the user (needs you), its radar alone.
         otto.wait_for("the turn over", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["pulsing"] == json!(false))
         });
-        std::thread::sleep(Duration::from_millis(300));
-        let rest = pulses(&otto);
-        std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(pulses(&otto), rest, "no frames at rest");
+        otto.wait_for("the radar alone", |o| Some(()).filter(|_| moves(o) == u64::from(!calm)));
+        assert_city_rests(&otto, "at rest");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
