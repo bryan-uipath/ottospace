@@ -47,6 +47,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-core/src/hosts\.rs                                           machines
+^crates/ottospace-core/src/load\.rs                                            status_bar|machines
 ^crates/ottospace-link/                                                       machines
 ^crates/ottospace-worker-core/                                                -
 ^crates/ottospace-worker/                                                     machines
