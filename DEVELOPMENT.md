@@ -19,20 +19,24 @@ Build and run:
 ```sh
 git clone https://github.com/bryan-uipath/ottospace
 cd ottospace
-cargo run -p ottospace
+brew install cmake ninja
+scripts/web-bundle   # first run downloads CEF 158 (~135 MB)
+open target/web/ottospace.app
 ```
 
 A window opens. Press ⌘D to open a terminal pane. With another ottospace running, it is brought
-to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev cargo run -p ottospace`.
+to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev target/web/ottospace.app/Contents/MacOS/ottospace`.
+`cargo run -p ottospace` runs the bare binary: no Chromium, so no web panes.
 
 ## The `ottospace` command
 
 ```sh
-cargo install --path crates/ottospace --bin ottospace
+cargo install --path crates/ottospace --bin ottospace   # after scripts/web-bundle --cef
 ottospace
 ```
 
-This puts `ottospace` on your `PATH`. It shows its icon in the Dock without an app bundle,
+This puts the bare binary on your `PATH`, for `ottospace ctl`; it draws no web panes (`osi` installs
+the app). It shows its icon in the Dock without an app bundle,
 and uses the permissions of the terminal you run it from.
 
 ## Build the app
@@ -56,10 +60,10 @@ so it has a Dock icon and its own identity.
 Apple silicon's); one whose `include/cef_version.h` names no or another version is refused. Quit an
 installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
-A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
+Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
-cannot load them, so `cargo run` has no browser. Chromium starts with the app
-when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+cannot load them, so `cargo run` has no browser. Chromium starts with the app,
+its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
@@ -71,7 +75,8 @@ of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-
 ## Tests
 
 ```sh
-cargo test   # core unit tests. No window.
+scripts/web-bundle --cef   # once in a new checkout: the CEF the app links.
+cargo test   # unit tests. No window.
 scripts/web-bundle   # the app the next two run: again after each change.
 cargo e2e    # launches the app and drives it over the socket.
 cargo e2e-apps   # hosts real windows of the canary test app; needs both permissions.

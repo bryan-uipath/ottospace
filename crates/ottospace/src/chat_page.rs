@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    AnyElement, Context, CursorStyle, Div, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
@@ -35,8 +35,6 @@ mod task_box;
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
-// Opened by Chromium's side, a build with `--features web`, alone; and the tests.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
@@ -46,8 +44,6 @@ fn document(nonce: &str) -> String {
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
-// As `document`.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -441,6 +437,29 @@ fn spread(times: &[f32]) -> Value {
     json!({ "n": sorted.len(), "p50": at(0.5), "p95": at(0.95), "max": sorted[sorted.len() - 1] })
 }
 
+/// What stands in a page's place: a title, what it means, the error, and a button.
+fn page_notice(
+    title: String,
+    summary: impl IntoIterator<Item = String>,
+    detail: String,
+    button: Option<impl IntoElement>,
+) -> Div {
+    let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+    let detail =
+        div().text_xs().font_family(crate::terminal::font_family()).text_color(rgb(theme::MUTED)).child(detail);
+    div()
+        .size_full()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .bg(rgb(theme::BACKGROUND))
+        .child(line(title, theme::TEXT).font_weight(FontWeight::SEMIBOLD))
+        .children(summary.into_iter().map(|text| line(text, theme::MUTED)))
+        .child(detail)
+        .children(button.map(|button| div().pt_1().flex().child(button)))
+}
+
 impl Workspace {
     /// A page of ours that stopped, in its place (`pane`; None: the drawer's conversation): what
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
@@ -450,7 +469,6 @@ impl Workspace {
         // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
         let hint = (stop.webrtc() && conversation)
             .then_some("Choose Terminal in the header to read this conversation in its CLI's own view.");
-        let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
@@ -458,26 +476,23 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
-        div()
+        let summary = [Some(stop.summary().to_string()), hint.map(Into::into)];
+        page_notice(stop.title().into(), summary.into_iter().flatten(), stop.detail().into(), reload)
             .id(("page-stop", pane.unwrap_or(0) as usize))
-            .size_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .bg(rgb(theme::BACKGROUND))
-            .child(line(stop.title().into(), theme::TEXT).font_weight(FontWeight::SEMIBOLD))
-            .child(line(stop.summary().into(), theme::MUTED))
-            .children(hint.map(|hint| line(hint.into(), theme::MUTED)))
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(crate::terminal::font_family())
-                    .text_color(rgb(theme::MUTED))
-                    .child(stop.detail()),
-            )
-            .children(reload.map(|reload| div().pt_1().flex().child(reload)))
             .into_any_element()
+    }
+
+    /// In a conversation's place while Chromium, which draws it, does not run: `why`, and Relaunch if
+    /// starting ottospace `again` may help.
+    pub(crate) fn chromium_off_body(&self, why: &str, again: bool, cx: &mut Context<Self>) -> AnyElement {
+        let relaunch = again.then(|| {
+            ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
+                .child(self.controls.mark("chromium-relaunch"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
+        });
+        let summary = "It draws conversations and web pages. Agents run without it.".to_string();
+        page_notice("Chromium is not running".into(), [summary], why.to_string(), relaunch).into_any_element()
     }
 
     /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.

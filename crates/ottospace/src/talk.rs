@@ -1463,7 +1463,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {

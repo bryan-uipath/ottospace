@@ -298,7 +298,7 @@ impl Model {
         self.chats.iter().find(|chat| chat.subject == *subject)
     }
 
-    pub(super) fn chat_mut(&mut self, subject: &Subject) -> Option<&mut Chat> {
+    pub(crate) fn chat_mut(&mut self, subject: &Subject) -> Option<&mut Chat> {
         self.chats.iter_mut().find(|chat| chat.subject == *subject)
     }
 
@@ -919,6 +919,7 @@ impl Model {
         // A new process, perhaps another account (`TalkRestart`): the last one's reading is not its.
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.limit_resets = None;
+            chat.transcript.limits = Default::default();
         }
         if self.talk_view(subject) != View::Native {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
@@ -4756,6 +4757,49 @@ pub(in crate::model) mod tests {
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
         assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// The shown conversation's limits are read at once, then every 2 minutes, by the clock alone;
+    /// each conversation keeps its own process's reading, gone with that process.
+    #[test]
+    fn the_shown_conversations_limits_are_read_by_the_clock_and_are_its_own() {
+        use crate::limits::{AGAIN_MS, EVERY_MS, STALE_MS, Window};
+        let mut m = two_live();
+        let one = m.talk.as_ref().map(|talk| talk.task.clone()).expect("one shown");
+        let read = Effect::AgentReadLimits { task: one.clone() };
+        let ask = |m: &mut Model, now, origin| m.update(Action::LimitsAsk { now }.sent_by(origin));
+        let figures = |m: &Model, now| -> Vec<String> {
+            m.limits_shown(now).iter().flat_map(|s| &s.bars).map(|bar| bar.figure()).collect()
+        };
+        assert_eq!(figures(&m, 1), ["–", "–"], "both windows' places are held");
+        assert_eq!(ask(&mut m, 1, Origin::User), []);
+        assert_eq!(ask(&mut m, 1, Origin::Socket), []);
+        assert_eq!(ask(&mut m, 1, Origin::System), [read.clone()]);
+        assert_eq!(ask(&mut m, EVERY_MS, Origin::System), [], "not due");
+        let window = |used| Window { mins: 300, used, resets: None };
+        events(&mut m, &one, vec![Event::Windows { windows: vec![window(38)], whole: true }]);
+        assert_eq!(figures(&m, 1), ["38%"]);
+        assert_eq!(ask(&mut m, 1 + EVERY_MS, Origin::System), [read]);
+        assert!(m.limits_shown(STALE_MS * 2).is_some_and(|shown| shown.stale));
+        // Another conversation's reading is not this one's.
+        let other = m.chats.iter().map(|chat| chat.subject.clone()).find(|s| *s != one).expect("two");
+        events(&mut m, &other, vec![Event::Windows { windows: vec![window(90)], whole: true }]);
+        assert_eq!(figures(&m, 1), ["38%"]);
+        // Away and back: read again on show, but not when it was just read.
+        m.update(Action::PaneTabNew.sent_by(Origin::User));
+        for (back, reads) in [(EVERY_MS + AGAIN_MS, 0), (EVERY_MS + 2 * AGAIN_MS, 1)] {
+            assert_eq!(m.limits_shown(back), None, "behind its pane's new tab");
+            assert_eq!(ask(&mut m, back, Origin::System), []);
+            m.update(Action::PaneTabStep { delta: 1 }.sent_by(Origin::User));
+            assert_eq!(ask(&mut m, back, Origin::System).len(), reads);
+            m.update(Action::PaneTabStep { delta: 1 }.sent_by(Origin::User));
+        }
+        m.update(Action::PaneTabStep { delta: 1 }.sent_by(Origin::User));
+        // A new process, perhaps another account.
+        m.chat_started(&one, false, &mut Vec::new());
+        assert_eq!(figures(&m, 1), ["–", "–"]);
+        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
+        assert_eq!((m.limits_shown(1), m.limits_wanted(u64::MAX)), (None, false), "the flag off");
     }
 
     /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute

@@ -1026,6 +1026,9 @@ def build(tree, dest, target=None, args=()):
     """`cargo build` of the app in `tree` (`args`: e.g. `--release`); the binary is copied to `dest`,
     so later builds keep it."""
     say(f"building {tree} ...")
+    # A new checkout has no CEF to link yet. An older commit's tree is given this one's (`build_ref`).
+    if tree == REPO:
+        subprocess.run([os.path.join(REPO, "scripts", "web-bundle"), "--cef"], check=True)
     env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if target else {}))
     out = subprocess.run(
         ["cargo", "build", "--locked", "-p", "ottospace", "--bin", "ottospace",
@@ -1061,12 +1064,18 @@ def build_ref(ref, scratch, args=(), side="before"):
         subprocess.run(["cp", "-Rc", target_dir(), target], check=False)
         # Swift's module cache records its path and fails once moved ("missing required
         # module 'SwiftShims'"): drop ottospace-mac's build folders, so its shim builds here.
+        # CMake's cache for CEF's wrapper (cef-dll-sys) does too.
         # Cargo names them build/ottospace-mac-<hash> or, newer, build/ottospace-mac/<hash>.
         for profile in ["debug", "release"]:
             build_dir = os.path.join(target, profile, "build")
             for name in os.listdir(build_dir) if os.path.isdir(build_dir) else []:
-                if name == "ottospace-mac" or name.startswith("ottospace-mac-"):
+                if re.fullmatch(r"(ottospace-mac|cef-dll-sys)(-[0-9a-f]+)?", name):
                     shutil.rmtree(os.path.join(build_dir, name), ignore_errors=True)
+    # CEF as this tree has it (scripts/web-bundle's link): else its build downloads it again.
+    cef = os.path.join(REPO, "target", "cef")
+    if os.path.isdir(cef):
+        os.makedirs(os.path.join(tree, "target"), exist_ok=True)
+        os.symlink(os.path.realpath(cef), os.path.join(tree, "target", "cef"))
     try:
         return build(tree, os.path.join(scratch, f"ottospace-{side}"), target, args)
     finally:

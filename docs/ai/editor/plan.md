@@ -41,6 +41,18 @@ read and posted, with back-and-forth navigation.
   sends the agent's alone; a PR's are posted only by Submit review, which asks first.
 - **The owner, 2026-12-22:** to design once insets land: moving through a diff in the editor (next and
   previous change, before / after), its deleted lines perhaps drawn in insets.
+  Mockup: [diff-mockup.html](diff-mockup.html), its keys agreed by the owner 2026-12-23. The page is one side, whole; the other side's lines lie in
+  insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
+  stretch, `zM` leaves only the changes, `zR` opens everything. `]c` / `[c` go on to the next file when pressed again at the last change,
+  `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen.
+- **The owner, 2026-12-23:** at the top, the file's full path, then what holds the line in the file (module, type, function), each
+  part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one
+  with what changed in each. It speaks of the caret's line, or of the first on show once the caret is scrolled out of sight.
+- **The owner, 2026-12-23:** a diff can leave out changes of white space only; said while it does.
+- **The owner, 2026-12-23:** to design: a review mode. Files marked complete collapse (as on GitHub); a progress bar of
+  the files reviewed, the brief one of the things to read; after the first read, a tour of the key changes, and comments
+  that ask an agent about them, not posted (yet). To build on: the review list (`review/plan.md`), whose tick today means opened,
+  not complete (the owner: confusing, and nothing clears it; first to change: a box the user ticks and clears, opening ticks nothing); threads for the agent; the city's tour. Open: who a comment in a review goes to first.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).

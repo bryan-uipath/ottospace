@@ -46,5 +46,6 @@ It says what the clock did, not how it looked. For that, film it: `scripts/shot 
 
 `OWN_CLOCKS` in `motion.rs` lists the files that still ask for frames themselves. A test fails when a
 file asks more often than its number there; lower the number as each moves over. The animation audit
-moves them, as it fixes each. Loops (shimmer, pulses), springs with a moving target (the editor's
+moves them, as it fixes each. The city's agents loop on Core Animation (`motion_layer.rs`),
+with no frame of the app's. Other loops (shimmer, pulses), springs with a moving target (the editor's
 scroll, the city's icons) and the conversation page's CSS need more than `Clock` has today.

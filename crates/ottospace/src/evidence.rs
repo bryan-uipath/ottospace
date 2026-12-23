@@ -208,7 +208,7 @@ impl Workspace {
     }
 
     /// `Effect::OpenEvidence`: piece `n`'s kept copy beside the brief, in the one viewer the last
-    /// click opened; an HTML page as a page of ours (a build with no browser: its source); a video
+    /// click opened; an HTML page as a page of ours (no Chromium: its source); a video
     /// in the browser, which plays it. The user's click asked for it.
     pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
         let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
