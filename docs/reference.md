@@ -1911,6 +1911,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2267,8 +2268,8 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
-Choose **Allow local tour** on a dedicated city to let a local client frame a file or folder.
-A task agent can only guide a city in its workspace. **End tour** restores the prior view.
+An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
+guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
@@ -2393,7 +2394,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
   (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
   a new pane (⌘D's terminal, ⌘B's page, the picker's) opens above the city and keeps the task’s width.
-  **Follow terminal** frames the focused terminal’s shell directory within that checkout.
+  **Follow** (the crosshair at its corner) frames the focused terminal’s shell directory within that checkout,
+  or the last terminal's while another kind of pane has the keyboard. A folder the city has not frames the nearest above it.
   Return to the root to zoom out. Moving the camera or clicking the button again stops following.
   One dedicated city follows at a time.
 - While Go to lists a checkout's files, its city on show lights the best matches, the
@@ -2526,7 +2528,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | Event | Fields |
 |---|---|
 | `start` | `pid`, `version`, `commit`, `hosting`, `displays` (`count`, `sizes`) |
-| `quit` | `hosted`: windows given back |
+| `quit` | `hosted`: windows given back; `relaunch`: the app opens again after it |
 | `displays` | The displays changed (one plugged in or taken away): `count`, `sizes` in points |
 | `window_display` | The window is on another display: its number and size |
 | `window_state` | macOS says the window shows (`visible`, 1 or 0) or it has the keyboard (`key`, 1 or 0): written when either changes |
@@ -2536,11 +2538,13 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `resized` | The window's size changed after holding a second (a user's resize, the way out of a frozen window), as of that change: ms since our last render (`render_ms`), since a drawable was last handed to the GPU (`present_ms`), since the display link last stepped (`step_ms`), since a key down last reached GPUI's view (`key_ms`, an input method's too) and since the window received one (`app_key_ms`, a monitor ahead of it); `link` (a display link started), `visible`, `key`, 1 or 0. Keys came with no present since: drawing stopped (`step_ms` says whether the link still ticks); `app_key_ms` well under `key_ms`: keys never reached GPUI |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
-| `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
+| `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one. `sample` may start after the hold: every stall also keeps `<home>/stall-stacks-<unix ms>-<pid>.txt` (the newest 100), the main thread's stack read each 50 ms from 250 ms on, for up to 600 looks |
 | `freeze_saved` | The window's last 10 s (a sample at most each 250 ms while the app ticks: a gap is an idle app or a held main thread; frames rendered, display-link steps, drawables handed to the GPU, shown and dropped, no drawable, time waiting for one; ages of the last frame shown, key and click, page paint, pump and frame asked; flags; the run loop's mode) saved as `<home>/freezes/<unix ms>-<why>.json` (the newest 20): at a resize or a move (`resized`, `moved`), the window made key after showing nothing a second while you typed or clicked (`key`), a `main_stalled` (`main_stalled`), or `ottospace freeze` (`asked`). `frozen` 1: nothing shown a second after input or with a frame owed. Each reason 30 s apart, `asked` always |
 | `workspace_frames` | Every five minutes and on quit, one summary per sidebar section or `closed` with frames drawn. All workspace renders count, including scrolling and animation. `frames`, `mean_ms`, `max_ms`, `layout_mean_ms`, `layout_max_ms` and counts strictly over 10, 16, 33 and 100 ms measure CPU work. `slowest_us` breaks down the slowest total render in microseconds using the stages below. No titles, paths or input. |
 | `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. `stages_ms` splits that frame into `build`, `layout` (tree built to first child prepaint), `prepaint` and `paint` (CPU only). `panes_build`, `sidebar_build` and `drawer_build` are parts of `build`, as are `trace_start` (including the optional trace write), `web_sync`, `chat_sync` and `compose_sync` (New Task). Virtual rows build during prepaint. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
+| `tasks_stored` | Each hour: what writing the tasks after every action cost the main thread. `calls`, `tasks` compared, `ms` in all, the longest (`max_ms`), how many took 100 ms or more (`over_100`); the files written (`saves`, `save_ms`, `save_max_ms`) |
+| `tasks_store_slow` | One such write took 100 ms or more: `ms`, `tasks`, and of that the files: `saves`, `save_ms`, `save_max_ms` |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
 | `window_move_failed` | An agent's place or tile: the app would not move the window: its number and `why` |

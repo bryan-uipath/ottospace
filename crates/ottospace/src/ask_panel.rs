@@ -62,7 +62,7 @@ impl AskPanel {
     }
 }
 
-fn test_run() -> bool {
+pub(crate) fn test_run() -> bool {
     std::env::var_os("OTTOSPACE_E2E").is_some()
 }
 
