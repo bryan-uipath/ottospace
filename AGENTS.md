@@ -281,6 +281,12 @@ Design note: `docs/ai/attention/plan.md`.
     eye is (`lids`, left and right, 0 to 1). The first peek comes 1.5 s after it is drawn. Null outside a
     test run and once lifted. `counts.curtain_frames` counts the frames its fades, peeks and wink
     asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`).
+  - `side_rail` (`"at"` with `"now"`, or `"drop"`): the pointer at a global point at `now` ms, or the side
+    rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
+    panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
+    `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
+    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `frame`) is null outside a
+    test run and with no rail. Outside a test run only the user's own hand calls or moves it.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
     state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.

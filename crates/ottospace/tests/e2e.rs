@@ -22692,6 +22692,60 @@ fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
     drop(otto);
 }
 
+/// The side rail on the display ottospace is not on: out as the pointer rests at its far edge, its
+/// buttons the user's, and a drop on ottospace's display swaps the two.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
+    let otto = Otto::launch_with("side-rail", &[("OTTOSPACE_FEATURES", "side_rail"), ("OTTOSPACE_REDUCE_MOTION", "1")]);
+    let displays = |main: &str| {
+        let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+        let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+        json!({"cmd": "displays_set", "displays": [built_in, right], "main": main})
+    };
+    let rail = |s: &Value| {
+        let rail = &s["side_rail"];
+        (rail["display"].clone(), rail["side"].clone(), rail["out"].clone(), rail["pinned"].clone())
+    };
+    let is =
+        |display: u64, side: &str, out: bool, pinned: bool| (json!(display), json!(side), json!(out), json!(pinned));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let one = otto.call(json!({"cmd": "displays_set", "displays": [
+        {"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}], "main": "built-in"}));
+    assert!(one["side_rail"].is_null(), "one display: no rail: {}", one["side_rail"]);
+    assert_eq!(rail(&otto.call(displays("built-in"))), is(1, "right", false, false));
+    // Resting at the far edge brings it out.
+    let at = |x: f64, now: u64| otto.call(json!({"cmd": "side_rail", "at": [x, 500.0], "now": now}));
+    assert_eq!(rail(&at(3519.0, 1000)), is(1, "right", false, false));
+    assert_eq!(rail(&at(3519.0, 1200)), is(1, "right", true, false));
+    // Pinned, it stays with the pointer gone.
+    press("side-rail:pin");
+    otto.wait_for("the rail pinned", |o| {
+        (rail(&o.call(json!({"cmd": "state"}))) == is(1, "right", true, true)).then_some(())
+    });
+    at(2000.0, 2000);
+    assert_eq!(rail(&at(2000.0, 9000)), is(1, "right", true, true));
+    // New task opens its box on that display.
+    press("side-rail:new-task");
+    let beside = otto.wait_for("the box on the rail's display", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["side_rail"]["boxed"] == true && !s["compose_rects"].is_null()).then_some(s)
+    });
+    assert_eq!(beside["compose_centred"], false, "not over the panes");
+    otto.user_key("f i x");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix");
+    otto.user_key("escape");
+    otto.wait_for("the box closed", |o| (o.call(json!({"cmd": "state"}))["side_rail"]["boxed"] == false).then_some(()));
+    // Dropped on ottospace's display: ottospace would move (a test run's does not), and the rail
+    // follows once it is there, at that display's far edge.
+    let dropped = otto.call(json!({"cmd": "side_rail", "drop": [500.0, 500.0]}));
+    assert_eq!((rail(&dropped), &dropped["counts"]["main_moves"]), (is(1, "right", true, true), &json!(1)));
+    assert_eq!(rail(&otto.call(displays("right"))), is(0, "left", true, true));
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]
