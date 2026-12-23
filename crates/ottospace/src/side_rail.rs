@@ -161,6 +161,8 @@ pub(crate) struct SideRail {
     /// saved layout's surge.
     panels: [float_panel::Panel; 9],
     surge: Option<Surge>,
+    /// The last save of a layout was written.
+    pub(crate) saved: bool,
     /// Test runs: how many there were.
     pub(crate) surges: usize,
     /// Whether the backdrop is over the apps, as last set.
@@ -327,7 +329,12 @@ impl Workspace {
                 self.side_rail.code_bars = Bars::default();
                 self.side_rail.code_list = UniformListScrollHandle::default();
                 // Whether an app is over it, and which is in front, may be news.
-                self.read_desktop_now(window, cx);
+                if !self.desktop_moving() {
+                    self.read_desktop_now(window, cx);
+                }
+                self.side_rail_covered(window, cx);
+                // Put where it belongs again: an app may be over it since.
+                self.side_rail.front = None;
                 self.dispatch(Action::SideRail(Act::Code), Origin::User, window, cx);
             }
             Press::Grid => {
@@ -358,6 +365,19 @@ impl Workspace {
             Press::Pin => {
                 self.dispatch(Action::SideRail(Act::Pin), Origin::User, window, cx);
             }
+        }
+    }
+
+    /// Looks whether an app's window came over the code backdrop.
+    pub(crate) fn side_rail_covered(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some(true) {
+            return;
+        }
+        let Some(handle) = self.side_rail.panels[6].handle() else { return };
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        let number = handle.update(cx, |_, w, _| ns_view(w).map(|v| unsafe { ottospace_mac::window::number(v) }));
+        if number.ok().flatten().is_some_and(|n| ottospace_mac::on_screen::covered(n as u32)) {
+            self.dispatch(Action::SideRail(Act::Covered), Origin::System, window, cx);
         }
     }
 

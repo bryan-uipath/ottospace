@@ -30,7 +30,7 @@ impl Frame {
             && other.y < self.y + self.h
     }
 
-    pub(crate) fn clip(&self, to: &Frame) -> Frame {
+    pub fn clip(&self, to: &Frame) -> Frame {
         let (x, y) = (self.x.max(to.x), self.y.max(to.y));
         let (r, b) = ((self.x + self.w).min(to.x + to.w), (self.y + self.h).min(to.y + to.h));
         Frame { x, y, w: (r - x).max(0.0), h: (b - y).max(0.0) }

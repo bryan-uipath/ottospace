@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Bounds, PathBuilder, Pixels, Point, Window, canvas, div, fill, point, prelude::*, px, size};
+use gpui::{AnyElement, Bounds, PathBuilder, Pixels, Point, Window, canvas, fill, point, prelude::*, px, size};
 use ottospace_core::ax::Frame;
 use ottospace_core::motion::Anim;
 use ottospace_core::surge::{self, END_MS};
@@ -54,7 +54,7 @@ impl Surge {
                 }
             }
         };
-        Some(div().absolute().inset_0().child(canvas(|_, _, _| {}, paint).size_full()).into_any_element())
+        Some(canvas(|_, _, _| {}, paint).absolute().size_full().into_any_element())
     }
 }
 

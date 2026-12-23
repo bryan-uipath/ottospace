@@ -53,10 +53,10 @@ pub fn frame(t: f32, (w, h): (f32, f32), calm: bool) -> Option<Frame> {
     }
     let alpha = 1. - part(t, HELD_MS, END_MS);
     let head = if calm { 1. } else { ease_out(part(t, 0., RUN_MS)) };
-    let corner = |under: bool| if under { h } else { w } / (w + h);
     let lit = [false, true].map(|under| {
         let mut line = vec![on_border(w, h, 0., under)];
-        line.extend((head > corner(under)).then(|| on_border(w, h, corner(under), under)));
+        let (leg, corner) = if under { (h, (0., h)) } else { (w, (w, 0.)) };
+        line.extend((head * (w + h) > leg).then_some(corner));
         line.push(on_border(w, h, head, under));
         line
     });
@@ -93,8 +93,7 @@ mod tests {
         assert!(at(100.).bolts.iter().all(|bolt| bolt.len() > 5));
         // Met at the far corner, each by its own way round.
         for (lit, corner) in at(RUN_MS).lit.iter().zip([(800., 0.), (0., 600.)]) {
-            assert_eq!(lit[2], (800., 600.));
-            assert!((lit[1].0 - corner.0).hypot(lit[1].1 - corner.1) < 0.01);
+            assert_eq!((lit[1], lit[2]), (corner, (800., 600.)));
         }
         assert_eq!((at(RUN_MS).flash, at(RUN_MS).alpha), (1., 1.));
         assert!(at(END_MS - 1.).alpha < 0.01 && at(HELD_MS).bolts[0].is_empty());

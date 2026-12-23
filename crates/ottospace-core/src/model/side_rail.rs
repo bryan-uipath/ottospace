@@ -88,6 +88,8 @@ pub enum Act {
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
     /// opens, comes over the apps on it, or closes. The user's.
     Code,
+    /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
+    Covered,
     /// `app` pinned to the rail, or unpinned. The user's.
     PinApp { app: String },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
@@ -357,7 +359,7 @@ impl Model {
             Side::Right => area.x + area.w - WIDTH,
         };
         let (grid, menu) = (grid && out && !boxed, menu.is_some() && out && !boxed);
-        let (code_front, frame) = (code && code_front, Frame { x, w: WIDTH, ..area });
+        let frame = Frame { x, w: WIDTH, ..area };
         Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, frame })
     }
 
@@ -411,13 +413,23 @@ impl Model {
         self.side_rail_fill()
     }
 
-    /// The desktop was read; the user was in window `was`. In another now, on the rail's display: that is over
-    /// the code backdrop, which stays under every app from then on.
-    pub(super) fn side_rail_fronted(&mut self, was: Option<u32>) {
-        let now = self.desktop.windows.iter().find(|w| w.front && Some(w.id) != was);
-        if now.is_some_and(|w| self.side_rail_display().is_some_and(|at| self.display_under(w.frame) == Some(at))) {
+    /// The window the user is in, and whether it is on the rail's display.
+    pub(super) fn side_rail_user_in(&self) -> Option<(u32, bool)> {
+        let front = self.desktop.windows.iter().find(|w| w.front)?;
+        Some((front.id, self.side_rail_has(front.frame)))
+    }
+
+    /// The desktop was read; the user was in `was`. In another on the rail's display now, or theirs came there:
+    /// it is over the code backdrop.
+    pub(super) fn side_rail_fronted(&mut self, was: Option<(u32, bool)>) {
+        let now = self.side_rail_user_in();
+        if now != was && now.is_some_and(|(_, here)| here) {
             self.side_rail.code_front = false;
         }
+    }
+
+    fn side_rail_has(&self, frame: Frame) -> bool {
+        self.side_rail_display().is_some_and(|at| self.display_under(frame) == Some(at))
     }
 
     /// The new-task box is drawn on the rail's display, not in ottospace's window. The rail gone (one display,
@@ -476,7 +488,7 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
-            Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
+            Act::Pointer { .. } | Act::Covered => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
             | Act::Code
             | Act::Box { .. }
@@ -515,12 +527,12 @@ impl Model {
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
+            Act::Covered => self.side_rail.code_front = false,
             Act::Code => {
                 if self.side_rail().is_some() {
                     // Under an app it comes over it; closed only while it is what the user sees.
-                    let on = self.side_rail_display();
-                    let mut windows = self.desktop.windows.iter();
-                    let under = !self.side_rail.code_front && windows.any(|w| self.display_under(w.frame) == on);
+                    let here = self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));
+                    let under = !self.side_rail.code_front && here;
                     self.side_rail.code = !self.side_rail.code || under;
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
@@ -565,7 +577,6 @@ impl Model {
                 let Some(rail) = self.side_rail() else { return };
                 let all = self.side_rail_windows(&look);
                 let lying: Vec<&Seen> = all.iter().filter(|seen| self.side_rail_lies(seen)).copied().collect();
-                let saved = lying.iter().map(|seen| seen.frame).collect();
                 let layout = window_layout::take(&lying, &all, self.side_rail_area(rail.display));
                 if layout.places.is_empty() || !super::desktop::app_named(&app) {
                     return;
@@ -577,7 +588,10 @@ impl Model {
                 let layouts = self.side_rail.layouts.entry(key.clone()).or_default();
                 window_layout::keep(layouts, layout);
                 effects.push(Effect::SaveWindowLayouts { app: key, layouts: layouts.clone() });
-                effects.push(Effect::Surge { over: self.displays[rail.display].frame, windows: saved });
+                effects.push(Effect::Surge {
+                    over: self.displays[rail.display].frame,
+                    windows: lying.iter().map(|s| s.frame).collect(),
+                });
             }
             Act::Back { app, bundle } => {
                 // Its row goes with it: a second click is not the next row's.
@@ -630,6 +644,8 @@ impl Model {
                 let (Some(target), Some(rail)) = (self.side_rail_target(x, y), self.side_rail()) else { return };
                 if !target.swap {
                     self.side_rail.display = Some(self.displays[target.display].uid.clone());
+                    // Over the apps of a display it comes to only when asked.
+                    self.side_rail.code_front = false;
                     self.side_rail_side();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                     return;
@@ -662,7 +678,7 @@ impl Model {
             if self.side_rail_display().is_none() {
                 let was = std::mem::take(&mut self.side_rail);
                 let (display, side, since) = (None, Side::default(), None);
-                self.side_rail = SideRail { display, side, since, out: false, boxed: false, ..was };
+                self.side_rail = SideRail { display, side, since, out: false, boxed: false, code_front: false, ..was };
                 self.side_rail.shut();
             }
             return;
@@ -673,6 +689,7 @@ impl Model {
         let any = || self.displays.iter().map(|d| d.uid.as_str()).find(|uid| *uid != main);
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
+            self.side_rail.code_front = false;
             self.side_rail.out = self.side_rail.pinned && to.is_some();
             (self.side_rail.display, self.side_rail.since) = (to, None);
             self.side_rail.shut();
@@ -1123,6 +1140,23 @@ mod tests {
         assert_eq!(front(&m), Some((true, true)));
         read(&mut m, -900., false);
         read(&mut m, -900., true);
+        assert_eq!(front(&m), Some((true, false)));
+        // Over it by their order, or the user's own window brought there: the same.
+        user(&mut m, Act::Code);
+        m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+        assert_eq!(front(&m), Some((true, false)));
+        read(&mut m, 200., true);
+        user(&mut m, Act::Code);
+        read(&mut m, 200., true);
+        assert_eq!(front(&m), Some((false, false)), "nothing there: closed");
+        user(&mut m, Act::Code);
+        read(&mut m, -900., true);
+        assert_eq!(front(&m), Some((true, false)));
+        // Its display unplugged and back: under the apps there.
+        user(&mut m, Act::Code);
+        assert_eq!(front(&m), Some((true, true)));
+        on(&mut m, &displays[1..], "b");
+        on(&mut m, &displays, "b");
         assert_eq!(front(&m), Some((true, false)));
         // With no app there it is what the user sees: closed.
         windows(&mut m, Vec::new());

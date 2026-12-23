@@ -1,85 +1,71 @@
-# Window layouts: which windows are there decides
+# Window layouts: ranked windows
 
-Proposal, 2026-12-23, not built. Distilled from three independent ones (GPT 6.3 astra, Opus 5.6, Fable 5.2) on Bryan's
-asks: "visualize the layout and slots, and make sure the filtering is right and general enough"; "for slack - i might want it
-fullscreen _unless_ i pop out a window, and then have it side-by-side"; "similar for chrome in popping out devtools".
+Proposal, 2026-12-23, not built. Clickable mock: `layouts.html`. Bryan: "i'd like to be able to visualize the layout and slots, and make
+sure the filtering is right and general enough"; "for slack - i might want it fullscreen _unless_ i pop out a window, and then have
+it side-by-side"; "similar for chrome in popping out devtools"; for Zoom "i'd want the share screen to be the larget when visible".
+
+Three independent proposals (GPT 6.3 astra, Opus 5.6, Fable 5.2) agreed: which windows are open decides, never how many, as today. Each
+wanted an arrangement saved per combination, and each named the same weak point: Zoom's eight. Ranking removes it.
 
 ## The rule
 
-- A **place** is a part of the display and a filter: which window goes there.
-- An **arrangement** is a few places. It applies when **every place finds a window of its own**.
-- Of those that apply, the one with the most places wins, then the most filters. None applies: the front window **fills** the display.
+An app has **roles**, ranked, and one number: how wide the big area is.
 
-So "fullscreen unless I pop one out" is one saved arrangement: the pair. Without the pop-out it cannot be filled, and Slack fills.
-The number of open windows, today's key, goes: three browser windows and DevTools is "DevTools is here", not "four windows".
+- The highest role with an open window takes the **big area**. The rest share the column beside it, top to bottom by rank.
+- One window: it fills the display.
+- A window of no role is left alone.
 
-**"Any other window"** is a place with no filter. It takes the frontmost window on the rail's display that no filter of that app
-names. Main windows of Slack and Chrome are this: their titles follow what is in them.
+Placed once, when the icon is clicked; Put back undoes it. Nothing moves as windows come and go.
 
-A place with a filter takes only what that matches. (Today it takes a leftover window, which hides a wrong filter.)
+| App | Rank |
+|---|---|
+| Zoom | shared screen, meeting, chat, participants |
+| Slack | main window, pop-outs |
+| Chrome | browser (the frontmost), DevTools |
 
-| App | Saved | Alone | With it |
-|---|---|---|---|
-| Slack | any other ⅔ · any other ⅓ | fills | side by side, whatever popped out; the bigger window stays in the bigger place |
-| Chrome | any other ⅗ · title starts `DevTools - ` ⅖ | front window fills, however many are open | the frontmost browser window beside DevTools; the rest stay put |
-| Zoom | one each for meeting, meeting + chat, share + meeting | the meeting fills | the fullest one that can be filled |
+## Which window has which role
 
-```json
-"com.google.Chrome": [
-  { "places": [ { "at": [0, 0, 0.6, 1] }, { "title": "DevTools - *", "at": [0.6, 0, 0.4, 1] } ] } ]
-```
+A role has a filter: an id, a title (is, starts with, contains), or **any other window**, one no filter names. Slack's and Chrome's
+main windows are that: their titles follow what is in them.
 
-## Seeing it
+**Zoom's roles are built in**, told by elimination:
 
-Right-click the icon. The map and matches are live, and come from the same core function as the click: they cannot disagree.
+1. `Zoom Workplace`: home, left alone.
+2. `Meeting chat`: chat.
+3. The id `zm.meeting.window.main`: the meeting. None has it: the ordinary window left over.
+4. An ordinary window beside a meeting that has the id: the shared screen.
 
-```
-┌ Chrome ─────────────────────────────────┐
-│ ┌────────────────┬──────────┐           │
-│ │       1        │    2     │  applies  │
-│ │                │          │  now      │
-│ └────────────────┴──────────┘           │
-│ 1 Any other window          takes 1 of 3│
-│   ✓ Pull requests         (frontmost)   │
-│   · Calendar   · Docs                   │
-│ 2 Title starts "DevTools - "     1 open │
-│   ✓ DevTools - example.com              │
-│                                         │
-│ Otherwise: the front window fills       │
-│ [Save layout]  [Put back]  [Forget]     │
-└─────────────────────────────────────────┘
-```
+Read 2026-12-23, Zoom 7.3.0: a window titled by the meeting's topic, no id, beside the home window. So neither the title `Zoom Meeting`
+nor the id can be counted on alone. Not known: whether it was a meeting in full or one still starting.
 
-- The pointer on a row lights that real window's border, with the save's surge.
-- **Too tight**: "0 open", the windows with no place listed under it, and **Use for 2**: the filter becomes what the two titles
-  share (`DevTools - a.com`, `DevTools - b.com`: `DevTools - *`).
-- **Too loose**: "takes 1 of 2", both listed, the taken one ticked.
-- A click on a filter offers: any other window, starts with, is, contains, its id, leave windows like this alone. Each says how many it matches now.
+## Seeing and changing it
 
-## What a save writes
+Right-click the icon: the map, the ranked roles with the real window each has now, and what is left alone. The same core function as the
+click draws it. The pointer on a row lights that window. Drag a row to rank it, the divider to size the big area. A filter's choices each
+say how many windows they match now.
 
-The first that fits: the window's id, if it is the only one with it; no id and its title, beside a twin with an id (Zoom's share);
-its title, for a dialog or panel (Zoom's chat); a known one (Chromium's `DevTools - *`); any other window. Never an ordinary window's exact title: one look
-cannot say which part of it will last. Saved again with the same windows: new sizes, the same filters.
+**The projector** (Bryan: "almost like the sidebar is a projector shining a virtual blueprint with the positions"): while that panel is
+open, the rail shines each place at full size on its display, from the app's icon, over the windows as they are; the row under the
+pointer is the bright one. It takes no click and goes with the panel. It flickers on once; under Reduce Motion it is there at once.
 
-## Where the three differed
-
-| Question | Chosen | Instead of |
-|---|---|---|
-| Which applies | Every place filled | Most places filled (Fable): leaves holes |
-| Several match | The frontmost, and the map says so | Asking each time (astra): a click should not become a question |
-| A place that may be empty | Not yet | Optional places (astra) |
-| Resizing | Move the real windows, save again | Dragging the map (astra) |
+Save layout stays, as the quick way in: the windows as they lie give the ranks (by size) and the width.
 
 ## Slices
 
-1. The rule, what a save writes, the live map (read-only). Old entries are read, their `windows` ignored.
-2. Changing filters: the choices, Use for 2, leave alone.
+1. The rule, Zoom's, Slack's and Chrome's roles built in, the panel read-only but for ranks and width,
+   the projector.
+2. Filters: the choices, a role of one's own, leave alone.
 3. The snap key.
+
+Today's `window_layouts` (exact places by number of windows) are on no released build: dropped in slice 1, not converted.
+
+## To measure in a real meeting, before Zoom's roles are fixed
+
+- Someone shares: both windows' ids, titles and least widths. The column is about 600 points of 1920; a meeting window has been seen no
+  narrower than 696.
+- Chat and participants popped out. You share: which window is left.
 
 ## Weakest points
 
-- **Zoom's combinations.** Share, chat and participants make up to eight, each saved once while it is open. If more than about four are
-  needed in use, add places that may be empty, with neighbours taking their room.
-- **Frontmost is a guess** for Chrome: macOS does not say which window DevTools belongs to. The wrong one: bring the right one forward, click again.
-- **Slack's Preferences** counts as "any other": Slack goes side by side with it, until slice 2's "leave alone".
+- **One shape.** A big area and a column: no two rows, no equal thirds.
+- **Frontmost is a guess** for Chrome: macOS does not say which window DevTools belongs to. Bring the right one forward, click again.

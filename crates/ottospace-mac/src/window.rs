@@ -526,7 +526,8 @@ pub unsafe fn backdrop_panel(ns_view: *mut c_void) {
     );
 }
 
-/// The backdrop over the apps on its display, until one comes to the front; or under them all again.
+/// The backdrop over the apps on its display, a full screen one too, until one comes to the front; or under
+/// them all again.
 ///
 /// # Safety
 /// As `rail_panel`.
@@ -534,6 +535,9 @@ pub unsafe fn backdrop_front(ns_view: *mut c_void, on: bool) {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return };
     window.setLevel(if on { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 });
+    let full_screen = NSWindowCollectionBehavior::FullScreenAuxiliary;
+    let behavior = window.collectionBehavior() & !full_screen;
+    window.setCollectionBehavior(if on { behavior | full_screen } else { behavior });
     if on {
         window.orderFrontRegardless();
     }

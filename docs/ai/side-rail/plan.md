@@ -37,7 +37,7 @@ each slice here must earn the next.
     even if that edge borders the third display.
   - The core decides (`SetDisplays` and ottospace's display in, the rail's display and edge out).
     Remembered by the set of displays, so docking at another desk brings back that desk's choice.
-- **A click on the second display answers there.** A file opens in the panel; "Open in ottospace" is
+- **A click on the second display answers there.** A file opens on the backdrop; "Open in ottospace" is
   the explicit way across.
 - **Reuse a slot's `Selector`, not the slot.** A slot is a pane waiting for a window. A place is
   a selector and a region of a display, with no pane, no parking and no picture.
