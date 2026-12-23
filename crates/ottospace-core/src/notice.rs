@@ -191,7 +191,8 @@ pub type Said = (Notice, u64);
 /// at, ottospace in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clocks {
-    left: Vec<(Said, u64)>,
+    /// Each with the time left, and whether it ran at the last look.
+    left: Vec<(Said, u64, bool)>,
     at: u64,
 }
 
@@ -201,25 +202,27 @@ impl Clocks {
     pub fn look(&mut self, live: &[Said], runs: impl Fn(&Notice) -> bool, now: u64) -> Vec<Notice> {
         let passed = now.saturating_sub(self.at).min(LOOK_MS);
         self.at = now;
-        self.left.retain(|(said, _)| live.contains(said));
-        for (said, left) in &mut self.left {
-            if runs(&said.0) {
+        self.left.retain(|(said, ..)| live.contains(said));
+        for (said, left, ran) in &mut self.left {
+            // Only between two looks that both found it running: the time away is not taken off at the return.
+            let run = runs(&said.0);
+            if std::mem::replace(ran, run) && run {
                 *left = left.saturating_sub(passed);
             }
         }
         for said in live {
             if let Some(lasts) = said.0.kind.lasts()
-                && !self.left.iter().any(|(held, _)| held == said)
+                && !self.left.iter().any(|(held, ..)| held == said)
             {
-                self.left.push((said.clone(), lasts));
+                self.left.push((said.clone(), lasts, runs(&said.0)));
             }
         }
-        self.left.iter().filter(|(_, left)| *left == 0).map(|(said, _)| said.0.clone()).collect()
+        self.left.iter().filter(|(_, left, _)| *left == 0).map(|(said, ..)| said.0.clone()).collect()
     }
 
     /// How much of `notice`'s time is left, 1 to 0. None: it does not go by itself.
     pub fn left(&self, notice: &Notice) -> Option<f32> {
-        let (_, left) = self.left.iter().find(|((held, _), _)| held == notice)?;
+        let (_, left, _) = self.left.iter().find(|((held, _), ..)| held == notice)?;
         Some(*left as f32 / notice.kind.lasts()? as f32)
     }
 }
@@ -475,6 +478,9 @@ mod tests {
         for s in 1..=60 {
             assert!(clocks.look(&live, |_| false, 50_000 + s * 1_000).is_empty());
         }
+        assert_eq!(clocks.left(&told.0), Some(1.));
+        // Back just before a look: the time away is not taken off.
+        assert!(clocks.look(&live, |_| true, 110_000).is_empty());
         assert_eq!(clocks.left(&told.0), Some(1.));
         // Running: down to nothing in its time, then it is up. The error stays.
         for s in 1..15 {

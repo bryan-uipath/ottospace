@@ -62,6 +62,12 @@ fn around(rects: impl IntoIterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     rects.into_iter().reduce(join)
 }
 
+/// ottospace's window is on the Space in front.
+fn here(window: &Window) -> bool {
+    // SAFETY: GPUI's own view, on the main thread.
+    crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::on_active_space(view) })
+}
+
 impl Toast {
     /// It is coming in or going: not at rest.
     pub(crate) fn moves(&self) -> bool {
@@ -114,7 +120,7 @@ impl Workspace {
     }
 
     /// The notices not dismissed, each with which saying of it this is: a step's line by its count,
-    /// what a step did by when. The others are one until they say something else.
+    /// what a step did, an Undo and the editor's note by when. The others are one until they say something else.
     fn notices_said(&self) -> Vec<notice::Said> {
         let held = self.held_now();
         let told = self.told.as_ref().map_or(0, |(_, at)| BuildHasherDefault::<DefaultHasher>::default().hash_one(at));
@@ -123,6 +129,7 @@ impl Workspace {
             let which = match notice.kind {
                 Kind::Failed | Kind::Refused => held.count,
                 Kind::Told => told,
+                Kind::Undo | Kind::Editor => self.model.notice_which(&notice),
                 _ => 0,
             };
             (notice, which)
@@ -131,12 +138,12 @@ impl Workspace {
     }
 
     /// Each `notice::BAR_MS`: a card's time runs while it can be read (on show, not pointed at,
-    /// ottospace or the live app in front, no Curtain); one whose time is up goes.
+    /// ottospace or the live app in front on this Space, no Curtain); one whose time is up goes.
     pub(crate) fn run_notice_clocks(&mut self, window: &Window, cx: &mut Context<Self>) {
         let live = self.model.live.and_then(|pane| self.hosted.get(&pane));
         // A test run's window is never in front.
         let front = window.is_window_active()
-            || live.is_some_and(|h| ax::is_active(h.pid))
+            || live.is_some_and(|h| ax::is_active(h.pid)) && here(window)
             || std::env::var_os("OTTOSPACE_E2E").is_some();
         let front = front && self.model.curtain.is_none();
         let (said, cards) = (self.notices_said(), self.notice_stack().0);
@@ -147,9 +154,12 @@ impl Workspace {
         }
         let (cards, now) = (self.notice_stack().0, crate::now_ms());
         let left = |card: &Notice| self.toast.clocks.left(card).or_else(|| self.model.undo_left(card, now));
-        let bars: Vec<(Notice, f32)> = cards.iter().filter_map(|card| Some((card.clone(), left(card)?))).collect();
+        let mut bars: Vec<(Notice, f32)> = cards.iter().filter_map(|card| Some((card.clone(), left(card)?))).collect();
         // An Undo's time runs whatever is in front.
         self.toast.running = bars.iter().any(|(card, _)| card.kind == Kind::Undo || runs(card));
+        // A card on its way out keeps its bar as it was.
+        let going = |(card, _): &&(Notice, f32)| !cards.contains(card) && self.toast.last.0.contains(card);
+        bars.extend(self.toast.bars.iter().filter(going).cloned());
         if bars != self.toast.bars {
             self.toast.bars = bars;
             cx.notify();
@@ -450,11 +460,7 @@ impl Workspace {
                 && a.origin.y < f[1] + f[3]
                 && f[1] < a.origin.y + a.size.height
         };
-        let front = live.is_some_and(|h| ax::is_active(h.pid))
-            && crate::ns_view(window).is_some_and(|view| {
-                // SAFETY: GPUI's own view, on the main thread.
-                unsafe { ottospace_mac::window::on_active_space(view) }
-            });
+        let front = live.is_some_and(|h| ax::is_active(h.pid)) && here(window);
         let floats = front && around(frames.iter().map(|f| [f.x, f.y, f.w, f.h])).is_some_and(over);
         if floats {
             self.toast.panel_at.clone_from(&places);
