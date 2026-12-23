@@ -335,7 +335,7 @@ mod tests {
         open(&mut m, 600_000);
         assert_eq!(
             (m.quick_project().as_deref(), m.compose_pickers(), m.compose_choices()),
-            (Some("canvas"), &['#'][..], None)
+            (Some("canvas"), vec!['#'], None)
         );
         let said = "↵ file for later · ⌘↵ start now · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));

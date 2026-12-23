@@ -432,6 +432,8 @@ struct KeptDraft {
 pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
+    /// The paired worker it runs on: `None`, this Mac.
+    pub(crate) machine: Option<String>,
     pub(crate) agent: Option<String>,
     /// The effort's picker's level: `None`, the agent's own.
     pub(crate) effort: Option<String>,
@@ -467,12 +469,20 @@ pub fn fit_status(status: &str, fits: impl Fn(&str) -> bool) -> String {
 pub const PICKS: usize = 4;
 
 /// What a line in the new-task box may hold, shown under it while the box is open.
-pub const TAG_HINT: &str = "#project · >repo · @agent · /path · $skill · ^open · p1–p9";
+pub const TAG_HINT: &str = "#project · >repo · @agent · %machine · /path · $skill · ^open · p1–p9";
 
 /// The same, as the shell draws it: each key's cap and its word. A one-character key is a mark
 /// a click types (`ComposeTag`).
-pub const TAG_KEYS: [(&str, &str); 7] =
-    [("#", "project"), (">", "repo"), ("@", "agent"), ("/", "path"), ("$", "skill"), ("^", "open"), ("p1", "priority")];
+pub const TAG_KEYS: [(&str, &str); 8] = [
+    ("#", "project"),
+    (">", "repo"),
+    ("@", "agent"),
+    ("%", "machine"),
+    ("/", "path"),
+    ("$", "skill"),
+    ("^", "open"),
+    ("p1", "priority"),
+];
 
 /// The new-task line's one-click picks: repository names (WHERE) and agent names (WHO).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1787,7 +1797,7 @@ pub enum Action {
     /// "?" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
     /// may hold shows, or goes.
     ComposeSheet,
-    /// A click on a picker in the box's edge (`#`, `>`, `@`): its list opens, or closes if open.
+    /// A click on a picker in the box's edge (`#`, `>`, `%`, `@`): its list opens, or closes if open.
     /// `None` closes any.
     ComposePicker {
         mark: Option<char>,
@@ -10221,6 +10231,14 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
+                // The machine named cannot take it: said, the line kept. Never run here instead.
+                if self.by_user
+                    && !self.compose_theirs
+                    && let Some(why) = self.box_refused()
+                {
+                    self.compose_note = Some(why);
+                    return;
+                }
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -13080,11 +13098,17 @@ impl Model {
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
     fn with_picks(&self, draft: &mut Draft) {
-        let Picked { project, repo, agent, effort, .. } = &self.compose_picked;
+        let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
+        // A machine still paired; with no folder named, the one it would take.
+        let machine = machine.clone().filter(|name| self.worker_named(name).is_some());
+        draft.machine = draft.machine.take().or(machine);
+        if draft.repo.is_none() {
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+        }
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -13370,7 +13394,7 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
         // Only a name its picker lists.
@@ -13379,7 +13403,7 @@ impl Model {
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
         }
-        self.compose_picker = None;
+        (self.compose_picker, self.compose_note) = (None, None);
         // The clock's choice is no tag: nothing in the line changes.
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
@@ -13404,6 +13428,17 @@ impl Model {
                 }
             }
             ('!', _) => self.compose_picked.effort = name,
+            ('%', _) => {
+                // A folder picked for the machine before, not on this one: chosen again.
+                let has = |repo: &String| match name.as_deref().and_then(|name| self.worker_named(name)) {
+                    Some(worker) => worker.shares(repo),
+                    None => self.repo_named(repo).is_some(),
+                };
+                if !self.compose_picked.repo.as_ref().is_none_or(has) {
+                    self.compose_picked.repo = None;
+                }
+                self.compose_picked.machine = name;
+            }
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -13467,6 +13502,10 @@ impl Model {
         // The quick note box's ↵ files it: nothing starts.
         let starts = self.quick.is_none()
             && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
+        // On a worker: the folder it shares, by name.
+        if self.box_machine(&draft).is_some() {
+            return Some(Plan { agent, starts, dir: draft.repo, branch: None });
+        }
         if let Some(folder) = self.compose_folder() {
             return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
         }
@@ -13585,6 +13624,10 @@ impl Model {
         }
         let before = &field.text()[..field.cursor()];
         let (mark, typed) = compose::completing(before)?;
+        // With no worker paired a `%` is the user's text.
+        if mark == '%' && !self.machines_offered() {
+            return None;
+        }
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
@@ -13605,6 +13648,11 @@ impl Model {
                 projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
                 let detail = |n: usize| format!("{n} task{}", if n == 1 { "" } else { "s" });
                 projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
+            }
+            '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
+            // On a worker: the folders it shares.
+            '>' if let Some(worker) = self.compose_draft().as_ref().and_then(|draft| self.box_machine(draft)) => {
+                worker.aliases.iter().map(|alias| of("repo", alias, format!("on {}", worker.name))).collect()
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
@@ -14725,6 +14773,10 @@ impl Model {
     /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
+        // On a worker it runs in the folder shared there.
+        if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) {
+            return None;
+        }
         if let Some(choice) = self.compose_worktree() {
             return Some(if choice.new { "new worktree" } else { "this checkout" });
         }

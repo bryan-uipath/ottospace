@@ -468,7 +468,7 @@ pub fn completing(line: &str) -> Option<(char, String)> {
     if let Some(typed) = word.strip_prefix('^') {
         return Some(('^', unescape(typed)));
     }
-    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '$'))?;
+    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '%' | '$'))?;
     let typed = &word[1..];
     typed.chars().next().is_none_or(char::is_alphabetic).then(|| (mark, typed.to_string()))
 }

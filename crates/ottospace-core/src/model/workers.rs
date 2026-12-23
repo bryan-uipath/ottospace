@@ -724,6 +724,79 @@ impl Model {
         workers::suggest(&workers, &ask)
     }
 
+    /// Whether the new-task box offers a machine: one is paired (flag on).
+    pub(super) fn machines_offered(&self) -> bool {
+        self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty()
+    }
+
+    /// Each paired worker as the box lists it: its name, its state and how many folders it shares.
+    pub(super) fn machine_rows(&self) -> impl Iterator<Item = (&str, String)> {
+        self.workers.iter().filter(|_| self.machines_offered()).map(|w| {
+            let folders = match w.aliases.len() {
+                1 => "1 folder".to_string(),
+                n => format!("{n} folders"),
+            };
+            (w.name.as_str(), format!("{} · {folders}", w.state(self.now).word()))
+        })
+    }
+
+    /// The worker `draft` names.
+    pub(super) fn box_machine(&self, draft: &Draft) -> Option<&Worker> {
+        draft.machine.as_deref().and_then(|name| self.worker_named(name))
+    }
+
+    /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none.
+    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+        if self.compose_folder().is_some() {
+            return None;
+        }
+        let at = self.box_shared_place().0;
+        let of = |r: &&crate::repos::Repo| {
+            at.as_deref().is_some_and(|at| r.path == at || r.worktrees.iter().any(|w| w.path == at))
+        };
+        let here = self.repos.iter().find(of).map(|r| r.name.as_str());
+        let same = here.and_then(|name| worker.aliases.iter().find(|a| a.eq_ignore_ascii_case(name)));
+        let only = worker.aliases.first().filter(|_| worker.aliases.len() == 1);
+        same.or(only).cloned()
+    }
+
+    /// Why the box's line cannot run on the machine it names, and what to do: said at ↵, as it never runs
+    /// here instead. `None`: it can, or it names none.
+    pub(super) fn box_refused(&self) -> Option<String> {
+        let draft = self.compose_draft()?;
+        let worker = self.box_machine(&draft)?;
+        let choice = self.machine_for(&draft);
+        if choice.machine.is_some() {
+            return None;
+        }
+        let name = &worker.name;
+        if self.leaving(worker.id) {
+            return Some(format!("{name} is being deleted: pick another machine"));
+        }
+        let shares = |repo: &String| worker.shares(self.repo_of(repo).unwrap_or(repo));
+        if draft.repo.as_ref().is_some_and(shares) {
+            // Its folder is there: what is missing is the agent. `→ this Mac · atlas has no codex`.
+            let why = choice.reason.split_once(" · ").map_or("cannot run it", |(_, why)| why);
+            return Some(format!("{why}: pick another agent or machine"));
+        }
+        Some(match worker.aliases.as_slice() {
+            [] => format!("{name} shares no folder yet: clone or share one in Machines"),
+            [first, rest @ ..] => {
+                let more = if rest.len() > 2 { ", …" } else { "" };
+                let some: Vec<String> =
+                    std::iter::once(first).chain(rest.iter().take(2)).map(|a| format!(">{a}")).collect();
+                let missing = draft.repo.map_or(String::new(), |repo| format!(" has no {repo}:"));
+                let picks = some.join(", ");
+                if missing.is_empty() {
+                    format!("{name}: pick its folder: {picks}{more}")
+                } else {
+                    format!("{name}{missing} pick {picks}{more}")
+                }
+            }
+        })
+    }
+
     /// The machine a task filed from the user's own line takes: its `%` tag's, if that worker
     /// can take it. Nothing else moves a task off this Mac by itself (plan rule 7).
     pub(super) fn tagged_machine(&self, draft: &Draft) -> Option<WorkerId> {

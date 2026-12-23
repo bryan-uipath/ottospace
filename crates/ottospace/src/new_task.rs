@@ -27,6 +27,7 @@ pub fn tag_color(mark: char) -> u32 {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
         '@' => theme::VISUAL,
+        '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
         _ => theme::TEXT,
@@ -455,6 +456,7 @@ impl Workspace {
         let tip: &'static str = match mark {
             '#' => "Project · type #",
             '>' => "Repository · type >",
+            '%' => "Machine · type %",
             '~' => "When it starts",
             '!' => "Effort · type @agent@high",
             _ => "Agent · type @",
@@ -522,7 +524,7 @@ impl Workspace {
             )
     }
 
-    /// The project and repository pickers, and where there is a choice, this checkout or a new
+    /// The project and repository pickers, the machine's once a worker is paired, and where there is a choice, this checkout or a new
     /// worktree (⌥⌘N).
     fn pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         // The quick note: its project's alone, × leaves it untagged.
@@ -553,7 +555,9 @@ impl Workspace {
                 )
                 .into_any_element()
         });
-        [self.picker('#', project, cx), self.picker('>', place, cx)].into_iter().chain(worktree).collect()
+        let machine = choices.machine.map(|machine| self.picker('%', machine, cx));
+        let place = [self.picker('#', project, cx), self.picker('>', place, cx)];
+        place.into_iter().chain(worktree).chain(machine).collect()
     }
 
     /// The agent's picker, at the edge's right: the default shows from the start; then the clock's

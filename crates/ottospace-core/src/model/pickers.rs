@@ -1,5 +1,5 @@
-//! The new-task box's pickers, in its field's bottom edge: project (`#`), repository (`>`) and
-//! agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
+//! The new-task box's pickers, in its field's bottom edge: project (`#`), repository (`>`), machine
+//! (`%`, once a worker is paired) and agent (`@`), each showing what ↵ will use. A click, or Tab and ⇧Tab, opens one's list; taking a
 //! row is the picker's choice (`Picked`), kept off the line, so the line is only what is asked (typed
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
@@ -23,6 +23,8 @@ pub const DEFAULT_USERS: &str = "only the user sets the default agent";
 pub struct Choices {
     pub project: Option<String>,
     pub place: Option<String>,
+    /// The machine's picker, while a worker is paired: its name, else `this Mac`.
+    pub machine: Option<String>,
     pub agent: String,
     pub default: bool,
     /// The effort's picker, while it shows: `high effort`, `effort` (the CLI's own).
@@ -35,29 +37,32 @@ pub struct Choices {
 /// The kind of a list's first row, the one that takes the choice back.
 pub(super) const NONE: &str = "none";
 
+/// The machine picker's first row.
+const HERE: &str = "this Mac";
+
 impl Model {
     /// The pickers the open box shows, in Tab's order. The quick note's is its project's alone.
-    pub fn compose_pickers(&self) -> &'static [char] {
-        match (&self.compose, &self.quick) {
-            (None, _) => &[],
-            (Some(_), Some(_)) => &['#'],
-            // A time only where it can be kept: this instance holds later.json; an effort only
-            // where the agent takes one.
-            (Some(_), None) => match (self.later.read, !self.compose_efforts().is_empty()) {
-                (true, true) => &['#', '>', '@', '!', '~'],
-                (true, false) => &['#', '>', '@', '~'],
-                (false, true) => &['#', '>', '@', '!'],
-                (false, false) => &['#', '>', '@'],
-            },
+    pub fn compose_pickers(&self) -> Vec<char> {
+        if self.compose.is_none() {
+            return Vec::new();
         }
+        if self.quick.is_some() {
+            return vec!['#'];
+        }
+        // A machine once one is paired, and not for a routine's or an agent's line: their files are written here.
+        let machine = self.machines_offered() && !self.compose_routine && self.compose_agent.is_none();
+        let shown = |mark: &char| match mark {
+            '%' => machine,
+            '!' => !self.compose_efforts().is_empty(),
+            // A time only where it can be kept: this instance holds later.json.
+            '~' => self.later.read,
+            _ => true,
+        };
+        ['#', '>', '%', '@', '!', '~'].into_iter().filter(shown).collect()
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
     pub(super) fn compose_efforts(&self) -> Vec<String> {
-        // A worker's task (`%atlas`): its `Start` carries no level.
-        if self.compose_draft().is_some_and(|draft| draft.machine.is_some()) {
-            return Vec::new();
-        }
         let Some(plan) = self.compose_plan() else { return Vec::new() };
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(Some(&plan.agent), default, models, saved, String::new());
@@ -87,7 +92,9 @@ impl Model {
             Some(level) => format!("{level} effort"),
             None => "effort".into(),
         });
-        Some(Choices { project: draft.project, place, agent: plan.agent, default, effort, when })
+        let machine = self.box_machine(&draft).map_or_else(|| HERE.to_string(), |w| w.name.clone());
+        let machine = self.compose_pickers().contains(&'%').then_some(machine);
+        Some(Choices { project: draft.project, place, machine, agent: plan.agent, default, effort, when })
     }
 
     /// The box offers a project dropdown once some task has a project (a typed new one alone is none).
@@ -103,6 +110,7 @@ impl Model {
             '#' if self.quick.is_some() => self.quick_project(),
             '#' => draft.and_then(|draft| draft.project.clone()),
             '>' => draft.and_then(|draft| draft.repo.clone()),
+            '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
             // Now is the none row.
@@ -127,6 +135,11 @@ impl Model {
                     rows.push(row("project", typed, "new".into()));
                 }
                 rows
+            }
+            '%' => std::iter::once(none(HERE)).chain(named("machine")).collect(),
+            // On a worker: its folders alone, always one.
+            '>' if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) => {
+                named("repo").collect()
             }
             // Repositories, not their worktrees (the box's worktree choice is its own); a worktree
             // the line names is still the one chosen.
