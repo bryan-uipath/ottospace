@@ -344,7 +344,7 @@ impl Model {
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => effects = self.comment_open(id, false),
-            // `gb` and `gw` leave the thread in focus: not yet known.
+            // `gb`, `gw` and `gs` leave the thread in focus: not yet known.
             ("g", Some(_)) if view.thread.is_some() && !view.pending.after_g() => return None,
             // A thread in focus is left by a move, never extended from.
             (_, Some(_)) if view.thread.is_some() => {

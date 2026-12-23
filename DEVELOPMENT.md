@@ -329,6 +329,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   zipped (the artifact `ottospace-worker-windows`); main's replaces the `worker-windows-latest`
   prerelease's assets. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
+- `.github/workflows/hero.yml`, by hand or labelled `pr-hero`: whether a hosted runner can record hero demos.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
   tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
@@ -348,7 +349,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   release binary is pinned by version and checksum. Run it locally with
   `duped check --base origin/main`.
 - The Rust build cache: `macos.yml` saves one, on `main` only; its `pr-e2e` runs, `app-windows.yml`,
-  `bench.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
+  `bench.yml`, `hero.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
   (Linux) and `build` keep their own.
 - `.github/workflows/bench.yml`, on pull requests with the label `pr-bench` that change a crate, `Cargo.lock`,
   `scripts/bench`, `scripts/shot` or the shots fixtures it copies: `scripts/bench --compare` against the base branch's tip (the pull request merged into it after), the table

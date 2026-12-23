@@ -107,7 +107,7 @@ each new token starting at today's value, so nothing changes on screen:
 | `STATION_*` | six mode tokens, `PRIMARY`, `PICK` | the dial: each its own hue, as `agent-dial.md` asks |
 | `MODE_NORMAL` | `PRIMARY` | normal mode's line: a theme's accent may be amber, which is needs you |
 | `ACCENT` | `PRIMARY` | the primary button, links |
-| `NOTICE_*`, ground and text by level | the hex in `theme::notice` | toasts |
+| `theme::notice(level)`: `ERROR`, `SNEAK`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |

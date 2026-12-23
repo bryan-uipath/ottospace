@@ -25801,6 +25801,8 @@ fn a_click_between_two_cards_reaches_the_pane_under_the_toast() {
     });
     // The second card over the first.
     let (first, second) = (rect(&two["toast"]["cards"][0]["rect"]), rect(&two["toast"]["cards"][1]["rect"]));
+    // With its border: over a live app its panel is made this tall, and would cut the border off.
+    assert_eq!(first[3], 34., "the whole card's height");
     let gap = [first[0] + first[2] / 2., (second[1] + second[3] + first[1]) / 2.];
     assert!(first[1] - (second[1] + second[3]) >= 4., "a gap between {second:?} and {first:?}");
     let pane = rect(&two["frames"]["2"]);
@@ -27476,6 +27478,60 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
     assert_eq!(before(&otto.user_key("g b")), (json!(true), json!(0)));
     let after = otto.control(&format!("diff-after:{pane}"));
     assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
+}
+
+/// A file's breadcrumbs: `gs` lists the functions beside the caret's, `h` the types beside its type; ↵ and a
+/// click go to one. Its names are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_files_breadcrumbs_list_its_parts_and_go_to_one() {
+    let dir = support::temp(&format!("ottospace-e2e-crumbs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let body = "        one();\n".repeat(60);
+    let text = format!(
+        "impl Alpha {{\n    fn beta() {{\n{body}    }}\n    fn gamma() {{\n{body}    }}\n}}\nfn delta() {{}}\n"
+    );
+    std::fs::write(&file, &text).unwrap();
+    let home = user_folder("crumbs", &json!({"editor": {"vim": true}}).to_string());
+    let otto = Otto::launch_with("crumbs", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, text.lines().count() as u64);
+    // On row 1, in `beta` in `Alpha`: the breadcrumbs 1 and 0 (outside a checkout: no folders).
+    otto.user_key("j");
+    let menu = |reply: &Value| {
+        let menu = &reply["row_menu"];
+        (menu["items"].as_array().map_or(0, Vec::len), menu["selected"].clone())
+    };
+    let reply = otto.user_key("g s");
+    assert_eq!(menu(&reply), (2, json!(0)));
+    assert!(!reply.to_string().contains("gamma"), "a name is in the state");
+    assert_eq!(menu(&otto.user_key("h")), (2, json!(0)));
+    assert_eq!(menu(&otto.user_key("l")), (2, json!(0)));
+    let reply = otto.user_key("j enter");
+    let caret = |line: usize| text.split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+    assert_eq!((menu(&reply).0, view(&reply, 2)["cursor"].clone()), (0, json!(caret(63) + 4)));
+    // The outer one by a click: its list, then `delta`.
+    assert_eq!(menu(&otto.user_click(at(otto.control("crumb:2:0"), 0.5, 0.5))).0, 2);
+    let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
+    let reply = otto.user_click(at(item, 0.5, 0.5));
+    assert_eq!(view(&reply, 2)["cursor"], caret(126));
+    // A file of no parts leaves the app at rest: nothing is sent for it again and again.
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# A made-up note\n").unwrap();
+    otto.call(json!({"cmd": "open_file", "path": note.to_str().unwrap()}));
+    otto.wait_for("the note read", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let read = s["viewers"].as_object()?.values().any(|v| v["body"] == "markdown");
+        read.then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = || otto.call(json!({"cmd": "state"}))["frame"]["seq"].as_u64().unwrap();
+    let before = sent();
+    std::thread::sleep(Duration::from_secs(1));
+    let after = sent();
+    assert!(after - before < 10, "{} actions in a second at rest", after - before);
 }
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
