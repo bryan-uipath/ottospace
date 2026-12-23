@@ -2063,8 +2063,7 @@ bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
 (the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
-ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
-verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
+The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 folds its last runs under it (Runs and file, above). A run can be gone on
@@ -2109,7 +2108,7 @@ Markdown in a viewer (the same viewer next time); HTML in a page pane (`report �
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
-higher; `normal` on the key closes it. Only you open one (`$OTTO_LEDGER` is not set).
+higher; `normal` on the key closes it. Only you open one.
 The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;
