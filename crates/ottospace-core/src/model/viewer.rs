@@ -407,7 +407,7 @@ impl Model {
                 }
                 // The next or previous comment, selected.
                 (Some(forward), "n") => {
-                    effects.extend(self.comment_step(id, forward));
+                    effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
                 // The next hunk below the top, or the last above it, at the top.
