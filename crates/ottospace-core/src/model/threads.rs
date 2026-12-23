@@ -21,15 +21,8 @@ pub enum Audience {
     Agent,
     /// The user alone: never sent.
     Me,
-}
-
-impl Audience {
-    pub fn other(self) -> Self {
-        match self {
-            Audience::Agent => Audience::Me,
-            Audience::Me => Audience::Agent,
-        }
-    }
+    /// A pull request's: read from GitHub (`pr_comments`), or written for it (`pr_post`).
+    Pr,
 }
 
 /// What the user does to a thread.
@@ -43,6 +36,8 @@ pub enum ThreadAct {
     Fold,
     /// Gone, with an Undo.
     Close,
+    /// A pull request's settled on GitHub, or reopened there: others see it at once.
+    Resolve,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
     /// The field being typed in bigger, or back.
@@ -65,6 +60,13 @@ pub struct Typed {
 }
 
 impl Model {
+    /// Who sees thread `id` of viewer `pane` after ⇥, `to` before it.
+    pub fn audience_next(&self, pane: PaneId, id: u32, to: Audience) -> Audience {
+        let all = self.audiences(pane, id);
+        let at = all.iter().position(|on| *on == to).map_or(0, |at| at + 1);
+        all[at % all.len()]
+    }
+
     /// What is typed in viewer `pane`: its field is in the inset of thread `id`.
     pub fn typed_comment(&self, pane: PaneId) -> Option<Typed> {
         let Some(MarkInput::Comment { pane: on, comment, reply, to, tall, .. }) = &self.mark_input else { return None };
@@ -78,6 +80,14 @@ impl Model {
             adds: *reply || comment.is_none(),
             tall: *tall,
         })
+    }
+
+    /// The comment written again or answered in the field.
+    pub(super) fn typed_on(&self) -> Option<u32> {
+        match &self.mark_input {
+            Some(MarkInput::Comment { comment, .. }) => *comment,
+            _ => None,
+        }
     }
 
     /// The thread in focus in viewer `pane`.
@@ -105,9 +115,11 @@ impl Model {
         self.focused_thread(pane).filter(|_| free)
     }
 
-    /// `r`, `x`, ⇥ and Esc are viewer `pane`'s thread's in focus.
+    /// `r`, `x`, ⇥ and Esc, and `R` where it resolves, are viewer `pane`'s thread's in focus.
     pub fn thread_takes(&self, pane: PaneId, key: &str) -> bool {
-        matches!(key, "r" | "x" | "tab" | "escape") && self.thread_keys(pane).is_some()
+        let on = self.thread_keys(pane);
+        matches!(key, "r" | "x" | "tab" | "escape") && on.is_some()
+            || key == "R" && on.is_some_and(|c| self.resolves(c) || self.resolving(c))
     }
 
     /// `key` writes, answers, closes or shows to another a comment of the focused viewer: the user's
@@ -128,7 +140,8 @@ impl Model {
         match key {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
-            "tab" => self.thread_act(pane, id, ThreadAct::To(to.other()), effects),
+            "R" => self.thread_act(pane, id, ThreadAct::Resolve, effects),
+            "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
@@ -140,6 +153,11 @@ impl Model {
 
     /// `Action::Thread`: the user's act on thread `id` of viewer `pane`.
     pub(super) fn thread_act(&mut self, pane: PaneId, id: u32, act: ThreadAct, effects: &mut Vec<Effect>) {
+        if let ThreadAct::To(to) = act
+            && !self.audiences(pane, id).contains(&to)
+        {
+            return;
+        }
         let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
         if let (ThreadAct::To(audience), Some(typed)) = (act, typed) {
@@ -166,6 +184,23 @@ impl Model {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
+        let c = &self.diff_comments[at];
+        let act = match act {
+            ThreadAct::Reply if !self.writes(c) => return,
+            // On its way to GitHub.
+            ThreadAct::To(_) | ThreadAct::Close if self.being_posted(c) => return,
+            // Another's to delete or show: `x` takes back the user's answer, else folds it.
+            ThreadAct::To(_) if c.github.is_some() => return,
+            ThreadAct::Close if let Some(reply) = self.reply_on(c).cloned() => {
+                self.reply_keep(id, "");
+                return self.comments_stash(reply.space.clone(), Vec::new(), vec![reply]);
+            }
+            ThreadAct::Close if c.github.is_some() => {
+                self.diff_comments[at].folded = true;
+                return;
+            }
+            act => act,
+        };
         match act {
             ThreadAct::Focus => self.thread_focus(pane, id),
             ThreadAct::Reply => {
@@ -173,20 +208,24 @@ impl Model {
                     return;
                 }
                 self.thread_focus(pane, id);
-                let to = self.diff_comments[at].to;
-                let rows = self.diff_comments[at].rows;
+                let c = &self.diff_comments[at];
+                let (to, rows) = (c.to, c.rows);
+                // One comment, or one answer, for a pull request: written again.
+                let again = c.said.last().filter(|_| c.for_pr() || c.answered()).cloned();
+                let text =
+                    again.as_ref().map_or_else(|| Field::lines(MAX_COMMENT), |on| Field::lines_of(on, MAX_COMMENT));
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     view.select = Some(rows);
                 }
-                let text = Field::lines(MAX_COMMENT);
-                self.mark_input =
-                    Some(MarkInput::Comment { pane, comment: Some(id), reply: true, to, tall: false, text });
+                let reply = again.is_none();
+                self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply, to, tall: false, text });
             }
             ThreadAct::Tall => {}
+            ThreadAct::Resolve => self.thread_resolve(at, effects),
             ThreadAct::Fold => self.diff_comments[at].folded ^= true,
             ThreadAct::Close => {
                 let gone = self.diff_comments.remove(at);
-                self.comments_stash(gone.space.clone(), vec![gone]);
+                self.comments_stash(gone.space.clone(), vec![gone], Vec::new());
             }
             ThreadAct::To(to) => {
                 let c = &mut self.diff_comments[at];
@@ -374,7 +413,7 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().select = Some([2, 2]);
         keys(&mut m, "c");
         write(&mut m, "and this");
-        let said = super::super::diff_comments::message(&m.space_comments());
+        let said = super::super::diff_comments::message(&m.space_comments(), false);
         assert!(said.contains("sent before") && said.ends_with("\nand this") && !said.contains("first"), "{said}");
         // The tray's × takes back the answer alone; Undo gives it again.
         m.update(Action::DiffCommentsDiscard);
@@ -507,6 +546,26 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         m.update(submit);
         assert_eq!((m.compose.is_none(), sent(&m)), (true, 1));
+        // The task it filed is whose agent answers.
+        let task = m.tasks.all().map(|task| task.id).max().unwrap();
+        assert_eq!(m.comment_unanswerable(task, 1, "done"), None);
+        // More words in a box put aside, answered meanwhile: sent once it is back, to the new task.
+        m.diff_comments[0].said.push("and this".into());
+        m.update(Action::DiffCommentsSend);
+        m.put_compose_aside();
+        m.update(Action::CommentReply { task, comment: 1, text: "done".into() }.sent_by(Origin::Socket));
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(Action::ComposeSubmit { open: false });
+        let next = m.tasks.all().map(|task| task.id).max().unwrap();
+        assert!(next > task && !m.diff_comments[0].waits());
+        assert_eq!(m.comment_unanswerable(next, 1, "done"), None);
+        // Its number taken from the line: sent, with no one to answer.
+        let mut m = boxed();
+        let line = m.compose.as_ref().unwrap().text().replace("[comment 1]", "");
+        m.update(Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: Edit::Insert(line) });
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!((sent(&m), m.diff_comments[0].asked), (1, None));
     }
 
     #[test]

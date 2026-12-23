@@ -1,4 +1,4 @@
-# Three lines (`editor` flag): only the caret moves, no scroll; near moves land without
+# Three lines: only the caret moves, no scroll; near moves land without
 # a bounce.
 {"write": "code/small.rs", "text": "", "tail": "let a = 1;\nlet made_up_colony = 22;\nok", "first": true}
 {"cmd": "open_file", "path": "{ROOT}/code/small.rs"}

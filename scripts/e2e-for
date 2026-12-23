@@ -22,7 +22,7 @@ changed path and none is built (docs alone: no test, a summary saying so, with o
 does not know, or one that reaches every test, gives the full-suite command instead; `--run` then
 runs the full suite. Never `cargo e2e-apps` (CI's).
 
-`--run` builds the test binary first, then takes the machine's one e2e slot (a lock in
+`--run` builds the app (scripts/web-bundle) and the test binary first, then takes the machine's one e2e slot (a lock in
 ~/.cache/ottospace/e2e-for, shared by every checkout) for the tests alone. Waiters go smallest
 selection first; one waiting over 20 minutes goes first by arrival. Without --wait it exits 2
 while the screen is locked, the slot is taken, others wait, or an e2e run started outside
@@ -390,10 +390,12 @@ def run(names, total, ci_size, wait):
     # Not worth a build if it would refuse now; the build is outside the slot, the tests in it.
     if not wait and not take_slot(slot, False, probe=True):
         return None, []
-    print("+ " + " ".join(build), flush=True)
-    built = subprocess.run(build, env=env).returncode
-    if built:
-        return built, [f"build failed: exit {built}"]
+    # The app the tests run, then the tests.
+    for step in [["scripts/web-bundle"], build]:
+        print("+ " + " ".join(step), flush=True)
+        built = subprocess.run(step, env=env).returncode
+        if built:
+            return built, [f"{step[0]} failed: exit {built}"]
     slot.join()
     try:
         if not take_slot(slot, wait):
@@ -461,7 +463,7 @@ def main(argv):
             print(f"e2e-for: {path} reaches every test")
         size = f"OTTOSPACE_E2E_WINDOW={CI_SIZE} " if opts.ci_size else ""
         if not opts.run:
-            print(f"e2e-for: run the full suite instead:\n  {size}{FULL}\n  (no nextest: {size}cargo e2e)")
+            print(f"e2e-for: run the full suite instead:\n  scripts/web-bundle && {size}{FULL}\n  (no nextest: end with {size}cargo e2e)")
             return 0
         print("e2e-for: running the full suite")
         return run_and_sum(None, f"the full suite ({len(test_names(source))} tests)", source, where, head, opts)

@@ -25,6 +25,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OTTOSPACE_E2E_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/ottospace-e2e-repeat.XXXXXX")}"
 mkdir -p "$out"
 cd "$root" || exit 2
+# The app the tests run, then the tests.
+scripts/web-bundle || exit 2
 cargo test -p ottospace --test "$suite" --no-run --locked || exit 2
 
 start=$(date +%s)

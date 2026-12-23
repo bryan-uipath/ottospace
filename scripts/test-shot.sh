@@ -15,6 +15,7 @@ trap 'rm -rf "$work"' EXIT
 
 bin="${1:-}"
 if [ -z "$bin" ]; then
+  "$root/scripts/web-bundle" --cef
   cargo build -q --locked -p ottospace --bin ottospace --manifest-path "$root/Cargo.toml"
   bin="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" |
     /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/ottospace"
@@ -97,7 +98,7 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"whisper": true, "editor": false, "side_questions": false, "no_such_flag": true, "marks": true, "apps_section": true}}
+{"theme": "made-up", "features": {"whisper": true, "change_dots": false, "side_questions": false, "no_such_flag": true, "marks": true, "apps_section": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
@@ -106,8 +107,8 @@ check "one the build lacks, left out; retired and orphaned ones (marks, apps_sec
   sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
 check "true ones on; false and unset ones off" says "  flags: whisper"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
-run "$shot" viewer-caret-drag --bin "$bin" --out "$work/flags"
-check "a scenario's env flag on top of them, even one set false" says "  flags: editor, whisper"
+run "$shot" city-changes-zoom --bin "$bin" --out "$work/flags"
+check "a scenario's env flag on top of them, even one set false" says "  flags: change_dots, whisper"
 check "and it runs with both" [ "$status" = 0 ]
 run "$shot" btw --bin "$bin" --out "$work/flags"
 check "a scenario's settings flag on top of them, even one set false" says "  flags: side_questions, whisper"

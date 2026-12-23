@@ -104,7 +104,6 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod desktop;
-#[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
 mod dialog;
@@ -160,6 +159,7 @@ mod pass;
 mod pick;
 mod picture;
 mod pop_ups;
+mod pr_threads;
 mod profile_rules;
 mod progress;
 mod projects;
@@ -170,6 +170,7 @@ mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
+mod review_post;
 mod routines;
 mod row_menu;
 mod running;
@@ -193,6 +194,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_times;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -200,12 +202,12 @@ mod trace;
 mod typing;
 mod typing_log;
 mod ui;
+mod unsaved;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
 mod watchdog;
 mod web;
-#[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
 mod whisper;
@@ -951,9 +953,9 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
-    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
-    /// Where it is drawn this frame, and its trail's span (`editor`): a test run's
+    /// Where it is drawn this frame, and its trail's span: a test run's
     /// `drawn_caret_rect` and `trail_rect`.
     ViewerDrawn(PaneId),
     ViewerTrail(PaneId),
@@ -962,7 +964,7 @@ enum Mark {
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
-    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
@@ -1215,6 +1217,8 @@ struct Workspace {
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
+    /// `quit_work` ran.
+    quit_done: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1223,6 +1227,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
+    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
+    diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1435,6 +1441,8 @@ struct Workspace {
     unsaved: Option<String>,
     /// The tasks as last written to disk, to write only what changes.
     stored: Vec<Task>,
+    /// What writing them costs the main thread.
+    task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
@@ -1450,6 +1458,7 @@ struct Workspace {
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
     kept_layout: layout_file::Kept,
+    unsaved_texts: unsaved::Unsaved,
     /// `keys.json` as last read and written.
     kept_keys: key_use::Kept,
     /// The modifiers the empty tab's list was last drawn with (`keycaps`): input, not model state.
@@ -1494,6 +1503,7 @@ struct Workspace {
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
+    pr_threads: pr_threads::Reader,
     /// Reads `projects_dir` while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
@@ -1546,6 +1556,8 @@ struct Workspace {
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
+    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
+    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -1855,48 +1867,7 @@ impl Workspace {
                 }
             }),
             cx.on_app_quit(|this, _| {
-                // A draft does not outlive the run: what was kept of it goes.
-                if let Some(draft) = this.model.capture.as_ref().map(|bar| bar.draft.clone()) {
-                    this.drop_capture(&draft, None);
-                }
-                // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
-                this.typing_log.borrow_mut().tick(Instant::now(), None, true);
-                event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
-                // The layout first, while its panes and terminals are all there.
-                this.store_layout(true);
-                this.store_key_use(true);
-                // A transcript's file gets its end now: lines were written as they came.
-                this.listen_quit();
-                this.curtain_quit();
-                remote::quit();
-                // Its agents end with it: none is left on a session, to hold it from the next run.
-                this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
-                this.drawer.native.clear();
-                this.drawer.stopping.clear();
-                // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.kept());
-                // Accessibility modes off before the windows move back: Chrome's animate with it on.
-                this.ax_mode_quit();
-                this.hosted.drain().for_each(|(_, hosted)| {
-                    hosted.give_back();
-                });
-                if this.control.is_some() {
-                    // The socket and the lock file `control::serve` made beside it.
-                    let _ = std::fs::remove_file(control::path());
-                    let _ = std::fs::remove_file(control::path().with_extension("lock"));
-                    // Its agents' pass files: they end with it.
-                    pass::sweep(&pass::folder());
-                }
-                running::remove();
-                caps_return::quit();
-                dock::quit();
-                whisper::quit();
-                if !chat_trace::drain(Duration::from_millis(100)) {
-                    eprintln!("chat trace did not drain on quit");
-                }
-                if !event_log::drain() {
-                    eprintln!("event log did not drain on quit");
-                }
+                this.quit_work();
                 async {}
             }),
         ];
@@ -1965,6 +1936,10 @@ impl Workspace {
                     cadence::Wait::For(ms) => woken_or(cx.background_executor().timer(Duration::from_millis(ms))).await,
                     cadence::Wait::Woken => ottospace_mac::wake::woken().await,
                 }
+                // Its quit done, nothing more is read or written while Chromium shuts down.
+                if this.read_with(cx, |this, _| this.quit_done).unwrap_or(true) {
+                    return;
+                }
                 let ticks = clock.step(loop_ms(), ottospace_mac::wake::take());
                 let load = this.update_in(cx, |this, window, cx| {
                     this.ticks += 1;
@@ -1975,6 +1950,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_unsaved(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2158,6 +2134,7 @@ impl Workspace {
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
+                        this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
@@ -2300,10 +2277,12 @@ impl Workspace {
             viewers: HashMap::new(),
             saves: Vec::new(),
             web: web::Pages::default(),
+            quit_done: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
+            diffs_held: Default::default(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2430,6 +2409,7 @@ impl Workspace {
             naming: Vec::new(),
             naming_busy: false,
             prs: prs::Reader::new(),
+            pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
@@ -2459,6 +2439,7 @@ impl Workspace {
             city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
+            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -2515,6 +2496,7 @@ impl Workspace {
             keeping,
             unsaved: None,
             stored: Vec::new(),
+            task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
@@ -2522,6 +2504,7 @@ impl Workspace {
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
+            unsaved_texts: unsaved::Unsaved::new(),
             kept_keys: key_use::Kept::default(),
             caps_drawn: Cell::default(),
             hosting,
@@ -2562,6 +2545,10 @@ impl Workspace {
         // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
         this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
+            let (this, mut app) = (cx.weak_entity(), cx.to_async());
+            web::before_shutdown(move || {
+                let _ = this.update(&mut app, |this, _| this.quit_work());
+            });
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
                 loop {
@@ -2677,7 +2664,63 @@ impl Workspace {
         self.dispatch(Action::SpaceHistory { steps }, self.input, window, cx);
     }
 
+    /// What a quit does for ottospace itself, once: before Chromium's shutdown, which may end the app
+    /// (`web::before_shutdown`), else as GPUI quits.
+    fn quit_work(&mut self) {
+        if std::mem::replace(&mut self.quit_done, true) {
+            return;
+        }
+        // A draft does not outlive the run: what was kept of it goes.
+        if let Some(draft) = self.model.capture.as_ref().map(|bar| bar.draft.clone()) {
+            self.drop_capture(&draft, None);
+        }
+        // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
+        self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len() }));
+        // The layout first, while its panes and terminals are all there.
+        self.store_layout(true);
+        self.unsaved_quit();
+        self.store_key_use(true);
+        // A transcript's file gets its end now: lines were written as they came.
+        self.listen_quit();
+        self.curtain_quit();
+        remote::quit();
+        // Its agents end with it: none is left on a session, to hold it from the next run.
+        self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
+        self.drawer.native.clear();
+        self.drawer.stopping.clear();
+        // After them: none can write the armed routines after this.
+        self.routines.quit(&self.model.routines.kept());
+        // Accessibility modes off before the windows move back: Chrome's animate with it on.
+        self.ax_mode_quit();
+        self.hosted.drain().for_each(|(_, hosted)| {
+            hosted.give_back();
+        });
+        if self.control.is_some() {
+            // The socket and the lock file `control::serve` made beside it.
+            let _ = std::fs::remove_file(control::path());
+            let _ = std::fs::remove_file(control::path().with_extension("lock"));
+            // Its agents' pass files: they end with it.
+            pass::sweep(&pass::folder());
+        }
+        running::remove();
+        caps_return::quit();
+        dock::quit();
+        whisper::quit();
+        if !chat_trace::drain(Duration::from_millis(100)) {
+            eprintln!("chat trace did not drain on quit");
+        }
+        if !event_log::drain() {
+            eprintln!("event log did not drain on quit");
+        }
+    }
+
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
+        // is not one that stopped.
+        if self.quit_done {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
@@ -2757,7 +2800,12 @@ impl Workspace {
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
+        let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let effects = self.model.update(action.sent_by(origin));
+        // A yes to the quit question lets go of the unsaved text it named, no other.
+        if effects.contains(&Effect::Quit) {
+            self.unsaved_texts.agreed = loses;
+        }
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -3133,7 +3181,7 @@ impl Workspace {
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
                 Effect::WebPaints { pane } => {
-                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
+                    self.web.paints(*pane, self.web_seen(*pane));
                 }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
@@ -3332,7 +3380,11 @@ impl Workspace {
                 | Effect::EditSettings { .. }
                 | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
-                Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::ViewFile { pane } => {
+                    self.diffs_held.remove(pane);
+                    self.forget_viewer(*pane)
+                }
+                Effect::DiffAgain { pane } => self.diff_again(*pane),
                 // A built-in's file as it runs now: never over one already there.
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
@@ -3352,6 +3404,10 @@ impl Workspace {
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
+                Effect::ThreadResolve { of, thread, resolved } => {
+                    self.pr_threads.resolve(of.clone(), thread.clone(), *resolved)
+                }
+                Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
@@ -3383,6 +3439,7 @@ impl Workspace {
                 }
                 // The user answered a program's ask to copy.
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
+                Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
@@ -3595,10 +3652,22 @@ impl Workspace {
         self.model.tasks.all().cloned().collect()
     }
 
+    /// `write_tasks`, timed: it runs after every action, on the main thread.
+    fn store_tasks(&mut self) {
+        let start = Instant::now();
+        let mut store = task_times::Store::default();
+        self.write_tasks(&mut store);
+        let now = Instant::now();
+        for (event, fields) in self.task_times.add(now, now - start, &store) {
+            event_log::event(event, fields);
+        }
+    }
+
     /// Writes the tasks that changed since the last write, one file each. A task that could not
     /// be written counts as changed still, so the next change to anything tries it again.
-    fn store_tasks(&mut self) {
+    fn write_tasks(&mut self, store: &mut task_times::Store) {
         let kept = self.kept_tasks();
+        store.tasks = kept.len();
         if kept == self.stored || !self.keeping {
             return;
         }
@@ -3610,7 +3679,10 @@ impl Workspace {
                 stored.push(task);
                 continue;
             }
-            match config::save_task(&task) {
+            let start = Instant::now();
+            let saved = config::save_task(&task);
+            store.saved(start.elapsed());
+            match saved {
                 Ok(()) => stored.push(task),
                 Err(err) => {
                     failed = Some(format!("tasks: could not save task {}: {err}", task.id));
@@ -3744,7 +3816,7 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told];
+        let instants = [layout, keys, told, self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -4522,7 +4594,7 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // HTML in a web pane on its `file:///` address, while Chromium runs, a
                         // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
                         // takes (`/a\b.html`: none); else its source.
                         Ok(owner) if line.is_none() && self.draws_as_page(&path) => {
@@ -4736,6 +4808,18 @@ impl Workspace {
                     self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
                     let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
                     let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
+                    continue;
+                }
+                Request::CommentReply { comment, text } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("comment_reply requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.comment_unanswerable(task, comment, &text);
+                    if why.is_none() {
+                        self.dispatch(Action::CommentReply { task, comment, text }, Origin::Socket, window, cx);
+                    }
+                    let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
                     continue;
                 }
                 Request::Handoff { id } => {
@@ -4972,8 +5056,19 @@ impl Workspace {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
                     continue;
                 }
-                Request::WebType { pane, node, text } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Type(node, text), pass, reply, window, cx);
+                Request::WebType { pane, node, text, replace } => {
+                    self.serve_web_act(
+                        pane,
+                        agent_mode::WebAct::Type { node, text, replace, shown: false },
+                        pass,
+                        reply,
+                        window,
+                        cx,
+                    );
+                    continue;
+                }
+                Request::WebSteps { pane, steps, timeout_ms } => {
+                    self.serve_web_steps(pane, steps, timeout_ms, pass, reply, window, cx);
                     continue;
                 }
                 Request::WebKey { pane, key } => {
@@ -5675,7 +5770,11 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = match () {
+                _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
+                _ if confirm.review.is_some() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ => CONFIRM_UP,
+            };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -5688,7 +5787,7 @@ impl Workspace {
                 return Some(why);
             }
         }
-        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        // A file the user edits: what changes or saves it is theirs alone, typing too.
         if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
             let m = key.modifiers;
             let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
@@ -6252,6 +6351,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
                 // "New window" asks by recipe: `open` with arguments, `tell` an Apple Event, its
@@ -6282,6 +6382,7 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
+                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
@@ -8876,6 +8977,15 @@ impl Workspace {
         }
     }
 
+    /// The review threads of each pull request whose diff is open (`pr_threads`), to the core.
+    fn tick_pr_threads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.pr_threads.ask(self.model.prs_viewed());
+        for action in self.pr_threads.take() {
+            self.dispatch(action, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
         if self.model.sidebar() != Some(Section::Repos) {
@@ -9081,9 +9191,17 @@ impl Workspace {
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
                 let same =
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
-                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
+                let space = self.viewers.get(&pane.id).and_then(viewer::FileView::space_said);
+                let said = match (same, space) {
+                    // With no other change: what is hidden is all there is.
+                    (true, Some(space)) => format!("{space}, no others"),
+                    (true, None) => "no change".into(),
+                    (false, Some(space)) => format!("diff · {space}"),
+                    (false, None) => "diff".into(),
+                };
+                format!("{} · {said}", viewer::name_and_dir(path).0)
             }
-            // Unsaved changes (`editor`): a dot after its name.
+            // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
                 format!("{} ●", viewer::name_and_dir(path).0)
             }
@@ -10173,8 +10291,8 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): the user's editor beside it, or a diff's after in ours. None on a
-        // picture, nor where the editor types in place.
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
         let edit = self.model.viewer_edit_shown(id).then(|| {
             div()
                 .id(("edit", id))
@@ -12607,8 +12725,7 @@ impl Render for Workspace {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
                 // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
-                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12646,11 +12763,16 @@ impl Render for Workspace {
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
+        // Not while it slides closed, its cover still drawn.
+        if !chat_shown && self.slides.ghost != Some(overlays::Kept::Talk) {
+            self.drawer.page.borrow_mut().uncovered();
+        }
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
         let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
         let size = Some(body).filter(|(w, h)| *w > 0 && *h > 0);
-        self.web.chat_sync(web::ChatHost::Talk, self.chat_page_on(), chat_shown, size);
+        let open = self.chat_page_on() && !chat_page::page_held();
+        self.web.chat_sync(web::ChatHost::Talk, open, chat_shown, size);
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();

@@ -5,13 +5,17 @@
 
 use serde::Serialize;
 
+use super::pr_post::{Reply, Spot, counted};
 use super::spaces::Owner;
 use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::marks::MarkInput;
+use crate::pr_threads::Lines;
 use crate::talk::Subject;
+use crate::tasks::TaskId;
+use crate::transcript::clean;
 use crate::viewer::Viewer;
 use crate::vim::{self, Press};
 
@@ -24,6 +28,11 @@ pub const SHELLS_ALONE: &str = "only ottospace reads a viewer's rows";
 pub const BOX_OPEN: &str = "the new-task box is open: start or close it, then send the comments";
 /// Why Send waits: the comments are more than the new-task box holds.
 pub const TOO_LONG: &str = "too many comments for the new-task box: delete some, then send";
+
+/// Why an agent may not answer a comment.
+pub const NOT_ASKED: &str = "no open comment by that number was sent to this task: the user may have closed it";
+/// Why only an agent answers with `comment_reply`.
+pub const AGENTS_ALONE: &str = "only a task's agent answers with comment_reply";
 
 /// The longest comment, in characters.
 pub const MAX_COMMENT: usize = 4000;
@@ -49,8 +58,14 @@ pub struct DiffComment {
     /// Its words, then each answer. In the state: how many.
     #[serde(serialize_with = "crate::tasks::count")]
     pub said: Vec<String>,
-    /// How many of them were sent.
+    /// How many of them were sent, or are the agent's.
     pub sent: usize,
+    /// Which of them the agent wrote (`comment_reply`), by place: each within `sent`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<usize>,
+    /// The task whose agent it was last sent to: it alone answers.
+    #[serde(skip)]
+    pub asked: Option<TaskId>,
     pub to: Audience,
     /// A chip on its line, no inset.
     pub folded: bool,
@@ -63,6 +78,12 @@ pub struct DiffComment {
     pub lines: Option<[u32; 2]>,
     /// Its rows are no longer in the file as quoted: drawn where they were, said so, as it is sent.
     pub outdated: bool,
+    /// A pull request's thread (`pr_comments`).
+    #[serde(skip)]
+    pub github: Option<super::pr_comments::Remote>,
+    /// Where it would be posted (`pr_post`), if its diff is a pull request's.
+    #[serde(skip)]
+    pub spot: Option<Spot>,
 }
 
 /// The shell's quote of a viewer's selection (`Effect::CommentQuote`), for the comment written on it.
@@ -72,6 +93,7 @@ pub(crate) struct Quote {
     rows: [u32; 2],
     quote: Vec<String>,
     lines: Option<[u32; 2]>,
+    pub(super) spot: Option<Spot>,
 }
 
 /// Where a comment is after its file was read again (`Effect::CommentsAnchor`).
@@ -81,6 +103,8 @@ pub struct Anchored {
     /// `None`: its quote is nowhere in the file now.
     pub rows: Option<[u32; 2]>,
     pub lines: Option<[u32; 2]>,
+    /// Those as a pull request's (`comment_spot`).
+    pub on: Option<Lines>,
 }
 
 /// The tray's × a moment ago: Undo brings them back until `until`. In the state: how many.
@@ -90,6 +114,9 @@ pub struct Discarded {
     pub(crate) space: Owner,
     #[serde(skip)]
     comments: Vec<DiffComment>,
+    /// Answers to a pull request's threads.
+    #[serde(skip)]
+    replies: Vec<Reply>,
     pub count: usize,
     pub until: u64,
 }
@@ -112,8 +139,16 @@ pub fn anchor(quote: &[String], rows: &[String], was: [u32; 2]) -> Option<[u32; 
     found.map(|i| [i as u32, (i + n - 1) as u32])
 }
 
+/// As `anchor`, only where `quote` is in `rows` once: a comment others will see is never put on
+/// another line that reads the same.
+pub fn anchor_alone(quote: &[String], rows: &[String]) -> Option<[u32; 2]> {
+    let at = anchor(quote, rows, [0, 0]).filter(|_| !quote.is_empty())?;
+    let next = at[0] as usize + 1;
+    anchor(quote, rows.get(next..)?, [0, 0]).is_none().then_some(at)
+}
+
 /// A row as a comment quotes it: at most a comment's length.
-fn quoted(row: &str) -> String {
+pub fn quoted(row: &str) -> String {
     row.chars().take(MAX_COMMENT).collect()
 }
 
@@ -128,8 +163,14 @@ fn from(base: Option<&str>) -> String {
     }
 }
 
-/// The one message `comments` go as: each its place, its quoted rows and its words.
-pub(crate) fn message(comments: &[&DiffComment]) -> String {
+/// A comment's number, as the message says it.
+fn number(id: u32) -> String {
+    format!("[comment {id}]")
+}
+
+/// The one message `comments` go as: each its place, its quoted rows and its words. To a task's
+/// agent (`answers`), its number too, for `comment_reply`.
+pub(crate) fn message(comments: &[&DiffComment], answers: bool) -> String {
     let mut text = format!("Review comments ({}):", comments.len());
     for (n, c) in comments.iter().enumerate() {
         let lines = match c.lines {
@@ -148,13 +189,17 @@ pub(crate) fn message(comments: &[&DiffComment]) -> String {
             said.push("outdated: these lines changed since".into());
         }
         let said = if said.is_empty() { String::new() } else { format!(" ({})", said.join(", ")) };
-        text += &format!("\n\n{}. {}{lines}{said}", n + 1, c.shown);
+        let number = if answers { format!(" {}", number(c.id)) } else { String::new() };
+        text += &format!("\n\n{}. {}{lines}{number}{said}", n + 1, c.shown);
         for row in &c.quote {
             text += &format!("\n> {row}");
         }
         for words in &c.said[c.sent.min(c.said.len())..] {
             text += &format!("\n{words}");
         }
+    }
+    if answers {
+        text += "\n\nIf you have comment_reply, answer each in its thread with it, by its number.";
     }
     text
 }
@@ -165,14 +210,22 @@ impl DiffComment {
         self.to == Audience::Agent && self.sent < self.said.len()
     }
 
+    /// Its last words are the agent's.
+    pub fn answered_by_agent(&self) -> bool {
+        self.agents.last().is_some_and(|at| at + 1 == self.said.len())
+    }
+
     /// Another has seen it: who does is fixed.
     pub fn shared(&self) -> bool {
-        self.sent > 0
+        self.sent > 0 || self.github.is_some()
     }
 
     /// The words `was` had that it has not, after its own: unsent, as they were.
     fn take_back(&mut self, was: DiffComment) {
-        let same = self.said.iter().zip(&was.said).take_while(|(now, was)| now == was).count();
+        // The agent's words since, the same as the user's taken back, are not theirs.
+        let by = |c: &DiffComment, n: usize| c.agents.contains(&n);
+        let words = self.said.iter().zip(&was.said).enumerate();
+        let same = words.take_while(|(n, (now, then))| now == then && by(self, *n) == by(&was, *n)).count();
         self.said.extend(was.said.into_iter().skip(same));
     }
 
@@ -195,6 +248,14 @@ pub(super) fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
     rows[0] <= with[1] && with[0] <= rows[1]
 }
 
+impl Discarded {
+    /// Its workspace is `to` from now on.
+    pub(super) fn rename(&mut self, from: &Owner, to: &Owner) {
+        let own = self.comments.iter_mut().map(|c| &mut c.space).chain(self.replies.iter_mut().map(|r| &mut r.space));
+        own.chain([&mut self.space]).filter(|space| *space == from).for_each(|space| *space = to.clone());
+    }
+}
+
 impl Model {
     /// The comments viewer `pane` shows, first row first.
     pub fn viewer_comments(&self, pane: PaneId) -> Vec<&DiffComment> {
@@ -203,8 +264,18 @@ impl Model {
             return Vec::new();
         };
         let Some(space) = self.pane_space(pane) else { return Vec::new() };
-        let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.of(space, path, view)).collect();
-        on.sort_by_key(|c| c.rows);
+        // The user's for a pull request, on any commit of it: written on, found again on the next.
+        // Never on another's of the same base.
+        let shown = self.diff_comments.iter().any(DiffComment::for_pr).then(|| self.viewer_pr(pane)).flatten();
+        let here = |c: &DiffComment| match (&c.spot, &shown) {
+            (Some(spot), Some(of)) if c.for_pr() => {
+                super::pr_post::same_pr(&spot.of, of) && view.diff && c.space == *space && c.path == *path
+            }
+            _ => c.of(space, path, view),
+        };
+        let mut on: Vec<_> = self.diff_comments.iter().filter(|c| here(c)).collect();
+        // The user's own before a pull request's on the same rows.
+        on.sort_by_key(|c| (c.rows, c.github.is_some()));
         on
     }
 
@@ -231,12 +302,13 @@ impl Model {
     }
 
     /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
-    /// overlaps. What the foot shows, `c` writes again and `dc` deletes.
+    /// overlaps; the user's own before a pull request's. What the foot shows, `c` writes again and
+    /// `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
         let comments = self.drawn_comments(pane);
-        let exact = comments.iter().find(|c| c.rows == rows);
-        exact.or_else(|| comments.iter().find(|c| overlaps(c.rows, rows))).copied()
+        let on = comments.iter().filter(|c| overlaps(c.rows, rows));
+        on.min_by_key(|c| (c.github.is_some(), c.rows != rows)).copied()
     }
 
     /// The workspace of the tab that holds `pane`.
@@ -305,7 +377,19 @@ impl Model {
     /// `c` over a selection: a field for its comment, the last words of the one it overlaps written
     /// again, or answered once those are sent. By `line`, `gm`'s and the bubble's: on its rows.
     pub(super) fn comment_open(&mut self, id: PaneId, line: bool) -> Vec<Effect> {
-        let old = self.selected_comment(id);
+        let mut old = self.selected_comment(id);
+        // A pull request's: gone to; from there, or over picked rows, a comment of the user's own.
+        if let Some(c) = old.filter(|c| c.github.is_some()) {
+            if line && self.focused_thread(id).map(|on| on.id) != Some(c.id) {
+                let thread = c.id;
+                self.thread_focus(id, thread);
+                return Vec::new();
+            }
+            old = None;
+        }
+        if old.is_some_and(|c| self.being_posted(c)) {
+            return Vec::new();
+        }
         if let Some(c) = old.filter(|c| c.sent == c.said.len()) {
             let (thread, mut effects) = (c.id, Vec::new());
             self.thread_act(id, thread, super::threads::ThreadAct::Reply, &mut effects);
@@ -330,14 +414,26 @@ impl Model {
     }
 
     /// The shell's quote of `rows` in viewer `pane`, for the comment being written there.
-    pub(super) fn comment_quote(&mut self, pane: PaneId, rows: [u32; 2], quote: Vec<String>, lines: Option<[u32; 2]>) {
+    pub(super) fn comment_quote(
+        &mut self,
+        pane: PaneId,
+        rows: [u32; 2],
+        quote: Vec<String>,
+        lines: Option<[u32; 2]>,
+        on: Option<Lines>,
+    ) {
         let writing = matches!(&self.mark_input, Some(MarkInput::Comment { pane: on, .. }) if *on == pane);
         let picked = self.viewers.get(&pane).and_then(Viewer::selected) == Some(rows);
         // At most a row each, of at most a comment's length: never more of the file than it shows.
         let fits = quote.len() as u64 == u64::from(rows[1] - rows[0]) + 1;
         if writing && picked && fits {
             let quote = quote.iter().map(|row| quoted(row)).collect();
-            self.comment_quote = Some(Quote { pane, rows, quote, lines });
+            let spot = self.comment_spot(pane, on);
+            self.comment_quote = Some(Quote { pane, rows, quote, lines, spot });
+            let first = on.is_some() && self.posts_first(pane);
+            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut().filter(|_| first) {
+                *to = Audience::Pr;
+            }
         }
     }
 
@@ -345,13 +441,24 @@ impl Model {
     pub(super) fn comments_anchored(&mut self, pane: PaneId, moved: Vec<Anchored>) {
         let ids: Vec<u32> = self.viewer_comments(pane).iter().map(|c| c.id).collect();
         let rows = self.viewers.get(&pane).map_or(0, Viewer::rows);
+        let from = self.viewers.get(&pane).and_then(base);
         for to in moved.into_iter().filter(|to| ids.contains(&to.id)) {
+            let spot = self.comment_spot(pane, to.on);
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == to.id) else { continue };
             match to.rows.filter(|[a, b]| a <= b && *b < rows) {
                 Some(at) => (c.rows, c.lines, c.outdated) = (at, to.lines, false),
                 // Where it was, or the end of a file now shorter.
                 None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
+            }
+            // A pull request's stays that one's: on the lines of the commit it was last found at.
+            if !c.for_pr() {
+                c.spot = spot;
+                continue;
+            }
+            c.base = from.clone();
+            if let Some(spot) = spot.filter(|spot| spot.lines.is_some()) {
+                c.spot = Some(spot);
             }
         }
     }
@@ -418,10 +525,15 @@ impl Model {
     pub(crate) fn comment_keep(&mut self, pane: PaneId, comment: Option<u32>, reply: bool, to: Audience, words: &str) {
         self.mark_input = None;
         let text = words.trim();
+        if let Some(id) = comment.filter(|id| self.diff_comments.iter().any(|c| c.id == *id && c.github.is_some())) {
+            self.reply_keep(id, text);
+            return self.thread_kept(pane, id);
+        }
         let old = comment.and_then(|id| self.diff_comments.iter_mut().find(|c| c.id == id));
         // A thread's answer: its rows and its first words stay.
-        if let Some(c) = old.filter(|c| reply || c.said.len() > 1) {
-            if !reply {
+        if let Some(c) = old.filter(|c| reply || c.said.len() > 1 || c.sent > 0) {
+            // Sent meanwhile: an answer.
+            if !reply && c.sent < c.said.len() {
                 c.said.pop();
             }
             if !text.is_empty() {
@@ -433,61 +545,81 @@ impl Model {
             let id = c.id;
             return self.thread_kept(pane, id);
         }
-        let (Some(rows), Some(path)) = (self.viewers.get(&pane).and_then(Viewer::selected), self.file_path(pane))
-        else {
-            return;
-        };
+        let picked = self.viewers.get(&pane).and_then(Viewer::selected);
+        let quoted = self.comment_quote.take().filter(|q| q.pane == pane && Some(q.rows) == picked);
+        // Written again where it is: its lines and their quote stay.
+        let again = comment.and_then(|id| self.diff_comments.iter_mut().find(|c| c.id == id));
+        let stays = |c: &DiffComment| quoted.is_none() || (c.for_pr() && !c.outdated && Some(c.rows) == picked);
+        if let Some(c) = again.filter(|c| !text.is_empty() && stays(c)) {
+            (c.said, c.to) = (vec![text.into()], to);
+            let id = c.id;
+            return self.thread_kept(pane, id);
+        }
+        let Some(rows) = picked else { return };
+        let Some(place) = self.comment_place(pane) else { return };
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         view.select = None;
         self.diff_comments.retain(|c| Some(c.id) != comment);
         if text.is_empty() {
             return;
         }
-        let (diff, base, root) = (view.diff, base(view), view.base.as_ref().map(|base| base.root.clone()));
-        let Some(space) = self.pane_space(pane).cloned() else { return };
         self.next_comment += 1;
         let id = comment.unwrap_or(self.next_comment);
-        let quoted = self.comment_quote.take().filter(|q| q.pane == pane && q.rows == rows);
-        let (quote, lines) = quoted.map_or((Vec::new(), None), |q| (q.quote, q.lines));
+        let (quote, lines, spot) = quoted.map_or((Vec::new(), None, None), |q| (q.quote, q.lines, q.spot));
+        self.diff_comments.push(DiffComment { id, rows, said: vec![text.into()], to, quote, lines, spot, ..place });
+        self.thread_kept(pane, id);
+    }
+
+    /// A comment with no rows or words yet, on what viewer `pane` shows.
+    pub(crate) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
+        let (view, path) = (self.viewers.get(&pane)?, self.file_path(pane)?);
         // The agent reads it by its place in the checkout.
         let file = std::path::Path::new(&path);
-        let root = root.or_else(|| self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo)));
-        let shown = crate::diff::shown_path(&path, root.as_deref());
-        self.diff_comments.push(DiffComment {
-            id,
-            space,
+        let repo = || self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo));
+        let root = view.base.as_ref().map(|base| base.root.clone()).or_else(repo);
+        Some(DiffComment {
+            id: 0,
+            space: self.pane_space(pane)?.clone(),
+            shown: crate::diff::shown_path(&path, root.as_deref()),
             path,
-            shown,
-            diff,
-            base,
-            rows,
-            said: vec![text.into()],
+            diff: view.diff,
+            base: base(view),
+            rows: [0, 0],
+            said: Vec::new(),
             sent: 0,
-            to,
+            agents: Vec::new(),
+            asked: None,
+            to: Audience::Agent,
             folded: false,
-            quote,
-            lines,
+            quote: Vec::new(),
+            lines: None,
             outdated: false,
-        });
-        self.thread_kept(pane, id);
+            github: None,
+            spot: None,
+        })
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
     /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        // From the thread in focus: the caret may be on any of its lines.
-        let picked = self.focused_thread(id).map(|c| c.rows[0]).or(self.viewer_on(id));
-        let from = picked.map_or((view.insets.row(view.top), false), |first| (first, true));
-        let mut comments = self.drawn_comments(id);
-        match forward {
-            true => comments.retain(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
-            false => {
-                comments.retain(|c| c.rows[0] < from.0);
-                comments.reverse();
-            }
-        }
-        let to = comments.get((count.max(1) as usize).min(comments.len()).saturating_sub(1));
+        let comments = self.drawn_comments(id);
+        // From the thread in focus, by its place: others may start on its row.
+        let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
+        let (at, picked) = self.viewer_on(id).map_or((view.insets.row(view.top), false), |row| (row, true));
+        let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
+        let before = comments.partition_point(|c| c.rows[0] < at);
+        let count = count.max(1) as usize;
+        let to = match forward {
+            true => comments
+                .get(focused.map_or(next, |on| on + 1)..)
+                .filter(|on| !on.is_empty())
+                .map(|on| on[(count - 1).min(on.len() - 1)]),
+            false => comments
+                .get(..focused.unwrap_or(before))
+                .filter(|on| !on.is_empty())
+                .map(|on| on[on.len().saturating_sub(count)]),
+        };
         let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
         self.thread_focus(id, comment);
         let [lead, _] = self.viewer_clear(id);
@@ -535,17 +667,22 @@ impl Model {
         if comments.is_empty() {
             return;
         }
-        let (text, n) = (message(&comments), comments.len());
-        let space = self.space().clone();
+        let agent = self.comments_agent();
         // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
         let draft = self.comments_agent_file(&comments);
-        match self.comments_agent().filter(|_| draft.is_none()) {
+        // A session's agent, and a worker's, has no `comment_reply`.
+        let has = |to: &Subject| to.task().is_some() && !self.on_worker(to);
+        let answers = draft.is_some() || agent.as_ref().is_none_or(has);
+        let (text, n) = (message(&comments, answers), comments.len());
+        let space = self.space().clone();
+        let asked = agent.as_ref().and_then(Subject::task);
+        match agent.filter(|_| draft.is_none()) {
             Some(subject) => {
                 if !self.send_message(&subject, text, effects) {
                     return;
                 }
                 let to = self.named(&subject);
-                let said = format!("{n} comment{} sent to {to}", if n == 1 { "" } else { "s" });
+                let said = format!("{} sent to {to}", counted(n));
                 effects.push(Effect::Told { text: said });
             }
             // The box holds one draft, of at most `MAX_PROMPT`: never one replaced or cut.
@@ -566,13 +703,39 @@ impl Model {
             }
         }
         for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
-            c.sent = c.said.len();
+            (c.sent, c.asked) = (c.said.len(), asked);
         }
     }
 
+    /// `comment_reply` from task `task`'s agent: why comment `id` takes no `words` of its, if it does not.
+    pub fn comment_unanswerable(&self, task: TaskId, id: u32, words: &str) -> Option<&'static str> {
+        let on = self.diff_comments.iter().any(|c| c.id == id && c.asked == Some(task) && c.sent > 0);
+        match clean(words).trim() {
+            _ if !on => Some(NOT_ASKED),
+            "" => Some("a reply needs its text"),
+            words if words.chars().count() > MAX_COMMENT => Some("a reply is at most 4000 characters"),
+            _ => None,
+        }
+    }
+
+    /// The agent's answer, after what it was sent: the user's words not sent yet stay last.
+    pub(super) fn comment_reply(&mut self, task: TaskId, id: u32, words: &str) {
+        if self.comment_unanswerable(task, id, words).is_some() {
+            return;
+        }
+        let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { return };
+        c.said.insert(c.sent, clean(words).trim().into());
+        c.agents.push(c.sent);
+        c.sent += 1;
+        // The new-task box counts the words it holds, put aside or not.
+        let kept = self.compose_kept.iter_mut().flat_map(|kept| &mut kept.comments);
+        let boxed = self.compose_comments.iter_mut().chain(kept);
+        boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
+    }
+
     /// The box holding `boxed` was submitted with `line`: those whose words it still has are sent.
-    /// Still open (a time that has passed), it holds them on.
-    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>, line: &str) {
+    /// Still open (a time that has passed), it holds them on. `task`: the one it filed.
+    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>, line: &str, task: Option<TaskId>) {
         if self.compose.is_some() {
             self.compose_comments = boxed;
             return;
@@ -581,7 +744,8 @@ impl Model {
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { continue };
             let said = said.min(c.said.len());
             if said > c.sent && c.said[c.sent..said].iter().all(|words| line.contains(words.as_str())) {
-                (c.to, c.sent) = (Audience::Agent, said);
+                // Its number cut from the line, no one can answer it.
+                (c.to, c.sent, c.asked) = (Audience::Agent, said, task.filter(|_| line.contains(&number(id))));
             }
         }
     }
@@ -606,17 +770,19 @@ impl Model {
             c.said.truncate(c.sent);
         }
         self.diff_comments.retain(|c| !c.said.is_empty());
-        self.comments_stash(space, gone);
+        self.comments_stash(space, gone, Vec::new());
     }
 
     /// `comments`, gone or cut, as they were: Undo brings them back so.
-    pub(super) fn comments_stash(&mut self, space: Owner, mut comments: Vec<DiffComment>) {
-        if comments.is_empty() {
+    pub(super) fn comments_stash(&mut self, space: Owner, mut comments: Vec<DiffComment>, mut replies: Vec<Reply>) {
+        if comments.is_empty() && replies.is_empty() {
             return;
         }
         // One Undo for all of a while: a thread with all each act took from it.
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == space) {
-            for was in self.comments_discarded.remove(at).comments {
+            let was = self.comments_discarded.remove(at);
+            replies.extend(was.replies);
+            for was in was.comments {
                 match comments.iter_mut().find(|c| c.id == was.id) {
                     Some(c) => c.take_back(was),
                     None => comments.push(was),
@@ -624,13 +790,28 @@ impl Model {
             }
         }
         let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
-        self.comments_discarded.push(Discarded { space, count: comments.len(), comments, until });
+        // A thread answered again since: the last answer alone.
+        for at in (1..replies.len()).rev() {
+            if replies[..at].iter().any(|on| on.thread == replies[at].thread) {
+                replies.remove(at);
+            }
+        }
+        let count = comments.len() + replies.len();
+        self.comments_discarded.push(Discarded { space, count, comments, replies, until });
     }
 
     /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
-            for was in self.comments_discarded.remove(at).comments {
+            let was = self.comments_discarded.remove(at);
+            // Answered again since: that answer stays.
+            for reply in was.replies {
+                if !self.pr_replies.iter().any(|on| (&on.space, &on.thread) == (&reply.space, &reply.thread)) {
+                    self.pr_replies.push(reply);
+                }
+            }
+            self.redraw_replies();
+            for was in was.comments {
                 // Cut, not closed: what was answered or sent since stays.
                 match self.diff_comments.iter_mut().find(|c| c.id == was.id) {
                     Some(c) => c.take_back(was),
@@ -650,10 +831,17 @@ impl Model {
     /// (while discarded, or while one was written).
     pub(crate) fn comments_anchor_all(&self, effects: &mut Vec<Effect>) {
         for (&pane, view) in &self.viewers {
-            if view.selectable() && !self.viewer_comments(pane).is_empty() {
+            // Also a diff with no rows: its comments may be on white space it hides.
+            let hides = view.diff && view.read == crate::viewer::Read::NoChange;
+            if (view.selectable() || hides) && self.anchors(pane) {
                 effects.push(Effect::CommentsAnchor { pane });
             }
         }
+    }
+
+    /// Viewer `pane` has comments, or a pull request's threads, to find in what it read.
+    pub(super) fn anchors(&self, pane: PaneId) -> bool {
+        !self.viewer_comments(pane).is_empty() || self.viewer_pr_threads(pane).is_some_and(|(_, all)| !all.is_empty())
     }
 
     /// Viewer `pane` read again with no rows (a diff now empty): its comments' rows are gone.
@@ -664,7 +852,7 @@ impl Model {
         }
     }
 
-    fn file_path(&self, pane: PaneId) -> Option<String> {
+    pub(super) fn file_path(&self, pane: PaneId) -> Option<String> {
         match &self.pane(pane)?.kind {
             Kind::File { path } => Some(path.clone()),
             _ => None,
@@ -739,6 +927,15 @@ mod tests {
 
     /// Another pull request's diff is its own: its comment says the commit, not the checkout's rows.
     #[test]
+    fn a_public_comment_is_found_only_where_nothing_else_reads_the_same() {
+        let rows = |all: &str| all.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(super::anchor_alone(&rows("b c"), &rows("a b c d")), Some([1, 2]));
+        assert_eq!(super::anchor_alone(&rows("}"), &rows("a } b }")), None);
+        assert_eq!(super::anchor_alone(&rows("a"), &rows("b c")), None);
+        assert_eq!(super::anchor_alone(&[], &rows("b c")), None);
+    }
+
+    #[test]
     fn another_commits_diff_keeps_and_says_its_commit() {
         let (mut m, pane) = diff();
         let head = Some("0123456789abcdef0123456789abcdef01234567".to_string());
@@ -749,7 +946,7 @@ mod tests {
         write(&mut m, "why");
         let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
         assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
-        assert!(message(&[c]).contains("(diff vs main at 0123456, not checked out)"));
+        assert!(message(&[c], true).contains("(diff vs main at 0123456, not checked out)"));
     }
 
     #[test]
@@ -942,7 +1139,7 @@ mod tests {
         assert_eq!(asked, [Effect::CommentQuote { pane, rows }]);
         let quote = (rows[0]..=rows[1]).map(|row| format!("+row {row}")).collect();
         let lines = Some([rows[0] + 1, rows[1] + 1]);
-        m.update(Action::DiffCommentQuote { pane, rows, quote, lines }.sent_by(Origin::System));
+        m.update(Action::DiffCommentQuote { pane, rows, quote, lines, on: None }.sent_by(Origin::System));
         write(m, words);
         keys(m, &["escape"]);
     }
@@ -961,8 +1158,8 @@ mod tests {
         comment(&mut m, pane, [9, 9], "second");
         let ids: Vec<u32> = m.viewer_comments(pane).iter().map(|c| c.id).collect();
         let moved = vec![
-            Anchored { id: ids[0], rows: Some([5, 6]), lines: Some([6, 7]) },
-            Anchored { id: ids[1], rows: None, lines: None },
+            Anchored { id: ids[0], rows: Some([5, 6]), lines: Some([6, 7]), on: None },
+            Anchored { id: ids[1], rows: None, lines: None, on: None },
         ];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let now: Vec<_> = m.viewer_comments(pane).iter().map(|c| (c.rows, c.outdated)).collect();
@@ -975,7 +1172,7 @@ mod tests {
         // A file now shorter: at its end.
         let read = Read::Diff { rows: 6, hunks: vec![0], added: 3, removed: 1, cut: false };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
-        let moved = vec![Anchored { id: ids[1], rows: None, lines: None }];
+        let moved = vec![Anchored { id: ids[1], rows: None, lines: None, on: None }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         assert_eq!(m.drawn_comments(pane).iter().map(|c| c.rows).collect::<Vec<_>>(), [[5, 5]]);
         m.update(Action::Thread { pane, thread: ids[1], act: crate::model::threads::ThreadAct::Close });
@@ -989,7 +1186,7 @@ mod tests {
         comment(&mut m, pane, [9, 9], "and this");
         let comments = m.space_comments();
         assert_eq!(
-            message(&comments),
+            message(&comments, false),
             "Review comments (2):\n\n1. /r/a.rs:4-5 (diff vs HEAD)\n> +row 3\n> +row 4\nrename this\n\n\
              2. /r/a.rs:10 (diff vs HEAD)\n> +row 9\nand this"
         );
@@ -1007,7 +1204,7 @@ mod tests {
         let Some(id) = m.space().task() else { panic!("a task's space: {:?}", m.space()) };
         assert!(m.update(Action::DiffCommentsSend.sent_by(Origin::Socket)).is_empty(), "the user's alone");
         let effects = m.update(Action::DiffCommentsSend);
-        let text = message(&m.space_comments());
+        let text = message(&m.space_comments(), true);
         assert!(m.space_comments().is_empty() && m.diff_comments.len() == 2, "sent, and kept: {text}");
         let sent = effects.iter().find_map(|e| match e {
             Effect::AgentSend { task, text } if *task == Subject::Task(id) => Some(text.clone()),
@@ -1035,6 +1232,48 @@ mod tests {
         let told = m.update(Action::DiffCommentsSend);
         assert!(told.contains(&Effect::Notice { text: super::TOO_LONG.into() }) && m.compose.is_none());
         assert_eq!(m.space_comments().len(), 8);
+    }
+
+    #[test]
+    fn the_agent_it_was_sent_to_answers_a_comment_in_its_thread() {
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let pane = m.focused.unwrap_or_default();
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        comment(&mut m, pane, [1, 1], "why?");
+        let Some(task) = m.space().task() else { panic!("a task's space") };
+        let answer = |m: &mut Model, task, text: &str| {
+            m.update(Action::CommentReply { task, comment: 1, text: text.into() }.sent_by(Origin::Socket));
+        };
+        answer(&mut m, task, "too soon");
+        assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "not sent yet");
+        assert!(message(&m.space_comments(), true).contains(" [comment 1]"));
+        assert!(!message(&m.space_comments(), false).contains("comment 1"), "a session has no tool");
+        m.update(Action::DiffCommentsSend);
+        answer(&mut m, task + 1, "another's");
+        answer(&mut m, task, "  ");
+        assert_eq!(m.diff_comments[0].said, ["why?"]);
+        // The user's next words, not sent yet, stay after it, theirs to write again.
+        m.diff_comments[0].said.push("and this".into());
+        answer(&mut m, task, "so that it fits\n");
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said.join("|"), c.sent, c.agents.clone()), ("why?|so that it fits|and this".into(), 2, vec![1]));
+        assert!(c.waits() && !c.answered_by_agent());
+        m.update(Action::DiffCommentsSend);
+        answer(&mut m, task, "done");
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said.len(), c.agents.clone(), c.answered_by_agent()), (4, vec![1, 3], true));
+        // As drawn: nothing hidden in it. Discarded words like it are still the user's to take back.
+        m.diff_comments[0].said.push("ok".into());
+        m.update(Action::DiffCommentsDiscard);
+        answer(&mut m, task, "o\u{1b}[31mk\u{7}");
+        m.update(Action::DiffCommentsUndo);
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said[4..].join("|"), c.sent, c.waits()), ("ok|ok".into(), 5, true));
+        assert!(m.comment_unanswerable(task, 1, "\u{7} ").is_some(), "nothing shows");
+        m.diff_comments.clear();
+        assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "closed");
     }
 
     #[test]

@@ -2,10 +2,14 @@
 //! Visual's selection, the ways into Insert and Esc out. Off, the editor is modeless and none of
 //! this runs. The keys' grammar and motions: `crate::vim_edit`. Design: `docs/ai/editor/plan.md`.
 
+use super::editing::Run;
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
 use crate::viewer::Viewer;
+use crate::vim_change::{self, Small};
 use crate::vim_edit::{self, Command, Enter, Mode};
+use crate::vim_object;
+use crate::vim_op::{self, Op, Over, Region};
 
 impl Model {
     /// Viewer `pane`'s vim mode, while vim has its keys.
@@ -36,6 +40,7 @@ impl Model {
             // Esc with nothing to end is the viewer's (its marked lines) or the toast's.
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
+            Mode::Normal if key == "ctrl-r" => true,
             _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
@@ -61,28 +66,54 @@ impl Model {
 
     /// Vim's key in viewer `id`. False: not vim's, for the editor's other keys.
     pub(super) fn vim_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
-        let Some((view, doc)) = self.view_doc(id) else { return false };
+        let Some((view, _)) = self.view_doc(id) else { return false };
         if !Self::vim_takes(view, key) {
             return false;
         }
-        let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return false };
-        let buffer = &doc.buffer;
+        let Some(vim) = view.vim.as_mut() else { return false };
         // Esc: Insert to Normal, back onto the character typed last; Visual to Normal.
         if key == "escape" && vim.search().is_none() && vim.pending().is_none() && vim.mode != Mode::Normal {
-            let head = match vim.mode {
-                Mode::Insert if was.head > buffer.line_start(buffer.line_of(was.head)) => {
-                    vim_edit::moved(buffer, was.head, None, vim_edit::Motion::Left, None).0
-                }
-                _ => was.head,
-            };
-            vim.mode = Mode::Normal;
-            doc.after = None;
-            view.caret = Some(Caret::at(vim_edit::normal_at(buffer, head)));
+            self.vim_escape(id);
+            self.vim_typed_ends();
             return true;
         }
+        let command = vim.press(key);
+        self.vim_run(id, command, effects);
+        true
+    }
+
+    /// Insert or Visual to Normal in viewer `id`.
+    pub(super) fn vim_escape(&mut self, id: PaneId) {
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        let (Some(was), Some(vim), buffer) = (&view.caret, view.vim.as_mut(), &doc.buffer) else { return };
+        let head = match vim.mode {
+            Mode::Insert if was.head > buffer.line_start(buffer.line_of(was.head)) => {
+                vim_edit::moved(buffer, was.head, None, vim_edit::Motion::Left, None).0
+            }
+            _ => was.head,
+        };
+        vim.mode = Mode::Normal;
+        view.caret = Some(Caret::at(vim_edit::normal_at(buffer, head)));
+        doc.after = None;
+    }
+
+    /// Visual is over in viewer `id`, though an operator found nothing to do: at its start.
+    pub(super) fn vim_visual_ends(&mut self, id: PaneId) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if let (Some(caret), Some(vim)) = (view.caret.as_mut(), view.vim.as_mut().filter(|vim| vim.mode.visual())) {
+            vim.mode = Mode::Normal;
+            *caret = Caret::at(caret.anchor.min(caret.head));
+        }
+    }
+
+    /// What vim's `command` does in viewer `id`.
+    pub(super) fn vim_do(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
+        let buffer = &doc.buffer;
         let visual = vim.mode.visual();
-        let now = match vim.press(key) {
-            Command::Pending | Command::Cleared | Command::Unbound => return true,
+        let now = match command {
+            Command::Pending | Command::Cleared | Command::Unbound | Command::Repeat { .. } => return,
             Command::Move { motion, count } => {
                 let (head, goal) = vim_edit::moved(buffer, was.head, was.goal, motion, count);
                 Caret::span(if visual { was.anchor } else { head }, head, goal)
@@ -90,7 +121,7 @@ impl Model {
             Command::Search { text, forward, count } => {
                 let Some(head) = vim_edit::find(buffer, was.head, &text, forward, count) else {
                     effects.push(Effect::Notice { text: "Not found".into() });
-                    return true;
+                    return;
                 };
                 Caret::span(if visual { was.anchor } else { head }, head, None)
             }
@@ -108,19 +139,59 @@ impl Model {
                 let (line, rows) = (buffer.line_of(was.head) as u32, view.rows());
                 let line = if visual { line.min(rows.saturating_sub(1)) } else { line };
                 self.viewer_comment(id, line, effects);
-                return true;
+                return;
             }
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);
-                return true;
+                return;
             }
             Command::Fold(all) => {
                 self.threads_fold(id, all);
-                return true;
+                return;
             }
-            // `i` and `a` in Visual start a text object: not yet.
-            Command::Insert(_) if visual => return true,
+            Command::Select { object, around, count } => {
+                let taken = vim_object::object(
+                    buffer,
+                    Some(was.anchor),
+                    vim.mode == Mode::VisualLine,
+                    was.head,
+                    object,
+                    around,
+                    count,
+                );
+                let Some(taken) = taken.filter(|taken| !taken.region.range.is_empty()) else { return };
+                let Region { range, lines } = taken.region;
+                // `vi{` over lines of their own: those lines, so `d` leaves no empty one.
+                let pair = matches!(object, vim_object::Object::Pair(..));
+                let lines =
+                    lines || pair && taken.exclusive && buffer.line_start(buffer.line_of(range.start)) == range.start;
+                vim.mode = if lines { Mode::VisualLine } else { Mode::Visual };
+                vim_edit::inclusive(buffer, &Caret::span(range.start, range.end, None))
+            }
+            Command::OtherEnd => Caret::span(was.head, was.anchor, None),
+            Command::Operate { op, over, count } => {
+                self.vim_operate(id, op, &over, count, effects);
+                return;
+            }
+            Command::Put { before, count } => {
+                self.vim_paste(id, before, count, effects);
+                return;
+            }
+            Command::Small { small, count } => {
+                self.vim_small(id, small, count, effects);
+                return;
+            }
+            Command::Undo { redo, count } => {
+                for _ in 0..count.unwrap_or(1).max(1) {
+                    if !self.viewer_history(id, redo, true, effects) {
+                        break;
+                    }
+                }
+                return;
+            }
+            // `I`, `A`, `O` in Visual: not yet.
+            Command::Insert(_) if visual => return,
             Command::Insert(enter) => {
                 vim.mode = Mode::Insert;
                 let line = buffer.line_of(was.head);
@@ -128,29 +199,141 @@ impl Model {
                 let at = match enter {
                     Enter::Before => was.head,
                     Enter::After => vim_edit::next(buffer, was.head).min(end).max(was.head),
-                    Enter::LineFirst => vim_edit::first_non_blank(buffer, line),
+                    Enter::LineFirst => start + vim_edit::blanks(buffer.line(line)),
                     Enter::LineEnd => end,
                     // A line opened under it, or over it, with its indent.
                     Enter::Below => {
                         let text = caret::newline(buffer, end);
-                        self.viewer_replace(id, end..end, &text, effects);
-                        return true;
+                        self.change(id, end..end, &text, Run::Change, false, effects);
+                        return;
                     }
                     Enter::Above => {
                         let all = buffer.line(line);
-                        let indent = &all[..all.len() - all.trim_start_matches([' ', '\t']).len()];
+                        let indent = &all[..vim_edit::blanks(all)];
                         let text = format!("{indent}{}", caret::line_ending(buffer));
                         let at = start + indent.len();
-                        self.viewer_replace(id, start..start, &text, effects);
+                        self.change(id, start..start, &text, Run::Change, false, effects);
                         self.vim_put(id, Caret::at(at), effects);
-                        return true;
+                        self.change_goes_on(id);
+                        return;
                     }
                 };
                 Caret::at(at)
             }
         };
         self.vim_put(id, now, effects);
-        true
+        // One step until Esc, as vim's `u` takes it back.
+        if self.viewer_mode(id) == Some(Mode::Insert) {
+            self.change_starts(id);
+        }
+    }
+
+    /// `r`, `~` or `J` in viewer `id`.
+    fn vim_small(&mut self, id: PaneId, small: Small, count: Option<u32>, effects: &mut Vec<Effect>) {
+        let selected = self.vim_selected(id, false).map(|region| region.range);
+        let Some((caret, doc)) = self.viewer(id).and_then(|v| v.caret.as_ref()).zip(self.doc(id)) else { return };
+        if let Some(changes) = vim_change::small(&doc.buffer, caret.head, small, count.unwrap_or(1), selected) {
+            self.viewer_changes(id, changes, effects);
+        }
+    }
+
+    /// Visual's selection in viewer `id`, for an operator or `p`; `lines`: every line it touches.
+    fn vim_selected(&self, id: PaneId, lines: bool) -> Option<Region> {
+        let mode = self.viewer_mode(id).filter(|mode| mode.visual())?;
+        let (range, buffer) = (self.viewer_selection(id)?, &self.doc(id)?.buffer);
+        Some(match lines || mode == Mode::VisualLine {
+            true => {
+                let [from, to] = Caret::span(range.start, range.end, None).lines(buffer);
+                vim_op::lines(buffer, from as usize, to as usize)
+            }
+            false => Region { range, lines: false },
+        })
+    }
+
+    /// `d`, `c` or `y` in viewer `id`: what it takes is kept for `p`; `y`'s is on the clipboard too.
+    fn vim_operate(&mut self, id: PaneId, op: Op, over: &Over, count: Option<u32>, effects: &mut Vec<Effect>) {
+        let selected = match over {
+            Over::Selection { lines } => self.vim_selected(id, *lines),
+            _ => None,
+        };
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        let (Some(at), buffer) = (view.caret.as_ref().map(|c| c.head), &doc.buffer) else { return };
+        let Some(mut region) = selected.or_else(|| vim_op::region(buffer, at, op, over, count)) else { return };
+        // As the text's edit widens it: `p` puts back all that went.
+        region.range = buffer.snap(region.range.start)..buffer.snap_up(region.range.end);
+        if matches!(op, Op::Right | Op::Left) {
+            let [from, to] = Caret::span(region.range.start, region.range.end, None).lines(buffer);
+            let times = count.filter(|_| matches!(over, Over::Selection { .. })).unwrap_or(1) as usize;
+            let most = crate::viewer::MAX_BYTES as usize;
+            let changes = vim_change::shift(buffer, from as usize, to as usize, op == Op::Right, times, most);
+            if changes.edits.is_empty() {
+                return self.vim_put(id, Caret::at(changes.caret), effects);
+            }
+            return self.viewer_changes(id, changes, effects);
+        }
+        let register = vim_op::taken(buffer, &region);
+        if region.range.is_empty() && op != Op::Change {
+            return;
+        }
+        let first = buffer.line_of(region.range.start);
+        match op {
+            Op::Right | Op::Left => {}
+            Op::Yank => {
+                let to = match over {
+                    Over::Motion(motion) => vim_edit::moved(buffer, at, None, *motion, count).0.min(at),
+                    Over::Lines => at,
+                    Over::Search { .. } | Over::Object { .. } | Over::Selection { .. } => region.range.start,
+                };
+                effects.push(Effect::Yanked { pane: id, text: register.text.clone() });
+                if let Some(vim) = view.vim.as_mut() {
+                    vim.mode = Mode::Normal;
+                }
+                self.vim_put(id, Caret::at(to), effects);
+            }
+            Op::Delete => {
+                let gone = vim_op::deletion(buffer, &region);
+                self.change(id, gone, "", Run::Alone, false, effects);
+                if let Some(buffer) = self.viewer_buffer(id).filter(|_| region.lines) {
+                    let line = first.min(vim_edit::last_line(buffer));
+                    let at = Caret::at(vim_edit::first_non_blank(buffer, line));
+                    self.vim_put(id, at, effects);
+                }
+            }
+            Op::Change => {
+                let gone = vim_op::changed(buffer, &region);
+                match gone.is_empty() {
+                    true => {
+                        self.vim_put(id, Caret::at(gone.start), effects);
+                        self.change_starts(id);
+                    }
+                    // What is typed next joins it: one `u` takes back both.
+                    false => self.change(id, gone, "", Run::Change, false, effects),
+                }
+                if let Some(vim) = self.viewers.get_mut(&id).and_then(|view| view.vim.as_mut()) {
+                    vim.mode = Mode::Insert;
+                }
+            }
+        }
+        if !register.text.is_empty() {
+            self.register = register;
+        }
+    }
+
+    /// `p` or `P` in viewer `id`: what was taken last. Over Visual's selection, `p` keeps what was
+    /// there instead.
+    fn vim_paste(&mut self, id: PaneId, before: bool, count: Option<u32>, effects: &mut Vec<Effect>) {
+        let selected = self.vim_selected(id, false);
+        let Some(doc) = self.doc(id) else { return };
+        let Some(at) = self.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head) else { return };
+        let most = crate::viewer::MAX_BYTES as usize;
+        let put = vim_op::put(&doc.buffer, &self.register, at, before, count, selected.as_ref(), most);
+        let Some(put) = put else { return };
+        let was = selected.filter(|_| !before).map(|region| vim_op::taken(&doc.buffer, &region));
+        self.change(id, put.over, &put.text, Run::Alone, false, effects);
+        self.vim_put(id, Caret::at(put.caret), effects);
+        if let Some(was) = was.filter(|was| !was.text.is_empty()) {
+            self.register = was;
+        }
     }
 
     /// Viewer `id`'s caret is `now`: what was typed of a count dropped, its line on show.
@@ -279,7 +462,7 @@ mod tests {
         keys(&mut m, &["l", "l", "ctrl-w", "alt-backspace", "backspace"]);
         assert_eq!((text(&m, id), at(&m, id).1), (TEXT.to_string(), TEXT.find("    x\n").unwrap() + 1));
         let state = serde_json::to_value(m.viewer(id)).unwrap();
-        assert_eq!(state["vim"], serde_json::json!({"mode": "normal", "searching": false}));
+        assert_eq!(state["vim"], serde_json::json!({"mode": "normal", "operating": false, "searching": false}));
     }
 
     #[test]
@@ -493,5 +676,365 @@ mod tests {
         m.update(Action::SettingsRead { text: "{}".into(), written: false }.sent_by(Origin::System));
         assert_eq!(m.viewer_mode(id), None);
         assert_eq!(m.refusal(&Action::ViewerKey { key: "j".into() }, Origin::Socket), None);
+    }
+
+    /// `text` with the caret where `|` is, `keys` pressed (`Z` typed in Insert): the text again,
+    /// `|` at the caret.
+    fn after(text_: &str, pressed: &str) -> (String, Model) {
+        let start = text_.find('|').unwrap();
+        let (mut m, id) = opened(&text_.replacen('|', "", 1), true);
+        m.viewers.get_mut(&id).unwrap().caret = Some(Caret::at(start));
+        for key in pressed.split(' ') {
+            match m.viewer_mode(id) {
+                Some(Mode::Insert) if key != "escape" => typed(&mut m, key),
+                _ => drop(keys(&mut m, &[key])),
+            }
+        }
+        let mut now = text(&m, id);
+        now.insert(at(&m, id).1, '|');
+        (now, m)
+    }
+
+    /// Each as `/usr/bin/vim -u NONE` (`autoindent`, as `o` here) leaves it.
+    #[test]
+    fn operators_take_what_vims_do() {
+        for (from, pressed, to) in [
+            ("a |b c\nd\n", "d w", "a |c\nd\n"),
+            // The last word on a line: never the next line's.
+            ("a |b\n  c\n", "d w", "a| \n  c\n"),
+            ("a\n|\n  b\n", "d w", "a\n  |b\n"),
+            ("|a b c d e\n", "2 d 2 w", "|e\n"),
+            // `cw` is `ce`, and keeps to a word's last character.
+            ("|ab  c\n", "c w Z escape", "|Z  c\n"),
+            ("a|b  c\n", "c w Z escape", "a|Z  c\n"),
+            ("a|  c\n", "c w Z escape", "a|Zc\n"),
+            ("f|(a, b)\n", "d %", "|f\n"),
+            ("x|a, b\n", "d t ,", "x|, b\n"),
+            ("x|a, b\n", "d f ,", "x| b\n"),
+            ("a, |b\n", "d F ,", "a|b\n"),
+            ("x|a, b\n", "d f z", "x|a, b\n"),
+            ("a|b\nc\n", "D", "|a\nc\n"),
+            ("  a|b\nc\nd\n", "d d", "|c\nd\n"),
+            ("a\n  b|c\n", "d d", "|a\n"),
+            ("a\nb|c", "d d", "|a"),
+            ("|a\nb\n", "3 d d", "|"),
+            ("a\n|b\n", "2 d d", "a\n|b\n"),
+            ("a\n|b\nc\n", "d k", "|c\n"),
+            ("a\n|b\nc\n", "d G", "|a\n"),
+            ("|a\nb\n\nc\n", "d }", "|\nc\n"),
+            ("  a|b\nc\n", "c c Z escape", "  |Z\nc\n"),
+            ("a|b\n", "s Z escape", "a|Z\n"),
+            ("|abc\n", "2 x", "|c\n"),
+            ("ab|c\n", "X", "a|c\n"),
+            ("|a x\nb x\n", "d / x enter", "|x\nb x\n"),
+            // Put: after the caret or before it, lines on their own.
+            ("|abc\n", "x p", "b|ac\n"),
+            ("|a\nb\n", "d d p", "b\n|a\n"),
+            ("  |a\nb", "y y 2 p", "  a\n  |a\n  a\nb"),
+            ("a\n|b", "y y p", "a\nb\n|b"),
+            ("|a b\n", "y w P", "a| a b\n"),
+            // Visual: both ends in it; `p` in its place, what was there kept.
+            ("|abc d\n", "v e d", "| d\n"),
+            ("|a\nb\nc\n", "V j d", "|c\n"),
+            ("|abc\n", "v l y v p", "a|bbc\n"),
+            ("|ab cd\n", "y w w v e p 0 P", "c|dab ab \n"),
+            ("a|bcd\n", "v l o h d", "|d\n"),
+            ("|a\nb\n", "y y j v p", "a\n\n|a\n\n"),
+            ("|a\n\n", "d }", "|\n"),
+            ("a|b\nc\n", "d 1 5 0 %", "a|b\nc\n"),
+            ("|a\r\nb", "G d d p", "a\r\n|b"),
+            ("\u{600}(a|)b\n", "d % P", "\u{600}(a|)b\n"),
+            ("|abc\r\n", "d d p", "\r\n|abc\r\n"),
+            // No such object yet: nothing done, never its last letter's command.
+            ("|a b\n", "y w d a s v i t escape", "|a b\n"),
+            ("a|bc\r\nd\r\n", "Y p", "abc\r\n|abc\r\nd\r\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+    }
+
+    /// As `/usr/bin/vim` 9.1 leaves each.
+    #[test]
+    fn text_objects_are_what_vims_are() {
+        for (from, pressed, to) in [
+            ("a b|c d\n", "c i w Z escape", "a |Z d\n"),
+            ("a b|c d\n", "d a w", "a |d\n"),
+            // The last word: the blanks before it.
+            ("a b|c\n", "d a w", "|a\n"),
+            ("a |b.c d\n", "d i W", "a | d\n"),
+            ("a| b c\n", "2 d a w", "|a\n"),
+            ("f(a, |g(b))\n", "d i (", "f(|)\n"),
+            ("f(a, g(|b))\n", "2 d i b", "f(|)\n"),
+            ("f(a, g(|b))\n", "d a )", "f(a, g|)\n"),
+            // Outside any: the next.
+            ("|f(a)\n", "c i ( Z escape", "f(|Z)\n"),
+            ("|a\n", "d i (", "|a\n"),
+            ("f {\n  |a\n  b\n}\n", "d i {", "f {\n|}\n"),
+            ("f {\n  |a\n  b\n}\n", "v i { d", "f {\n|}\n"),
+            ("f {\n  |a\n}\n", "d a B", "f| \n"),
+            ("a[|1] <b>\n", "d i [ f < d i >", "a[] <|>\n"),
+            ("x = \"a |b\" + c\n", "d i \"", "x = \"|\" + c\n"),
+            ("x = \"a |b\" + c\n", "d a \"", "x = |+ c\n"),
+            ("|x = 'a\\'b'\n", "d i '", "x = '|'\n"),
+            ("{|é}\n", "d i {", "{|}\n"),
+            ("\"\u{301}|x\"\n", "d i \"", "\"\u{301}|\"\n"),
+            ("f(\n  |x\n  )\n", "d i (", "f(\n  |)\n"),
+            ("x = |\"\"\n", "v i \" d", "x =| \n"),
+            ("x = \"a|b\" c\n", "v i \" i \" d", "x = | c\n"),
+            ("x = \"a|b\" \"cd\" c\n", "v a \" a \" d", "x = |c\n"),
+            // Of characters, though it ends on an empty line.
+            ("|foo\n\nbar baz\n", "v 2 i w e d", "| baz\n"),
+            ("a\n|b\n\nc\n", "d a p", "|c\n"),
+            ("a\n|b\n\nc\n", "d i p", "|\nc\n"),
+            ("|a\n\nb\n\nc\n", "v i p i p d", "|b\n\nc\n"),
+            ("a |bc de\n", "v i w a w d", "a| \n"),
+            ("f(a, g(b|c))\n", "v i ( i ( d", "f(|)\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+        // Its time grows with the line, not with its square.
+        let (mut m, id) = opened(&format!("{}{{x}}\n", " ".repeat(1 << 18)), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &["d", "i", "{", "d", "i", "w", "d", "a", "p"]);
+        assert!(start.elapsed().as_secs() < 5);
+        assert!(text(&m, id).trim().is_empty(), "the brackets gone, the blanks left");
+        let (mut m, id) = opened("a b\n", true);
+        keys(&mut m, &["2", "d", "i"]);
+        assert_eq!(m.viewer_pending().as_deref(), Some("2di"));
+        keys(&mut m, &["escape", "x"]);
+        assert_eq!(text(&m, id), " b\n");
+    }
+
+    /// As `/usr/bin/vim` 9.1 leaves each (`sw=4 et ai`).
+    #[test]
+    fn small_changes_and_dot_are_vims() {
+        for (from, pressed, to) in [
+            ("a|bc\n", "r z", "a|zc\n"),
+            ("a|bcd\n", "2 r z", "az|zd\n"),
+            ("a|b\n", "3 r z", "a|b\n"),
+            ("  a|bc\n", "r enter", "  a\n  |c\n"),
+            ("|abc\ndef\n", "v j r z", "|zzz\nzef\n"),
+            ("|aBc\n", "2 ~", "Ab|c\n"),
+            ("a|b\ncd\n", "V j ~", "|AB\nCD\n"),
+            ("|a\n  b\nc\n", "J", "a| b\nc\n"),
+            ("|a\n\n  b\nc\n", "3 J", "a| b\nc\n"),
+            ("|f(\n  )\n", "J", "f(|)\n"),
+            ("a\n|b\n", "J", "a\n|b\n"),
+            ("|a\nb\nc\n", "V j j J", "a b| c\n"),
+            ("|a\n\n    b\n", "> G", "    |a\n\n        b\n"),
+            ("        |a\n    b\n", "< j", "    |a\nb\n"),
+            ("|a\nb\n    c\n", "2 > >", "    |a\n    b\n    c\n"),
+            ("|a\n    b\n", "V 2 >", "        |a\n    b\n"),
+            // Again, where the caret is; a count in place of its own.
+            ("|a b c d\n", "d w .", "|c d\n"),
+            ("|a b c d e f\n", "2 d w 3 .", "|f\n"),
+            ("|abcdef\n", "3 x .", "|\n"),
+            ("|a b\n", "c w X Y escape w .", "XY X|Y\n"),
+            ("|a\nb\n", "A x y escape j .", "axy\nbx|y\n"),
+            ("|a\nb\n", "o x escape .", "a\nx\n|x\nb\n"),
+            ("|a(b) c(d)\n", "c i ( Z escape f ( .", "a(Z) c(|Z)\n"),
+            ("|abcdef\n", "v l d .", "|ef\n"),
+            ("|a\nb\nc\nd\ne\n", "V j d .", "|e\n"),
+            ("|abc\n", "x p .", "ba|ac\n"),
+            ("|a\n    b\n", "> > j .", "    a\n        |b\n"),
+            ("|a\nb\nc\nd\n    e\n", "V j > j j .", "    a\n    b\n    |c\n    d\n    e\n"),
+            // `3.` over an insert: three times, and so from then on.
+            ("|a\n", "i x y escape 3 .", "xxyxyx|yya\n"),
+            // Nothing to do still ends Visual, at its start.
+            ("a\n|b\nc\n", "V j < x", "a\n|\nc\n"),
+            ("a\n|bc\n", "V J x", "a\n|c\n"),
+            ("|a\n\nb\n", "j v r x j x", "a\n\n|\n"),
+            // `$` in Visual: to the end, however long.
+            ("a|b\nabcdef\n", "v $ d j 0 .", "a\n|\n"),
+            // A count that did nothing is not kept.
+            ("|a b c d e\n", "d w 9 d f z .", "|c d e\n"),
+            ("|abc abc abc\nabc\n", "2 r x j 9 . k w .", "xxc x|xc abc\nabc\n"),
+            // A `y` or a motion is no change.
+            ("|a b c\n", "d w y y .", "|c\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+    }
+
+    #[test]
+    fn dot_types_what_the_keys_did_and_u_takes_it_back_whole() {
+        let input = |text: &str, over, mark, at| Action::ViewerInput {
+            input: crate::caret::Input::Type { text: text.into(), over, mark },
+            at,
+        };
+        let (mut m, id) = opened("a\n  b\n", true);
+        // Its own indent, ⌫ and a pause: as keys, not as text.
+        keys(&mut m, &["A"]);
+        m.update(input("xy", None, false, 0));
+        keys(&mut m, &["backspace", "enter"]);
+        m.update(input("z", None, false, 9000));
+        keys(&mut m, &["escape", "G", "."]);
+        assert_eq!(text(&m, id), "ax\nz\n  bx\n  z\n");
+        keys(&mut m, &["u"]);
+        assert_eq!(text(&m, id), "ax\nz\n  b\n");
+        keys(&mut m, &["u"]);
+        assert_eq!(text(&m, id), "a\n  b\n");
+        // An input method's words once, as they were kept; an accent in its letter's place.
+        keys(&mut m, &["g", "g", "I"]);
+        m.update(input("n", None, true, 0));
+        m.update(input("ni", None, true, 0));
+        m.update(input("\u{4f60}e", None, false, 0));
+        m.update(input("\u{e9}", Some([3, 4]), false, 0));
+        keys(&mut m, &["escape", "j", "."]);
+        assert_eq!(text(&m, id), "\u{4f60}\u{e9}a\n  \u{4f60}\u{e9}b\n");
+        // The caret moved while typing: what came after alone.
+        keys(&mut m, &["g", "g", "c", "c"]);
+        m.update(input("one", None, false, 0));
+        keys(&mut m, &["left"]);
+        m.update(input("2", None, false, 0));
+        keys(&mut m, &["escape", "."]);
+        assert_eq!(text(&m, id), "on22e\n  \u{4f60}\u{e9}b\n");
+        // Nothing done, nothing kept; nothing yet, nothing done.
+        keys(&mut m, &["d", "f", "z", "."]);
+        assert_eq!(text(&m, id), "on222e\n  \u{4f60}\u{e9}b\n");
+        assert_eq!(after("|a\n", ".").0, "|a\n");
+    }
+
+    #[test]
+    fn a_comment_stays_on_lines_moved_right() {
+        let (mut m, id) = opened("a\nb\nc\n", true);
+        keys(&mut m, &["j", "g", "m"]);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        keys(&mut m, &["escape", "g", "g", ">", "G"]);
+        assert_eq!(m.viewer_comments(id).iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>(), [([1, 1], false)]);
+        // Many lines at once are quick too.
+        let (mut m, id) = opened(&"x\n".repeat(200_000), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &[">", "G", "V", "G", "~", "g", "g", "V", "G", "J"]);
+        assert!(start.elapsed().as_secs() < 20);
+        assert_eq!(m.viewer_buffer(id).map(|b| b.lines()), Some(2));
+    }
+
+    #[test]
+    fn many_lines_at_once_keep_their_comment_and_the_other_panes_caret() {
+        let (mut m, id) = opened(&"a\n".repeat(300), true);
+        keys(&mut m, &["1", "5", "0", "G", "g", "m"]);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        let on = |m: &Model| m.viewer_comments(id).iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
+        keys(&mut m, &["escape", "j", ">", "G"]);
+        keys(&mut m, &["g", "g", ">", "G"]);
+        assert_eq!(on(&m), [([149, 149], false)]);
+        // `u`: on the first line it changed; the comment there and back.
+        keys(&mut m, &["G", "u"]);
+        assert_eq!((on(&m), at(&m, id)), (vec![([149, 149], false)], (0, 0)));
+        keys(&mut m, &["G", "ctrl-r"]);
+        assert_eq!((on(&m), at(&m, id).1), (vec![([149, 149], false)], 0));
+    }
+
+    #[test]
+    fn an_indent_or_dot_past_what_a_file_may_be_does_nothing() {
+        let (mut m, id) = opened(&"x\n".repeat(200_000), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &["V", "G", "9", "9", "9", "9", "9", ">"]);
+        assert_eq!((m.viewer_dirty(id), m.viewer_mode(id), at(&m, id)), (false, Some(Mode::Normal), (0, 0)));
+        keys(&mut m, &["o"]);
+        typed(&mut m, &"y".repeat(1000));
+        keys(&mut m, &["escape", "j"]);
+        let (was, caret) = (text(&m, id), at(&m, id));
+        keys(&mut m, &["9", "9", "9", "9", "9", "."]);
+        assert!(text(&m, id) == was && at(&m, id) == caret);
+        // That count is not kept.
+        keys(&mut m, &["."]);
+        assert_eq!(text(&m, id).len(), was.len() + 1001);
+        keys(&mut m, &["u"]);
+        assert!(text(&m, id) == was);
+        assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn what_dot_types_starts_again_where_the_caret_moved() {
+        let input = |text: &str, over, mark, at| Action::ViewerInput {
+            input: crate::caret::Input::Type { text: text.into(), over, mark },
+            at,
+        };
+        let unmark = Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 };
+        // An input method's first word after a move; a pause: one step still.
+        let (mut m, id) = opened("abc\n", true);
+        keys(&mut m, &["i"]);
+        m.update(input("one", None, false, 0));
+        keys(&mut m, &["right"]);
+        m.update(input("n", None, true, 0));
+        m.update(input("\u{4f60}", None, true, 0));
+        m.update(unmark.clone());
+        m.update(input("z", None, false, 9000));
+        keys(&mut m, &["escape", "$", "."]);
+        assert_eq!(text(&m, id), "onea\u{4f60}zb\u{4f60}zc\n");
+        keys(&mut m, &["u", "u"]);
+        assert_eq!(text(&m, id), "oneabc\n");
+        // An accent composed over its letter.
+        let (mut m, id) = opened("a b\n", true);
+        keys(&mut m, &["i"]);
+        m.update(input("e", None, false, 0));
+        m.update(input("\u{e9}", Some([0, 1]), true, 0));
+        m.update(unmark);
+        keys(&mut m, &["escape", "$", "."]);
+        assert_eq!(text(&m, id), "\u{e9}a \u{e9}b\n");
+        // A selection cut or deleted while typing is not typed again.
+        for gone in ["cmd-x", "backspace"] {
+            let (mut m, id) = opened("abc d\n", true);
+            keys(&mut m, &["i"]);
+            m.update(input("one", None, false, 0));
+            keys(&mut m, &["shift-right", gone]);
+            m.update(input("2", None, false, 0));
+            keys(&mut m, &["escape", "$", "."]);
+            assert_eq!(text(&m, id), "one2bc 2d\n", "{gone}");
+        }
+    }
+
+    #[test]
+    fn u_takes_back_an_operator_with_what_was_typed_and_y_is_on_the_clipboard() {
+        assert_eq!(after("a |b c\n", "c w Z escape u").0, "a |b c\n");
+        // ↵, ⌫, a pause: still its step.
+        let (mut m, id) = opened("a b\n", true);
+        keys(&mut m, &["c", "w"]);
+        for (typed, at) in [("x", 0), ("y", 9000)] {
+            m.update(Action::ViewerInput {
+                input: crate::caret::Input::Type { text: typed.into(), over: None, mark: false },
+                at,
+            });
+            keys(&mut m, &["enter", "backspace"]);
+        }
+        assert_eq!(text(&m, id), "xy b\n");
+        keys(&mut m, &["escape", "u"]);
+        assert_eq!(text(&m, id), "a b\n");
+        // A double click after `d` is not `d`'s: the next `d` takes the word it selected.
+        keys(&mut m, &["d"]);
+        for pointer in [Pointer::Down { clicks: 2, shift: false }, Pointer::Up] {
+            m.update(Action::ViewerPoint { pane: id, line: 0, column: 0, pointer });
+        }
+        keys(&mut m, &["d"]);
+        assert_eq!(text(&m, id), " b\n");
+        assert_eq!(after("|a b c\n", "d w d w 2 u").0, "|a b c\n");
+        assert_eq!(after("|a b c\n", "d w d w u u ctrl-r").0, "|b c\n");
+        let (mut m, id) = opened("a b\n", true);
+        assert_eq!(keys(&mut m, &["d", "w"]).iter().find(|e| matches!(e, Effect::Yanked { .. })), None);
+        assert!(keys(&mut m, &["y", "y"]).contains(&Effect::Yanked { pane: id, text: "b\n".into() }));
+        assert_eq!((m.viewer_dirty(id), m.viewer_pending()), (true, None));
+        // Waiting for what it is over; Esc, or a key that is no motion, drops it.
+        keys(&mut m, &["2", "d", "3"]);
+        assert_eq!(m.viewer_pending().as_deref(), Some("2d3"));
+        keys(&mut m, &["escape", "d", "q", "d", "i"]);
+        assert_eq!((text(&m, id).as_str(), m.viewer_mode(id)), ("b\n", Some(Mode::Normal)));
+        // No more than a file the viewer opens.
+        keys(&mut m, &["9", "9", "9", "9", "9", "9", "9", "p"]);
+        assert!(text(&m, id).len() <= crate::viewer::MAX_BYTES as usize);
+    }
+    #[test]
+    fn an_operator_leaves_the_comment_in_focus() {
+        let (mut m, id) = opened("ab cd ef\n", true);
+        keys(&mut m, &["g", "m"]);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        assert!(m.focused_thread(id).is_some());
+        // The caret stays on its byte; the `x` after is the text's, not the thread's Close.
+        keys(&mut m, &["d", "w", "x"]);
+        assert_eq!((text(&m, id).as_str(), m.focused_thread(id).is_none()), ("d ef\n", true));
     }
 }

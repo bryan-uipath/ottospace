@@ -1,6 +1,6 @@
 # File viewer
 
-A pane that shows a file, read only. Owner-approved plan: A the viewer, B a markdown fixture
+A pane that shows a file; code and text are typed into in place. Owner-approved plan: A the viewer, B a markdown fixture
 (built); C a markdown pass (built); D an explorer, E comments (later).
 
 ## Built (A, B)
@@ -26,10 +26,10 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   stays at its line.
 - **Keys** (`vim::Keys`, reusable by the explorer): a count before a motion (`10j`, `3G`, `12gg`),
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
-  says where a motion goes. ⌃G or Edit: `Effect::EditFile`, the user's editor in a terminal beside
-  the viewer, run as Open Settings runs it (`Terminal::edit`); none on a picture, by its name (`viewer_editable`).
-  With `editor` on, Edit is not drawn where the viewer is typed into in place (`viewer_edit_shown`);
-  a diff's Edit, or ⌃G, opens its after beside it, in the editor.
+  says where a motion goes. ⌃G or Edit: a diff's after, or drawn markdown's source, in a viewer beside, to
+  type into; not drawn where the viewer is typed into in place (`viewer_edit_shown`), nor on a picture, by its
+  name (`viewer_editable`). A file no viewer takes: `Effect::EditFile`, the user's editor in a terminal
+  beside, run as Open Settings runs it (`Terminal::edit`).
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose
   links: a chat's, judged in its repository; a viewer's, in its file's folder), with larger caps
   (`markdown::FILE`); code and text as a virtual list of lines with numbers; a picture.
@@ -85,22 +85,22 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   `scripts/shots/viewer-markdown.jsonl` opens it at six places; and a change only under `docs/`
   runs no CI, so a change to the fixture would show no pictures.
 
-- **Caret** (`editor` flag; `docs/ai/editor/plan.md`, row 2): a code or text viewer (not a diff)
+- **Caret** (`docs/ai/editor/plan.md`, row 2): a code or text viewer (not a diff)
   holds a `Buffer` of the read text in the core (`Model::buffers`, never serialized) and a
   `caret::Caret` (anchor, head, on grapheme boundaries). The shell sends the text
   (`Action::ViewerText`) after `ViewerRead`, and pointer events as `ViewerPoint { line, column }`
   (a byte column from the shaped line). Keys: arrows (⌥ ⌘ ⇧) move the caret and the view follows
   (`Effect::ViewerScroll`). ⌘C is the user's (`clip::Verb::Copied`).
-- **Motion** (`editor`, row 5): the model moves at once; the shell eases what is drawn
+- **Motion** (row 5): the model moves at once; the shell eases what is drawn
   (`viewer::Motion`, `glide`, one damped spring in closed form, ζ 0.72: a retarget keeps its place
   and speed, a move lands past its place by under 4% of it, never drawn past the file's ends): the caret glides from where
   it is painted (an edit or a drag snaps),
   `ViewerScroll` eases the list's offset (an edit's follow snaps; the wheel takes over mid-way),
   and the text scrolls sideways to keep the caret `glide::MARGIN` from either edge. The core is
-  told where an eased scroll ends, never where it is on the way. Reduce Motion or `editor` off: at
+  told where an eased scroll ends, never where it is on the way. Reduce Motion: at
   once. `counts.editor_frames`: none at rest.
   State: `cursor` (head) and `selection` (`[anchor, head]`, only when not empty), byte offsets.
-- **Editing** (`editor`, row 3): `model/editing.rs` keeps a `Doc` per file, by its real path
+- **Editing** (row 3): `model/editing.rs` keeps a `Doc` per file, by its real path
   (`ViewerText`'s `file`, the shell's `canonicalize`: a link and its target are one), shared by
   every viewer pane on it (buffer, undo, the run being typed, the disk stamps, the conflict). Each
   pane keeps its own caret, selection and view; an edit in one shifts the others' carets
@@ -122,8 +122,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     diff opens the diff view (file against `HEAD`), not a three-way merge.
   - Unsaved (dirty, or a displaced write not yet answered): closing its last pane, quitting, Done
     and a workspace's × ask (one row a file; closing one of two panes on it asks nothing); a tab's close keeps it, focuses it and says why; a
-    client's close of it is refused (`CLOSES_ALONE`); `editor` turned off keeps it. ⌃G: a notice,
-    no editor (two writers on one file).
+    client's close of it is refused (`CLOSES_ALONE`).
   - A displaced write that is not text (binary, too large) is swapped back and comes back as
     `Changed`; a save's stamp is the written file's own (`fstat`), so a write after it is read.
   - Deferred: a three-way merge.

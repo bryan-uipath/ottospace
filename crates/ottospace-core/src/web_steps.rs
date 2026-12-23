@@ -1,0 +1,327 @@
+//! `web_steps`: a task's list of steps on its web page, run in order in one call. What a step may
+//! say, how many, and which node its target names; the shell runs them (`docs/ai/web-agent-tools.md`).
+
+use serde::Deserialize;
+
+use crate::agent_mode::AppUse;
+use crate::ax::Node;
+
+/// The most steps in one call, and of them pictures.
+pub const MOST: usize = 20;
+pub const PICTURES_MOST: usize = 5;
+/// How long the whole list may take: unless named, and at most.
+pub const TIME_MS: u64 = 30_000;
+pub const TIME_MOST_MS: u64 = 60_000;
+/// How long a step waits for its target unless it names another time.
+pub const STEP_MS: u64 = 5_000;
+/// The most nodes a `read` keeps, and the page's tree at a failure.
+pub const READ_NODES: usize = 500;
+pub const FAILED_NODES: usize = 200;
+/// How deep a target may nest: itself, and each `within`.
+pub const NESTED_MOST: usize = 4;
+/// The most nodes named when a target is more than one.
+pub const NAMED_MOST: usize = 5;
+
+/// One step, by its `do`. e.g. `{"do":"click","target":{"role":"menuitem","name":"Debug"}}`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    Click {
+        target: Target,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    /// `replace`: what the field holds goes first.
+    Type {
+        target: Target,
+        text: String,
+        #[serde(default)]
+        replace: bool,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    Key {
+        key: String,
+    },
+    /// Until the target shows; `gone`, until none does.
+    Wait {
+        target: Target,
+        #[serde(default)]
+        gone: bool,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    /// The target's subtree; none, the page's.
+    Read {
+        #[serde(default)]
+        target: Option<Target>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    /// A picture of the page.
+    Snapshot,
+    /// The page's requests, as `web_network` lists them.
+    Requests {
+        #[serde(default)]
+        pattern: Option<String>,
+    },
+}
+
+/// The node a step is on, looked for as it runs: by `ref`, or by `role` and `name` (a part of it,
+/// any case; `exact`, all of it), under a node `within` names.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    #[serde(default, rename = "ref")]
+    pub reference: Option<u64>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub within: Option<Box<Target>>,
+}
+
+impl Step {
+    /// Its word, as a call names it.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Step::Click { .. } => "click",
+            Step::Type { .. } => "type",
+            Step::Key { .. } => "key",
+            Step::Wait { .. } => "wait",
+            Step::Read { .. } => "read",
+            Step::Snapshot => "snapshot",
+            Step::Requests { .. } => "requests",
+        }
+    }
+
+    /// The single tool's use it is: the same grant, the same row in the task's conversation.
+    pub fn used(&self) -> AppUse {
+        match self {
+            Step::Click { .. } => AppUse::Click,
+            Step::Type { .. } => AppUse::Type,
+            Step::Key { .. } => AppUse::Key,
+            Step::Wait { .. } => AppUse::Wait,
+            Step::Read { .. } => AppUse::Read,
+            Step::Snapshot => AppUse::Look,
+            Step::Requests { .. } => AppUse::Network,
+        }
+    }
+
+    pub fn target(&self) -> Option<&Target> {
+        match self {
+            Step::Click { target, .. } | Step::Type { target, .. } | Step::Wait { target, .. } => Some(target),
+            Step::Read { target, .. } => target.as_ref(),
+            Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => None,
+        }
+    }
+
+    /// How long it waits for its target.
+    pub fn waits_ms(&self) -> u64 {
+        match self {
+            Step::Click { timeout_ms, .. }
+            | Step::Type { timeout_ms, .. }
+            | Step::Wait { timeout_ms, .. }
+            | Step::Read { timeout_ms, .. } => timeout_ms.unwrap_or(STEP_MS),
+            Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => STEP_MS,
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        self.target().map_or(Ok(()), |target| target.check(NESTED_MOST))?;
+        match self {
+            Step::Type { text, .. } => crate::ax_web::typed(text),
+            Step::Key { key } if crate::ax_web::key(key).is_none() => Err(crate::ax_web::no_key(key)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What is wrong with `steps` before any runs, by the step's number (the first is 1).
+pub fn check(steps: &[Step]) -> Result<(), String> {
+    if steps.is_empty() || steps.len() > MOST {
+        return Err(format!("1 to {MOST} steps at once, not {}", steps.len()));
+    }
+    if steps.iter().filter(|step| **step == Step::Snapshot).count() > PICTURES_MOST {
+        return Err(format!("at most {PICTURES_MOST} snapshots at once"));
+    }
+    for (at, step) in steps.iter().enumerate() {
+        step.check().map_err(|why| format!("step {} ({}): {why}", at + 1, step.word()))?;
+    }
+    Ok(())
+}
+
+impl Target {
+    /// `most`: how deep it may still nest.
+    fn check(&self, most: usize) -> Result<(), String> {
+        let named = self.role.is_some() || self.name.is_some();
+        let empty = |text: &Option<String>| text.as_ref().is_some_and(|text| text.trim().is_empty());
+        match () {
+            _ if most == 0 => Err(format!("within: at most {} deep", NESTED_MOST - 1)),
+            _ if empty(&self.role) || empty(&self.name) => Err("an empty role or name".into()),
+            _ if self.reference.is_some() && (named || self.within.is_some()) => {
+                Err("a target by ref takes no role, name or within".into())
+            }
+            _ if self.reference.is_none() && !named => Err("a target needs a role, a name or a ref".into()),
+            _ if self.exact && self.name.is_none() => Err("exact is of a name".into()),
+            _ => self.within.as_ref().map_or(Ok(()), |within| within.check(most - 1)),
+        }
+    }
+
+    /// Whether `node` itself is one it names, wherever it is. `root`: the page itself, whose name is
+    /// its title: only by its role or ref, as a title often says what a button does.
+    fn names(&self, node: &Node, root: bool) -> bool {
+        if let Some(reference) = self.reference {
+            return node.reference == Some(reference);
+        }
+        if root && self.role.is_none() {
+            return false;
+        }
+        let role = self.role.as_ref().is_none_or(|role| node.role.eq_ignore_ascii_case(role));
+        role && self.name.as_ref().is_none_or(|name| {
+            let title = node.title.as_deref().unwrap_or_default();
+            if self.exact { title == name } else { crate::ax::folded(title).contains(&crate::ax::folded(name)) }
+        })
+    }
+
+    /// Whether the last of `path` (the page's root first) is one, under what `within` names. Up the
+    /// path once: the nearest that fits leaves the most above it for the next `within`.
+    fn fits(&self, path: &[&Node]) -> bool {
+        let Some((node, above)) = path.split_last() else { return false };
+        if !self.names(node, above.is_empty()) {
+            return false;
+        }
+        let mut wanted = self.within.as_deref();
+        for (at, node) in above.iter().enumerate().rev() {
+            match wanted {
+                Some(target) if target.names(node, at == 0) => wanted = target.within.as_deref(),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        wanted.is_none()
+    }
+}
+
+/// The nodes of the page `target` names, in reading order.
+pub fn find<'a>(root: &'a Node, target: &Target) -> Vec<&'a Node> {
+    fn walk<'a>(path: &mut Vec<&'a Node>, target: &Target, out: &mut Vec<&'a Node>) {
+        let Some(node) = path.last().copied() else { return };
+        if target.fits(path) {
+            out.push(node);
+        }
+        for child in &node.children {
+            path.push(child);
+            walk(path, target, out);
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut vec![root], target, &mut out);
+    out
+}
+
+/// The one node a step is on, or why it cannot be yet: none, or more than one (never guessed at).
+pub fn one<'a>(root: &'a Node, target: &Target) -> Result<&'a Node, String> {
+    match find(root, target).as_slice() {
+        [] => Err("no node fits its target".into()),
+        [node] => Ok(node),
+        many => Err(format!(
+            "{} nodes fit its target (`captured.matches`): name one by role, exact, within or ref",
+            many.len()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(role: &str, title: &str, reference: u64, children: Vec<Node>) -> Node {
+        Node { role: role.into(), title: Some(title.into()), reference: Some(reference), children, ..Node::default() }
+    }
+
+    /// A made-up page: a toolbar's Debug button before a menu's Debug and Debug step.
+    fn page() -> Node {
+        let bar = node("toolbar", "Main", 2, vec![node("button", "Debug", 3, vec![])]);
+        let items = vec![node("menuitem", "Debug", 5, vec![]), node("menuitem", "Debug step", 6, vec![])];
+        let dialogs = |title, at| node("dialog", title, at, vec![node("button", "Cancel", at + 1, vec![])]);
+        let menu = node("menu", "Run", 4, items);
+        node("RootWebArea", "Debug - made-up", 1, vec![bar, menu, dialogs("First", 7), dialogs("Second", 9)])
+    }
+
+    fn step(json: &str) -> Step {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn refs(json: &str) -> Vec<u64> {
+        let target: Target = serde_json::from_str(json).unwrap();
+        target.check(NESTED_MOST).unwrap();
+        find(&page(), &target).iter().filter_map(|node| node.reference).collect()
+    }
+
+    #[test]
+    fn a_target_is_found_by_role_and_name_within_a_parent() {
+        assert_eq!(refs(r#"{"name":"debug"}"#), [3, 5, 6], "a part, any case; never the page's title");
+        assert_eq!(refs(r#"{"role":"menuitem","name":"Debug"}"#), [5, 6]);
+        assert_eq!(refs(r#"{"role":"MenuItem","name":"Debug","exact":true}"#), [5]);
+        assert_eq!(refs(r#"{"name":"debug","exact":true}"#), [] as [u64; 0], "exact: as written");
+        assert_eq!(refs(r#"{"role":"button","name":"Cancel"}"#), [8, 10]);
+        assert_eq!(refs(r#"{"role":"button","within":{"role":"dialog","name":"Second"}}"#), [10]);
+        // A node is not within itself, and a within may have its own.
+        assert_eq!(refs(r#"{"role":"dialog","within":{"role":"dialog"}}"#), [] as [u64; 0]);
+        let deep = r#"{"name":"Cancel","within":{"name":"First","within":{"role":"rootwebarea"}}}"#;
+        assert_eq!(refs(deep), [8]);
+        assert_eq!(refs(r#"{"ref":4}"#), [4]);
+    }
+
+    #[test]
+    fn a_step_never_guesses_between_two_nodes() {
+        let page = page();
+        let target = |json: &str| serde_json::from_str::<Target>(json).unwrap();
+        assert_eq!(one(&page, &target(r#"{"role":"menu"}"#)).map(|node| node.reference), Ok(Some(4)));
+        assert!(one(&page, &target(r#"{"name":"Cancel"}"#)).is_err_and(|why| why.starts_with("2 nodes fit")));
+        assert!(one(&page, &target(r#"{"name":"Nowhere"}"#)).is_err_and(|why| why.starts_with("no node")));
+    }
+
+    #[test]
+    fn a_list_is_checked_whole_before_any_step_runs() {
+        let click = step(r#"{"do":"click","target":{"name":"Run"}}"#);
+        assert_eq!(check(&[click.clone(), step(r#"{"do":"snapshot"}"#), step(r#"{"do":"read"}"#)]), Ok(()));
+        assert!(check(&[]).is_err());
+        assert!(check(&vec![click.clone(); MOST]).is_ok());
+        assert!(check(&vec![click.clone(); MOST + 1]).is_err());
+        assert!(check(&vec![Step::Snapshot; PICTURES_MOST + 1]).is_err());
+        for (bad, why) in [
+            (r#"{"do":"click","target":{}}"#, "needs a role"),
+            (r#"{"do":"click","target":{"name":" "}}"#, "empty"),
+            (r#"{"do":"click","target":{"ref":3,"name":"Run"}}"#, "by ref"),
+            (r#"{"do":"wait","target":{"role":"dialog","exact":true}}"#, "exact"),
+            (r#"{"do":"wait","target":{"role":"dialog","within":{}}}"#, "needs a role"),
+            (
+                r#"{"do":"wait","target":{"role":"a","within":{"role":"b","within":{"role":"c","within":{"role":"d","within":{"role":"e"}}}}}}"#,
+                "at most 3 deep",
+            ),
+            (r#"{"do":"key","key":"q"}"#, "no key"),
+        ] {
+            let refused = check(&[click.clone(), step(bad)]).unwrap_err();
+            assert!(refused.starts_with("step 2 (") && refused.contains(why), "{bad}: {refused}");
+        }
+        let long = Step::Type {
+            target: Target { reference: Some(3), ..Target::default() },
+            text: "a".repeat(crate::ax_web::MAX_TYPED + 1),
+            replace: false,
+            timeout_ms: None,
+        };
+        assert!(check(&[long]).is_err());
+        // A word no step takes is an error, not dropped.
+        for bad in
+            [r#"{"do":"click","target":{"text":"Run"}}"#, r#"{"do":"eval"}"#, r#"{"do":"key","key":"tab","x":1}"#]
+        {
+            assert!(serde_json::from_str::<Step>(bad).is_err(), "{bad}");
+        }
+    }
+}

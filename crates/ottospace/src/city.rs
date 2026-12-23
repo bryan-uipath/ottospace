@@ -312,7 +312,7 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
         let one = places.next()?.id.clone();
         places.next().is_none().then_some(one)
     });
-    at.or_else(|| near.iter().find_map(|path| plan.places.iter().find(|place| place.id == *path)).map(|p| p.id.clone()))
+    at.or_else(|| near.iter().find(|path| plan.index(path).is_some()).cloned())
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
@@ -1487,7 +1487,7 @@ fn make(
     // The agents' places, by the box drawn for each (a closed one stands for its files): their
     // beams and glowing roofs, standing (none while the city rises).
     let block = |id: &str| {
-        let place = plan.places.iter().position(|place| place.id == id)?;
+        let place = plan.index(id)?;
         let mut i = scene.blocks.iter().position(|block| block.place == Some(place))?;
         while !scene.is_shown(i) {
             i = tree.parent(i)?;
@@ -2622,19 +2622,19 @@ impl Workspace {
         }
     }
 
-    /// The camera a place's picture shows, and where it is: for the ground under the pointer.
-    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
+    /// The camera a place's picture shows, where it is, and its fit: for the ground under the pointer.
+    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
         self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
     }
 
     /// `city_camera`, seen from `view`.
-    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
         let b = place.bounds;
         let aspect = f32::from(b.size.width) / f32::from(b.size.height);
-        Some((fit.camera(view, aspect), b, fit.target))
+        Some((fit.camera(view, aspect), b, fit))
     }
 
     /// The point of the plan under `p` (window points), as the camera now sees it.
@@ -2915,21 +2915,21 @@ impl Workspace {
     /// A pan by `by` (points) from `from`: across, the ground under the pointer follows it; up and
     /// down, the picture slides as far (`View::lift`), the perspective kept.
     fn city_pan(&self, floor: Floor, at: At, from: Point<Pixels>, by: Point<Pixels>) -> Option<CameraStep> {
-        let (_, bounds, _) = self.city_camera(floor, at)?;
+        let (_, bounds, fit) = self.city_camera(floor, at)?;
         let up = -f32::from(by.y) / f32::from(bounds.size.height);
         let across = point(by.x, px(0.));
         let a = self.city_ground(floor, at, from);
         let b = self.city_ground(floor, at, from + across);
         let [dx, dz] = a.zip(b).map_or([0., 0.], |(a, b)| [a[0] - b[0], a[1] - b[1]]);
-        Some(CameraStep::Pan { dx, dz, up })
+        Some(CameraStep::Pan { dx, dz, up, lower: fit.lower })
     }
 
     /// The point a zoom in keeps where it is: under `position`, in plan units from the city's middle;
     /// above the horizon (a low pitch), the point looked at (the view's pan, kept).
     fn city_about(&self, floor: Floor, at: At, position: Point<Pixels>) -> Option<[f32; 2]> {
-        let (_, _, target) = self.city_camera(floor, at)?;
+        let (_, _, fit) = self.city_camera(floor, at)?;
         let Some(p) = self.city_ground(floor, at, position) else { return Some(self.model.city_view(at).pan) };
-        Some([p[0] - target[0], p[1] - target[2]])
+        Some([p[0] - fit.target[0], p[1] - fit.target[2]])
     }
 
     /// A step of the wheel or a pinch: moving until the steps stop, then drawn once more, full size
@@ -4011,7 +4011,7 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.places.iter().position(|place| place.id == id)?;
+    let at = made.plan.index(id)?;
     made.scene.blocks.iter().position(|block| block.place == Some(at))
 }
 

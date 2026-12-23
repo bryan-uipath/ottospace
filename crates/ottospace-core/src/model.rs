@@ -73,9 +73,9 @@ pub enum Kind {
     /// A checkout's change from its base, as a list (`review`): its rows are the model's
     /// `reviews`, by pane.
     Review { root: String },
-    /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
-    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
-    /// never in the state (it may carry a token): `{"type":"web"}`.
+    /// A web page (`web_panes`), drawn by Chromium. Never made from an action's kind: only the
+    /// user's ⌘-click on a link. Its URL is never in the state (it may carry a token):
+    /// `{"type":"web"}`.
     Web {
         #[serde(skip_serializing)]
         url: String,
@@ -259,6 +259,8 @@ pub struct Confirm {
     /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
     /// terminals in `running` end with it.
     pub done: Option<TaskId>,
+    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it.
+    pub review: Option<pr_post::Submission>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -318,10 +320,12 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
+            _ if self.review.is_some() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
         let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
             true => (Look::Destroys, &["⌘", "↵"]),
+            false if self.deliberate() => (Look::Primary, &["⌘", "↵"]),
             false => (Look::Primary, &["↵"]),
         };
         [
@@ -356,12 +360,20 @@ impl Confirm {
         if self.routine.is_some() {
             return "Delete this routine?".into();
         }
+        if let Some(review) = &self.review {
+            return format!("Submit review to PR #{}?", review.of.number);
+        }
         "Quit ottospace?".into()
     }
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
     pub fn destroys(&self) -> bool {
         self.delete.is_some() || !self.delete_all.is_empty() || self.discard.is_some() || self.routine.is_some()
+    }
+
+    /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
+    pub fn deliberate(&self) -> bool {
+        self.destroys() || self.review.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -1492,6 +1504,17 @@ pub enum Action {
         id: TaskId,
         text: String,
     },
+    /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
+    LayoutSaved {
+        on: bool,
+    },
+    /// Task `task`'s agent answers `comment` in its thread (`comment_reply`, checked by
+    /// `Model::comment_unanswerable`). Only a client's, with the task's pass.
+    CommentReply {
+        task: TaskId,
+        comment: u32,
+        text: String,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -2330,7 +2353,7 @@ pub enum Action {
     },
     /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
-    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    /// The shell's answer to a client's `open_file` of an `.html` file, while Chromium runs.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
@@ -2361,7 +2384,7 @@ pub enum Action {
         path: String,
         read: crate::viewer::Read,
     },
-    /// The text of the file viewer `pane` shows, as read (`editor`): its buffer, the caret kept
+    /// The text of the file viewer `pane` shows, as read: its buffer, the caret kept
     /// within it. Never in the state. The shell's alone.
     ViewerText {
         pane: PaneId,
@@ -2372,7 +2395,7 @@ pub enum Action {
         /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
         stamp: crate::caret::Stamp,
     },
-    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// Text into the focused editable viewer at `at` (ms): typed, the input method's,
     /// or pasted. The user's alone.
     ViewerInput {
         input: crate::caret::Input,
@@ -2384,6 +2407,13 @@ pub enum Action {
         file: String,
         save: u64,
         saved: crate::caret::Saved,
+    },
+    /// File `file`'s unsaved text as a run that ended without a quit left it, its changes made on
+    /// the file as `stamp` says. Sent after its `ViewerText`. The shell's alone.
+    ViewerRecovered {
+        file: String,
+        text: std::sync::Arc<str>,
+        stamp: crate::caret::Stamp,
     },
     /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
     ViewerConflict {
@@ -2402,7 +2432,7 @@ pub enum Action {
         thread: u32,
         act: threads::ThreadAct,
     },
-    /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
+    /// The pointer over viewer `pane`: pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
     ViewerPoint {
         pane: PaneId,
@@ -2499,12 +2529,42 @@ pub enum Action {
         rows: [u32; 2],
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
+        /// Those as a pull request's, at its commit (`pr_threads::spot`).
+        on: Option<crate::pr_threads::Lines>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
     DiffCommentsAnchored {
         pane: PaneId,
         moved: Vec<diff_comments::Anchored>,
+    },
+    /// A pull request's review threads, as gh gave them (`pr_threads`). The shell's alone.
+    SetPrThreads {
+        of: pr_comments::Of,
+        threads: Vec<crate::pr_threads::Thread>,
+        /// The user opened it.
+        mine: bool,
+    },
+    /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
+    PrThreadsPlaced {
+        pane: PaneId,
+        placed: Vec<pr_comments::Placed>,
+    },
+    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote for a pull request
+    /// as one review. Only the user's.
+    ReviewSubmit,
+    /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
+    ReviewDiscard,
+    /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
+    ThreadResolved {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
+        turns: Result<bool, String>,
+    },
+    /// What came of `Effect::ReviewPost`. The shell's alone.
+    ReviewPosted {
+        outcome: pr_post::Outcome,
     },
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
@@ -2531,8 +2591,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit: the user's editor on the viewer's file (default: the focused pane's), in a
-    /// terminal beside it.
+    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
+    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },
@@ -3286,7 +3346,7 @@ pub enum Action {
         scope: crate::skills::Scope,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
-    /// shell's answer to their ▤, in a build that draws pages).
+    /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
         page: web::Page,
     },
@@ -4238,6 +4298,8 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -4592,6 +4654,7 @@ impl Action {
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
             | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
@@ -4614,6 +4677,12 @@ impl Action {
             | Action::ChangesPr { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
+            | Action::SetPrThreads { .. }
+            | Action::PrThreadsPlaced { .. }
+            | Action::ReviewSubmit
+            | Action::ReviewDiscard
+            | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -4721,6 +4790,7 @@ impl Action {
             | Action::AskRouted { .. }
             | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
@@ -4731,12 +4801,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::ViewerText { .. }
-            | Action::ViewerPoint { .. }
-            | Action::ViewerInput { .. }
-            | Action::ViewerSaved { .. }
-            | Action::ViewerConflict { .. }
-            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4778,6 +4842,10 @@ impl Action {
             | Action::CommentEnd
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
+            | Action::SetPrThreads { .. }
+            | Action::PrThreadsPlaced { .. }
+            | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -4830,6 +4898,13 @@ impl Action {
             | Action::ProfileRulesStep { .. }
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -5069,6 +5144,8 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5485,6 +5562,11 @@ pub enum Effect {
     CopyText {
         text: String,
     },
+    /// Vim's `y` in viewer `pane`: `text` on the clipboard, told as ⌘C's is.
+    Yanked {
+        pane: PaneId,
+        text: String,
+    },
     /// Type the paths the user dropped on terminal `pane` (`Action::PaneDrop`), as a paste: bracketed
     /// when its program asked.
     TypeDrop {
@@ -5690,6 +5772,18 @@ pub enum Effect {
     CommentsAnchor {
         pane: PaneId,
     },
+    /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
+    /// `left`: ours GitHub may hold from before, settled first.
+    ReviewPost {
+        submission: pr_post::Submission,
+        left: Option<pr_post::Left>,
+    },
+    /// Resolve `thread` of `of` on GitHub, or reopen it: `Action::ThreadResolved`.
+    ThreadResolve {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
+    },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
         url: String,
@@ -5758,12 +5852,16 @@ pub enum Effect {
         path: String,
         sets: Vec<(crate::front::Field, Option<String>)>,
     },
+    /// Diff view `pane`'s change read again, its line at the top kept there (`gw`).
+    DiffAgain {
+        pane: PaneId,
+    },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
         pane: PaneId,
     },
-    /// Write `text` to file `file` (a real path; `editor`, the user's ⌘S), as save `save` (an id
+    /// Write `text` to file `file` (a real path; the user's ⌘S), as save `save` (an id
     /// of its own): only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`,
     /// "Writing safely"); then `ViewerSaved`.
     SaveFile {
@@ -6356,6 +6454,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+pub mod kept_comments;
 mod later_start;
 pub mod local_access;
 mod memory;
@@ -6368,6 +6467,8 @@ pub mod personas;
 mod pick;
 pub mod pickers;
 mod place_box;
+pub mod pr_comments;
+pub mod pr_post;
 mod profile_rules;
 pub mod quick;
 pub mod quick_look;
@@ -6380,6 +6481,7 @@ pub mod threads;
 mod transcribe;
 mod viewer;
 mod vim_edit;
+mod vim_repeat;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7025,6 +7127,9 @@ pub struct Model {
     /// False after Start Fresh: no change is told to the shell.
     #[serde(skip)]
     pub(crate) layout_kept: bool,
+    /// The shell writes that file (`Action::LayoutSaved`).
+    #[serde(skip)]
+    pub(crate) layout_saved: bool,
     /// The meeting timeline. Not in the state: its text is other people's (`calendar_snapshot`).
     #[serde(skip)]
     pub calendar: Calendar,
@@ -7091,13 +7196,21 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each file's text the shell read and what editing it keeps, by its real path (`editor`,
-    /// `Viewer::file`), shared by every viewer on it: never in the state.
+    /// Each file's text the shell read and what editing it keeps, by its real path
+    /// (`Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
     /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
     #[serde(skip)]
     pub(crate) vim: bool,
+    /// Lines numbered from the caret's (`editor.relative_numbers`).
+    #[serde(skip)]
+    pub(crate) relative_numbers: bool,
+    /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
+    #[serde(skip)]
+    pub(crate) ignore_whitespace: bool,
+    #[serde(skip)]
+    pub(crate) whitespace_turned: Option<bool>,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7105,6 +7218,26 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
+    #[serde(skip)]
+    pub(crate) register: crate::vim_op::Register,
+    /// Vim's `.`, one for every viewer. Never in the state.
+    #[serde(skip)]
+    pub(crate) repeat: Option<vim_repeat::Repeat>,
+    /// The threads of each pull request a viewer shows, as last read. Other people's text: never
+    /// in the state.
+    #[serde(skip)]
+    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>, bool)>,
+    /// The user's answers to them, not posted.
+    #[serde(skip)]
+    pub(crate) pr_replies: Vec<pr_post::Reply>,
+    /// The review on its way to GitHub.
+    pub posting: Option<pr_post::Submission>,
+    /// GitHub's ids of the threads on their way to resolved, or reopened.
+    #[serde(skip)]
+    pub(crate) resolving: Vec<String>,
+    #[serde(skip)]
+    pub(crate) review_left: Vec<pr_post::Left>,
     #[serde(skip)]
     pub(crate) comment_quote: Option<diff_comments::Quote>,
     /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
@@ -7426,6 +7559,7 @@ impl Default for Model {
             next_tab: 0,
             layout_seen: None,
             layout_kept: true,
+            layout_saved: false,
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
@@ -7453,9 +7587,19 @@ impl Default for Model {
             viewers: Default::default(),
             buffers: Default::default(),
             vim: false,
+            relative_numbers: false,
+            ignore_whitespace: false,
+            whitespace_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
+            pr_threads: Vec::new(),
+            pr_replies: Vec::new(),
+            posting: None,
+            resolving: Vec::new(),
+            review_left: Vec::new(),
             next_comment: 0,
+            register: Default::default(),
+            repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),
             explorers: Default::default(),
@@ -7644,6 +7788,8 @@ impl Model {
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+            Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -7741,7 +7887,9 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
-            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                Some(editing::SHELLS_ALONE)
+            }
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
                 if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
@@ -8138,9 +8286,16 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                Some(pr_comments::SHELLS_ALONE)
+            }
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
+            Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                Some(pr_post::SHELLS_ALONE)
+            }
+            Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -8247,6 +8402,9 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.dismiss.is_some()) =>
             {
                 Some(agents::USERS_ALONE)
+            }
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.review.is_some()) => {
+                Some(pr_post::USERS_ALONE)
             }
             // "Done, and close its workspace?" too: Done is theirs.
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.done.is_some()) => {
@@ -8815,6 +8973,8 @@ impl Model {
         self.settle_task_name();
         self.settle_web_address();
         self.settle_opened_behind();
+        self.settle_pr_threads();
+        self.settle_pr_replies();
         self.settle_diff_comments();
         self.settle_threads();
         self.settle_reorder();
@@ -8838,6 +8998,7 @@ impl Model {
         self.settle_recordings(&mut effects);
         self.settle_local(&mut effects);
         self.settle_page_uses(&mut effects);
+        self.count_stops(&effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -8945,7 +9106,7 @@ impl Model {
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
-            || (renaming
+            || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
@@ -9203,8 +9364,11 @@ impl Model {
             _ if matches!(action, Action::ComposeSubmit { .. }) => {
                 let boxed = std::mem::take(&mut self.compose_comments);
                 let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
+                let newest = |m: &Self| m.tasks.all().map(|task| task.id).max();
+                let was = newest(self);
                 self.act(action, &mut effects);
-                self.comments_boxed(boxed, &line);
+                let filed = newest(self).filter(|id| Some(*id) > was);
+                self.comments_boxed(boxed, &line, filed);
             }
             _ => self.act(action, &mut effects),
         }
@@ -9284,6 +9448,9 @@ impl Model {
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
+        // "Submit review?" goes once it would post anything else than it shows.
+        let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
+        let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -9304,6 +9471,7 @@ impl Model {
                 None if confirm.discard.is_some() => discardable,
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
+                None if confirm.review.is_some() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -9584,6 +9752,8 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::LayoutSaved { on } => self.layout_saved = on,
+            Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -11121,6 +11291,11 @@ impl Model {
                     effects.push(Effect::TrashRoutine { file });
                 }
             }
+            // Yes to "Submit review?".
+            Action::QuitConfirm if let Some(review) = self.confirm.as_ref().and_then(|c| c.review.clone()) => {
+                self.confirm = None;
+                self.review_post(review, effects);
+            }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
                 let paths = self.confirm.take().map(|c| c.delete_all).unwrap_or_default();
@@ -11226,12 +11401,13 @@ impl Model {
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
                 // Its rows came first (`ViewerRead`): its comments found again in the text itself.
-                if !self.viewer_comments(pane).is_empty() {
+                if self.anchors(pane) {
                     effects.push(Effect::CommentsAnchor { pane });
                 }
             }
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
@@ -11239,7 +11415,7 @@ impl Model {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.
                 let view = self.viewers.get(&pane);
-                if view.is_some_and(crate::viewer::Viewer::selectable) && !self.viewer_comments(pane).is_empty() {
+                if view.is_some_and(crate::viewer::Viewer::selectable) && self.anchors(pane) {
                     effects.push(Effect::CommentsAnchor { pane });
                 } else if view.is_some_and(|view| view.rows() == 0) {
                     self.comments_emptied(pane);
@@ -11265,8 +11441,18 @@ impl Model {
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
+            Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
+                self.comment_quote(pane, rows, quote, lines, on)
+            }
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
+            Action::SetPrThreads { of, threads, mine } => self.set_pr_threads(of, threads, mine, effects),
+            Action::ReviewSubmit => self.review_submit(effects),
+            Action::ReviewDiscard => self.review_discard(),
+            Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
+            Action::ThreadResolved { of, thread, resolved, turns } => {
+                self.thread_resolved(of, thread, resolved, turns, effects)
+            }
+            Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
@@ -12047,7 +12233,6 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
-        let editor = self.features.on(Feature::Editor);
         self.features = features;
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -12059,9 +12244,6 @@ impl Model {
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
-        }
-        if !editor && self.features.on(Feature::Editor) {
-            self.editor_on(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
@@ -14463,8 +14645,8 @@ impl Model {
                 tab.space = home;
             }
         }
+        let mut renamed = unbound.clone();
         for (from, to) in unbound {
-            Self::rename_comments(&mut self.diff_comments, &from, &to);
             Self::rename_space(&mut self.spaces, &from, to);
         }
         self.unlinked.retain(|(id, ..)| tasks.get(*id).is_some());
@@ -14482,7 +14664,7 @@ impl Model {
                 && self.tabs.iter().any(|tab| tab.space == Owner::Task { id })
             {
                 self.workbooks.bind(book, Some(id));
-                Self::rename_comments(&mut self.diff_comments, &home, &Owner::Task { id });
+                renamed.push((home.clone(), Owner::Task { id }));
                 Self::rename_space(&mut self.spaces, &home, Owner::Task { id });
             }
         }
@@ -14497,6 +14679,7 @@ impl Model {
         if self.talk.as_ref().is_some_and(|talk| !live(&talk.task)) {
             self.talk = None;
         }
+        renamed.iter().for_each(|(from, to)| self.rename_comments(from, to));
     }
 
     /// Adds a task, filed at the time of the last `Tick`, if there was one.
@@ -14644,7 +14827,7 @@ impl Model {
                     tab.space = to.clone();
                 }
                 self.workbooks.bind(book, Some(id));
-                Self::rename_comments(&mut self.diff_comments, &from, &to);
+                self.rename_comments(&from, &to);
                 Self::rename_space(&mut self.spaces, &from, to);
                 self.regroup();
             }
@@ -14668,10 +14851,12 @@ impl Model {
     }
 
     /// A workspace renamed in place (`rename_space`): its comments go with it.
-    fn rename_comments(comments: &mut [diff_comments::DiffComment], from: &Owner, to: &Owner) {
-        for comment in comments.iter_mut().filter(|c| c.space == *from) {
-            comment.space = to.clone();
-        }
+    fn rename_comments(&mut self, from: &Owner, to: &Owner) {
+        let going = self.posting.iter_mut().chain(self.review_left.iter_mut().map(|left| &mut left.submission));
+        let replies = self.pr_replies.iter_mut().chain(going.flat_map(|going| &mut going.replies));
+        let own = self.diff_comments.iter_mut().map(|c| &mut c.space).chain(replies.map(|reply| &mut reply.space));
+        own.filter(|space| *space == from).for_each(|space| *space = to.clone());
+        self.comments_discarded.iter_mut().for_each(|gone| gone.rename(from, to));
     }
 
     /// What is remembered of joined tasks is of spaces there are: again once the row is settled,
@@ -16102,6 +16287,8 @@ impl Model {
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
+            self.relative_numbers = started.editor.relative_numbers;
+            self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16137,6 +16324,8 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
+        self.relative_numbers = settings.editor.relative_numbers;
+        self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -17256,6 +17445,8 @@ mod tests {
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
+        Action::CommentReply { .. },
+        Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -17406,6 +17597,7 @@ mod tests {
         Action::ViewerPoint { .. },
         Action::ViewerInput { .. },
         Action::ViewerSaved { .. },
+        Action::ViewerRecovered { .. },
         Action::ViewerConflict { .. },
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
@@ -17427,6 +17619,12 @@ mod tests {
         Action::ChangesPr { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
+        Action::SetPrThreads { .. },
+        Action::PrThreadsPlaced { .. },
+        Action::ReviewSubmit,
+        Action::ReviewDiscard,
+        Action::ReviewPosted { .. },
+        Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
@@ -17919,6 +18117,8 @@ mod tests {
                 at: 1,
             },
             Action::AgentMemory { id: 1, text: String::new() },
+            Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -18094,6 +18294,7 @@ mod tests {
                 save: 0,
                 saved: crate::caret::Saved::Written { stamp: None },
             },
+            Action::ViewerRecovered { file: "/w/a.rs".into(), text: "y".into(), stamp: None },
             Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
@@ -18113,8 +18314,23 @@ mod tests {
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
             Action::ChangesPr { number: None },
-            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
+            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
+            Action::SetPrThreads {
+                of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
+                threads: Vec::new(),
+                mine: true,
+            },
+            Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
+            Action::ReviewSubmit,
+            Action::ReviewDiscard,
+            Action::ThreadResolved {
+                of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
+                thread: text(),
+                resolved: true,
+                turns: Ok(true),
+            },
+            Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
@@ -18237,7 +18453,9 @@ mod tests {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
+                    cores: Vec::new(),
                     memory: 1,
+                    ram: None,
                     disk: None,
                     on_battery: false,
                     jobs: 0,
@@ -19225,7 +19443,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {
@@ -19303,16 +19523,25 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                        Some(pr_comments::SHELLS_ALONE)
+                    }
                     Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
+                    Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
@@ -29938,7 +30167,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {
@@ -30016,16 +30247,25 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                        Some(pr_comments::SHELLS_ALONE)
+                    }
                     Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
+                    Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo

@@ -24,10 +24,8 @@ Accessibility and Screen Recording once (see [Permissions](reference.md#requirem
 
 ```sh
 osi install main      # the latest build of main
-osi install main --lite  # the build without web panes: the bare binary as the command
 osi install pr 30     # the build of a pull request. Needs gh, signed in. Without a build it
-                      # adds the label pr-build-web (pr-build with --lite), which asks for
-                      # one. Waits for a build that is requested, queued or running
+                      # adds the label pr-build-web, which asks for one. Waits for a build that is requested, queued or running
                       # (--no-wait: say its state and stop)
 osi list              # builds you can install: main, and each open pull request with its state
 osi install stable    # the latest release; osi install v0.1.0 for one release
@@ -45,7 +43,7 @@ osi self-update       # replace osi with the one on main
   compromised release: whoever can replace the build can replace its checksum.
 - `install.sh` and `osi self-update` fetch `osi` from `main` over HTTPS with no checksum at all.
   You trust this repository and GitHub, as with any `curl | sh`.
-- The new binary replaces the old one by rename. A running ottospace keeps the build it started
+- The new app replaces the old one by rename. A running ottospace keeps the build it started
   with: quit it (`ottospace ctl '{"cmd":"quit"}'` puts hosted windows back; terminal panes and
   what runs in them close) and start it again. osi says so when the app is running: the app
   records its pid and program in `~/.ottospace/running`. `ottospace ctl` and other subcommands
@@ -73,19 +71,18 @@ with one self-signed certificate, not a Developer ID, and not notarized: grant b
 builds keep them. A pull request build is signed ad hoc, a new identity each time. The command, run
 from a terminal, uses the terminal's grants instead. A zip downloaded in a browser gets a quarantine flag and
 Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. `osi` will not
-replace an `ottospace.app` it did not install (one from `scripts/bundle.sh`, say) without
+replace an `ottospace.app` it did not install (one you built, say) without
 `--force`.
 
 By hand: download [the DMG](https://github.com/bryan-uipath/ottospace/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
 ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
 System Settings › Privacy & Security › Open Anyway.
 
-### Without web panes
+### From a build without web panes
 
-`--lite` installs the build without Chromium (~18 MB): the bare binary as the command
-(`... | OTTOSPACE_LITE=1 sh`). Add `--app` (`OTTOSPACE_APP=1`) to also get its `ottospace.app`;
-once it has, `osi update` keeps the app at the same build as the command. `osi update` follows the
-kind installed. An install from before osi 5 is lite; `osi install main` moves it to web panes, and
-removes the `ottospace Web.app` and `ottospace-web` an older osi installed beside it.
+Builds without Chromium (`--lite`, and every build before osi 5) are no longer made. `osi update`
+moves such an install to `ottospace.app`, and `osi rollback` undoes it. With an osi older than 9
+(`osi --version`), run `osi self-update` first. It also removes the `ottospace Web.app` and `ottospace-web` that osi 4
+installed beside it.
 
 How this works and why: [docs/ai/install-and-update.md](ai/install-and-update.md).

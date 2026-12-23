@@ -28,6 +28,8 @@ env:
   CARGO_TERM_COLOR: always
   # The runner's VM Metal says no frame was shown (presented time 0): the e2e tests count frames handed.
   OTTOSPACE_E2E_NO_PRESENT: "1"
+  # Nor can its 3-core VM draw the page at 60 Hz (~15 fps): the timing tests measure against it (#869).
+  OTTOSPACE_E2E_SLOW_PAGE: "1"
 
 jobs:
   macos:
@@ -60,6 +62,8 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.149
+      # The app every e2e test runs. A failed build fails the job here.
+      - uses: ./.github/actions/web-bundle
       - name: Logs folder
         run: mkdir -p "$RUNNER_TEMP/logs" "$RUNNER_TEMP/e2e" "$RUNNER_TEMP/apps"
       # The workspace for macOS: what ci.yml's Linux `check` cannot compile (ottospace-mac, the
