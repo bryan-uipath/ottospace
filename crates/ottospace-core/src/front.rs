@@ -126,16 +126,6 @@ pub fn apply(text: &str, sets: &[(Field, Option<String>)]) -> String {
     text
 }
 
-/// The one change that turns `old` into `new`: the range of `old` it replaces, and what goes there.
-pub fn change(old: &str, new: &str) -> (Range<usize>, String) {
-    let head = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
-    let head = (0..=head).rev().find(|at| old.is_char_boundary(*at) && new.is_char_boundary(*at)).unwrap_or(0);
-    let room = old.len().min(new.len()) - head;
-    let tail = old.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(a, b)| a == b).count();
-    let tail = (0..=tail).rev().find(|n| old.is_char_boundary(old.len() - n)).unwrap_or(0);
-    (head..old.len() - tail, new[head..new.len() - tail].to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,17 +172,5 @@ mod tests {
         ] {
             assert!(!plain(text), "{text:?}");
         }
-    }
-
-    #[test]
-    fn the_change_between_two_texts_is_one_replacement() {
-        let (old, new) = ("---\nrunner: claude\n---\nBé.\n", "---\nrunner: codex\n---\nBé.\n");
-        let (range, with) = change(old, new);
-        let mut made = old.to_string();
-        made.replace_range(range.clone(), &with);
-        assert_eq!(made, new);
-        assert!(range.len() < 8, "{range:?}");
-        assert_eq!(change("é", "é"), (2..2, String::new()));
-        assert_eq!(change("aé", "aè"), (1..3, "è".into()));
     }
 }

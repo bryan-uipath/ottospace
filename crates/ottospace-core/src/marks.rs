@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::viewer::Shows;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{Axis, MIN_SHARE, Node};
@@ -52,6 +53,9 @@ pub enum RecordKind {
         path: String,
         #[serde(default)]
         top: u32,
+        /// Markdown shown as its source, to type into, not drawn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        source: bool,
     },
     /// An explorer of a checkout.
     Explorer {
@@ -1000,7 +1004,10 @@ impl Model {
             Kind::File { path } => {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
-                RecordKind::File { path: path.clone(), top }
+                let source = self.viewer(pane.id).is_some_and(|v| {
+                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                });
+                RecordKind::File { path: path.clone(), top, source }
             }
             Kind::Explorer { root } => RecordKind::Explorer { root: root.clone() },
         };
@@ -1344,7 +1351,9 @@ impl Model {
                         launch: true,
                     });
                 }
-                (RecordKind::File { path, top }, None) => self.restore_viewer(pane, path, *top, effects),
+                (RecordKind::File { path, top, source }, None) => {
+                    self.restore_viewer(pane, path, *top, *source, effects)
+                }
                 // Its folders listed again by the shell; git's marks only of a checkout Repos lists.
                 (RecordKind::Explorer { root }, None) => {
                     if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {

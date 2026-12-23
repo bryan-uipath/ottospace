@@ -34,7 +34,6 @@ pub enum Feature {
     Remote,
     NativeEditing,
     WebDevtools,
-    Editor,
     Workers,
     GhostCursor,
     ChangeDots,
@@ -45,13 +44,12 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 12] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
     Feature::NativeEditing,
     Feature::WebDevtools,
-    Feature::Editor,
     Feature::Workers,
     Feature::GhostCursor,
     Feature::ChangeDots,
@@ -107,6 +105,7 @@ pub const RETIRED: &[&str] = &[
     "awake",
     "ask",
     "cookie_import",
+    "editor",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -127,7 +126,6 @@ impl Feature {
             Feature::Remote => "remote",
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
-            Feature::Editor => "editor",
             Feature::Workers => "workers",
             Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
@@ -145,7 +143,6 @@ impl Feature {
             | Feature::Remote
             | Feature::NativeEditing
             | Feature::WebDevtools
-            | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor
             | Feature::ChangeDots
@@ -169,7 +166,6 @@ impl Feature {
             Feature::Remote => "Remote devices (dev transport)",
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
-            Feature::Editor => "Editor",
             Feature::Workers => "Remote workers",
             Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
@@ -202,9 +198,6 @@ impl Feature {
             }
             Feature::WebDevtools => {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
-            }
-            Feature::Editor => {
-                "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
             }
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
@@ -242,7 +235,6 @@ impl Feature {
             Feature::Remote => "feature off: remote",
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
-            Feature::Editor => "feature off: editor",
             Feature::Workers => "feature off: workers",
             Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
@@ -375,7 +367,6 @@ mod tests {
             Feature::Remote,
             Feature::NativeEditing,
             Feature::WebDevtools,
-            Feature::Editor,
             Feature::Workers,
             Feature::GhostCursor,
             Feature::ChangeDots,
@@ -401,7 +392,6 @@ mod tests {
                 Feature::Remote,
                 Feature::NativeEditing,
                 Feature::WebDevtools,
-                Feature::Editor,
                 Feature::Workers,
                 Feature::GhostCursor,
                 Feature::ChangeDots,
@@ -418,7 +408,6 @@ mod tests {
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
-                .with(Feature::Editor, true)
                 .with(Feature::Workers, true)
                 .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
@@ -428,7 +417,7 @@ mod tests {
                 .with(Feature::PrPost, true),
             Features::all()
         );
-        let list = " pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -471,7 +460,6 @@ mod tests {
                     ("remote", false),
                     ("native_editing", false),
                     ("web_devtools", false),
-                    ("editor", false),
                     ("workers", false),
                     ("ghost_cursor", false),
                     ("change_dots", false),
@@ -503,7 +491,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

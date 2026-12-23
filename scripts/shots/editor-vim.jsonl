@@ -1,7 +1,7 @@
-# Vim's keys in the editor (`editor` flag, `editor.vim` on in its settings): Normal mode's block
+# Vim's keys in the editor (`editor.vim` on in its settings): Normal mode's block
 # caret after motions, Insert's bar, Visual's selection by characters and by lines, a search typed.
 # Made-up code.
-{"write":"home/settings.json","text":"{\"features\": {\"editor\": true}, \"editor\": {\"vim\": true}}\n","first":true}
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true}}\n","first":true}
 {"cmd":"open_file","path":"{ROOT}/code/orbit.rs"}
 {"until":"state.viewers.1.most","exists":true}
 {"settle":300}
