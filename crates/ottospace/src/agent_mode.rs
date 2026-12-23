@@ -2,6 +2,8 @@
 //! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look`, `ax_tree`,
 //! `app_press` and `app_set` served to any task whose pass asks. What a level grants is the core's.
 
+mod steps;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,8 +32,9 @@ const LOOK_MOST: usize = 1600;
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
     Click(u64),
-    /// Text typed into a field, by its `ref`.
-    Type(u64, String),
+    /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
+    /// that has the keys already or has nothing drawn over it (a loading page's cover).
+    Type { node: u64, text: String, replace: bool, shown: bool },
     /// A named key (`ax_web::key`).
     Key(String),
     /// Scrolled, in points, down positive.
@@ -47,7 +50,7 @@ impl WebAct {
     fn used(&self) -> AppUse {
         match self {
             WebAct::Click(_) => AppUse::Click,
-            WebAct::Type(..) => AppUse::Type,
+            WebAct::Type { .. } => AppUse::Type,
             WebAct::Key(_) => AppUse::Key,
             WebAct::Scroll(_) => AppUse::Scroll,
             WebAct::Go(_) => AppUse::Go,
@@ -58,7 +61,7 @@ impl WebAct {
     fn done(&self) -> &'static str {
         match self {
             WebAct::Click(_) => "click",
-            WebAct::Type(..) => "type",
+            WebAct::Type { .. } => "type",
             WebAct::Key(_) => "key",
             WebAct::Scroll(_) => "scroll",
             WebAct::Go(_) => "go",
@@ -69,12 +72,10 @@ impl WebAct {
     /// that is not a web page's, too far a scroll.
     fn check(&self, reach: WebReach) -> Result<(), String> {
         match self {
-            WebAct::Type(_, text) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
-                Err(format!("at most {} characters at once", ottospace_core::ax_web::MAX_TYPED))
+            WebAct::Type { text, .. } => ottospace_core::ax_web::typed(text),
+            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => {
+                Err(ottospace_core::ax_web::no_key(name))
             }
-            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => Err(format!(
-                "no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown"
-            )),
             WebAct::Scroll(dy) if !(-SCROLL_MOST..=SCROLL_MOST).contains(dy) => {
                 Err(format!("at most {SCROLL_MOST} points at once"))
             }
@@ -96,9 +97,29 @@ impl Workspace {
     }
 }
 
+/// Why an act was not done. `early`: nothing had reached the page, and it may pass by itself (the
+/// node gone, covered, not drawn yet): a list of steps tries again.
+struct Undone {
+    why: String,
+    early: bool,
+}
+
+impl Undone {
+    fn early(why: String) -> Self {
+        Self { why, early: true }
+    }
+}
+
+impl<T: Into<String>> From<T> for Undone {
+    fn from(why: T) -> Self {
+        Self { why: why.into(), early: false }
+    }
+}
+
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
+const NO_PAGE: &str = "no page open in this pane: it opens once on show";
 const GONE: &str = "agent mode is no longer See and act on this pane";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -119,6 +140,8 @@ thread_local! {
     static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
     /// The panes a `web_eval` runs in now: one at a time each.
     static RUNNING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
+    /// The panes a `web_steps` runs in now: one at a time each.
+    static STEPPING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
 }
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
@@ -433,12 +456,13 @@ impl Workspace {
         if let Err(why) = pick.check() {
             return drop(reply.send(control::error(&why)));
         }
+        self.page_used(pane, task, window, cx);
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, false) => self.serve_look(pane, (task, pass), at, reply, window, cx),
             (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), at, reply, window, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
         }
@@ -466,6 +490,23 @@ impl Workspace {
                 let _ = reply.send(answer);
             })
             .detach();
+    }
+
+    /// `task`'s agent is about to use `pane`'s page: live from now, off show too (`Model::web_paints`).
+    /// None open there: nothing to keep live.
+    pub(crate) fn page_used(&mut self, pane: PaneId, task: TaskId, window: &Window, cx: &mut Context<Self>) {
+        if self.web.is_open(pane) {
+            self.dispatch(Action::PageUsed { task, pane, at: now_ms() }, Origin::System, window, cx);
+        }
+    }
+
+    /// How `pane`'s page is seen now, as its browser is told.
+    pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
+        crate::web::Seen {
+            shown: self.model.shown_panes().contains(&pane),
+            drawn: self.model.web_drawn(pane),
+            live: self.model.web_paints(pane),
+        }
     }
 
     /// Still at See or more: an answer read before an Off is dropped.
@@ -502,27 +543,20 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let done = act.done();
         let what = act.used();
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = None;
-            let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &mut sent).await;
+            let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &|_| Ok(()), &mut sent).await;
             let (ok, ended) = (acted.is_ok(), now_ms());
             let answer = match acted {
                 Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
-                Err(why) => control::error(&why),
+                Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
-            // Its ghost cursor (`ghost_cursor`), after the reply: a box asked for it delays no act.
-            let Some(sent) = sent.filter(|_| ghost_on(&this, cx)) else { return };
-            let target = aimed(&this, cx, pane, (task, pass.as_ref(), Level::Act), sent.aim).await;
-            // A slow act or lookup glides from now, not from a send long past (`act::late`).
-            let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
-            let _ = this.update_in(cx, |this, window, cx| {
-                let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
-                this.dispatch(started, Origin::System, window, cx);
-                this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
-            });
+            // After the reply: a box asked for its ghost cursor delays no act.
+            ghost(&this, cx, pane, (task, pass.as_ref()), what, sent, (ok, ended)).await;
         })
         .detach();
     }
@@ -623,6 +657,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
         if self.web.inspected(pane) {
             return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
@@ -696,14 +731,13 @@ impl Workspace {
                 cx,
             );
         }
-        let answer = match access.map(|task| (task, self.web.requests(pane))) {
+        if let Ok(task) = access {
+            self.page_used(pane, task, window, cx);
+        }
+        let answer = match access.map(|task| (task, self.listed_requests(pane, pattern.as_deref(), limit, true))) {
             Err(why) => control::error(&why),
-            Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
-            Ok((task, Some(mut net))) => {
-                // Bodies only while the page on show is itself under Develop, by the rule as it is now
-                // (`records` hears of a change at the next frame).
-                net.develop(self.model.develops_now(pane).ok().and(self.model.web_bodies(pane)));
-                let (requests, total) = net.list(pattern.as_deref(), limit);
+            Ok((_, None)) => control::error(NO_PAGE),
+            Ok((task, Some((requests, total)))) => {
                 let captured = serde_json::json!({
                     "untrusted": true, "warning": ottospace_core::capture::WARNING,
                     "total": total, "requests": requests,
@@ -712,6 +746,23 @@ impl Workspace {
             }
         };
         let _ = reply.send(answer);
+    }
+
+    /// `pane`'s page's requests as `web_network` lists them, and how many match; none: no page open.
+    /// `bodies`: given at once, so what they sent may be; held a while (`web_steps`), never: a
+    /// navigation or a change of Develop meanwhile would have forgotten them.
+    fn listed_requests(
+        &self,
+        pane: PaneId,
+        pattern: Option<&str>,
+        limit: Option<usize>,
+        bodies: bool,
+    ) -> Option<(Vec<ottospace_core::ax_web::NetRow>, usize)> {
+        let mut net = self.web.requests(pane)?;
+        // Bodies only while the page on show is itself under Develop, by the rule as it is now
+        // (`records` hears of a change at the next frame).
+        net.develop(self.model.develops_now(pane).ok().filter(|()| bodies).and(self.model.web_bodies(pane)));
+        Some(net.list(pattern, limit))
     }
 
     /// `web_eval`, under Develop: `expression` run once in the page's main world (`Runtime.evaluate`,
@@ -754,6 +805,7 @@ impl Workspace {
             }
         };
         RUNNING.with_borrow_mut(|running| running.insert(pane));
+        self.page_used(pane, task, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
             RUNNING.with_borrow_mut(|running| running.remove(&pane));
@@ -867,6 +919,8 @@ impl Workspace {
                         let at = now_ms();
                         let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
                         this.dispatch(used, Origin::System, window, cx);
+                        // Its page opens at the next frame: live as it loads.
+                        this.dispatch(Action::PageUsed { task, pane, at }, Origin::System, window, cx);
                         serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
                     }
                     None => control::error("no page opened: its workspace is gone, or a rule changed"),
@@ -917,6 +971,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let (pick, gone) = match until {
             Until::Node { pick, gone } => (pick, gone),
             // On the page's requests, `web_network`'s: at See and act.
@@ -1097,7 +1152,9 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         // Live: the stream is stopped, and the frame held is from before.
@@ -1109,7 +1166,7 @@ impl Workspace {
         };
         let frame = crate::Frame(frame);
         let make = move || crate::collect::frame_png(&frame, Some(LOOK_MOST)).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
@@ -1142,7 +1199,7 @@ impl Workspace {
         let screen = terminal.screen_hiding();
         let (size, cell, scale) = self.grid_sizes(terminal.grid_size(), LOOK_MOST as f64, window);
         let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), None, make, reply, window, cx);
     }
 
     /// A terminal's picture's sizes: its grid and a cell in points, and pixels a point, its longer
@@ -1206,13 +1263,11 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // A page not on show paints nothing: its picture would never come.
-        if self.web.hidden(pane) {
-            return drop(reply.send(control::error("the page is not on show: no picture until its tab is")));
-        }
         let params = serde_json::json!({ "format": "png" });
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
@@ -1240,17 +1295,21 @@ impl Workspace {
             small.write_to(&mut out, image::ImageFormat::Png).map_err(|_| "the picture could not be made")?;
             Ok(out.into_inner())
         };
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// A look's picture, made by `make` off the UI thread, written 0600 in the look folder of this
-    /// pane and task. The reply gives its path.
+    /// pane and task. The reply gives its path. `at`: the look recorded then (`AppUsed`) shows a
+    /// copy in the task's conversation, for the user; none, no row is there to show it.
+    #[allow(clippy::too_many_arguments)]
     fn keep_look(
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: Option<u64>,
         make: impl FnOnce() -> Result<Vec<u8>, &'static str> + Send + 'static,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some((dir, count)) = self.look_dir(pane, task) else {
@@ -1261,10 +1320,13 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
             crate::config::write_private(&dir, &name, &png).map_err(|_| "the picture could not be kept")?;
-            Ok::<PathBuf, &str>(dir.join(name))
+            Ok::<_, &str>((dir.join(name), png))
         });
-        cx.spawn(async move |this, cx| {
-            let written = work.await;
+        cx.spawn_in(window, async move |this, cx| {
+            let (written, png) = match work.await {
+                Ok((path, png)) => (Ok(path), png),
+                Err(why) => (Err(why), Vec::new()),
+            };
             // The folder still this pane's for `task`: one swept while it was written (an Off and
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
@@ -1279,6 +1341,7 @@ impl Workspace {
                     tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
+            let at = at.filter(|_| seeing && written.is_ok());
             let answer = match written {
                 Ok(path) if seeing => {
                     let path = path.to_string_lossy().into_owned();
@@ -1292,6 +1355,21 @@ impl Workspace {
                 Err(why) => control::error(why),
             };
             let _ = reply.send(answer);
+            // After the reply: the agent does not wait for the user's copy.
+            let Some(at) = at else { return };
+            // A task in Terminal view has no conversation to show it: no copy.
+            let subject = ottospace_core::talk::Subject::Task(task);
+            if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
+                return;
+            }
+            let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
+            let Some(image) = kept else { return };
+            let (id, kind) = (image.id().to_string(), image.kind().to_string());
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
+            });
+            // Not taken (refused, its row gone, the window closed): its file goes.
+            let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
         })
         .detach();
     }
@@ -1500,15 +1578,40 @@ fn reached<T>(asked: &Result<T, String>) -> bool {
 }
 
 /// The act's number and time, taken just before its first event: two acts on a pane are numbered
-/// in the order they were sent, whichever answer comes back first.
-fn stamp(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> Option<(u64, u64)> {
-    this.update(cx, |this, _| (this.ghosts.next_act(), now_ms())).ok()
+/// in the order they were sent, whichever answer comes back first. `may` refused: it is not sent.
+fn stamp(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    may: &dyn Fn(&Workspace) -> Result<(), String>,
+) -> Result<Option<(u64, u64)>, String> {
+    this.update(cx, |this, _| may(this).map(|()| Some((this.ghosts.next_act(), now_ms())))).unwrap_or(Ok(None))
 }
 
 /// The act's number and time, once its first event `asked` reached the page.
 fn mark_sent<T>(asked: &Result<T, String>, at: Option<(u64, u64)>, aim: Aim) -> Option<Sent> {
     let (act, at) = at?;
     reached(asked).then_some(Sent { act, at, aim })
+}
+
+/// The ghost cursor of an act that reached the page (`ghost_cursor`): `ok`, and when it ended.
+async fn ghost(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<&Pass>),
+    what: AppUse,
+    sent: Option<Sent>,
+    (ok, ended): (bool, u64),
+) {
+    let Some(sent) = sent.filter(|_| ghost_on(this, cx)) else { return };
+    let target = aimed(this, cx, pane, (task, pass, Level::Act), sent.aim).await;
+    // A slow act or lookup glides from now, not from a send long past (`act::late`).
+    let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
+    let _ = this.update_in(cx, |this, window, cx| {
+        let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
+        this.dispatch(started, Origin::System, window, cx);
+        this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
+    });
 }
 
 /// Where `aim` is now, in the pane's points: none for the header.
@@ -1549,53 +1652,69 @@ fn page_box(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp, pane: P
     Some([0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
 }
 
+/// A node the page could not do a step for: it is gone. Any other refusal stands as it is.
+fn gone(node: u64) -> impl Fn(String) -> Undone {
+    move |why: String| match why.starts_with(PAGE_FAILED) {
+        true => Undone::early(format!("no node {node} on the page now: app_read it again")),
+        false => Undone::from(why),
+    }
+}
+
+/// `node` scrolled into view, drawn and with nothing over it: its quad and its middle.
+async fn reachable(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    node: u64,
+) -> Result<(Vec<f64>, f64, f64), Undone> {
+    use serde_json::json;
+    ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": node }))
+        .await
+        .map_err(gone(node))?;
+    let quad = node_quad(this, cx, pane, who, node).await.map_err(gone(node))?;
+    if quad.len() != 8 {
+        return Err(Undone::early(format!("node {node} is not drawn: nothing to act on")));
+    }
+    let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
+    let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
+    // What is drawn at its middle must be it (or inside it): a dialog over it gets nothing.
+    let object =
+        ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
+    let hit = json!({
+        "objectId": object["object"]["objectId"],
+        "functionDeclaration": HIT,
+        "arguments": [{ "value": x }, { "value": y }],
+        "returnByValue": true,
+    });
+    let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await.map_err(gone(node))?;
+    if hit["result"]["value"] != json!(true) {
+        let why = format!("something else is drawn over node {node} (a dialog?): nothing done");
+        return Err(Undone::early(why));
+    }
+    Ok((quad, x, y))
+}
+
 /// A task's act on its web page, step by step through DevTools. `sent`: once it reached the page,
-/// its ghost cursor's number, time and aim.
+/// its ghost cursor's number, time and aim. `may`: asked just before its first event (a list of
+/// steps stopped meanwhile, or out of time): refused, nothing reaches the page.
 async fn web_act(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
     act: WebAct,
+    may: &dyn Fn(&Workspace) -> Result<(), String>,
     sent: &mut Option<Sent>,
-) -> Result<(), String> {
+) -> Result<(), Undone> {
     use serde_json::json;
     let who = (task, pass, Level::Act);
-    // The page could not do it for this node: it is gone. Any other refusal stands as it is.
-    let gone = |node: u64| {
-        move |why: String| match why.starts_with(PAGE_FAILED) {
-            true => format!("no node {node} on the page now: app_read it again"),
-            false => why,
-        }
-    };
     match act {
         WebAct::Click(node) => {
-            ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": node }))
-                .await
-                .map_err(gone(node))?;
-            let quad = node_quad(this, cx, pane, who, node).await.map_err(gone(node))?;
-            if quad.len() != 8 {
-                return Err(format!("node {node} is not drawn: nothing to click"));
-            }
-            let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
-            let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
-            // What is drawn at its middle must be it (or inside it): a dialog over it gets no click.
-            let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node }))
-                .await
-                .map_err(gone(node))?;
-            let hit = json!({
-                "objectId": object["object"]["objectId"],
-                "functionDeclaration": HIT,
-                "arguments": [{ "value": x }, { "value": y }],
-                "returnByValue": true,
-            });
-            let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await?;
-            if hit["result"]["value"] != json!(true) {
-                return Err(format!("something else is drawn over node {node} (a dialog?): nothing clicked"));
-            }
+            let (quad, x, y) = reachable(this, cx, pane, who, node).await?;
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
-            let at = stamp(this, cx);
+            let at = stamp(this, cx, may)?;
             let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await;
             *sent = mark_sent(&moved, at, Aim::After(node, quad_box(&quad)));
             moved?;
@@ -1613,20 +1732,35 @@ async fn web_act(
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
         }
-        WebAct::Type(node, text) => {
+        WebAct::Type { node, text, replace, shown } => {
             let (_, name, attributes) =
                 describe(this, cx, pane, who, json!({ "backendNodeId": node })).await.map_err(gone(node))?;
             if !ottospace_core::ax_web::typable(&name, &attributes) {
-                return Err(format!("node {node} is not a text field a task types into (never a password)"));
+                return Err(format!("node {node} is not a text field a task types into (never a password)").into());
+            }
+            if shown && focused(this, cx, pane, who).await?.0 != Some(node) {
+                reachable(this, cx, pane, who, node).await?;
             }
             ask(this, cx, pane, who, "DOM.focus", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
             // What has the keys now, just before the text: that field still (a page may move focus,
             // or change the field, on focus).
-            let (id, name, attributes) = focused(this, cx, pane, who).await?;
-            if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
-                return Err(format!("node {node} did not take the keys as itself: nothing typed"));
+            let takes = |(id, name, attributes): (Option<u64>, String, Vec<String>)| {
+                id == Some(node) && ottospace_core::ax_web::typable(&name, &attributes)
+            };
+            let astray = || format!("node {node} did not take the keys as itself: nothing typed");
+            if !takes(focused(this, cx, pane, who).await?) {
+                return Err(Undone::early(astray()));
             }
-            let at = stamp(this, cx);
+            let at = stamp(this, cx, may)?;
+            if replace {
+                select_all(this, cx, pane, who, node, &name).await?;
+                if !takes(focused(this, cx, pane, who).await?) {
+                    return Err(astray().into());
+                }
+            }
+            if let (true, Some(delete)) = (replace && text.is_empty(), ottospace_core::ax_web::key("delete")) {
+                return Ok(press(this, cx, pane, who, &delete, (at, Aim::After(node, None)), sent).await?);
+            }
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
             *sent = mark_sent(&typed, at, Aim::After(node, None));
             typed?;
@@ -1641,28 +1775,16 @@ async fn web_act(
                     return Err("no text field has the keys (never a password): web_type, or web_click a button".into());
                 }
             }
-            let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
-            let at = stamp(this, cx);
-            for kind in [down, "keyUp"] {
-                let mut event =
-                    json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
-                if let (Some(text), true) = (key.text, kind == "keyDown") {
-                    event["text"] = text.into();
-                }
-                let pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await;
-                // What has the keys once pressed (asked after the reply, never before the act).
-                if sent.is_none() {
-                    *sent = mark_sent(&pressed, at, Aim::Focused);
-                }
-                pressed?;
-            }
+            let at = stamp(this, cx, may)?;
+            // What has the keys once pressed (asked after the reply, never before the act).
+            press(this, cx, pane, who, &key, (at, Aim::Focused), sent).await?;
         }
         WebAct::Scroll(dy) => {
             let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
             let view = &metrics["cssVisualViewport"];
             let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
-            let at = stamp(this, cx);
+            let at = stamp(this, cx, may)?;
             let wheeled = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
             *sent = mark_sent(&wheeled, at, Aim::Css([0., 0., w, h]));
             wheeled?;
@@ -1703,7 +1825,7 @@ async fn web_act(
             }
             // Where it was sent: a dev server's own certificate there passes (`ax_web::certificate_passes`).
             this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "ottospace is closing".to_string())?;
-            let at = stamp(this, cx);
+            let at = stamp(this, cx, may)?;
             let went = ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await;
             // A page that could not load answers with `errorText` (`net::ERR_NAME_NOT_RESOLVED`): failed.
             let went = went.and_then(|r| match r["errorText"].as_str().filter(|e| !e.is_empty()) {
@@ -1713,6 +1835,63 @@ async fn web_act(
             *sent = mark_sent(&went, at, Aim::Nothing);
             went?;
         }
+    }
+    Ok(())
+}
+
+/// A key, down and up; `sent` once it reached the page, by the act's stamp and aim.
+async fn press(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    key: &ottospace_core::ax_web::Key,
+    (at, aim): (Option<(u64, u64)>, Aim),
+    sent: &mut Option<Sent>,
+) -> Result<(), String> {
+    use serde_json::json;
+    let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
+    let mut aim = Some(aim);
+    for kind in [down, "keyUp"] {
+        let mut event = json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
+        if let (Some(text), true) = (key.text, kind == "keyDown") {
+            event["text"] = text.into();
+        }
+        let pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await;
+        if let Some(aim) = aim.take() {
+            *sent = mark_sent(&pressed, at, aim);
+        }
+        pressed?;
+    }
+    Ok(())
+}
+
+/// All that focused field `node` holds selected, for text in its place: an input's own `select`; any
+/// other's by ⌘A, which an editor answers itself (one that draws some of its lines, or takes its keys in
+/// a small text area).
+async fn select_all(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    node: u64,
+    name: &str,
+) -> Result<(), String> {
+    use serde_json::json;
+    if name.eq_ignore_ascii_case("INPUT") {
+        let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node })).await?;
+        let select = json!({
+            "objectId": object["object"]["objectId"],
+            "functionDeclaration": "function () { this.select(); }",
+        });
+        return ask(this, cx, pane, who, "Runtime.callFunctionOn", select).await.map(drop);
+    }
+    for (kind, commands) in [("rawKeyDown", json!(["selectAll"])), ("keyUp", json!([]))] {
+        // 4: ⌘ held.
+        let event = json!({
+            "type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 4, "commands": commands,
+        });
+        ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
     }
     Ok(())
 }
@@ -1737,7 +1916,9 @@ async fn web_read(
         nodes: Vec<ottospace_core::ax_web::CdpNode>,
     }
     let full = ask(this, cx, pane, who, "Accessibility.getFullAXTree", json!({})).await?;
-    let full: Full = serde_json::from_value(full).map_err(|_| "the page's tree could not be read")?;
+    // Off the UI thread, as the tree below: a large page's takes long.
+    let full = cx.background_executor().spawn(async move { serde_json::from_value::<Full>(full) }).await;
+    let full = full.map_err(|_| "the page's tree could not be read")?;
     // Each node of this tree with a value asked of the DOM, whatever its role: a credential field (a
     // password, shown as text or not, a one-time code) keeps no value. One the DOM cannot describe,
     // or past the most asked, is taken for one.
@@ -1760,7 +1941,8 @@ async fn web_read(
         }
     }
     let refused = this.update(cx, |this, _| this.web.refused(pane)).ok().flatten();
-    Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), (url, refused)))
+    let tree = cx.background_executor().spawn(async move { ottospace_core::ax_web::tree(full.nodes, limits, &secret) });
+    Ok((tree.await, (url, refused)))
 }
 
 /// Is the element drawn at (x, y) this node, inside it, or the element holding this text? Asked of

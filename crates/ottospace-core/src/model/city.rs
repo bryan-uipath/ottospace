@@ -203,11 +203,12 @@ pub enum CameraStep {
         pitch: f32,
     },
     /// The point looked at moved over the plan, in plan units, and the picture slid up by `up`,
-    /// a share of its height.
+    /// a share of its height, as far as the place's picture, framed at `lower` (`Fit::lower`), goes.
     Pan {
         dx: f32,
         dz: f32,
         up: f32,
+        lower: f32,
     },
     /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
     /// 1: out, back to that middle).
@@ -455,8 +456,9 @@ impl Model {
         };
         let chats = self.chats.iter().filter_map(|chat| {
             let task = chat.subject.task()?;
+            // Never a call's member: it is on no city, as on no list.
             let works = works(task);
-            works.then(|| Some((task, self.tasks.get(task)?.colour, &chat.transcript)))?
+            works.then(|| Some((task, self.tasks.live(task)?.colour, &chat.transcript)))?
         });
         let chats: Vec<_> = chats.collect();
         let now = self.now;
@@ -512,7 +514,7 @@ impl Model {
         // them shows by it, not twice.
         let mut drawn: Vec<&crate::sessions::Found> = Vec::new();
         let in_terminal = (self.at_work.iter()).filter_map(|s| {
-            let task = self.tasks.adopter(&s.runner, &s.id)?;
+            let task = self.tasks.adopter(&s.runner, &s.id).filter(|task| task.member_of.is_none())?;
             let works = works(task.id);
             let chatted = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live);
             let agent = self.session_agent(s, Who::Task(task.id), task.colour, dir);
@@ -563,7 +565,13 @@ impl Model {
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
             // A session that waits is drawn by its task or itself.
-            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            Some(at) => {
+                // Nor a call's member's.
+                let member = |t: &crate::tasks::Task| t.session.as_ref().is_some_and(|link| link.id == at.id);
+                drawn.iter().chain(&waits).any(|s| s.id == at.id)
+                    || cards.iter().any(|(_, id)| *id == at.id)
+                    || self.tasks.members.iter().any(member)
+            }
             None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
@@ -748,9 +756,17 @@ impl Model {
     /// you has. Each runner and id.
     fn sessions_waiting(&self) -> Vec<(String, String)> {
         let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
-        let tasks = (self.found.iter())
-            .filter(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| self.task_waits(t.id)))
-            .map(|s| (s.runner.clone(), s.id.clone()));
+        // From the few tasks that wait, not every session found: each would search every task, on
+        // each frame a city draws.
+        let tasks = self.tasks.list.iter().filter_map(|t| {
+            if t.group() != Some(crate::tasks::Group::NeedsYou) || self.snoozed(t.id) {
+                return None;
+            }
+            let s = self.task_session(t)?;
+            // Two tasks may name one session: it is the first's.
+            let owner = self.tasks.adopter(&s.runner, &s.id)?;
+            (owner.id == t.id).then(|| (s.runner.clone(), s.id.clone()))
+        });
         cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
@@ -967,7 +983,7 @@ impl Model {
             CameraStep::Frame(view) => view.clamped(),
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
             CameraStep::Spin => now.orbited(SPIN_DEGREES, 0.),
-            CameraStep::Pan { dx, dz, up } => now.panned(dx, dz, up),
+            CameraStep::Pan { dx, dz, up, lower } => now.held(lower).panned(dx, dz, up).held(lower),
             CameraStep::Zoom { factor, about } => now.zoomed(factor, about),
             CameraStep::Grab => {
                 let folder_was = self.cameras.views.get(&key).copied();
@@ -1777,6 +1793,41 @@ mod tests {
         assert_eq!(who(&m).map(|w| w.len()), Some(0), "its pane closed");
     }
 
+    /// A task's session waits when it is listed and its task, the first that has it, waits.
+    #[test]
+    fn a_listed_session_of_a_waiting_task_waits() {
+        let mut m = task_in_app();
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(m.task_waits(1));
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None };
+        m.tasks.list[0].session = Some(link);
+        assert!(m.sessions_waiting().is_empty(), "its session is not listed");
+        let found = |id: &str| crate::sessions::Found {
+            runner: "claude".into(),
+            id: id.into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            len: None,
+            last_activity: Some(2),
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        m.found = vec![found("s0"), found("s1")];
+        assert_eq!(m.sessions_waiting(), [("claude".to_string(), "s1".to_string())]);
+        // An earlier task that has it and does not wait: the session is that one's.
+        let mut first = m.tasks.list[0].clone();
+        (first.id, first.dismissed) = (99, true);
+        m.tasks.list.insert(0, first);
+        assert!(m.sessions_waiting().is_empty());
+    }
+
     /// A task under Needs you whose session runs in one of our panes: drawn by its task, once,
     /// not by its pane's process too.
     #[test]
@@ -2243,13 +2294,19 @@ src/main.rs:9:loop
         assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
         let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0., 0.] }, Origin::User).unwrap();
         assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
-        let moved = step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY }, Origin::User).unwrap();
+        let moved =
+            step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
+                .unwrap();
         assert!(moved.sound() && moved.pan[0] > 0., "{moved:?}");
         // Another tab and back: the same view. A new file list keeps it too (it is the tab's).
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         assert_eq!(m.city_at(at).map(|city| city.view), Some(moved));
         assert_eq!(step(&mut m, CameraStep::Reset, Origin::User), Some(View::default()));
+        // Down past a tall pane's limit: the lift stops there, so a drag back moves it at once.
+        let pan = |up: f32| CameraStep::Pan { dx: 0., dz: 0., up, lower: 0.28 };
+        assert!((step(&mut m, pan(-9.), Origin::User).unwrap().lift + 0.18).abs() < 1e-6);
+        assert!((step(&mut m, pan(0.05), Origin::User).unwrap().lift + 0.13).abs() < 1e-6);
     }
 
     /// Two places of one checkout turn apart: each keeps its own camera. A new place starts from
@@ -2682,7 +2739,7 @@ src/main.rs:9:loop
         let go = |m: &mut Model, step| drop(m.update(Action::CityCamera { at, step }));
         go(&mut m, CameraStep::Grab);
         go(&mut m, CameraStep::Orbit { yaw: 40., pitch: -5. });
-        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1 });
+        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::scene::LOWER });
         assert!(m.camera_grabbed());
         go(&mut m, CameraStep::Cancel);
         assert_eq!((m.city_view(at), m.camera_grabbed()), (View::default(), false));

@@ -1,4 +1,4 @@
-//! A file's colours while it is typed in (`editor`): the last colours moved with each edit at
+//! A file's colours while it is typed in: the last colours moved with each edit at
 //! once, so no key is drawn plain; then the text coloured again off the main thread (its grammar
 //! from the old tree, `Tree::edit`; else the lexer) and swapped in when ready. Edits made
 //! meanwhile are moved into it at the next draw. Design: `docs/ai/editor/plan.md`.

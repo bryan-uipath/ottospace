@@ -139,13 +139,16 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits, secret: &[u64]) -> Tree {
         parents.push(parent);
     }
     for at in (1..count).rev() {
-        if let (Some(parent), Some(node)) = (parents[at], slots[at].take())
+        if let (Some(parent), Some(mut node)) = (parents[at], slots[at].take())
             && let Some(Some(parent)) = slots.get_mut(parent)
         {
-            parent.children.insert(0, node);
+            // Last first, turned round once whole: a page of many siblings stays linear.
+            node.children.reverse();
+            parent.children.push(node);
         }
     }
-    let root = slots.into_iter().next().flatten().unwrap_or_default();
+    let mut root = slots.into_iter().next().flatten().unwrap_or_default();
+    root.children.reverse();
     Tree { root, count, truncated }
 }
 
@@ -245,6 +248,16 @@ pub fn key(name: &str) -> Option<Key> {
     })
 }
 
+/// Whether a task types `text` at once.
+pub fn typed(text: &str) -> Result<(), String> {
+    (text.chars().count() <= MAX_TYPED).then_some(()).ok_or_else(|| format!("at most {MAX_TYPED} characters at once"))
+}
+
+/// Why `name` is no key a task presses.
+pub fn no_key(name: &str) -> String {
+    format!("no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown")
+}
+
 /// Whether a node a task types into is a text field, by `DOM.describeNode`'s `nodeName` and
 /// attributes: an `INPUT` of text (no `type`, `text`, `search`, `email`, `url`, `tel`, `number`),
 /// a `TEXTAREA`, or an element made editable; never a credential field (`secret`), a label, a
@@ -289,10 +302,9 @@ enum Reach {
 }
 
 /// Refused at reach `public`.
-const NOT_INTERNET: &str =
-    "not on the internet: this page's profile has reach public (web_profiles in the settings, the user's to change)";
+const NOT_INTERNET: &str = "not on the internet: this page's profile has reach public (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯; web_go_loopback: false caps every profile there)";
 /// Refused at reach `local` (the default).
-const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings, the user's to change)";
+const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯)";
 /// Refused at any reach.
 const UNREAD: &str = "a host that cannot be read as an address";
 /// Refused at any reach.
@@ -349,10 +361,9 @@ fn is_web(url: &str) -> bool {
     ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)))
 }
 
-pub const DEVTOOLS_OFF: &str =
-    "this page's profile takes no script (its `devtools` is off): ask the user to set it in `web_profiles`";
+pub const DEVTOOLS_OFF: &str = "this page's profile takes no script (its `devtools` is off): ask the user to change DevTools in Agent Permissions…, in the pane's ⋯ (`web_profiles`)";
 pub const DEVTOOLS_LOCAL: &str = "this page's profile takes script only on a page on this Mac (`devtools: local`): \
-     run it on a localhost page, or ask the user to set `devtools: on` in `web_profiles`";
+     run it on a localhost page, or ask the user to set DevTools to Any site in Agent Permissions…, in the pane's ⋯ (`web_profiles`)";
 pub const DEVTOOLS_WEB: &str = "this page has no web address of its own (http, https): no script runs in it";
 
 /// The longest `web_eval` expression, and result (its JSON).
@@ -423,6 +434,11 @@ fn origin(url: &str) -> Option<String> {
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, host)| host);
     Some(format!("{scheme}://{host_port}").to_ascii_lowercase())
+}
+
+/// A web page's site, as Chromium keeps its permissions: `https://App.example/a?b` is `https://app.example`.
+pub fn site(url: &str) -> Option<String> {
+    is_web(url).then(|| origin(url)).flatten()
 }
 
 /// Whether a web pane's page goes on past a certificate error at `url` (`web.rs`): a dev server's

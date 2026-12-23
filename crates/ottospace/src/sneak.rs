@@ -15,10 +15,12 @@ use gpui::{
     Window, black, canvas, div, point, prelude::*, px, rgb,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
+use ottospace_core::hosts::Ask;
 use ottospace_core::marks::Field;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
+use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::{SECTIONS, SPLITS, Workspace, control};
@@ -225,7 +227,13 @@ impl Workspace {
 
     /// The `sneak` request: the mode is on when it replies, with the labels of a frame painted
     /// after the request came. It never replies with the controls of an earlier frame.
-    pub(crate) fn serve_sneak(&mut self, reply: Sender<String>, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn serve_sneak(
+        &mut self,
+        reply: Sender<String>,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         // The request before this one (a split, a section) may not be painted yet: draw.
         let seen = self.controls.frame();
         cx.notify();
@@ -252,7 +260,7 @@ impl Workspace {
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
                     // In a test run, once the labels are drawn too.
-                    Some(_) => this.answer(reply, window, cx),
+                    Some(_) => this.answer(reply, caller, window, cx),
                     None => {
                         let why = refused.unwrap_or(
                             "sneak mode starts from normal, list or talk mode: leave the app or close the box",
@@ -407,13 +415,26 @@ impl Workspace {
                     _ => Action::WorkerRemove { worker },
                 })
             }
-            ("janus", "list") => Some(Action::HostsRead),
-            ("janus-cancel", _) => Some(Action::HostAsk { host: None }),
-            ("janus-ask" | "janus-connect", _) => {
-                let host = number.and_then(|at| self.model.hosts.list.as_ref()?.get(at as usize)).map(|h| h.id.clone());
-                host.map(|host| match kind {
-                    "janus-ask" => Action::HostAsk { host: Some(host) },
-                    _ => Action::HostConnect { host },
+            ("host-list" | "host-new" | "host-create", _) => {
+                let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
+                provider.cloned().map(|provider| match kind {
+                    "host-list" => Action::HostsRead { provider },
+                    "host-new" => Action::HostAsk { ask: Some(Ask::Create(provider)) },
+                    _ => Action::HostDo { ask: Ask::Create(provider) },
+                })
+            }
+            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                host.and_then(|host| {
+                    Some(match kind {
+                        "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
+                        "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
+                        "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
+                        "host-clone" => Action::HostClone { host },
+                        "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
+                        _ => Action::HostDo { ask: Ask::Connect(host) },
+                    })
                 })
             }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
@@ -719,6 +740,9 @@ impl Workspace {
                     // A pane's tab: shown, or closed.
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
+                    ("local-allow" | "local-block" | "local-later", Some(pane)) => {
+                        self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
+                    }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     // A file pane's title: its menu, the keys on its first item.
                     ("title", Some(pane)) => {

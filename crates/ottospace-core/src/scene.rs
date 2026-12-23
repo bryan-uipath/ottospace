@@ -54,6 +54,8 @@ const YAW: f32 = 34.;
 const FOV: f32 = 30.;
 /// Room kept round the city in the picture, a share of each side.
 const MARGIN: f32 = 0.04;
+/// The camera's shift stops here, up or down: the point looked at stays in the picture.
+const SHIFT_MOST: f32 = 0.5 - MARGIN;
 /// The fitted city's middle sits this far below the picture's (a share of its height: 0.66 of the
 /// way down), so the room over it holds the sky, beams, names and agents' icons.
 pub const LOWER: f32 = 0.16;
@@ -180,7 +182,8 @@ const WHOLE: f32 = 0.95;
 pub const LIFT_MAX: f32 = 0.5;
 /// And down no further than the camera's shift goes (`Fit::camera`): past it a drag down moved
 /// nothing, and a drag back nothing until it came back (e.g. -0.5 with the shift stopped at -0.3).
-pub const LIFT_LOWEST: f32 = LOWER - (0.5 - MARGIN);
+/// A pan stops at its place's own limit (`View::held`).
+pub const LIFT_LOWEST: f32 = LOWER - SHIFT_MOST;
 
 impl Default for View {
     fn default() -> Self {
@@ -262,6 +265,13 @@ impl View {
         View { pan: [self.pan[0] + dx, self.pan[1] + dz], lift: self.lift + up, ..self }.clamped()
     }
 
+    /// Its lift held to what moves the picture of a place framed at `lower` (`Fit::camera`), e.g. in
+    /// a tall pane it stops at -0.18: past that a drag back moved nothing at first.
+    pub fn held(self, lower: f32) -> View {
+        // Not `clamp`, which panics on a NaN bound.
+        View { lift: self.lift.max(lower - SHIFT_MOST).min(lower + SHIFT_MOST), ..self }.clamped()
+    }
+
     /// Nearer by `factor` (under 1: in), keeping `about` (a point of the plan, from the city's
     /// middle) where it is in the picture: the point looked at moves toward it as much. Farther:
     /// the point looked at goes back to the city's middle, there once all of it is in view (kept
@@ -303,7 +313,7 @@ impl Fit {
         let distance = self.distance * view.zoom;
         let eye = std::array::from_fn(|i| target[i] + back[i] * distance);
         // The point looked at stays in the picture whatever `lower` is (`developer.city_frame`).
-        let shift = (self.lower - view.lift).clamp(MARGIN - 0.5, 0.5 - MARGIN);
+        let shift = (self.lower - view.lift).clamp(-SHIFT_MOST, SHIFT_MOST);
         let (near, far) = (distance / 50., distance + 4.);
         Camera { eye, target, fov: FOV.to_radians(), aspect, near, far, shift }
     }
@@ -1781,6 +1791,28 @@ mod tests {
         let lowest = View::default().panned(0., 0., -9.);
         assert!(y(lowest.panned(0., 0., -0.1)) == y(lowest), "already as low as it goes");
         assert!(y(lowest.panned(0., 0., 0.05)) < y(lowest) - 0.04, "the drag back moves it");
+    }
+
+    /// Framed low (a tall pane) or high (`developer.city_frame`), a drag past either end and back
+    /// moves the picture at its first step; so does a view kept from a place framed otherwise.
+    #[test]
+    fn a_drag_back_moves_the_picture_wherever_the_city_is_framed() {
+        let fit = scene(&many(), &[], 1.6, &View::default()).fit.unwrap();
+        for lower in [-0.2, 0., LOWER, 0.279, 0.4] {
+            let y = |view: View| {
+                let camera = Fit { lower, ..fit }.camera(&view, 1.6);
+                camera.project(camera.target).unwrap().1
+            };
+            let drag = |view: View, up: f32| view.held(lower).panned(0., 0., up).held(lower);
+            for (past, back) in [(-0.1, 0.02), (0.1, -0.02)] {
+                let end = (0..12).fold(View::default(), |view, _| drag(view, past));
+                assert!(end.sound(), "{lower}: {end:?}");
+                let moved = y(end) - y(drag(end, back));
+                assert!((moved - back).abs() < 1e-3, "{lower} {past}: {moved}");
+            }
+            let kept = View { lift: LIFT_LOWEST, ..View::default() };
+            assert!((y(kept) - y(drag(kept, 0.02)) - 0.02).abs() < 1e-3, "{lower}: a kept view");
+        }
     }
 
     /// The hit test holds from any view; a view the user moved cuts no building down.

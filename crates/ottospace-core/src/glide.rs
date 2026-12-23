@@ -1,4 +1,4 @@
-//! The editor's motion (`editor`): where its drawn caret and view are on their way to the place the
+//! The editor's motion: where its drawn caret and view are on their way to the place the
 //! model already moved them to, on a damped spring. The shell keeps the clock and draws
 //! (`viewer.rs`); under Reduce Motion it snaps. Design: `docs/ai/editor/plan.md`.
 
@@ -7,6 +7,9 @@
 /// share one, so the caret's place on screen is itself that spring.
 pub const SPRING: f32 = 50.;
 pub const TAIL: f32 = 26.;
+/// An inset's opening and closing: softer, and critically damped, as every line under it rides on it.
+pub const OPENING: f32 = 26.;
+pub const OPENING_ZETA: f32 = 1.;
 /// Every spring's damping: a touch under critical, so a move lands past its place by under 4% of
 /// its distance (a page's shows; a line's, under a point, does not), then settles.
 pub const ZETA: f32 = 0.72;
@@ -135,7 +138,7 @@ impl Glide {
     }
 }
 
-/// The caret as drawn over the view (`editor`): its place from the view's top-left corner, and
+/// The caret as drawn over the view: its place from the view's top-left corner, and
 /// its trail's tail, each axis on a spring. Over the view, not the text: while the text scrolls on
 /// its own spring, the caret goes straight from where it showed to where it lands, in sight.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -204,6 +207,14 @@ impl Ride {
             })
             .collect()
     }
+}
+
+/// How far out of a view `height` tall a caret at `y`, `tall` itself, was scrolled: less than 0
+/// above it, more below, whole (1) once a caret's height past the edge; 0 while any of it shows.
+pub fn away(y: f32, height: f32, tall: f32) -> f32 {
+    let (above, below) = (-(y + tall), y - height);
+    let share = |out: f32| (out / tall.max(1.)).clamp(0., 1.);
+    share(below) - share(above)
 }
 
 /// `at` kept within `view`, a thing `size` big: never past its right or bottom edge, nor left or
@@ -280,6 +291,13 @@ mod tests {
             assert!((now - at).abs() < 1e-3 && (now_speed - speed).abs() < 1e-2, "to {to}: no jump, no restart");
         }
         assert_eq!(g.at(2000), 0.);
+    }
+
+    #[test]
+    fn a_caret_scrolled_out_of_the_view_says_which_way_it_is() {
+        for (y, want) in [(0., 0.), (-17., 0.), (-27., -0.5), (-900., -1.), (99., 0.), (109., 0.5), (900., 1.)] {
+            assert_eq!(away(y, 100., 18.), want, "{y}");
+        }
     }
 
     #[test]

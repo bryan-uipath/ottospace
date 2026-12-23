@@ -442,12 +442,83 @@
           "text": {
             "type": "string",
             "description": "max 4000 chars"
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "in place of what it holds"
           }
         },
         "required": [
           "pane",
           "ref",
           "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "web_steps",
+      "description": "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "do"
+              ],
+              "properties": {
+                "do": {
+                  "enum": [
+                    "click",
+                    "type",
+                    "key",
+                    "wait",
+                    "read",
+                    "snapshot",
+                    "requests"
+                  ]
+                },
+                "target": {
+                  "type": "object",
+                  "description": "{role, name (part), exact, within: target} or {ref}"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "replace": {
+                  "type": "boolean"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "gone": {
+                  "type": "boolean"
+                },
+                "pattern": {
+                  "type": "string"
+                },
+                "timeout_ms": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "timeout_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pane",
+          "steps"
         ],
         "additionalProperties": false
       },
@@ -820,7 +891,7 @@
     },
     {
       "name": "session_send",
-      "description": "Draft a message to another task's agent or session, same repository. The user sends, copies or declines it; do not wait.",
+      "description": "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: no other tool. Don't wait.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1019,6 +1090,31 @@
       }
     },
     {
+      "name": "comment_reply",
+      "description": "Answer a review comment the user sent you, in its thread: what you did, or your question.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "integer",
+            "description": "N of [comment N]"
+          },
+          "text": {
+            "type": "string",
+            "description": "max 4000 chars"
+          }
+        },
+        "required": [
+          "comment",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_evidence",
       "description": "Attach proof: before/after shots, test log, HTML diagram; none lists.",
       "inputSchema": {
@@ -1093,7 +1189,7 @@
     },
     {
       "name": "settings_propose",
-      "description": "Propose a setting in Decisions. Only the user can apply it.",
+      "description": "Propose a setting. Only the user sets it, in this conversation.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1127,7 +1223,7 @@
         "properties": {
           "topic": {
             "type": "string",
-            "description": "rules, state, requests, recipes or settings"
+            "description": "rules, tools, recipes or settings"
           }
         },
         "required": [

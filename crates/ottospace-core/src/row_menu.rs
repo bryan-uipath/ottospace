@@ -12,7 +12,7 @@
 use crate::agent_mode::Level;
 use serde::Serialize;
 
-use crate::layout::Rect;
+use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
@@ -90,8 +90,14 @@ pub enum Item {
     OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
     Snooze(For),
+    /// A web pane's ⋯: its page's DevTools in a pane right of or below it (⌥⌘I, ⌥⌘⇧I).
+    Devtools(Axis),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
+    /// A web pane's ⋯: what agents may do in its profile (`web_profiles`).
+    ProfileRules,
+    /// A web pane's ⋯, while its site has an answer kept (`local_access`): it asks again.
+    LocalForget,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
@@ -182,7 +188,11 @@ impl Item {
             Item::Snooze(For::Hour) => "snooze_hour",
             Item::Snooze(For::Hours3) => "snooze_3_hours",
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
+            Item::Devtools(Axis::Right) => "devtools_right",
+            Item::Devtools(Axis::Down) => "devtools_below",
             Item::CookieImport => "cookie_import",
+            Item::ProfileRules => "profile_rules",
+            Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
@@ -236,7 +246,11 @@ impl Item {
             Item::Snooze(For::Hour) => "1 hour",
             Item::Snooze(For::Hours3) => "3 hours",
             Item::Snooze(For::Tomorrow) => "Tomorrow",
+            Item::Devtools(Axis::Right) => "Open DevTools right",
+            Item::Devtools(Axis::Down) => "Open DevTools below",
             Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::ProfileRules => "Agent Permissions…",
+            Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
@@ -245,7 +259,7 @@ impl Item {
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
-            Item::Grant(level) => level.word(),
+            Item::Grant(level) => level.label(),
         }
     }
 }
@@ -406,8 +420,7 @@ impl Model {
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
-            // No desktop act exists yet (stage 3): Act is not offered.
-            MenuOf::DesktopApp(_) => return vec![Item::Grant(Level::Off), Item::Grant(Level::See)],
+            MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
@@ -437,7 +450,18 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) => &[Item::CookieImport],
+                // A page with no address yet has no DevTools (`web_tools_of`).
+                Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport, Item::ProfileRules],
+                Some(Kind::Web { .. }) if self.local_kept.contains(id) => &[
+                    Item::Devtools(Axis::Right),
+                    Item::Devtools(Axis::Down),
+                    Item::CookieImport,
+                    Item::ProfileRules,
+                    Item::LocalForget,
+                ],
+                Some(Kind::Web { .. }) => {
+                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport, Item::ProfileRules]
+                }
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
@@ -544,7 +568,9 @@ impl Model {
             Item::Grant(level) => {
                 let MenuOf::DesktopApp(app) = &menu.row else { return String::new() };
                 let check = if self.desktop_level(app) == level { "✓ " } else { "" };
-                format!("{check}{}", item.label())
+                // No desktop act exists yet (stage 3): Act says so.
+                let note = if level == Level::Act { crate::model::desktop::ACT_LATER } else { "" };
+                format!("{check}{}{note}", item.label())
             }
             // Its title, the one in front checked, its worktree where the space's are apart:
             // `✓ Fix the zoom · swift-robin`.
@@ -623,12 +649,11 @@ impl Model {
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
-            // On the row of the space on show; never Home's own, nor Decisions'.
-            MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
-                self.tabs
-                    .get(*at)
-                    .is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB && tab.space != Owner::Decisions)
-            }),
+            // On the row of the space on show; never Home's own.
+            MenuOf::Tab(id) => self
+                .space_tabs(self.space())
+                .iter()
+                .any(|at| self.tabs.get(*at).is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB)),
         };
         there && !self.menu_items(of).is_empty()
     }
@@ -685,8 +710,8 @@ impl Model {
     fn snooze_at(&self, how: For) -> Option<u64> {
         match how {
             For::NeedsYou => None,
-            For::Hour => Some(self.now.saturating_add(crate::filed::HOUR_MS)),
-            For::Hours3 => Some(self.now.saturating_add(3 * crate::filed::HOUR_MS)),
+            For::Hour => Some(self.now.saturating_add(crate::sessions::HOUR_MS)),
+            For::Hours3 => Some(self.now.saturating_add(3 * crate::sessions::HOUR_MS)),
             For::Tomorrow => crate::later::Clock::Tomorrow.at(self.now, &self.zone),
         }
     }
@@ -776,7 +801,10 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotGiveBack) => return Some(Action::SlotGiveBack { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
+            (MenuOf::Pane(_), Item::Devtools(axis)) => return Some(Action::WebTools { axis: *axis }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
+            (MenuOf::Pane(pane), Item::ProfileRules) => return Some(Action::ProfileRulesOpen { pane: *pane }),
+            (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.
@@ -893,7 +921,15 @@ impl Model {
             | Action::SlotGiveBack { .. }
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
+            // The menu's own pane: its ⋯ may be clicked while another has the focus.
+            Action::WebTools { axis } => {
+                if let Some(RowMenu { row: MenuOf::Pane(pane), .. }) = menu {
+                    self.web_tools_of(pane, axis, effects);
+                }
+            }
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ Action::ProfileRulesOpen { .. } => self.profile_rules_act(action, effects),
+            Action::LocalForget { pane } => self.local_forget(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).

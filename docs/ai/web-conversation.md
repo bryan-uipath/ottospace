@@ -42,9 +42,11 @@ of its own.
 ## The bridge
 
 - **Core → page:** a view-model, `ottospace_core::chat_page::View` (rows: `you`, `say`, `group`,
-  `call`, `note`, `notice`, `denied`; the working line; `still`), made by `chat_page::view` from the
+  `call`, `note`, `notice`, `uses`, `denied`; the working line; `still`), made by `chat_page::view` from the
   transcript and the drawer's look. The shell pushes it on change (`window.chat(patch)`): a
   signature gates it, rows are diffed by id, only changed rows are sent (`reset`, `order`, `rows`).
+  `uses`: a task's uses of one app pane in a row, one line (`transcript::uses`),
+  under the calls that made them (`transcript::drawn`).
   A reply's markdown is the shell's own parse (`markdown::Block`), sent as plain spans.
 - **Page → core:** `console.log("ottospace-chat:" + json)`, heard only from this page's handler
   (`Shapes { chat: true }`), at most 256 queued. A closed set, parsed by `chat_page::ask`:
@@ -87,7 +89,7 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
 - Edit diffs and local image thumbnails in the page: slice 2.
 - Call durations: core call timing (#808); the page shows them as the native rows do (`CallRow::time`, `Group` `time`): none while a call runs and the glyphs are still.
 - Clicks carry the revision drawn; the core refuses one on an entry replaced since.
-- The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
+- The web e2e runs in CI with `cargo e2e`.
 
 ## Decided (Bryan, 2026-12-07, #817)
 
@@ -337,9 +339,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 - Core: `chat_page` (the view-model, `ask` and its refusals). Shell: the document's CSP, no
   `innerHTML`/`eval`, link numbering.
-- E2E: under `OTTOSPACE_E2E_WEB`, the web bundle's binary
-  named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
-  label `pr-e2e-web` runs them on a pull request).
+- E2E: under `OTTOSPACE_E2E_WEB`, in `cargo e2e`.
 - Pictures: `scripts/shot chat-page --bin <web bundle binary>` (page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
   readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).

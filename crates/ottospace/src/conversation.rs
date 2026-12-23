@@ -32,7 +32,7 @@ use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, TaskId};
-use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, Uses, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -142,7 +142,9 @@ struct Rows {
     drilled: Option<String>,
 }
 
-type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool);
+/// An item's look, whether it is open, and the newest revision of the uses its row stands for
+/// (`transcript::uses`).
+type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool, u64);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -168,6 +170,42 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
 /// About how many rows `text` takes as drawn in a card: a long line wraps.
 fn rows_drawn(text: &str) -> usize {
     text.lines().map(|line| line.chars().count() / 60 + 1).sum()
+}
+
+/// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
+/// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
+fn message_card(
+    colour: &str,
+    who: String,
+    status: Option<&'static str>,
+    reply: Option<String>,
+    words: impl IntoElement,
+) -> Div {
+    let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let robot =
+        gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
+    div()
+        .relative()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .pl(px(32.))
+        .pr_2()
+        .py_1()
+        .text_sm()
+        .child(robot)
+        .child(
+            // Too narrow for both: the status goes under the name, never cut.
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x_2()
+                .child(muted(who).flex_1().min_w(px(80.)))
+                .children(status.map(|status| muted(status.into()).flex_none())),
+        )
+        .children(reply.map(muted))
+        .child(words)
 }
 
 /// A local image's thumbnail: being read, read, or not to be drawn.
@@ -389,6 +427,7 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             let kept = if keep { kept_images(images) } else { Vec::new() };
             vec![Event::UserText { text: text.clone(), images: kept }]
         }
+        What::Peer { name, text } => vec![Event::Peer { name: name.clone(), text: text.clone() }],
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
@@ -502,6 +541,46 @@ fn kept_images(images: &[ottospace_sessions::Image]) -> Vec<Pasted> {
     images.iter().filter_map(keep).collect()
 }
 
+/// The private images folder: a real one (or none yet: the write makes it), never a link elsewhere.
+pub(crate) fn real_images_dir() -> Option<std::path::PathBuf> {
+    crate::config::images_dir().filter(|dir| !std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_dir()))
+}
+
+/// A new kept image's id.
+pub(crate) fn new_image_id() -> Option<String> {
+    crate::talk::new_uuid().map(|uuid| uuid.replace('-', "")[..16].to_string())
+}
+
+/// `bytes`, an image ottospace made, kept under a new name in the private images folder.
+pub(crate) fn keep_image(bytes: &[u8]) -> Option<Pasted> {
+    let dir = real_images_dir()?;
+    let kind = fitting(bytes, MAX_THUMB)?.mime().trim_start_matches("image/");
+    let image = Pasted::new(&new_image_id()?, kind)?;
+    crate::config::write_private(&dir, &image.file(), bytes).ok()?;
+    Some(image)
+}
+
+/// Each skill `names` asks for as a worker's agent is told it (`skills::page`). The user's own first, as
+/// Claude Code picks between two of one name.
+fn skill_pages(
+    runner: ottospace_core::runner::RunnerId,
+    names: &[String],
+    repo: Option<&str>,
+) -> Vec<(String, Result<String, String>)> {
+    use ottospace_core::skills::Scope;
+    use ottospace_routines::skills;
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let listed = skills::read(&crate::config::skills_globals().unwrap_or_default(), repo.map(Path::new));
+    let loads = |s: &&ottospace_core::skills::Skill| ottospace_core::skills::loads(Some(runner), s.runner);
+    let page = |name: &String| {
+        let found = listed.iter().filter(loads).filter(|s| s.name == *name).min_by_key(|s| s.scope != Scope::Global);
+        (name.clone(), found.ok_or_else(|| "not found".to_string()).and_then(skills::page))
+    };
+    names.iter().map(page).collect()
+}
+
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
     /// left out.
@@ -548,11 +627,7 @@ impl Workspace {
             return false;
         }
         let Some(bytes) = self.clipboard.image(cx) else { return false };
-        let Some(dir) = crate::config::images_dir() else { return false };
-        // The folder is a real one, never a symlink to elsewhere.
-        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.file_type().is_dir()) {
-            return false;
-        }
+        let Some(dir) = real_images_dir() else { return false };
         let kind = match fitting(&bytes, MAX_PASTED) {
             Some(media) => media.mime().trim_start_matches("image/"),
             None => {
@@ -560,8 +635,9 @@ impl Workspace {
                 return true;
             }
         };
-        let id = crate::talk::new_uuid().map(|uuid| uuid.replace('-', "")[..16].to_string());
-        let Some(pasted) = id.and_then(|id| ottospace_core::tasks::Pasted::new(&id, kind)) else { return false };
+        let Some(pasted) = new_image_id().and_then(|id| ottospace_core::tasks::Pasted::new(&id, kind)) else {
+            return false;
+        };
         if let Err(err) = crate::config::write_private(&dir, &pasted.file(), &bytes) {
             self.error = Some(format!("The image could not be kept: {err}"));
             return true;
@@ -572,14 +648,16 @@ impl Workspace {
     }
 
     /// Images nothing holds any more: their files go.
-    pub(crate) fn drop_images(&self, images: &[ottospace_core::tasks::Pasted]) {
+    pub(crate) fn drop_images(&self, images: &[ottospace_core::tasks::Pasted], cx: &mut Context<Self>) {
         let Some(dir) = crate::config::images_dir() else { return };
+        let mut fresh = Vec::new();
         for image in images.iter().filter(|image| !self.model.holds_image(image)) {
             if let Some(path) = image_file(&dir, image) {
-                // Kept by a watcher just now, its message not yet in the model: start's clean removes it later.
+                // Maybe kept by a watcher just now, its message not yet in the model: asked again once it is not fresh.
                 let age =
                     std::fs::metadata(&path).and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
                 if age.is_some_and(|age| age < FRESH) {
+                    fresh.push(image.clone());
                     continue;
                 }
                 let _ = std::fs::remove_file(path);
@@ -587,6 +665,13 @@ impl Workspace {
                     let _ = std::fs::remove_file(dir.join(note));
                 }
             }
+        }
+        if !fresh.is_empty() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(FRESH).await;
+                let _ = this.update(cx, |this, cx| this.drop_images(&fresh, cx));
+            })
+            .detach();
         }
     }
 
@@ -702,19 +787,25 @@ impl Workspace {
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
+        let mut left = Vec::new();
         let record = match kept {
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.
                 let alias = task.alias.clone().ok_or("a worker needs its repository")?;
+                let pages = skill_pages(launch.runner, &launch.skills, task.repo.as_deref());
+                let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
+                left = told.left;
                 ottospace_core::workers::Job {
                     id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
                     policy_rev: w.policy_rev,
+                    effort: launch.effort.clone(),
+                    told: told.text,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
                 }
@@ -725,14 +816,11 @@ impl Workspace {
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
         let remote = self.workers.jobs.start(worker, task_id, record);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if fresh && (launch.instructions.is_some() || !launch.images.is_empty()) {
-            let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
-            self.workers.jobs.note(&job, text);
+        if fresh && !launch.images.is_empty() {
+            left.push("its images".into());
         }
-        if let Some(level) = &launch.effort {
-            self.workers
-                .jobs
-                .note(&job, &format!("Its effort ({level}) stays on this Mac: the worker's CLI uses its own."));
+        if !left.is_empty() {
+            self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
@@ -968,8 +1056,8 @@ impl Workspace {
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
             for item in chat.transcript.items() {
-                if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, &images_dir) {
-                    pasted.extend(images.iter().map(|image| (message_image(dir, image), image.clone())));
+                if let Some(dir) = &images_dir {
+                    pasted.extend(item.entry.images().iter().map(|image| (message_image(dir, image), image.clone())));
                 }
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
@@ -1359,7 +1447,7 @@ impl Workspace {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
-        let all: Vec<&Item> = transcript.items().collect();
+        let all = ottospace_core::transcript::drawn(transcript.items().collect());
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
         let Some(group) = groups.iter().find(|group| all[group.items.clone()].iter().any(|item| item.id == id)) else {
@@ -1378,7 +1466,10 @@ impl Workspace {
 
     /// The conversation drawn natively: the transcript, the working row, the first card, the composer.
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
-        let Some(chat) = self.model.chat(subject) else { return div().flex_1().into_any_element() };
+        let Some(chat) = self.model.chat(subject) else {
+            let dock = self.asks_dock(subject, cx);
+            return div().flex_1().min_h_0().flex().flex_col().justify_end().children(dock).into_any_element();
+        };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
         // Its page stopped (`web::PageStop`): why, in place of the conversation.
@@ -1477,7 +1568,7 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let all: Vec<&Item> = t.items().filter(mine).collect();
+        let all = ottospace_core::transcript::drawn(t.items().filter(mine).collect());
         // A closed group's rows are not drawn: its head stands for them.
         // A sub-agent's view: its calls as rows (`chat_page::view` decides the same).
         let groups = match &drilled {
@@ -1485,10 +1576,18 @@ impl Workspace {
             None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
         };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
+        // A run of uses of an app pane is one row, at its first.
+        let uses = ottospace_core::transcript::uses(&all);
+        let used = |n: usize| uses.iter().find(|run| run.items.contains(&n));
+        let joined =
+            |n: usize| used(n).and_then(|run| all[run.items.clone()].iter().map(|item| item.rev).max()).unwrap_or(0);
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()
             .enumerate()
             .filter(|(n, _)| in_group(*n).is_none_or(|group| group.open))
+            .filter(|(n, _)| used(*n).is_none_or(|run| run.items.start == *n))
+            // What waits for the user is docked over the composer alone (`asks_dock`).
+            .filter(|(_, item)| !ottospace_core::chat_page::held_at_foot(&self.model, subject, item))
             .map(|(n, i)| (n, *i))
             .unzip();
         let mut heads = groups.iter().peekable();
@@ -1505,8 +1604,10 @@ impl Workspace {
         // As it was: the same look, at its place then. Else not measured.
         let rows: Vec<ottospace_core::shown_rows::Laid> = items
             .iter()
-            .map(|item| {
-                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == (item.look(), opened(item.id)))?;
+            .zip(&at)
+            .map(|(item, n)| {
+                let look = (item.look(), opened(item.id), joined(*n));
+                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == look)?;
                 let b = scroll.bounds_for_item(*at)?;
                 Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
             })
@@ -1546,13 +1647,16 @@ impl Workspace {
             placed.push((
                 item.id,
                 before + children.len() + usize::from(stand.is_none()),
-                (item.look(), opened(item.id)),
+                (item.look(), opened(item.id), joined(*n)),
             ));
             match stand {
                 Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
                 None => {
                     children.push(self.drawer.texts.row(subject, item.id));
-                    children.push(self.chat_item(subject, &key, item, cx));
+                    children.push(match used(*n) {
+                        Some(run) => self.uses_row(subject, &key, item.id, run, cx),
+                        None => self.chat_item(subject, &key, item, cx),
+                    });
                 }
             }
         }
@@ -1662,6 +1766,7 @@ impl Workspace {
             .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
             .children(brief)
             .children(under)
+            .children(self.asks_dock(subject, cx))
             .children(self.chat_summary(subject, chat, cx))
             .children(self.chat_card(subject, chat, cx))
             .children(self.chat_ended(subject, chat, cx))
@@ -1868,7 +1973,7 @@ impl Workspace {
         {
             return self.proof_call(key, id, row, cx);
         }
-        if let Some(row) = self.model.call_link(item, self.repo_of(subject).as_deref()) {
+        if let Some(row) = self.model.call_link(subject, item, self.repo_of(subject).as_deref()) {
             return self.link_call(subject, key, id, row, cx);
         }
         // An agent's message, sent or received: neither a call nor the user's words.
@@ -1907,6 +2012,8 @@ impl Workspace {
                     .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
                 self.with_copy(key, id, body, copy.clone(), copy, cx)
             }
+            // Drawn above, by `message_row`.
+            Entry::Peer { .. } => div().into_any_element(),
             Entry::Assistant { text, streaming } => {
                 let blocks =
                     self.drawer.looks.get(subject).and_then(|look| look.parsed.get(&id)).map(|(_, b)| b.clone());
@@ -2066,6 +2173,46 @@ impl Workspace {
                     .into_any_element(),
             },
         }
+    }
+
+    /// A run of the task's uses of an app pane: the robot, the app, what it did there in order
+    /// (what only read is dimmer), the pane; refused, why, in red; its looks' pictures under it.
+    fn uses_row(&self, subject: &Subject, key: &str, id: u64, run: &Uses, cx: &mut Context<Self>) -> AnyElement {
+        let text = |part: &str, words: &str| self.picked_text(Some(subject), &format!("{part}:{id}"), words);
+        let refused = run.refused.is_some();
+        let steps = run.steps.iter().enumerate().map(|(n, step)| {
+            let color = if refused || !step.acts { theme::MUTED } else { theme::TEXT };
+            let chip = text(&format!("use-step-{n}"), &step.said()).max_w_full().truncate().px_1p5().rounded(px(4.));
+            chip.border_1().border_color(rgb(theme::BORDER)).text_color(rgb(color))
+        });
+        let robot = if refused { theme::ERROR } else { theme::PRIMARY };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(gpui::svg().path("icons/robot.svg").flex_none().size(px(14.)).text_color(rgb(robot)))
+            .child(
+                text("use-app", &run.app)
+                    .flex_none()
+                    .max_w(gpui::relative(0.4))
+                    .truncate()
+                    .text_color(rgb(theme::TEXT)),
+            )
+            .child(div().flex().flex_1().min_w_0().flex_wrap().gap_1().children(steps))
+            .child(text("use-pane", &format!("pane {}", run.pane)).flex_none());
+        let why = run
+            .refused
+            .as_ref()
+            .map(|why| text("use-why", &format!("Refused: {why}")).pl(px(22.)).text_color(rgb(theme::ERROR)));
+        let row = div().flex().flex_col().gap_1().min_w_0().px_3().text_xs().text_color(rgb(theme::MUTED));
+        let looks: Vec<AnyElement> = run
+            .looks
+            .iter()
+            .map(|look| self.message_images(key, look.id, std::slice::from_ref(&look.image), cx))
+            .collect();
+        let looks = (!looks.is_empty()).then(|| div().flex().flex_wrap().gap_1p5().pl(px(22.)).children(looks));
+        row.child(head).children(why).children(looks).into_any_element()
     }
 
     /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
@@ -2850,7 +2997,8 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
         let panel = div()
             .id("brief-panel")
-            .flex_none()
+            // Gives way before the composer does.
+            .min_h(px(FOOT_ROW))
             .max_h(gpui::relative(0.5))
             .overflow_y_scroll()
             .p_3()
@@ -2974,12 +3122,10 @@ impl Workspace {
         &self,
         id: ottospace_core::tasks::TaskId,
         tiles: &[ottospace_core::chat_page::ProofTile],
-        card: Option<&'static str>,
+        card: bool,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
-        // A card's are its host's: the drawer's (`talk`) or Decisions' (`decision`).
-        let mark = card.map_or("talk:proof".to_string(), |host| format!("{host}:card-proof"));
-        let card = card.is_some();
+        let mark = if card { "talk:card-proof" } else { "talk:proof" };
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
@@ -3065,7 +3211,7 @@ impl Workspace {
         shelf: ottospace_core::chat_page::BriefShelf,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tiles = self.proof_tiles(id, &shelf.tiles, None, cx);
+        let tiles = self.proof_tiles(id, &shelf.tiles, false, cx);
         let snippet = shelf.snippet.map(|s| {
             div()
                 .p_1p5()
@@ -3115,41 +3261,118 @@ impl Workspace {
             .children(stale)
     }
 
-    /// A message between agents: a card led by a robot in the sender's colour, as a call is by its
-    /// icon; who, what it answers, its status, then its words. Plain text: data, never followed.
+    /// A message between agents: who, what it answers, its status, then its words. Plain text: data,
+    /// never followed.
     fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
-        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
-        let robot = gpui::svg().path("icons/robot.svg").size(px(16.)).mt(px(2.)).flex_none().text_color(rgb(colour));
-        div()
-            .relative()
+        let words = self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text);
+        message_card(&row.colour, row.who, row.status, row.reply, words)
             .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
-            .flex()
-            .gap_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .px_2()
-            .py_1()
-            .text_sm()
-            .child(robot)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            // Too narrow for both: the status goes under the name, never cut.
-                            .flex_wrap()
-                            .gap_x_2()
-                            .child(muted(row.who).flex_1().min_w(px(80.)))
-                            .children(row.status.map(|status| muted(status.into()).flex_none())),
-                    )
-                    .children(row.reply.map(muted))
-                    .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text)),
-            )
             .into_any_element()
+    }
+
+    /// What waits for the user in `subject`'s conversation (`foot_rows`), docked outside the scroll:
+    /// over the composer, or under the terminal. At most part of the drawer: more scrolls.
+    pub(crate) fn asks_dock(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = ottospace_core::chat_page::foot_rows(&self.model, subject);
+        if rows.is_empty() {
+            return None;
+        }
+        let key = crate::talk::key(subject);
+        // Long words scroll in a box of their own, a share of the drawer (under the terminal, whose
+        // body gives way to this, a fixed one): the buttons stay in view.
+        let (native, body) = (self.is_native(subject), self.drawer.body.get().size);
+        let (width, height) = (f32::from(body.width), f32::from(body.height));
+        let most = if native { (height * 0.22).clamp(60., 160.) } else { 100. };
+        // A small pane: why and what Send does scroll with the words, or they push the buttons out.
+        let tight = width < 360. || (native && height < 360.);
+        let most = if tight && native { (height * 0.5 - 130.).max(60.) } else { most };
+        let wrap = ((width - 70.) / 7.).max(10.) as usize;
+        let rows: Vec<Div> = rows
+            .into_iter()
+            .map(|row| {
+                let said = self.row_said(&row.asks);
+                let more =
+                    if tight { format!("{}{}", row.asks.why, row.asks.advice).chars().count() / wrap + 3 } else { 0 };
+                let rows: usize = row.text.lines().map(|line| line.chars().count() / wrap + 1).sum();
+                let long = (rows + more) as f32 * 20. > most;
+                let (inside, under) = if tight { (Some(said), None) } else { (None, Some(said)) };
+                let words = div()
+                    .id(ElementId::Name(format!("chat-asks-words:{}:{}", row.asks.of, row.asks.id).into()))
+                    .when(long, |d| d.h(px(most)).overflow_y_scroll())
+                    .child(row.text)
+                    .children(inside);
+                message_card(&row.colour, row.who, Some(row.status), row.reply, words)
+                    .flex_none()
+                    .bg(rgb(theme::RAISED))
+                    .children(under)
+                    .child(self.row_acts(&key, row.asks, long, cx))
+            })
+            .collect();
+        let dock = div()
+            .id(ElementId::Name(format!("chat-asks:{key}").into()))
+            .relative()
+            // With the brief open too, it gives way before the composer does.
+            .min_h(px(72.))
+            .max_h(gpui::relative(0.5))
+            .overflow_y_scroll()
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.controls.mark(format!("chat-asks:{key}")))
+            .children(rows);
+        Some(dock.into_any_element())
+    }
+
+    /// A waiting row's question under its words: why, and what its button does.
+    fn row_said(&self, asks: &ottospace_core::chat_page::RowAsks) -> Div {
+        div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .children((!asks.why.is_empty()).then(|| format!("Why: “{}”", asks.why)))
+            .child(asks.advice.clone())
+    }
+
+    /// A waiting row's buttons. `long`: its words go on out of view, said beside them, so none is
+    /// sent half read.
+    fn row_acts(&self, key: &str, asks: ottospace_core::chat_page::RowAsks, long: bool, cx: &mut Context<Self>) -> Div {
+        use crate::ui;
+        use ottospace_core::chat_page::RowAct;
+        let (of, id) = (asks.of, asks.id);
+        let button = |act: RowAct, kind: ui::Button| {
+            let control = format!("chat-{of}:{key}:{id}:{}", act.name());
+            ui::button(ElementId::Name(control.clone().into()), kind, ui::State::Rest)
+                .child(self.controls.mark(control))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(act.action(id), this.input, window, cx);
+                }))
+        };
+        // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
+        let label = asks.act.label().into();
+        let act = match asks.ready {
+            true => button(asks.act, ui::Button::Primary(label)),
+            false => ui::button("chat-row-not-now", ui::Button::Secondary(label), ui::State::Disabled),
+        };
+        let refuse = button(asks.refuse, ui::Button::Secondary(asks.refuse.label().into()));
+        div()
+            .mt_2()
+            .mb_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(act)
+            .child(refuse)
+            .children(long.then_some("↑ Scroll its words for the rest"))
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
@@ -3209,7 +3432,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A call whose row leads somewhere: what it did, how it stands. The user's click goes there.
+    /// A call whose row says what it did and how it stands. The user's click goes there, if it `goes`.
     fn link_call(
         &self,
         subject: &Subject,
@@ -3228,17 +3451,18 @@ impl Workspace {
             .gap_1p5()
             .min_w_0()
             .text_xs()
-            .cursor_pointer()
-            .child(self.controls.mark(control))
+            .when(row.goes, |d| d.child(self.controls.mark(control)))
             .child(div().flex_none().mr_1().text_color(rgb(theme::MUTED)).child(row.mark))
             .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
             .child(div().flex_none().ml_auto().text_color(rgb(said)).child(row.said))
-            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if !crate::chat_select::dragged(e) {
-                    this.call_go(&who, id, window, cx);
-                }
-            }))
+            .when(row.goes, |d| {
+                d.cursor_pointer().on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if !crate::chat_select::dragged(e) {
+                        this.call_go(&who, id, window, cx);
+                    }
+                }))
+            })
             .into_any_element()
     }
 
@@ -3247,7 +3471,7 @@ impl Workspace {
         use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
         // One that leads nowhere now (its task dismissed) is an ordinary call.
-        let item = item.filter(|item| self.model.call_link(item, None).is_some());
+        let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
         let Some(mut go) = item.and_then(go) else { return false };
         // No pane left on it: the file is read again.
         if let Go::Pane(opened) = &mut go
@@ -3331,7 +3555,7 @@ impl Workspace {
     pub(crate) fn chat_card(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let card = chat.transcript.cards.front()?;
         if let Some(form) = chat.form() {
-            return Some(self.ask_card(subject, chat, form, card.ticket, None, cx));
+            return Some(self.ask_card(subject, chat, form, card.ticket, cx));
         }
         let full = card.expanded.then(|| self.drawer.native.get(subject).and_then(|n| n.full(card.ticket))).flatten();
         let payload = full.unwrap_or_else(|| card.detail.text().to_string());
@@ -3438,15 +3662,12 @@ impl Workspace {
     /// its question, Send. A question is markdown: its last paragraph the question, what comes
     /// before it context, folded past `FOLD_LINES`. The options scroll with the cursor's row in
     /// view; the foot stays. The card grows to the drawer's height.
-    /// `host`: the Decisions card's task, when the card is drawn there (`decision_body`): its keys
-    /// and clicks are `DecisionsAsk`, its controls `decision:…`. Else the drawer's.
     pub(crate) fn ask_card(
         &self,
         subject: &Subject,
         chat: &chat::Chat,
         form: &Form,
         ticket: u64,
-        host: Option<TaskId>,
         cx: &mut Context<Self>,
     ) -> Div {
         let look = self.drawer.looks.get(subject);
@@ -3455,7 +3676,7 @@ impl Workspace {
         let tabs = (form.tabs() > 0).then(|| {
             let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
             for at in 0..=n {
-                buttons.push(self.ask_tab(form, at, ticket, host, cx));
+                buttons.push(self.ask_tab(form, at, ticket, cx));
             }
             let review = buttons.pop();
             // Many tabs scroll sideways: Review stays reachable.
@@ -3494,8 +3715,8 @@ impl Workspace {
             scroll.scroll_to_item(row);
         }
         let rows: Vec<AnyElement> = match form.review() {
-            true => (0..n).map(|q| self.review_row(form, q, ticket, host, cx)).collect(),
-            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, ticket, host, cx)).collect(),
+            true => (0..n).map(|q| self.review_row(form, q, ticket, cx)).collect(),
+            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, ticket, cx)).collect(),
         };
         let rows = div()
             .id(ElementId::Name(format!("chat-ask-rows:{ticket}:{tab}").into()))
@@ -3507,20 +3728,20 @@ impl Workspace {
             .flex_col()
             .pb_1()
             .children(rows);
-        let question = (!form.review()).then(|| self.ask_question(subject, form, tab, ticket, host, cx));
+        let question = (!form.review()).then(|| self.ask_question(subject, form, tab, ticket, cx));
         // A task decision's proof, above its options (`docs/ai/proof-shelf.md`).
         let proof = subject.task().and_then(|id| {
             let shelf = ottospace_core::chat_page::card_shelf(&self.model, id)?;
-            let tiles = self.proof_tiles(id, &shelf.tiles, Some(ask_controls(host)), cx);
+            let tiles = self.proof_tiles(id, &shelf.tiles, true, cx);
             Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
         });
         let primary = |label: &'static str, tip: &'static str, act: Act| {
-            self.button_of(ask_controls(host), "chat-ask-send", label, tip)
+            self.talk_button("chat-ask-send", label, tip)
                 .bg(rgb(theme::PRIMARY))
                 .text_color(rgb(theme::BACKGROUND))
                 .font_weight(FontWeight::SEMIBOLD)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(ask_action(host, ticket, act), this.input, window, cx))
+                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
                 }))
         };
         let (hint, send) = match () {
@@ -3536,17 +3757,14 @@ impl Workspace {
                 primary("Next", "Answer this one and go on", Act::Submit),
             ),
         };
-        // In Decisions Esc closes Decisions (its foot says so): the card's hint leaves it out.
-        let hint = if host.is_some() { hint.replace(" · Esc decline", "") } else { hint };
         let decline = self
-            .button_of(
-                ask_controls(host),
+            .talk_button(
                 "chat-ask-decline",
                 if form.tabs() > 0 { "Decline all" } else { "Decline" },
                 "Answer nothing; the agent goes on",
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(ask_action(host, ticket, Act::Decline), this.input, window, cx))
+                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Decline }, this.input, window, cx))
             }));
         let queued = chat.transcript.cards.len() - 1;
         let foot = div()
@@ -3584,14 +3802,7 @@ impl Workspace {
 
     /// A question's tab, or Review's (`at` = the questions' count): ✓ once answered, amber on
     /// Review if left, underlined while on show. A click shows it.
-    fn ask_tab(
-        &self,
-        form: &Form,
-        at: usize,
-        ticket: u64,
-        host: Option<TaskId>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    fn ask_tab(&self, form: &Form, at: usize, ticket: u64, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let n = form.questions.len();
         let answered = form.answered(at);
         let label = if at < n { clean(&form.name(at)) } else { "Review".to_string() };
@@ -3612,9 +3823,9 @@ impl Workspace {
             .text_color(rgb(color))
             .when(shown, |d| d.border_b_2().border_color(rgb(theme::PRIMARY)))
             .child(if answered { format!("✓ {label}") } else { label })
-            .child(self.controls.mark(format!("{}:chat-ask-tab:{at}", ask_controls(host))))
+            .child(self.controls.mark(format!("talk:chat-ask-tab:{at}")))
             .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(ask_action(host, ticket, Act::Show { tab: at }), this.input, window, cx))
+                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Show { tab: at } }, this.input, window, cx))
             }))
     }
 
@@ -3622,15 +3833,7 @@ impl Workspace {
     /// context, folded behind "Show all · N lines" past `FOLD_LINES`. With no tabs, its header too.
     /// Its parts are the card's own children: in a short drawer the shown context alone shrinks
     /// (with the options), so the question, the options and the foot keep their room.
-    fn ask_question(
-        &self,
-        subject: &Subject,
-        form: &Form,
-        q: usize,
-        ticket: u64,
-        host: Option<TaskId>,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
+    fn ask_question(&self, subject: &Subject, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> Vec<Div> {
         let question = &form.questions[q];
         let of = Links::Chat(subject.clone());
         let at = format!("ask:{ticket}:{q}");
@@ -3674,7 +3877,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_color(rgb(theme::PRIMARY))
                     .child(label)
-                    .child(self.controls.mark(format!("{}:chat-ask-show-all", ask_controls(host))))
+                    .child(self.controls.mark(format!("talk:chat-ask-show-all")))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_ask_context(&who, ticket, q, cx)))
             });
             (body, show)
@@ -3714,14 +3917,7 @@ impl Workspace {
 
     /// Review's row for a question: its header and its answer, or "Not answered" in amber. A
     /// click goes back to it.
-    fn review_row(
-        &self,
-        form: &Form,
-        q: usize,
-        ticket: u64,
-        host: Option<TaskId>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn review_row(&self, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
         let name = clean(&form.name(q));
         let here = form.cursor.1 == q;
         let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
@@ -3749,10 +3945,10 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             .child(div().flex_none().w(px(80.)).truncate().text_sm().text_color(rgb(theme::MUTED)).child(name))
             .child(answer)
-            .child(self.controls.mark(format!("{}:{id}", ask_controls(host))))
+            .child(self.controls.mark(format!("talk:{id}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let act = Act::Row { question: n, row: q };
-                drop(this.dispatch(ask_action(host, ticket, act), this.input, window, cx))
+                drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
             }))
             .into_any_element()
     }
@@ -3775,15 +3971,7 @@ impl Workspace {
 
     /// One row of a question: its mark, its number key, its label and description; "Other…"
     /// last, its words in a field while the cursor is on it. A click picks it.
-    fn ask_row(
-        &self,
-        form: &Form,
-        q: usize,
-        row: usize,
-        ticket: u64,
-        host: Option<TaskId>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn ask_row(&self, form: &Form, q: usize, row: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
         let question = &form.questions[q];
         let (here, picked) = (form.cursor == (q, row), form.picked(q, row));
         let mark = match (question.multi, picked) {
@@ -3840,12 +4028,12 @@ impl Workspace {
             .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(number))
             .child(body)
             // The press goes on to the drawer, which takes the keyboard: "Other…" is typed in next.
-            .child(self.controls.mark(format!("{}:{id}", ask_controls(host))))
+            .child(self.controls.mark(format!("talk:{id}")))
             // The field takes clicks in its own row: a click there places the cursor.
             .when(!(other && here), |d| {
                 d.on_click(cx.listener(move |this, _, window, cx| {
                     let act = Act::Row { question: q, row };
-                    drop(this.dispatch(ask_action(host, ticket, act), this.input, window, cx))
+                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
                 }))
             })
             .into_any_element()
@@ -4249,11 +4437,10 @@ impl Workspace {
                     if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
                         entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });
                     }
-                    // A test run's: how many images a message carries, and of them how many are read
+                    // A test run's: how many images a message (or a look's row) carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    if let Entry::User { images, .. } = &item.entry
-                        && test_run
-                    {
+                    let images = item.entry.images();
+                    if test_run && (matches!(item.entry, Entry::User { .. }) || !images.is_empty()) {
                         entry["images"] = images.len().into();
                         entry["images_read"] = self.message_shown(images, 0).0.len().into();
                     }
@@ -4273,7 +4460,7 @@ impl Workspace {
                 card["proof"] = tiles.collect::<Vec<_>>().into();
             }
             // And each group, whether it is open (`transcript::groups`, in the summary's order).
-            let items: Vec<&Item> = chat.transcript.items().collect();
+            let items = ottospace_core::transcript::drawn(chat.transcript.items().collect());
             let open = ottospace_core::transcript::groups(&items, |id| look.is_some_and(|look| look.opened(id)));
             if let Some(groups) = transcript["groups"].as_array_mut() {
                 for (group, open) in groups.iter_mut().zip(open) {
@@ -4429,6 +4616,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
         Said::Note { text: t } => Event::Note { text: text(&t) },
+        Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },
         Said::AutoDenied { tool, label, reason, detail } => {
@@ -4924,11 +5112,8 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Paused => "Paused.".into(),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
-        // ottospace's own record of what the task did in an app pane (agent mode).
-        Notice::AppUsed { what, app, pane, refused: None } => format!("The task {} {app} (pane {pane}).", what.verb()),
-        Notice::AppUsed { what, app, pane, refused: Some(why) } => {
-            format!("Refused: the task {} {app} (pane {pane}): {why}", what.verb())
-        }
+        // Drawn as a row of its own (`uses_row`), never by these words.
+        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
         Notice::Ended { by_user: true, .. } => "Stopped.".into(),
         Notice::Ended { code, signal, replied, .. } => {
             let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
@@ -4957,19 +5142,6 @@ fn code_style(d: Div) -> Div {
 /// Code's family and size: a fence's, wrapped or not.
 fn code_font(d: Div) -> Div {
     d.font_family(crate::terminal::font_family()).text_xs()
-}
-
-/// A key or click on a question card: the drawer's `TalkAsk`, or the Decisions card's.
-pub(crate) fn ask_action(host: Option<TaskId>, ticket: u64, act: Act) -> Action {
-    match host {
-        Some(task) => Action::DecisionsAsk { task, ticket, act },
-        None => Action::TalkAsk { ticket, act },
-    }
-}
-
-/// Whose a question card's controls are, for their ids: the drawer's or the Decisions card's.
-fn ask_controls(host: Option<TaskId>) -> &'static str {
-    if host.is_some() { "decision" } else { "talk" }
 }
 
 /// A task item's box, ticked when done.

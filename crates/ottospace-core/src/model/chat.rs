@@ -425,7 +425,7 @@ impl Model {
     pub(crate) fn task_handoff(&mut self, id: crate::tasks::TaskId, given: crate::handoff::Given, at: u64) {
         let Ok(given) = given.checked() else { return };
         let runner = self.runner_of(&Subject::Task(id)).map(|runner| runner.name().to_string());
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
         // A new one comes folded, as the first: only the user's click opens it.
@@ -891,6 +891,7 @@ impl Model {
             matches!(
                 entry,
                 Entry::User { .. }
+                    | Entry::Peer { .. }
                     | Entry::Assistant { .. }
                     | Entry::Notice(Notice::Resumed { .. } | Notice::Ended { .. })
             )
@@ -1150,7 +1151,7 @@ impl Model {
 
     pub(super) fn queue_mut(&mut self, subject: &Subject) -> Option<&mut Vec<Queued>> {
         let id = subject.task()?;
-        self.tasks.list.iter_mut().find(|task| task.id == id).map(|task| &mut task.queued)
+        self.tasks.get_mut(id).map(|task| &mut task.queued)
     }
 
     /// The composer emptied: what it held, its images too, was queued.
@@ -1222,7 +1223,7 @@ impl Model {
     /// `text` as a queued message, with an id no other has had in this run, nor in the tasks read
     /// back.
     pub(super) fn queued(&mut self, text: String, images: Vec<Pasted>) -> Queued {
-        let kept = self.tasks.list.iter().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
+        let kept = self.tasks.all().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
         let id = self.queue_next.max(kept.map_or(1, |id| id + 1));
         self.queue_next = id + 1;
         Queued { id, text, images, device: false, draft: None }
@@ -2146,7 +2147,7 @@ impl Model {
     }
 
     /// A key or click on `subject`'s question card `ticket`, while its agent runs: a move or a
-    /// pick, ↵ (the answers go) or Esc (declined). The drawer's (`TalkAsk`) or Decisions' card's.
+    /// pick, ↵ (the answers go) or Esc (declined).
     pub(super) fn ask_act(&mut self, subject: &Subject, ticket: u64, act: Act, effects: &mut Vec<Effect>) {
         let now = self.now;
         let waits = |chat: &&mut Chat| chat.transcript.live && chat.front_is(ticket) && !chat.deny;
@@ -2174,9 +2175,6 @@ impl Model {
                 let Some(chat) = self.chat_mut(subject) else { return };
                 let Some((_, answers)) = chat.transcript.replied_with(answers, now) else { return };
                 if let Some((pane, _)) = target {
-                    if self.decisions.is_some() {
-                        self.end_decisions(effects);
-                    }
                     self.focus(pane, effects);
                 }
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
@@ -2296,8 +2294,8 @@ impl Model {
             self.compose_images.clear();
         }
         // A done task's may come back with it (undone): kept until it is cleaned away, or gone.
-        let tasks = self.tasks.list.iter().filter(|task| task.state != State::Cleaned);
-        let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().flat_map(|q| q.images.iter()));
+        let tasks = self.tasks.all().filter(|task| task.state != State::Cleaned);
+        let queued = self.tasks.all().flat_map(|task| task.queued.iter().flat_map(|q| q.images.iter()));
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
@@ -3585,24 +3583,24 @@ pub(in crate::model) mod tests {
         assert!(question.question.options[0].label.text().contains("GitHub"));
         m.update(Action::TaskDecision { id, ticket: 3, question: Box::new(question) }.sent_by(Origin::Socket));
         assert_eq!(m.focused, Some(panes[1]));
-        m.update(Action::DecisionsOpen);
-        let pick = Action::DecisionsAsk { task: id, ticket: 3, act: Act::Submit };
+        m.update(Action::TaskTalk { id });
+        let pick = Action::TalkAsk { ticket: 3, act: Act::Submit };
         m.update(pick.clone().sent_by(Origin::Socket));
-        assert_eq!(m.decision_card(), Some((id, 3)));
+        assert_eq!(m.chat(&one).unwrap().transcript.cards.front().map(|card| card.ticket), Some(3));
         assert!(m.remote_cards().is_empty());
         assert!(!m.chat(&one).unwrap().form().unwrap().summary().contains("GitHub"));
         m.update(pick);
         assert_eq!(m.focused, Some(panes[0]));
-        assert_eq!(m.decision_card(), None);
+        assert!(m.chat(&one).unwrap().transcript.cards.is_empty());
 
         let question = m.pane_question(id, vec![panes[1]]).unwrap();
         m.update(Action::TaskDecision { id, ticket: 4, question: Box::new(question) }.sent_by(Origin::Socket));
-        m.update(Action::DecisionsOpen);
-        assert_eq!(m.decision_card(), Some((id, 4)));
+        m.update(Action::TaskTalk { id });
         m.agent.panes.get_mut(&panes[1]).unwrap().level = crate::agent_mode::Level::Off;
-        let effects = m.update(Action::DecisionsAsk { task: id, ticket: 4, act: Act::Submit });
+        let before = m.focused;
+        let effects = m.update(Action::TalkAsk { ticket: 4, act: Act::Submit });
         assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswer { allow: false, .. })));
-        assert_eq!(m.focused, Some(panes[0]));
+        assert_eq!(m.focused, before);
     }
 
     #[test]
@@ -4033,9 +4031,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(id).unwrap().state, State::NeedsYou);
         assert_eq!(m.talk.as_ref().unwrap().task, one);
         m.update(m.next_needs_you());
-        assert_eq!(m.decision_card(), Some((id, 2)));
-        m.update(Action::DecisionsClose);
-        m.update(Action::TaskTalk { id });
+        assert_eq!(m.talk.as_ref().unwrap().task, two, "⌘J: its conversation");
         let send = Action::TalkAsk { ticket: 2, act: Act::Submit };
         assert!(m.update(send.clone().sent_by(Origin::Socket)).is_empty());
         assert!(matches!(&m.update(send)[..], [Effect::AgentAnswers { ticket: 2, .. }]));

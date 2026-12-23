@@ -652,7 +652,9 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
                 // Its own memory, saved as it goes: never a prompt.
                 format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
-                // Its card in Decisions is the user's word on it: not asked twice.
+                // An answer to the user's own comment, in its thread: never a prompt.
+                format!(r#"{}="approve""#, key("tools.comment_reply.approval_mode")),
+                // Its row's Send is the user's word on it: not asked twice.
                 format!(r#"{}="approve""#, key("tools.session_send.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_rename.approval_mode")),
@@ -885,20 +887,29 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
 pub fn run_args(runner: RunnerId, mcp: Option<&McpServer>, instructions: Option<&str>) -> Vec<String> {
     let mut args = guidance_args(runner, has_tools(runner, mcp.is_some()));
     if let Some(text) = instructions.filter(|text| !text.is_empty()) {
-        match runner.spec().instructions {
-            Instructions::SystemPrompt { flag } => match args.iter().position(|arg| arg == flag) {
-                Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
-                // `--flag=text`: text that starts with `-` is never read as an option.
-                None => args.push(format!("{flag}={text}")),
-            },
-            // A TOML basic string is a JSON string: quoted, escaped.
-            Instructions::Config { flag, key } => {
-                args.extend([flag.to_string(), format!("{key}={}", serde_json::Value::from(text))])
-            }
+        let at = match runner.spec().instructions {
+            Instructions::SystemPrompt { flag } => args.iter().position(|arg| arg == flag),
+            Instructions::Config { .. } => None,
+        };
+        match at {
+            Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
+            None => args.extend(told_args(runner, text)),
         }
     }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
+}
+
+/// The arguments that add `text` to what `runner` is told, nothing else there.
+pub fn told_args(runner: RunnerId, text: &str) -> Vec<String> {
+    match runner.spec().instructions {
+        // `--flag=text`: text that starts with `-` is never read as an option.
+        Instructions::SystemPrompt { flag } => vec![format!("{flag}={text}")],
+        // A TOML basic string is a JSON string: quoted, escaped.
+        Instructions::Config { flag, key } => {
+            vec![flag.to_string(), format!("{key}={}", serde_json::Value::from(text))]
+        }
+    }
 }
 
 /// Whether a task's agent of `runner` has ottospace's MCP server: `served`, the shell gave it (a
@@ -910,8 +921,8 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
-/// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 30] = [
+/// `comment_reply` (an answer in the user's own comment) and `task_rename` (a task's name, as the user asked).
+pub const MCP_TOOLS: [&str; 31] = [
     "workspace",
     "windows",
     "displays",
@@ -920,6 +931,7 @@ pub const MCP_TOOLS: [&str; 30] = [
     "task_rename",
     "task_handoff",
     "agent_memory",
+    "comment_reply",
     "task_evidence",
     "app_read",
     "app_look",
@@ -946,7 +958,7 @@ pub const MCP_TOOLS: [&str; 30] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 15] = [
+pub const MCP_ACTS: [&str; 16] = [
     "city_focus",
     "app_press",
     "app_set",
@@ -955,6 +967,7 @@ pub const MCP_ACTS: [&str; 15] = [
     "web_key",
     "web_scroll",
     "web_go",
+    "web_steps",
     "web_open",
     "web_network",
     "web_eval",
@@ -984,15 +997,23 @@ pub fn filed_by(by: crate::tasks::TaskId, body: Option<&str>) -> String {
     }
 }
 
+/// `text` on one line, nothing in it ending a code span: controls and backticks become spaces.
+pub(crate) fn plain(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect()
+}
+
+/// `text` with its lines and tabs, and no other control character.
+pub(crate) fn lines(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
 /// The agent's first prompt: `Task: `, the task's title and, if it has a brief, the path of the
 /// brief's file and `READ_BRIEF`, and the skills its `$skill` tags asked for (the line read them
 /// out of the title: unasked here, they would be lost). Nothing else: what ottospace tells it goes
 /// elsewhere (`guidance`). `brief`: a path the shell made. Control characters become spaces. The
 /// fixed start keeps a title such as `/logout fails` from being read as a command of the runner's own.
 pub fn prompt(title: &str, body: Option<&str>, brief: Option<&str>, skills: &[String]) -> String {
-    let plain = |text: &str| text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect::<String>();
     // After the fixed start the body keeps its lines, tabs and backticks: only other controls go.
-    let lines = |text: &str| text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>();
     let mut asked = format!("Task: {}", plain(title));
     if let Some(body) = body {
         asked += &format!("\n\n{}", lines(body));
@@ -1449,6 +1470,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.session_send.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,

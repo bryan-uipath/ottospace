@@ -41,11 +41,24 @@ pub(crate) fn config(
         return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
-    let token = stored(&s, c.config_env).and_then(|json| token(&json, &s, now)).ok_or(
+    let token = users(&s, c.config_env, now).ok_or(
         "no Claude sign-in here: run `claude` on this machine (its sign-in lasts 8 h), or `ottospace-worker login claude`",
     )?;
     home::write_json(&user.join(s.file), &token)?;
     Ok((c.config_env, user))
+}
+
+/// Whether a new job of `r` would find a sign-in, as `config` looks; nothing is written, as a job may be
+/// starting.
+pub(crate) fn ready(home: &Home, r: RunnerId, now: u64) -> Result<bool, String> {
+    let c = r.spec().confined.ok_or("not a runner the worker can confine")?;
+    let own = dir(home, r.spec().terminal.program)?;
+    Ok(signed_in(r, c.config_env, &own) || users(&c.sign_in, c.config_env, now).is_some())
+}
+
+/// The user's own sign-in, as a job is given it.
+fn users(s: &SignIn, config_env: &str, now: u64) -> Option<serde_json::Value> {
+    stored(s, config_env).and_then(|json| token(&json, s, now))
 }
 
 /// Removes every variable that carries a sign-in from `command` (`SignIn::env`).
@@ -83,7 +96,7 @@ fn signed_in(r: RunnerId, var: &str, dir: &Path) -> bool {
 
 /// Its exit and output, if both come within `PROBE`; else killed. Read on a thread: a process it
 /// left holding the pipe never blocks the worker past the deadline.
-fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
+pub(crate) fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let deadline = Instant::now() + PROBE;
     let mut stdout = child.stdout.take()?;

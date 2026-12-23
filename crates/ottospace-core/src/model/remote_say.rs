@@ -304,7 +304,7 @@ impl Model {
         let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {
             let title = grants.read.then_some(&task.title);
-            serde_json::json!({ "id": task.id, "title": title, "state": task.state }).to_string()
+            serde_json::json!({ "id": task.id, "title": title, "state": task.shown() }).to_string()
         };
         let rows: Vec<String> = open.take(MAX_CANDIDATES).map(row).collect();
         input.push_str(&fence("tasks", &rows.join("\n")));

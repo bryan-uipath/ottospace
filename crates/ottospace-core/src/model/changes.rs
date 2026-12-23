@@ -25,8 +25,7 @@ impl Model {
     pub fn changes_stack(&self) -> Vec<Chip> {
         let Some(root) = self.changes_root() else { return Vec::new() };
         let Some(me) = self.changes_pr() else { return Vec::new() };
-        let prs = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root));
-        crate::changes::stack(prs.map_or(&[][..], |(_, prs, _)| prs.as_slice()), me)
+        crate::changes::stack(self.checkout_open_prs(root).unwrap_or_default(), me)
     }
 
     /// The pull requests the section's menu offers: the checkout's own stack in order (a stacked
@@ -69,7 +68,11 @@ impl Model {
 
     /// The open pull requests of the section's checkout's repository, as Repos last read them.
     fn changes_open_prs(&self) -> Option<&[crate::prs::Pr]> {
-        let root = self.changes_root()?;
+        self.checkout_open_prs(self.changes_root()?)
+    }
+
+    /// The open pull requests of the repository of the checkout at `root`.
+    pub(super) fn checkout_open_prs(&self, root: &str) -> Option<&[crate::prs::Pr]> {
         let (_, open, _) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == root))?;
         Some(open.as_slice())
     }

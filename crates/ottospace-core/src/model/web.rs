@@ -27,6 +27,16 @@ pub enum Page {
     File { path: String },
 }
 
+/// How large a page's picture (`picture`, pixels, painted at `scale`) is drawn in its place (points): it
+/// fills the place once painted at its size (to a point: Chromium's sizes are whole points). Until
+/// then, its place resized, at its own size from the top left, cut or with ground beside it: never
+/// stretched. e.g. 500 wide in a place now 1000: 500.
+pub fn picture_size(place: (f32, f32), picture: (usize, usize), scale: f32) -> (f32, f32) {
+    let own = (picture.0 as f32 / scale, picture.1 as f32 / scale);
+    let near = |own: f32, place: f32| (own - place).abs() <= 1.;
+    if near(own.0, place.0) && near(own.1, place.1) { place } else { own }
+}
+
 /// A step through a page's history, or a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -271,15 +281,26 @@ impl Model {
     /// The user's ⌥⌘I or ⌥⌘⇧I: the focused page's DevTools in a pane `axis` of it, or the one open
     /// already focused. On a DevTools pane: its page, focused. A page with no address has none.
     pub(crate) fn web_tools(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
-        let Some(focused) = self.focused else { return };
-        match self.pane(focused).map(|p| &p.kind) {
-            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+        if let Some(focused) = self.focused {
+            self.web_tools_of(focused, axis, effects);
+        }
+    }
+
+    /// `web_tools` of `pane`, focused or not (its ⋯'s Open DevTools).
+    pub(crate) fn web_tools_of(&mut self, pane: PaneId, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        match self.pane(pane).map(|p| p.kind.clone()) {
+            Some(Kind::WebTools { of }) => {
+                (self.list, self.rail_focus) = (None, None);
+                self.focus(of, effects);
+            }
             Some(Kind::Web { url, .. }) if !url.is_empty() => {
-                let tools = Kind::WebTools { of: focused };
+                // A pane takes the keyboard: the list and the rail give it up (`link_open`).
+                (self.list, self.rail_focus) = (None, None);
+                let tools = Kind::WebTools { of: pane };
                 match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
                     Some(open) => self.focus(open, effects),
                     None => {
-                        self.open(tools, axis, Some(focused), effects);
+                        self.open(tools, axis, Some(pane), effects);
                     }
                 }
             }
@@ -431,6 +452,9 @@ impl Model {
                 grant.level = crate::agent_mode::Level::Off;
             }
             self.agent.chosen.insert(pane, crate::agent_mode::Level::Off);
+            // The page closes with its asks; the new profile's answers are read once it opens.
+            self.local_asks.retain(|a| a.pane != pane);
+            self.local_kept.remove(&pane);
         }
     }
 
@@ -568,6 +592,16 @@ mod tests {
     use super::*;
     use crate::layout::Axis;
     use crate::model::{Action, Origin};
+
+    #[test]
+    fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
+        let size = |place, picture| picture_size(place, picture, 2.);
+        assert_eq!(size((500.5, 300.), (1000, 600)), (500.5, 300.), "to a point: the place whole");
+        assert_eq!(size((1000., 300.), (1000, 600)), (500., 300.), "a pane beside it closed");
+        assert_eq!(size((250., 300.), (1000, 600)), (500., 300.), "narrower: cut");
+        assert_eq!(size((500., 150.), (1000, 600)), (500., 300.), "shorter: cut");
+        assert_eq!(picture_size((500., 300.), (500, 300), 1.), (500., 300.));
+    }
 
     fn web(m: &mut Model) -> PaneId {
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
@@ -812,6 +846,41 @@ mod tests {
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::WebTools { axis: Axis::Right });
         assert_eq!(m.panes.len(), before + 1);
+    }
+
+    /// A web pane's ⋯ opens its own page's DevTools, right or below, also while another pane has
+    /// the focus; open already: focused. A page with no address offers none.
+    #[test]
+    fn a_web_panes_dots_open_its_devtools_right_or_below() {
+        use crate::row_menu::{Item, MenuOf};
+        for (index, axis) in [(0, Axis::Right), (1, Axis::Down)] {
+            let mut m = Model::default();
+            let page = web(&mut m);
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+            assert_ne!(m.focused, Some(page));
+            let row = MenuOf::Pane(page);
+            assert_eq!(m.menu_items(&row)[index], Item::Devtools(axis));
+            let choose = |m: &mut Model| {
+                m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false });
+                m.update(Action::RowMenuChoose { index: Some(index) });
+                m.focused.unwrap_or_default()
+            };
+            let open = choose(&mut m);
+            assert_eq!(m.pane(open).map(|p| &p.kind), Some(&Kind::WebTools { of: page }));
+            assert!(m.layout.as_ref().is_some_and(|tree| tree.is_split(page, open, axis, false)), "{axis:?}");
+            let panes = m.panes.len();
+            m.update(Action::Focus { pane: page });
+            assert_eq!((choose(&mut m), m.panes.len()), (open, panes), "no second");
+            // The sidebar's list had the keys, DevTools focused under it or not: they are DevTools'.
+            for from in [page, open] {
+                m.update(Action::Focus { pane: from });
+                m.update(Action::FocusList);
+                assert!(m.list.is_some());
+                assert_eq!((choose(&mut m), m.keyboard_web()), (open, Some(open)), "from {from}");
+            }
+            m.update(Action::WebAt { pane: page, url: "about:blank".into() }.sent_by(Origin::System));
+            assert_eq!(m.menu_items(&row), [Item::CookieImport, Item::ProfileRules]);
+        }
     }
 
     #[test]

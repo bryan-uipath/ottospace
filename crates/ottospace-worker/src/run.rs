@@ -49,7 +49,6 @@ use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 const RING: usize = 4096;
 const TICK: Duration = Duration::from_millis(25);
 const VITALS_MS: u64 = 5_000;
-const VERSION: u32 = 1;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
@@ -204,7 +203,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     let hello = Hello {
         pairing: [0; 32],
         pin: PinState::Pending,
-        version: VERSION,
+        version: msg::VERSION,
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         runners: runners(),
@@ -619,8 +618,8 @@ impl Worker<'_> {
         let now = home::now();
         match msg {
             ToWorker::Welcome { .. } => {}
-            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev } => {
-                let spec = Spec { runner, model, alias, mode, prompt, policy_rev };
+            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told } => {
+                let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told };
                 self.start(main, job, spec);
             }
             ToWorker::Resume { job } => self.resume(main, job),
@@ -695,6 +694,11 @@ impl Worker<'_> {
         if runner(&spec.runner).is_none() {
             return self.reject(main, job, Rejection::Runner);
         }
+        // The main keeps to it: more may not fit a command line.
+        use ottospace_core::workers::{MAX_TOLD, told_len};
+        if spec.told.as_deref().is_some_and(|told| told_len(told) > MAX_TOLD) {
+            return self.reject(main, job, Rejection::Policy);
+        }
         let Some(path) = self.policy.folder(&spec.alias).map(|f| f.path.clone()) else {
             return self.reject(main, job, Rejection::Alias);
         };
@@ -764,6 +768,8 @@ impl Worker<'_> {
                 let c = r.spec().confined?;
                 let mut args: Vec<String> = c.args.iter().map(|f| f.to_string()).collect();
                 args.extend([c.tools_flag.to_string(), self.tools(&j, c).join(",")]);
+                args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
+                args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, args)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
@@ -1392,6 +1398,9 @@ impl Worker<'_> {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));
                         }
+                        if next.only_adds(&self.policy) {
+                            self.approvals.rebase(next.rev);
+                        }
                         self.policy = next;
                         self.hello_changed();
                         self.policy_changed();
@@ -1460,6 +1469,14 @@ pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     let status =
         Command::new(program).args(["auth", "login"]).env(var, &dir).status().map_err(|e| format!("{program}: {e}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }
+}
+
+/// `signed-in claude`: whether a job started now finds a sign-in, as a job looks for it.
+pub(crate) fn signed_in(home: &Home, name: &str) -> Result<(), String> {
+    let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    let yes = signin::ready(home, r, home::now())?;
+    println!("signed-in:{}", if yes { "yes" } else { "no" });
+    Ok(())
 }
 
 /// A runner the worker can confine (`RunnerSpec::confined`): others are refused.
@@ -1699,7 +1716,7 @@ mod tests {
         let hello = Hello {
             pairing: [0; 32],
             pin: PinState::Pending,
-            version: VERSION,
+            version: msg::VERSION,
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
             runners: Vec::new(),

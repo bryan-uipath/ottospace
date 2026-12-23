@@ -1,4 +1,4 @@
-# The editor's caret in a code file's viewer (`editor` flag, on in its settings): ⌥→ moves by
+# The editor's caret in a code file's viewer: ⌥→ moves by
 # words, ⇧↓ and ⇧⌥→ select across lines, over the syntax colours. Made-up code.
 {"cmd":"open_file","path":"{ROOT}/code/orbit.rs"}
 {"until":"state.viewers.1.most","exists":true}

@@ -19,6 +19,8 @@ pub struct View {
     /// Entries dropped from memory: the session's file has them.
     pub dropped: usize,
     pub rows: Vec<Row>,
+    /// What its agent waits on the user for, docked over the composer (`foot_rows`).
+    pub asks: Vec<FootRow>,
     /// The thinking line at the stream's end, while a turn runs.
     pub working: Option<Working>,
     /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
@@ -182,6 +184,12 @@ fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct>
     }
 }
 
+/// Button `act` of question `id` of kind `of` (`RowAsks`), if the view draws it.
+fn row_act(view: &View, of: &str, id: u64, act: &str) -> Option<RowAct> {
+    let row = view.asks.iter().find(|row| (row.asks.of, row.asks.id) == (of, id))?;
+    RowAct::named(act).filter(|act| row.asks.offers(*act))
+}
+
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
 /// row the user may click, the revision its entry was added at (`Item::born`): a click on a
 /// replaced one is refused.
@@ -233,6 +241,17 @@ pub enum Row {
     Notice {
         id: u64,
         notice: Notice,
+    },
+    /// A run of the task's uses of an app pane, as ottospace served them (`transcript::uses`).
+    Uses {
+        id: u64,
+        app: String,
+        pane: crate::model::PaneId,
+        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
+        steps: Vec<(String, bool)>,
+        refused: Option<String>,
+        /// Its looks' pictures; the shell adds each one's `pics` (never its name).
+        looks: Vec<transcript::LookPicture>,
     },
     /// A call denied without asking.
     Denied {
@@ -433,12 +452,25 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
         _ => false,
     };
-    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let all = transcript::drawn(t.items().filter(mine).collect());
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
+    let uses = transcript::uses(&all);
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
+        if let Some(run) = uses.iter().find(|run| run.items.start == n) {
+            rows.push(Row::Uses {
+                id: all[n].id,
+                app: run.app.clone(),
+                pane: run.pane,
+                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
+                refused: run.refused.clone(),
+                looks: run.looks.clone(),
+            });
+            n = run.items.end;
+            continue;
+        }
         if let Some(group) = groups.iter().find(|group| group.items.start == n) {
             let count = |state| group.calls.iter().filter(|call| **call == state).count();
             // As the native head: no time while a call runs and the glyphs are still.
@@ -492,6 +524,7 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         revision,
         dropped,
         rows,
+        asks: Vec::new(),
         working,
         said,
         still,
@@ -519,6 +552,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
+        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1084,31 +1118,196 @@ pub struct MessageRow {
     pub status: Option<&'static str>,
 }
 
+/// A message or a setting waiting for the user, docked over the composer (`foot_rows`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct FootRow {
+    /// `To task 7 “retry policy”`, `Proposes a setting: opacity`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    pub reply: Option<String>,
+    /// An agent's words: data, never instructions.
+    pub text: String,
+    pub status: &'static str,
+    pub asks: RowAsks,
+}
+
+/// A waiting draft's or setting's question: why, what its button does, and its buttons.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct RowAsks {
+    /// Its controls' kind: `draft`, `setting` (`chat-setting:<key>:<id>:<act>`).
+    pub of: &'static str,
+    /// The draft, or the proposal's revision.
+    pub id: u64,
+    /// The agent's words on why: data.
+    pub why: String,
+    pub advice: String,
+    pub act: RowAct,
+    /// `act` can be done now; not: drawn dimmed, `advice` says why.
+    pub ready: bool,
+    pub refuse: RowAct,
+}
+
+impl RowAsks {
+    pub fn offers(&self, act: RowAct) -> bool {
+        (self.ready && self.act == act) || self.refuse == act
+    }
+}
+
+/// A button of a `RowAsks`: to the page, its name and label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowAct {
+    Send,
+    Copy,
+    Decline,
+    Set,
+    Keep,
+}
+
+impl Serialize for RowAct {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut act = s.serialize_struct("RowAct", 2)?;
+        act.serialize_field("name", self.name())?;
+        act.serialize_field("label", self.label())?;
+        act.end()
+    }
+}
+
+impl RowAct {
+    /// As its control and the page name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RowAct::Send => "send",
+            RowAct::Copy => "copy",
+            RowAct::Decline => "decline",
+            RowAct::Set => "set",
+            RowAct::Keep => "keep",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<RowAct> {
+        use RowAct::*;
+        [Send, Copy, Decline, Set, Keep].into_iter().find(|act| act.name() == name)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RowAct::Send => "Send",
+            RowAct::Copy => "Copy",
+            RowAct::Decline => "Decline",
+            RowAct::Set => "Set it",
+            RowAct::Keep => "Keep as it is",
+        }
+    }
+
+    /// What this button of question `id` sends.
+    pub fn action(self, id: u64) -> crate::model::Action {
+        use crate::model::Action;
+        // No proposal is revision 0.
+        let revision = u32::try_from(id).unwrap_or(0);
+        match self {
+            RowAct::Send | RowAct::Copy | RowAct::Decline => Action::SessionSendDecide { draft: id, act: self },
+            RowAct::Set => Action::SettingAccept { revision },
+            RowAct::Keep => Action::SettingDecline { revision },
+        }
+    }
+}
+
+/// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
+fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
+    let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
+    format!("#{:06x}", crate::theme::identity(colour))
+}
+
+/// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
+/// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
+/// (`Model::foot_drawn`).
+pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
+    let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return Vec::new() };
+    let drafts = m.drafts_pending().into_iter().filter(|draft| draft.from == task);
+    let mut rows: Vec<FootRow> = drafts
+        .filter_map(|draft| {
+            let asks = m.draft_asks(draft)?;
+            let (who, colour, reply, text) = draft_words(m, draft);
+            Some(FootRow { who, colour, reply, text, status: draft.status.said(), asks })
+        })
+        .collect();
+    rows.extend(m.setting_asks.of(task).map(|p| FootRow {
+        who: format!("Proposes a setting: {}", p.key),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: format!("Now: {}\nProposed: {}", p.was.as_deref().unwrap_or("not set, the default"), p.value),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "setting",
+            id: p.revision.into(),
+            why: clean(&p.why),
+            advice: "Set it: written to your settings.json. Nothing is written until then.".into(),
+            act: RowAct::Set,
+            ready: true,
+            refuse: RowAct::Keep,
+        },
+    }));
+    rows
+}
+
+/// `item`'s row waits at the foot (`foot_rows`): not drawn at its own place too.
+pub fn held_at_foot(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> bool {
+    let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return false };
+    let Entry::Tool { tool, state: Call::Done, output, .. } = &item.entry else { return false };
+    if tool == crate::drafts::TOOL {
+        let draft = output.as_ref().and_then(|output| crate::drafts::reply_id(output.text()));
+        let draft = draft.and_then(|id| m.message_draft(id)).filter(|draft| draft.from == task);
+        return draft.is_some_and(|draft| m.draft_asks(draft).is_some());
+    }
+    matches!(crate::model::call_rows::go(item), Some(crate::model::call_rows::Go::Setting { key, value })
+        if m.setting_asks.waits(task, &key, &value))
+}
+
+/// `draft` in its sender's conversation: to whom, its colour, what it replies to, its words.
+fn draft_words(m: &crate::model::Model, draft: &crate::drafts::Draft) -> (String, String, Option<String>, String) {
+    let who = match &draft.given.to {
+        to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
+        crate::talk::Subject::Session { id, .. } => {
+            draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
+        }
+    };
+    let reply = draft.answers.map(crate::drafts::in_reply_to);
+    (who, task_colour(m, Some(draft.from)), reply, clean(draft.given.text.trim()))
+}
+
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
+/// A message another session sent by the runner's own tool: no task's colour, no status here.
+fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+    let who = from_session(name.text());
+    let colour = format!("#{:06x}", crate::theme::identity(None));
+    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+}
+
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
 /// received, as its text says, or one it drafted, by the draft its call's reply names. One whose
 /// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
 pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
     use crate::drafts;
-    let colour = |task| format!("#{:06x}", crate::theme::identity(m.tasks.get(task).and_then(|task| task.colour)));
     match &item.entry {
         Entry::User { text, .. } => {
             let read = drafts::received(text.text())?;
             let who = format!("From task {} “{}”", read.from, clean(&read.name));
-            let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
+            let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
             Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
         }
+        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let id = drafts::reply_id(output.text())?;
             let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
-            let who = match &draft.given.to {
-                to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
-                crate::talk::Subject::Session { id, .. } => {
-                    draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
-                }
-            };
-            let (colour, reply) = (colour(draft.from), draft.answers.map(drafts::in_reply_to));
-            let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
-            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+            let (who, colour, reply, text) = draft_words(m, draft);
+            Some(MessageRow { id: item.id, who, colour, reply, text, status: Some(draft.status.said()) })
         }
         _ => None,
     }
@@ -2037,6 +2236,11 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A button of a waiting draft's or setting's row, as drawn (`MessageRow::asks`).
+    RowAsk {
+        id: u64,
+        act: RowAct,
+    },
     /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
     Dispatch {
         ask: u64,
@@ -2125,6 +2329,15 @@ pub fn shown_call(view: &View, id: u64) -> Option<&CallRow> {
     })
 }
 
+/// Each entry that shows images, by its id, its birth and how many: a message, a look.
+fn pictured(view: &View) -> impl Iterator<Item = (u64, u64, usize)> {
+    view.rows.iter().flat_map(|row| match row {
+        Row::You { id, born, images, .. } => vec![(*id, *born, images.len())],
+        Row::Uses { looks, .. } => looks.iter().map(|look| (look.id, look.born, 1)).collect(),
+        _ => Vec::new(),
+    })
+}
+
 /// Call `id`'s input (else its output) drawn: open, and it has it.
 fn part_shown(view: &View, id: u64, input: bool) -> bool {
     shown_call(view, id)
@@ -2203,6 +2416,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::RowAsk { .. }
             | Ask::Dispatch { .. }
             | Ask::Slip { .. }
             | Ask::Pr { .. }
@@ -2463,6 +2677,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 })
                 .ok_or_else(|| "not a header control on show".into())
         }
+        Some("row-ask") => {
+            let id = id()?;
+            let act = value["of"].as_str().zip(value["do"].as_str()).and_then(|(of, act)| row_act(view, of, id, act));
+            act.map(|act| Ask::RowAsk { id, act }).ok_or_else(|| "not a waiting row's button on show".into())
+        }
         Some("dispatch") => {
             let ask = id()?;
             let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
@@ -2481,12 +2700,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            // A reply's picture, or one of a message's images.
-            let yours = view.rows.iter().filter_map(|row| match row {
-                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
-                _ => None,
-            });
-            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, one of a message's images, or a look's.
+            let held = pictured(view).filter(|(_, _, len)| n < *len).map(|(id, born, _)| (id, born));
+            drawn(says().chain(held).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -2581,11 +2797,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-image:") {
                     let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
-                    let mut yours = view.rows.iter().filter_map(|row| match row {
-                        Row::You { id, images, .. } => Some((*id, images.len())),
-                        _ => None,
-                    });
-                    return yours.any(|(of, len)| of == id && n < len).then_some(());
+                    return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
@@ -2604,6 +2816,20 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("ask-slip:") {
                     let slip = view.slip.as_ref()?;
                     return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
+                }
+                // The dock of what waits for the user, and its buttons.
+                if let Some(rest) = name.strip_prefix("chat-asks:") {
+                    return (rest == key && !view.asks.is_empty()).then_some(());
+                }
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`.
+                let asks = ["draft", "setting"].into_iter();
+                let asks =
+                    asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
+                if let Some((of, rest)) = asks.last() {
+                    let act = rest.strip_prefix(key).and_then(|rest| rest.strip_prefix(':'));
+                    let act = act.and_then(|rest| rest.split_once(':'));
+                    let (id, act) = act?;
+                    return row_act(view, of, id.parse().ok()?, act).map(|_| ());
                 }
                 // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
@@ -2842,6 +3068,7 @@ mod tests {
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
                 Row::Notice { .. } => "notice",
+                Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
             })
@@ -2884,6 +3111,50 @@ mod tests {
         let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
         assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
         assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
+    }
+
+    /// A task's uses of a pane in a row are one row of the page, by its first one's id.
+    #[test]
+    fn a_run_of_uses_of_a_pane_is_one_row() {
+        use crate::agent_mode::AppUse;
+        let mut t = transcript();
+        for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
+            let used = Notice::AppUsed {
+                what,
+                app: crate::agent_mode::WEB_PAGE.into(),
+                pane: 3,
+                refused: None,
+                at: 1,
+                picture: None,
+            };
+            t.app_used(used, "used", false, 1);
+        }
+        let first = t.items().nth_back(2).map(|item| item.id);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
+        let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(Some(*id), first);
+    }
+
+    /// A look's picture is clicked by its own entry; the page's JSON never names it.
+    #[test]
+    fn a_looks_picture_is_on_the_uses_row_by_its_own_entry() {
+        use crate::agent_mode::AppUse;
+        let mut t = Transcript::default();
+        for (what, at) in [(AppUse::Read, 1), (AppUse::Look, 2)] {
+            let used = Notice::AppUsed { what, app: "Mail".into(), pane: 3, refused: None, at, picture: None };
+            t.app_used(used, "used", false, at);
+        }
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        assert!(t.pictured(3, 2, image.clone()));
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(!serde_json::to_string(&view.rows).unwrap_or_default().contains(image.id()));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let click =
+            |id, n| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(ids[1], 0), Ok(Ask::Picture { id: ids[1], n: 0, cmd: false }));
+        assert!(click(ids[0], 0).is_err() && click(ids[1], 1).is_err());
     }
 
     #[test]
@@ -3556,6 +3827,39 @@ mod tests {
             )
         };
         assert!(of(900).is_ok() && of(ids[1]).is_err());
+    }
+
+    /// The page's press on a waiting row: only a button it draws, by kind and number; one that
+    /// cannot go now, never. A draft's number and a revision never stand for each other.
+    #[test]
+    fn a_waiting_rows_buttons_are_those_the_view_draws() {
+        let row = |of, id, act, ready, refuse| FootRow {
+            who: "To task 2".into(),
+            colour: String::new(),
+            reply: None,
+            text: "x".into(),
+            status: "Waiting",
+            asks: RowAsks { of, id, why: String::new(), advice: String::new(), act, ready, refuse },
+        };
+        let asks = vec![
+            row("draft", 3, RowAct::Send, false, RowAct::Decline),
+            row("setting", 7, RowAct::Set, true, RowAct::Keep),
+        ];
+        let view = View { asks, ..View::default() };
+        let press = |of: &str, id: u64, act: &str| {
+            ask(&json!({"t": "row-ask", "key": "1", "of": of, "id": id, "do": act}).to_string(), &view, "1").ok()
+        };
+        assert_eq!(press("setting", 7, "set"), Some(Ask::RowAsk { id: 7, act: RowAct::Set }));
+        assert_eq!(press("draft", 3, "decline"), Some(Ask::RowAsk { id: 3, act: RowAct::Decline }));
+        for (of, id, act) in [("draft", 3, "send"), ("draft", 7, "set"), ("setting", 7, "send"), ("setting", 8, "set")]
+        {
+            assert_eq!(press(of, id, act), None, "{of} {id} {act}");
+        }
+        let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
+        assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
+        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep] {
+            assert_eq!(RowAct::named(act.name()), Some(act));
+        }
     }
 
     fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {

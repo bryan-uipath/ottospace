@@ -60,7 +60,7 @@ pub enum Binding {
     DialToggle,
     NextChat,
     HideSpace,
-    /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
+    /// ⌃-, ⌃= (also ⌃+, ⌃⇧-): back and forward through the spaces visited.
     GoBack,
     MarkJump,
     MarkNumber,

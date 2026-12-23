@@ -1,4 +1,4 @@
-//! The editor's caret and selection in a file's `Buffer` (`editor` flag): where a key, a click or
+//! The editor's caret and selection in a file's `Buffer`: where a key, a click or
 //! a drag puts them, and what an editing key takes away or puts in. Offsets are bytes on grapheme
 //! boundaries; a line's own moves reuse `edit`'s. Design: `docs/ai/editor/plan.md`.
 
@@ -34,7 +34,7 @@ pub enum Pointer {
     Up,
 }
 
-/// Text into the focused editable viewer (`editor`), the user's: typed or the input method's,
+/// Text into the focused editable viewer, the user's: typed or the input method's,
 /// its marked text ended, or a paste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
@@ -143,7 +143,7 @@ pub struct Caret {
     pub anchor: usize,
     pub head: usize,
     /// The column (graphemes) ↑ and ↓ keep across a shorter line.
-    goal: Option<usize>,
+    pub(crate) goal: Option<usize>,
     /// What the last press selected and its clicks: a drag extends from it by that unit.
     pressed: Option<(Range<usize>, u8)>,
     /// The input method's text being composed, in the buffer already: drawn underlined.
@@ -197,6 +197,11 @@ pub fn key_move(key: &str) -> Option<(Move, bool)> {
 impl Caret {
     pub fn at(byte: usize) -> Self {
         Caret { anchor: byte, head: byte, ..Caret::default() }
+    }
+
+    /// From `anchor` to `head`, the column ↑↓ keep (`goal`).
+    pub(crate) fn span(anchor: usize, head: usize, goal: Option<usize>) -> Self {
+        Caret { anchor, head, goal, ..Caret::default() }
     }
 
     /// From its first byte to its last.
@@ -387,7 +392,7 @@ pub fn pasted(buffer: &Buffer, text: &str) -> String {
     }
 }
 
-/// The bytes the input method sees of `buffer` (`editor`): the lines the selection and the
+/// The bytes the input method sees of `buffer`: the lines the selection and the
 /// marked text are on. Its offsets count UTF-16 from the first's start, so a long file costs
 /// no more than its line.
 pub fn ime_span(buffer: &Buffer, caret: &Caret) -> Range<usize> {

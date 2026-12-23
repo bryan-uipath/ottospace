@@ -242,9 +242,8 @@ impl Workspace {
             tab: false,
         };
         let open = match p.kind {
-            Kind::Html if cfg!(feature = "web") => {
-                Action::OpenPage { path, beside: None, owner: Some(task), tab: false }
-            }
+            // Without Chromium its source, in a viewer.
+            Kind::Html if self.web.running() => Action::OpenPage { path, beside: None, owner: Some(task), tab: false },
             _ => viewer(path),
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -452,7 +451,7 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// committed or not (verified, then committed: still current). Built in a copy of the index, so the
 /// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
 /// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
-fn tree(checkout: &Path) -> Option<String> {
+pub(crate) fn tree(checkout: &Path) -> Option<String> {
     /// Past any real index (a million files is ~100 MB).
     const MAX_INDEX: u64 = 512 << 20;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -464,10 +463,14 @@ fn tree(checkout: &Path) -> Option<String> {
             let _ = std::fs::remove_file(self.0.with_extension("lock"));
         }
     }
-    // The user's own config and attributes, as their commit would use: only no fsmonitor started.
+    // The user's own config and attributes, as their commit would use: only no fsmonitor or hook started, and
+    // no warning a file (line endings), which past the output's cap would end git.
     let git = |args: &[&str], index: Option<&Path>| {
         let mut git = child::git(checkout);
-        git.args(["-c", "core.fsmonitor=false", "--no-optional-locks"]).args(args);
+        for setting in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.safecrlf=false"] {
+            git.args(["-c", setting]);
+        }
+        git.arg("--no-optional-locks").args(args);
         if let Some(index) = index {
             git.env("GIT_INDEX_FILE", index);
         }

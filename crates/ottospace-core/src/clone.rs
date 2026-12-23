@@ -94,6 +94,10 @@ pub fn destination(dir: &str, name: &str) -> Option<String> {
     (dir.starts_with('/') && parts_ok && valid_name(name)).then(|| format!("{}/{name}", dir.trim_end_matches('/')))
 }
 
+/// What would point a clone's git at another repository: never inherited.
+pub const GIT_PLACES: [&str; 5] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
+
 /// The prefix of a clone's staging folder: hidden, beside the destination.
 pub const STAGING: &str = ".ottospace-clone-";
 
@@ -199,6 +203,8 @@ pub fn one_line(text: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dialog {
     pub provider: Provider,
+    /// The machine it clones on; `None`: this Mac.
+    pub on: Option<crate::hosts::HostId>,
     pub query: Field,
     pub selected: usize,
     pub said: Option<String>,
@@ -207,7 +213,8 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new(provider: Provider) -> Dialog {
-        Dialog { provider, query: Field::new("", crate::model::MAX_FILTER), selected: 0, said: None, make_dir: None }
+        let query = Field::new("", crate::model::MAX_FILTER);
+        Dialog { provider, on: None, query, selected: 0, said: None, make_dir: None }
     }
 
     /// Its rows: the repository the line names, if it names one.

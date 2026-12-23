@@ -242,6 +242,12 @@ pub enum Event {
         text: Text,
         images: Vec<Pasted>,
     },
+    /// Another session's message, sent by the runner's own tool (Claude Code's `SendMessage`), not
+    /// ottospace's `session_send`: the name that session goes by, and its words.
+    Peer {
+        name: Text,
+        text: Text,
+    },
     /// A watched session's file is read again from its start: what was built from it goes.
     WatchFromStart,
     /// A watched session's file read to its end for the first time: what came before was its
@@ -268,6 +274,7 @@ impl Event {
                 | Event::Error { .. }
                 | Event::MessageElsewhere
                 | Event::UserText { .. }
+                | Event::Peer { .. }
                 | Event::Text { .. }
                 | Event::SubtaskEnded { .. }
                 | Event::Note { .. }
@@ -378,6 +385,12 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
+        /// When, as the shell said: which look a picture is of (`Transcript::pictured`).
+        #[serde(skip)]
+        at: u64,
+        /// A look's picture, kept as a message's image is; drawn only.
+        #[serde(skip)]
+        picture: Option<Pasted>,
     },
     /// Its process ended. `replied`: anything came back from it since it started; `details`:
     /// its stderr's end can be shown.
@@ -505,6 +518,11 @@ pub enum Entry {
         text: Text,
         images: Vec<Pasted>,
     },
+    /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    Peer {
+        name: Text,
+        text: Text,
+    },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
         text: Text,
@@ -546,6 +564,7 @@ impl Entry {
     fn bytes(&self) -> usize {
         match self {
             Entry::User { text, .. } | Entry::Assistant { text, .. } => text.len(),
+            Entry::Peer { name, text } => name.len() + text.len(),
             Entry::Tool { detail, diff, gist, output, .. } => {
                 let more = gist.as_ref().map_or(0, Gist::bytes) + output.as_ref().map_or(0, Text::len);
                 detail.len() + 64 + diff.as_ref().map_or(0, Diff::bytes) + more
@@ -553,6 +572,15 @@ impl Entry {
             Entry::Note { text, .. } => text.len() + 32,
             Entry::AutoDenied { detail, .. } => detail.len() + 64,
             Entry::Notice(notice) => 32 + notice.bytes(),
+        }
+    }
+
+    /// The images its row shows: a message's, or a look's picture.
+    pub fn images(&self) -> &[Pasted] {
+        match self {
+            Entry::User { images, .. } => images,
+            Entry::Notice(Notice::AppUsed { picture, .. }) => picture.as_slice(),
+            _ => &[],
         }
     }
 
@@ -714,6 +742,102 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
         }
     }
     close(run, items.len());
+    out
+}
+
+/// A run of the task's uses of one app pane (`Notice::AppUsed`), drawn as one row: `items`, their
+/// places. Refused: alone, with why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uses {
+    pub items: std::ops::Range<usize>,
+    pub app: String,
+    pub pane: crate::model::PaneId,
+    pub steps: Vec<Step>,
+    pub refused: Option<String>,
+    /// Its looks' pictures, oldest first.
+    pub looks: Vec<LookPicture>,
+}
+
+/// A look's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LookPicture {
+    pub id: u64,
+    pub born: u64,
+    #[serde(skip)]
+    pub image: Pasted,
+}
+
+/// The most looks' pictures a transcript keeps: a new one lets the oldest go.
+pub const MAX_LOOKS: usize = 20;
+
+/// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub words: &'static str,
+    pub times: usize,
+    pub acts: bool,
+}
+
+impl Step {
+    pub fn said(&self) -> String {
+        let words = self.words[..1].to_uppercase() + &self.words[1..];
+        if self.times > 1 { format!("{words} ×{}", self.times) } else { words }
+    }
+}
+
+/// `items` as drawn: in a stretch of calls and uses of app panes alone, the uses after the calls.
+/// Each call an agent makes on a pane is followed by its use: in order, neither would be one row.
+/// E.g. call, click, call, click: call, call, click, click. `groups` and `uses` are given this.
+pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
+    let (mut out, mut held) = (Vec::with_capacity(items.len()), Vec::new());
+    for item in items {
+        match &item.entry {
+            Entry::Notice(Notice::AppUsed { .. }) => held.push(item),
+            Entry::Tool { tool, output, .. } if !own_row(tool, output.as_ref()) => out.push(item),
+            _ => {
+                out.append(&mut held);
+                out.push(item);
+            }
+        }
+    }
+    out.append(&mut held);
+    out
+}
+
+/// Each run of uses of one pane with nothing between them, one row: a line for each buried the
+/// conversation. E.g. click, click, read of pane 3: `Clicked ×2`, `Read`.
+pub fn uses(items: &[&Item]) -> Vec<Uses> {
+    let mut out: Vec<Uses> = Vec::new();
+    for (n, item) in items.iter().enumerate() {
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
+        let look = picture.iter().map(|image| LookPicture { id: item.id, born: item.born, image: image.clone() });
+        let app = match app.as_str() {
+            crate::agent_mode::WEB_PAGE => "Web page",
+            crate::agent_mode::NO_NAME => "App",
+            name => name,
+        };
+        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let joins = |run: &&mut Uses| {
+            run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
+        };
+        if let Some(run) = out.last_mut().filter(joins) {
+            run.items.end = n + 1;
+            run.looks.extend(look);
+            match run.steps.last_mut().filter(|last| last.words == step.words) {
+                Some(last) => last.times += 1,
+                None => run.steps.push(step),
+            }
+            continue;
+        }
+        out.push(Uses {
+            items: n..n + 1,
+            app: app.into(),
+            pane: *pane,
+            steps: vec![step],
+            refused: refused.clone(),
+            looks: look.collect(),
+        });
+    }
     out
 }
 
@@ -999,12 +1123,9 @@ impl Transcript {
         self.items.iter()
     }
 
-    /// The images its messages show: their files are kept while it holds them.
+    /// The images its rows show: their files are kept while it holds them.
     pub fn images(&self) -> impl Iterator<Item = &Pasted> {
-        self.items.iter().flat_map(|item| match &item.entry {
-            Entry::User { images, .. } => images.as_slice(),
-            _ => &[],
-        })
+        self.items.iter().flat_map(|item| item.entry.images())
     }
 
     /// The newest of its entries' revisions (`Item::rev`).
@@ -1343,6 +1464,37 @@ impl Transcript {
         self.activity.app(label, failed, at);
     }
 
+    /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
+    /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
+    pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
+        use crate::agent_mode::AppUse::Look;
+        let rev = self.revision + 1;
+        let mut looks = Vec::new();
+        let mut found = false;
+        for item in &mut self.items {
+            let Entry::Notice(Notice::AppUsed { what: Look, pane: of, refused: None, at: when, picture, .. }) =
+                &mut item.entry
+            else {
+                continue;
+            };
+            if !found && (*of, *when) == (pane, at) && picture.is_none() {
+                (*picture, item.rev, found) = (Some(image.clone()), rev, true);
+            }
+            if picture.is_some() {
+                looks.push((picture, &mut item.rev));
+            }
+        }
+        if !found {
+            return false;
+        }
+        let over = looks.len().saturating_sub(MAX_LOOKS);
+        for (picture, was) in looks.into_iter().take(over) {
+            (*picture, *was) = (None, rev);
+        }
+        self.revision = rev;
+        self.images().any(|kept| *kept == image)
+    }
+
     /// Opens the first card's whole payload: Allow is possible from now on.
     pub fn expand(&mut self) {
         if let Some(card) = self.cards.front_mut() {
@@ -1600,6 +1752,8 @@ impl Transcript {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
             }
+            // It may come mid-reply: the turn goes on.
+            Event::Peer { name, text } => self.aside(Entry::Peer { name, text }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -1802,8 +1956,8 @@ impl Transcript {
 
     /// What the socket's state says of it: structure, counts and labels, never its text.
     pub fn summary(&self) -> Summary {
-        let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
-        let items: Vec<&Item> = self.items.iter().collect();
+        let items = drawn(self.items.iter().collect());
+        let entries = items.iter().map(|item| Shape::of(&item.entry)).collect();
         let groups = groups(&items, |_| false).into_iter().map(|group| {
             let running = group.calls.iter().filter(|call| **call == Call::Running).count();
             GroupShape {
@@ -1868,6 +2022,9 @@ pub enum Shape {
     User {
         bytes: usize,
     },
+    Peer {
+        bytes: usize,
+    },
     Assistant {
         bytes: usize,
         streaming: bool,
@@ -1900,6 +2057,7 @@ impl Shape {
     fn of(entry: &Entry) -> Self {
         match entry {
             Entry::User { text, .. } => Shape::User { bytes: text.len() },
+            Entry::Peer { text, .. } => Shape::Peer { bytes: text.len() },
             Entry::Assistant { text, streaming } => Shape::Assistant { bytes: text.len(), streaming: *streaming },
             Entry::Tool { tool, label, state, task, parent, diff, gist, .. } => Shape::Tool {
                 tool: tool.clone(),
@@ -2020,6 +2178,97 @@ mod tests {
         assert_eq!(grouped("ccc"), [(0..3, 3)]);
         assert_eq!(grouped("tcxtrct"), [(1..3, 2), (4..6, 2)]);
         assert!(grouped("tctct").is_empty());
+    }
+
+    #[test]
+    fn a_run_of_uses_of_one_pane_is_one_row_and_a_refused_one_its_own() {
+        use crate::agent_mode::AppUse::{self, Click, Look, Read};
+        let used = |what: AppUse, pane, refused: Option<&str>| {
+            let (app, refused) = ("a web page".into(), refused.map(String::from));
+            Entry::Notice(Notice::AppUsed { what, app, pane, refused, at: 0, picture: None })
+        };
+        let said = Entry::Assistant { text: Text::new("said"), streaming: false };
+        let entries = [
+            used(Click, 3, None),
+            used(Click, 3, None),
+            used(Look, 3, None),
+            used(Click, 3, None),
+            used(Read, 4, None),
+            used(Read, 4, Some("off")),
+            used(Read, 4, None),
+            said,
+            used(Read, 4, None),
+        ];
+        let items: Vec<Item> =
+            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let runs = uses(&items.iter().collect::<Vec<_>>());
+        let drawn: Vec<_> = runs
+            .iter()
+            .map(|run| {
+                let steps = run.steps.iter().map(Step::said).collect::<Vec<_>>().join(", ");
+                (run.items.clone(), run.pane, steps, run.refused.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (0..4, 3, "Clicked ×2, Looked, Clicked".into(), None),
+                (4..5, 4, "Read".into(), None),
+                (5..6, 4, "Read".into(), Some("off")),
+                (6..7, 4, "Read".into(), None),
+                (8..9, 4, "Read".into(), None),
+            ]
+        );
+        assert_eq!(runs[0].app, "Web page");
+        assert_eq!(runs[0].steps.iter().map(|step| step.acts).collect::<Vec<_>>(), [true, false, true]);
+    }
+
+    #[test]
+    fn uses_between_an_agents_calls_split_neither_the_calls_nor_themselves() {
+        use crate::agent_mode::AppUse::Click;
+        // Call, use, call, use, prose, call, use: as an agent that clicks one call at a time.
+        let mut items = run("cccctcc");
+        for n in [1, 3, 6] {
+            let app = crate::agent_mode::WEB_PAGE.into();
+            items[n].entry =
+                Entry::Notice(Notice::AppUsed { what: Click, app, pane: 3, refused: None, at: 0, picture: None });
+        }
+        let items = drawn(items.iter().collect());
+        assert_eq!(items.iter().map(|item| item.id).collect::<Vec<_>>(), [0, 2, 1, 3, 4, 5, 6]);
+        assert_eq!(groups(&items, |_| false).into_iter().map(|group| group.items).collect::<Vec<_>>(), [0..2]);
+        let said: Vec<_> = uses(&items).into_iter().map(|run| (run.items, run.steps[0].said())).collect();
+        assert_eq!(said, [(2..4, "Clicked ×2".into()), (6..7, "Clicked".into())]);
+    }
+
+    #[test]
+    fn a_looks_picture_is_on_its_own_look_and_the_oldest_go_past_the_most() {
+        use crate::agent_mode::AppUse::{Look, Read};
+        let image = |n: u64| Pasted::new(&format!("{n:016x}"), "png").expect("a name");
+        let mut t = Transcript::default();
+        let used = |t: &mut Transcript, what, at, refused: Option<&str>| {
+            let (app, refused) = ("Mail".into(), refused.map(String::from));
+            t.app_used(Notice::AppUsed { what, app, pane: 3, refused, at, picture: None }, "looked", false, at);
+        };
+        used(&mut t, Look, 1, None);
+        used(&mut t, Read, 2, None);
+        used(&mut t, Look, 3, None);
+        used(&mut t, Look, 4, Some("off"));
+        // The second look's came first: each on its own; none for a read, a refusal or another pane.
+        assert!(t.pictured(3, 3, image(3)) && t.pictured(3, 1, image(1)));
+        assert!(![(3, 2), (3, 4), (4, 1), (3, 1)].into_iter().any(|(pane, at)| t.pictured(pane, at, image(9))));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let runs = uses(&t.items().collect::<Vec<_>>());
+        let looks: Vec<_> = runs[0].looks.iter().map(|look| (look.id, look.image.clone())).collect();
+        assert_eq!(looks, [(ids[0], image(1)), (ids[2], image(3))]);
+        for at in 10..10 + MAX_LOOKS as u64 {
+            used(&mut t, Look, at, None);
+            assert!(t.pictured(3, at, image(at)));
+        }
+        assert_eq!(t.images().count(), MAX_LOOKS);
+        assert_eq!(t.images().next(), Some(&image(10)), "the two oldest went");
+        // A late one, older than the most kept: let go at once, and said so (its file goes).
+        assert!(!t.pictured(3, 1, image(1)));
+        assert_eq!(t.images().count(), MAX_LOOKS);
     }
 
     #[test]
@@ -2375,6 +2624,7 @@ mod tests {
         t.items()
             .map(|item| match &item.entry {
                 Entry::User { text, .. } => format!("user:{}", text.text()),
+                Entry::Peer { name, text } => format!("peer:{}:{}", name.text(), text.text()),
                 Entry::Assistant { text, streaming } => {
                     format!("{}:{}", if *streaming { "live" } else { "done" }, text.text())
                 }

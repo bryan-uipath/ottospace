@@ -352,6 +352,10 @@ fn record_events(record: &Value, sub: bool, cursor: &mut Cursor, events: &mut Ve
     }
     match record["type"].as_str() {
         Some("user") => user(record, cursor, &mut emit),
+        // A message that joined a turn on its way: its own record, not a user's.
+        Some("attachment") if record["attachment"]["type"] == "queued_command" => {
+            peer(&record["attachment"]["origin"], cursor, &mut emit);
+        }
         Some("assistant") => assistant(record, cursor, &mut emit),
         Some("system") if record["subtype"] == "compact_boundary" => {
             emit(What::Compaction { tokens_after: record["compactMetadata"]["postTokens"].as_u64() })
@@ -379,6 +383,9 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
     if results.is_empty() && notice(record, cursor, emit) {
         return;
     }
+    if peer(&record["origin"], cursor, emit) {
+        return;
+    }
     // What is left is a prompt, unless Claude Code wrote it itself (`isMeta`, a compaction summary).
     let written = content.is_string() || !blocks.is_empty();
     if results.is_empty() && written && record["isMeta"] != true && record["isCompactSummary"] != true {
@@ -391,6 +398,20 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
             .filter(|what| !matches!(what, What::Words { text, .. } if own(text.text())));
         emit(said.unwrap_or(What::UserMessage));
     }
+}
+
+/// Another session's message (`SendMessage`), by its record's `origin`. True if it was one, or a
+/// sub-agent of this session handing back (`senderTaskId`): nothing to show, its call says so.
+fn peer(origin: &Value, cursor: &Cursor, emit: &mut impl FnMut(What)) -> bool {
+    use ottospace_core::transcript::Text;
+    if origin["kind"] != "peer" {
+        return false;
+    }
+    let shows = cursor.words && origin["senderTaskId"].is_null();
+    if let Some(body) = origin["body"].as_str().filter(|_| shows) {
+        emit(What::Peer { name: Text::new(origin["name"].as_str().unwrap_or_default()), text: Text::new(body) });
+    }
+    true
 }
 
 /// How Claude Code's own records written as the user's begin.
@@ -771,6 +792,33 @@ mod tests {
         let typed = "<task-notification> what is this tag?";
         let words = What::Words { user: true, text: Text::new(typed), images: Vec::new() };
         assert_eq!(read(typed, false, Cursor::with_words()), [words]);
+    }
+
+    /// Another session's message (2.1.355), as a turn of its own (`isMeta`) or joined to one on its
+    /// way: its name and words, for a cursor that reads words; never a message of the user's.
+    #[test]
+    fn a_peers_message_is_its_own_never_the_users() {
+        use ottospace_core::transcript::Text;
+        let origin = serde_json::json!({ "kind": "peer", "name": "bright-beacon", "body": "a <b> & c" });
+        let wrapped = "Another Claude session sent a message:\n<cross-session-message>a</cross-session-message>";
+        let own =
+            serde_json::json!({ "type": "user", "isMeta": true, "origin": origin, "message": { "content": wrapped } });
+        let joined = serde_json::json!({ "type": "attachment", "attachment": {
+            "type": "queued_command", "prompt": wrapped, "origin": origin } });
+        let peer = What::Peer { name: Text::new("bright-beacon"), text: Text::new("a <b> & c") };
+        for mut record in [own, joined] {
+            let read = |record: &Value, mut cursor: Cursor| {
+                let mut events = Vec::new();
+                record_events(record, false, &mut cursor, &mut events);
+                events.into_iter().map(|e| e.what).collect::<Vec<_>>()
+            };
+            assert_eq!(read(&record, Cursor::with_words()), [peer.clone()]);
+            assert_eq!(read(&record, Cursor::with_edits()), []);
+            // A sub-agent of its own handing back.
+            let at = if record["type"] == "user" { &mut record } else { &mut record["attachment"] };
+            at["origin"]["senderTaskId"] = serde_json::json!("a3b");
+            assert_eq!(read(&record, Cursor::with_words()), []);
+        }
     }
 
     /// A prompt's pictures come with its words, only for the watch view's cursor: a picture alone

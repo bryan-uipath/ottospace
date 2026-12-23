@@ -1,12 +1,11 @@
-//! `session_send`: an agent's message to another task's agent, sent only by the user's ↵ on its
-//! card. The record and its fence: `crate::drafts`. It reaches an agent ottospace runs, through
+//! `session_send`: an agent's message to another task's agent, sent only by the user's Send on its
+//! row in the sender's conversation. The record and its fence: `crate::drafts`. It reaches an agent ottospace runs, through
 //! that agent's queue: at once if idle, else after its turn. Any other recipient (a session in the
 //! user's terminal, live or ended) is never written to: the user copies the message.
 
-use super::decisions::On;
-use super::focus::WeekCard;
 use super::{Action, Effect, Model};
-use crate::drafts::{Choice, Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
+use crate::chat_page::{RowAct, RowAsks};
+use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
 use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
@@ -15,8 +14,10 @@ use crate::tasks::TaskId;
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
 const RESTARTING: &str = "has an agent starting or stopping";
+/// Why its row does not send it: the same agent's one before it, to the same recipient, waits.
+const EARLIER: &str = "has your agent's message before this one: answer that first";
 
-/// What ↵ on a draft's card does.
+/// What the act on a draft's row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     /// Its agent is idle: its next turn.
@@ -32,7 +33,7 @@ pub enum Way {
 impl Model {
     /// Every task's drafts, by sender.
     pub fn every_draft(&self) -> impl Iterator<Item = &Draft> {
-        self.tasks.list.iter().flat_map(|task| &task.drafts)
+        self.tasks.all().flat_map(|task| &task.drafts)
     }
 
     pub fn message_draft(&self, id: u64) -> Option<&Draft> {
@@ -59,7 +60,7 @@ impl Model {
         };
         let own = self.tasks.get(from).filter(|task| has(task));
         let linked = || self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone());
-        let earlier = || self.tasks.list.iter().find(|task| task.undone() && has(task));
+        let earlier = || self.tasks.all().find(|task| task.undone() && has(task));
         own.or_else(linked).or_else(earlier).map(|task| Subject::Task(task.id)).unwrap_or(to)
     }
 
@@ -136,45 +137,71 @@ impl Model {
         })
     }
 
-    /// The draft to show, as its card. One card a recipient, its drafts read in order: the one on
-    /// show stays until its recipient's are done; one that cannot go now waits out of the way.
-    pub(crate) fn draft_card(&self) -> Option<WeekCard> {
-        self.drafts_ready().first().map(|id| WeekCard::Draft(*id))
-    }
-
-    /// How many recipients have a card.
-    pub(super) fn draft_cards(&self) -> usize {
-        self.drafts_ready().len()
-    }
-
-    /// How many more messages wait for `id`'s recipient: they come next, on the same card.
-    pub fn drafts_after(&self, id: u64) -> usize {
-        let to = self.message_draft(id).map(|d| &d.given.to);
-        self.drafts_pending().iter().filter(|d| d.id != id && Some(&d.given.to) == to).count()
-    }
-
-    /// Each recipient's first draft to show, the card on show's recipient first.
-    fn drafts_ready(&self) -> Vec<u64> {
-        if !self.features.on(Feature::SessionSend) {
-            return Vec::new();
-        }
-        let on = match self.decisions.as_ref().and_then(|run| run.week) {
-            Some(WeekCard::Draft(id)) => self.message_draft(id),
-            _ => None,
+    /// What sending `draft` does now (`way`), or why it cannot go, for the user.
+    pub fn draft_advice(&self, draft: &Draft, way: Result<Way, &'static str>) -> String {
+        let named = match &draft.given.to {
+            Subject::Task(id) => format!("task {id}"),
+            Subject::Session { .. } => "that session".into(),
         };
-        let mut pending = self.drafts_pending();
-        // The very one on show, then its recipient's others, then the rest (a stable sort).
-        pending.sort_by_key(|d| (on.map(|s| s.id) != Some(d.id), on.map(|s| &s.given.to) != Some(&d.given.to)));
-        let mut seen = Vec::new();
-        pending.retain(|d| {
-            !seen.contains(&&d.given.to) && {
-                seen.push(&d.given.to);
-                true
+        match way {
+            Ok(Way::Copy) => {
+                format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
             }
-        });
-        // Its first alone is asked: a shorter one never goes before it.
-        pending.retain(|d| on.is_some_and(|s| s.id == d.id) || self.draft_way(d).is_ok());
-        pending.iter().map(|d| d.id).collect()
+            Ok(Way::Now) => format!("Send: {named} is idle, it reads this as its next turn"),
+            Ok(Way::Queue) => format!("Send: {named} is working, it will be queued"),
+            Ok(Way::Held) => format!("Send: {named} was stopped, it waits in its queue for you to go on there"),
+            Err(why) => format!("Not now: {named} {why}"),
+        }
+    }
+
+    /// What `draft`'s row in its sender's conversation asks the user, while it waits.
+    pub(crate) fn draft_asks(&self, draft: &Draft) -> Option<RowAsks> {
+        if draft.status != Status::Pending || !self.features.on(Feature::SessionSend) {
+            return None;
+        }
+        // Read in the order written: a short one never passes an older one its queue has no room for.
+        let earlier = |d: &&Draft| (d.from, &d.given.to) == (draft.from, &draft.given.to) && d.id < draft.id;
+        let way = if self.drafts_pending().iter().any(earlier) { Err(EARLIER) } else { self.draft_way(draft) };
+        Some(RowAsks {
+            of: "draft",
+            id: draft.id,
+            why: crate::transcript::clean(&draft.given.why),
+            advice: self.draft_advice(draft, way),
+            act: if way == Ok(Way::Copy) { RowAct::Copy } else { RowAct::Send },
+            ready: way.is_ok(),
+            refuse: RowAct::Decline,
+        })
+    }
+
+    /// `subject`'s conversation draws its foot rows (`chat_page::foot_rows`): everywhere but in a
+    /// sub-agent's view, which Terminal view never shows.
+    pub(crate) fn foot_drawn(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_none_or(|chat| {
+            chat.drilled().is_none()
+                || (!chat.transcript.watched && self.talk_view(subject) == crate::transcript::View::Terminal)
+        })
+    }
+
+    /// The conversation shown is task `task`'s, its foot rows drawn: not under the editor.
+    pub(crate) fn foot_on_show(&self, task: TaskId) -> bool {
+        let of = Subject::Task(task);
+        self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of)
+            && self.foot_drawn(&of)
+            && !self.editor_shown()
+    }
+
+    /// Task `task` has a message or a setting the user can answer now. One that can only be
+    /// declined waits for its recipient, not for the user.
+    pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
+        self.setting_asks.of(task).is_some()
+            || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
+    }
+
+    /// Draft `id`'s question on its row, while its sender's conversation shows it: never under a
+    /// sub-agent's calls.
+    pub(crate) fn draft_row(&self, id: u64) -> Option<RowAsks> {
+        let draft = self.message_draft(id).filter(|draft| self.foot_on_show(draft.from))?;
+        self.draft_asks(draft)
     }
 
     /// Draft `id` (none: a message of the user's) goes to `status`.
@@ -183,7 +210,7 @@ impl Model {
         let owed = self.message_draft(id).is_some_and(|d| {
             d.given.to.task().and_then(|to| self.tasks.get(to)).is_some_and(|task| task.to_answer.contains(&d.from))
         });
-        let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
+        let Some(task) = self.tasks.all_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
         let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) else { return };
         let mut was = task.drafts.remove(at);
         if status == Status::Delivered {
@@ -196,7 +223,7 @@ impl Model {
         crate::drafts::trim(&mut task.drafts);
         // Delivered: its recipient's next to the sender is the reply. Failed after that: as before it.
         if let Some(to) = to.task().filter(|_| failed || status == Status::Delivered) {
-            for task in &mut self.tasks.list {
+            for task in self.tasks.all_mut() {
                 let (other, owes) = match task.id {
                     id if id == to => (from, !failed || again),
                     id if id == from => (to, failed && answers.is_some()),
@@ -219,15 +246,15 @@ impl Model {
                     return;
                 };
                 // As the card shows it whole: one short line, each character one that shows.
-                let name = shown(&self.row_named(&Subject::Task(from)));
+                let name = shown(&self.row_named(&Subject::Task(self.tasks.host(from))));
                 let title = title.as_deref().map(shown);
                 let owes = |to: &TaskId| self.tasks.get(from).is_some_and(|task| task.to_answer.contains(to));
                 let answers = given.to.task().filter(owes);
-                let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
+                let queued = self.tasks.all().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
                 let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
                 self.draft_next = id + 1;
-                if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == from) {
+                if let Some(task) = self.tasks.get_mut(from) {
                     task.drafts.push(Draft {
                         id,
                         from,
@@ -242,22 +269,23 @@ impl Model {
                     });
                 }
             }
-            // Only the draft on show, and only while it waits.
-            Action::SessionSendDecide { draft: id, choice }
-                if self.on_show().is_some_and(|(on, _)| on == On::Draft(id)) =>
-            {
+            // Only a draft whose row is on show, and only while it waits.
+            Action::SessionSendDecide { draft: id, act } => {
+                if !self.draft_row(id).is_some_and(|asks| asks.offers(act)) {
+                    return;
+                }
                 let Some(draft) = self.message_draft(id).filter(|d| d.status == Status::Pending).cloned() else {
                     return;
                 };
-                // Asked again now: its agent may have ended or started, its queue filled. A key that no
-                // longer fits does nothing; the card says what does.
-                match (choice, self.draft_way(&draft)) {
-                    (Choice::Decline, _) => self.draft_set(Some(id), Status::Declined, effects),
-                    (Choice::Copy, Ok(Way::Copy)) => {
+                // Asked again now: its agent may have ended or started, its queue filled. A click that no
+                // longer fits does nothing; the row says what does.
+                match (act, self.draft_way(&draft)) {
+                    (RowAct::Decline, _) => self.draft_set(Some(id), Status::Declined, effects),
+                    (RowAct::Copy, Ok(Way::Copy)) => {
                         effects.push(Effect::CopyText { text: draft.message() });
                         self.draft_set(Some(id), Status::Copied, effects);
                     }
-                    (Choice::Send, Ok(Way::Now | Way::Queue | Way::Held)) => {
+                    (RowAct::Send, Ok(Way::Now | Way::Queue | Way::Held)) => {
                         let to = &draft.given.to;
                         let queued = self.queued(draft.message(), Vec::new());
                         if let Some(queue) = self.queue_mut(to) {
@@ -267,10 +295,7 @@ impl Model {
                         // Written at once if it is idle: delivered then.
                         self.send_queued(to, effects);
                     }
-                    _ => return,
-                }
-                if self.drafts_after(id) == 0 {
-                    self.card_done();
+                    _ => {}
                 }
             }
             _ => {}
@@ -295,7 +320,7 @@ impl Model {
             .collect();
         for (id, from, to) in held {
             let dirs = self.draft_dirs(from, to).filter(|_| from != to);
-            let draft = self.tasks.list.iter_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
+            let draft = self.tasks.all_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
             let Some(draft) = draft else { continue };
             match dirs {
                 // One of the two folders the shell checked.
@@ -320,11 +345,11 @@ impl Model {
             })
             .map(|d| d.id)
             .collect();
-        for task in self.tasks.list.iter_mut().filter(|_| !moved.is_empty()) {
+        for task in self.tasks.all_mut().filter(|_| !moved.is_empty()) {
             task.queued.retain(|q| q.draft.is_none_or(|id| !moved.contains(&id)));
         }
         let stands = |d: &Draft| {
-            let ends = [Some(d.from), d.given.to.task()].into_iter().flatten().all(|id| self.undone(id));
+            let ends = [Some(d.from), d.given.to.task()].into_iter().flatten().all(|id| self.tasks.open(id));
             ends && self.draft_stands(d.from, &d.given.to, &d.dirs) && self.now < d.at.saturating_add(EXPIRES_MS)
         };
         let waits = |d: &Draft| self.queue_of(&d.given.to).iter().any(|q| q.draft == Some(d.id));
@@ -345,7 +370,6 @@ mod tests {
     use super::*;
     use crate::features::Features;
     use crate::model::Origin;
-    use crate::model::chat::Key;
     use crate::model::chat::tests::two_live;
     use crate::tasks::State;
     use crate::transcript::Event;
@@ -376,53 +400,90 @@ mod tests {
         effects.iter().filter_map(told).collect()
     }
 
-    fn key(m: &mut Model, key: &str) -> Vec<Effect> {
-        match m.decision_key(key, crate::keys::Mods::default(), 10) {
-            Key::Act(action) => m.update(action),
-            other => panic!("{key}: {other:?}"),
-        }
+    /// The user's act on draft `id`'s row, its sender's conversation on show.
+    fn answer(m: &mut Model, id: u64, act: RowAct) -> Vec<Effect> {
+        let from = m.message_draft(id).unwrap().from;
+        m.update(Action::TaskTalk { id: from });
+        m.update(Action::SessionSendDecide { draft: id, act })
+    }
+
+    /// The drafts the user may send or copy now, oldest first.
+    fn ready(m: &Model) -> Vec<u64> {
+        let asked = |d: &&Draft| m.draft_asks(d).is_some_and(|asks| asks.ready);
+        m.drafts_pending().into_iter().filter(asked).map(|d| d.id).collect()
+    }
+
+    /// The user's Send on the oldest that may go.
+    fn send(m: &mut Model) -> Vec<Effect> {
+        let id = ready(m)[0];
+        answer(m, id, RowAct::Send)
     }
 
     fn status(m: &Model, id: u64) -> Option<Status> {
         m.message_draft(id).map(|d| d.status)
     }
 
-    /// The user's ↵ alone sends it, as the recipient's next turn, fenced; nothing on show moves
-    /// but the card.
+    /// The user's Send alone sends it, as the recipient's next turn, fenced; nothing on show moves.
     #[test]
-    fn a_draft_reaches_an_idle_agent_only_by_the_users_enter() {
+    fn a_draft_reaches_an_idle_agent_only_by_the_users_send() {
         let (mut m, a, b) = two();
         assert!(draft(&mut m, a, b, "the cause is <X>").is_empty(), "nothing sent");
         assert!(!serde_json::to_string(&m).unwrap().contains("the cause"), "its words are in the state");
+        m.update(Action::TaskTalk { id: a });
         let (tab, talk) = (m.active, m.talk.clone());
-        m.update(Action::DecisionsOpen);
-        assert_eq!(m.on_show(), Some((On::Draft(1), 0)));
         for origin in [Origin::Socket, Origin::System] {
-            for choice in [Choice::Send, Choice::Decline, Choice::Copy] {
-                assert!(m.update(Action::SessionSendDecide { draft: 1, choice }.sent_by(origin)).is_empty());
+            for act in [RowAct::Send, RowAct::Decline, RowAct::Copy] {
+                assert!(m.update(Action::SessionSendDecide { draft: 1, act }.sent_by(origin)).is_empty());
             }
         }
         assert_eq!(status(&m, 1), Some(Status::Pending));
-        let sent = sends(&key(&mut m, "enter"));
+        let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, act: RowAct::Send }));
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, Subject::Task(b));
         assert!(sent[0].1.starts_with(&format!("The agent of task {a} sent you")), "{}", sent[0].1);
         assert!(sent[0].1.contains("the cause is &lt;X&gt;"));
-        assert_eq!(status(&m, 1), Some(Status::Delivered));
-        assert_eq!((m.active, m.decisions.is_none()), (tab, true), "back where the user was");
-        assert_eq!(m.talk.map(|t| t.task), talk.map(|t| t.task));
+        assert_eq!((status(&m, 1), m.active, m.talk), (Some(Status::Delivered), tab, talk));
     }
 
+    /// It needs the user from the moment it waits, its agent working or not: ⌘J opens its sender's
+    /// conversation, out of a sub-agent's view. One that can only be declined waits for its recipient.
     #[test]
-    fn n_declines_and_esc_leaves_it_waiting() {
+    fn a_task_with_a_message_to_send_needs_the_user_and_cmd_j_lands_on_it() {
         let (mut m, a, b) = two();
+        for id in [a, b] {
+            events(&mut m, id, Event::TurnStarted);
+        }
+        let group = |m: &Model| m.tasks.get(a).and_then(crate::tasks::Task::group);
+        assert_eq!((group(&m), m.needs_you()), (Some(crate::tasks::Group::Running), 0));
         draft(&mut m, a, b, "x");
-        m.update(Action::DecisionsOpen);
-        assert!(sends(&key(&mut m, "escape")).is_empty());
-        assert_eq!(status(&m, 1), Some(Status::Pending));
-        m.update(Action::DecisionsOpen);
-        assert!(sends(&key(&mut m, "n")).is_empty());
-        assert_eq!(status(&m, 1), Some(Status::Declined));
+        assert_eq!((group(&m), m.needs_you(), m.next_task()), (Some(crate::tasks::Group::NeedsYou), 1, Some(a)));
+        m.update(Action::TaskTalk { id: b });
+        m.chat_mut(&Subject::Task(a)).unwrap().drilled = Some("s1".into());
+        m.update(m.next_needs_you());
+        assert!(m.foot_on_show(a) && m.chat(&Subject::Task(a)).unwrap().drilled.is_none());
+        answer(&mut m, 1, RowAct::Decline);
+        assert_eq!((status(&m, 1), group(&m)), (Some(Status::Declined), Some(crate::tasks::Group::Running)));
+        let full = m.queued("y".repeat(crate::model::chat::MAX_QUEUE), Vec::new());
+        m.queue_mut(&Subject::Task(b)).unwrap().push(full);
+        draft(&mut m, a, b, "z");
+        assert_eq!((status(&m, 2), m.needs_you()), (Some(Status::Pending), 0));
+    }
+
+    /// A member's message to send goes with its task: else a routine's done run stays at work for it.
+    #[test]
+    fn a_members_draft_expires_with_its_task() {
+        let (mut m, host, to) = two();
+        let member = m.tasks.add("bob".into(), 3, State::NeedsYou);
+        let mut tasks: Vec<_> = m.tasks.all().cloned().collect();
+        tasks.iter_mut().for_each(|task| task.repo = Some("/code/app".into()));
+        tasks[0].routine = Some("nightly".into());
+        tasks[2].member_of = Some(host);
+        m.tasks.restore(tasks, 0);
+        draft(&mut m, member, to, "x");
+        assert_eq!((status(&m, 1), m.next_task()), (Some(Status::Pending), Some(host)));
+        assert!(m.routine_at_work("nightly"));
+        m.update(Action::TaskDone { id: host });
+        assert_eq!((status(&m, 1), m.routine_at_work("nightly")), (Some(Status::Expired), false));
     }
 
     fn events(m: &mut Model, id: TaskId, event: Event) -> Vec<Effect> {
@@ -433,17 +494,11 @@ mod tests {
         events(m, id, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed })
     }
 
-    /// ↵ on the draft on show, Decisions opened for it.
-    fn send(m: &mut Model) -> Vec<Effect> {
-        m.update(Action::DecisionsOpen);
-        key(m, "enter")
-    }
-
     fn queue(m: &Model, id: TaskId) -> Vec<Option<u64>> {
         m.queue_of(&Subject::Task(id)).iter().map(|q| q.draft).collect()
     }
 
-    /// Its agent works: ↵ queues it, last; the turn's end writes it.
+    /// Its agent works: Send queues it, last; the turn's end writes it.
     #[test]
     fn a_working_recipients_queue_takes_it_and_its_turns_end_delivers_it() {
         let (mut m, a, b) = two();
@@ -479,11 +534,11 @@ mod tests {
     fn a_full_queue_leaves_it_pending() {
         let (mut m, a, b) = two();
         draft(&mut m, a, b, "x");
-        m.update(Action::DecisionsOpen);
         events(&mut m, b, Event::TurnStarted);
         let full = m.queued("y".repeat(crate::model::chat::MAX_QUEUE), Vec::new());
         m.queue_mut(&Subject::Task(b)).unwrap().push(full);
-        assert!(key(&mut m, "enter").iter().all(|e| !matches!(e, Effect::AgentSend { .. } | Effect::Notice { .. })));
+        let effects = answer(&mut m, 1, RowAct::Send);
+        assert!(effects.iter().all(|e| !matches!(e, Effect::AgentSend { .. } | Effect::Notice { .. })));
         assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Pending), vec![None]));
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(FULL));
     }
@@ -495,26 +550,24 @@ mod tests {
             .collect()
     }
 
-    /// A task whose agent ottospace does not run (one in the user's terminal, or ended): ↵ writes
-    /// nothing; C copies the fenced message and ends the card.
+    /// A task whose agent ottospace does not run (one in the user's terminal, or ended): Send writes
+    /// nothing; Copy copies the fenced message.
     #[test]
     fn a_task_whose_agent_runs_elsewhere_is_copy_only() {
         let (mut m, a, b) = two();
         m.chat_mut(&Subject::Task(b)).unwrap().transcript.live = false;
         draft(&mut m, a, b, "x");
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Ok(Way::Copy));
-        m.update(Action::DecisionsOpen);
-        assert!(key(&mut m, "enter").iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
+        assert!(answer(&mut m, 1, RowAct::Send).iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
         assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Pending), vec![]));
-        let effects = key(&mut m, "c");
+        let effects = answer(&mut m, 1, RowAct::Copy);
         assert!(copies(&effects)[0].starts_with(&format!("The agent of task {a} sent you")), "{effects:?}");
         assert!(sends(&effects).is_empty() && queue(&m, b).is_empty());
-        assert_eq!((status(&m, 1), m.decisions.is_none()), (Some(Status::Copied), true));
-        // Its agent runs here again: C is no key of the card's.
+        assert_eq!(status(&m, 1), Some(Status::Copied));
+        // Its agent runs here again: its row has no Copy.
         m.chat_mut(&Subject::Task(b)).unwrap().transcript.live = true;
         draft(&mut m, a, b, "y");
-        m.update(Action::DecisionsOpen);
-        assert!(copies(&key(&mut m, "c")).is_empty());
+        assert!(copies(&answer(&mut m, 2, RowAct::Copy)).is_empty());
         assert_eq!(status(&m, 2), Some(Status::Pending));
     }
 
@@ -539,9 +592,8 @@ mod tests {
         let draft = m.message_draft(1).unwrap();
         assert_eq!((m.draft_way(draft), draft.title.as_deref()), (Ok(Way::Copy), Some("fix the build")));
         assert_eq!(draft.seen()["to"], serde_json::json!({"runner": "claude", "session": "s-c"}));
-        m.update(Action::DecisionsOpen);
-        assert!(sends(&key(&mut m, "enter")).is_empty());
-        assert_eq!(copies(&key(&mut m, "c")).len(), 1);
+        assert!(sends(&answer(&mut m, 1, RowAct::Send)).is_empty());
+        assert_eq!(copies(&answer(&mut m, 1, RowAct::Copy)).len(), 1);
         assert_eq!(status(&m, 1), Some(Status::Copied));
     }
 
@@ -558,7 +610,7 @@ mod tests {
         draft(&mut m, a, b, "y");
         send(&mut m);
         send(&mut m);
-        m.update(Action::DecisionsClose);
+        m.update(Action::TaskTalk { id: b });
         assert_eq!(queue(&m, b), [None, Some(1), Some(2)]);
         let id = |m: &Model, at: usize| m.queue_of(&to)[at].id;
         let edit = Action::QueueEdit { id: id(&m, 1) };
@@ -603,31 +655,25 @@ mod tests {
         m.tasks.list[1].repo = Some("/code/other".into());
         assert!(m.draft_refusal(a, &given(b), dirs.as_ref()).is_some_and(|why| why.contains("another repository")));
         (0..5).for_each(|_| drop(draft(&mut m, a, b, "x")));
-        // One card for its one recipient.
-        assert_eq!((m.every_draft().count(), m.proposals_waiting(), m.drafts_after(1)), (MAX_PENDING, 1, 2));
+        assert_eq!((m.every_draft().count(), ready(&m)), (MAX_PENDING, vec![1]), "answered in order");
         // Its folder moved since: nobody checked that one.
         m.tasks.list[1].repo = Some("/code/third".into());
         m.update(Action::Tick { now: 20 }.sent_by(Origin::System));
         assert_eq!(status(&m, 1), Some(Status::Expired));
     }
 
-    /// Two recipients, two cards; one's drafts are read in order before the other's.
+    /// Each recipient's are answered in the order written; a rename changes nothing said.
     #[test]
-    fn each_recipient_is_one_card_and_a_rename_changes_nothing_said() {
+    fn each_recipients_drafts_go_in_order_and_a_rename_changes_nothing_said() {
         let (mut m, a, b) = two();
         draft(&mut m, a, b, "x");
         draft(&mut m, b, a, "z");
         draft(&mut m, a, b, "y");
         let said = m.message_draft(1).unwrap().message();
         m.tasks.list[0].title = "another name".into();
-        assert_eq!(m.message_draft(1).unwrap().message(), said);
-        m.update(Action::DecisionsOpen);
-        let place = |m: &Model| m.decisions.as_ref().map(|run| (run.at, run.of));
-        assert_eq!((m.on_show(), place(&m)), (Some((On::Draft(1), 0)), Some((1, 2))));
-        key(&mut m, "n");
-        assert_eq!((m.on_show(), place(&m)), (Some((On::Draft(3), 0)), Some((1, 2))));
-        key(&mut m, "n");
-        assert_eq!((m.on_show(), place(&m)), (Some((On::Draft(2), 0)), Some((2, 2))));
+        assert_eq!((m.message_draft(1).unwrap().message(), ready(&m)), (said, vec![1, 2]));
+        answer(&mut m, 1, RowAct::Decline);
+        assert_eq!(ready(&m), [2, 3]);
     }
 
     #[test]
@@ -635,14 +681,12 @@ mod tests {
         let (mut m, a, b) = two();
         draft(&mut m, a, b, "x");
         draft(&mut m, a, b, "y");
-        m.update(Action::DecisionsOpen);
-        let (task, text) = sends(&key(&mut m, "enter")).remove(0);
+        let (task, text) = sends(&send(&mut m)).remove(0);
         m.update(Action::AgentSendFailed { task, text, images: Vec::new() }.sent_by(Origin::System));
         assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Failed), Some(Status::Pending)));
         assert_eq!(queue(&m, b), [Some(1)], "back in its queue, held, as itself");
         m.update(Action::TaskSetState { id: a, state: State::Done });
         assert_eq!(status(&m, 2), Some(Status::Expired));
-        assert!(m.decisions.is_none(), "its card is gone");
     }
 
     /// The sender's name is an agent's words: nothing hidden in it reaches the message.
@@ -661,7 +705,7 @@ mod tests {
         draft(&mut m, a, b, "x");
         let features = Features::all().with(Feature::SessionSend, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert_eq!(m.draft_card(), None);
+        assert!(ready(&m).is_empty());
         draft(&mut m, a, b, "y");
         assert_eq!(m.every_draft().count(), 1);
     }
@@ -674,9 +718,9 @@ mod tests {
         m.queue_mut(&Subject::Task(b)).unwrap().push(long);
         draft(&mut m, a, b, &"y".repeat(2_000));
         draft(&mut m, a, b, "z");
-        assert!(m.drafts_ready().is_empty());
+        assert!(ready(&m).is_empty());
         m.queue_mut(&Subject::Task(b)).unwrap().clear();
-        assert_eq!(m.drafts_ready(), [1]);
+        assert_eq!(ready(&m), [1]);
     }
 
     /// An old draft delivered after `KEPT` newer ones were decided keeps its record: `delivered`
@@ -689,8 +733,8 @@ mod tests {
         send(&mut m);
         for _ in 0..25 {
             draft(&mut m, a, b, "x");
-            m.update(Action::DecisionsOpen);
-            key(&mut m, "n");
+            let id = ready(&m)[0];
+            answer(&mut m, id, RowAct::Decline);
         }
         let mut effects = Vec::new();
         m.queue_send_all(&Subject::Task(b), false, &mut effects);
@@ -731,23 +775,21 @@ mod tests {
         assert_eq!(back.list.iter().map(|t| t.drafts.len()).collect::<Vec<_>>(), [1, 0]);
     }
 
-    /// A session the user takes over while a draft waits for it: Send, to its task. A key pressed on
-    /// the card as it was drawn before does nothing.
+    /// A session the user takes over while a draft waits for it: Send, to its task. A click on
+    /// the Copy drawn before does nothing.
     #[test]
-    fn a_session_taken_over_is_sent_to_and_a_key_on_the_old_card_is_not_taken() {
+    fn a_session_taken_over_is_sent_to_and_a_click_on_the_old_copy_is_not_taken() {
         let (mut m, a, b) = two();
         let to = Subject::Session { runner: "claude".into(), id: "s-c".into() };
         let given = Box::new(Given { to, text: "x".into(), why: "w".into() });
         let dirs = Some(["/code/app".into(), "/code/app".into()]);
         m.update(Action::SessionSendDraft { from: a, given, dirs, title: None, at: 9 }.sent_by(Origin::Socket));
-        m.update(Action::DecisionsOpen);
-        let drawn = m.on_show();
         m.tasks.list[1].session =
             Some(crate::sessions::Link { runner: "claude".into(), id: "s-c".into(), state: None });
         m.settle_drafts(&mut Vec::new());
         assert_eq!(m.message_draft(1).unwrap().given.to, Subject::Task(b));
-        assert!(!matches!(m.week_click("enter", 10, drawn), Key::Act(_)), "↵ on a card that said Copy");
-        assert_eq!(sends(&key(&mut m, "enter"))[0].0, Subject::Task(b));
+        assert!(copies(&answer(&mut m, 1, RowAct::Copy)).is_empty());
+        assert_eq!(sends(&answer(&mut m, 1, RowAct::Send))[0].0, Subject::Task(b));
     }
 
     /// A session an open task's agent ran before its link moved on, or says it is with no link yet,
@@ -769,7 +811,7 @@ mod tests {
         draft(&mut m, a, b, "x");
         m.ending.push(Subject::Task(b));
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(RESTARTING));
-        assert!(m.drafts_ready().is_empty());
+        assert!(ready(&m).is_empty());
     }
 
     /// B's own draft to A, after A's was delivered, says inside its fence what it answers; one more
@@ -801,8 +843,8 @@ mod tests {
         m.queue_send_all(&Subject::Task(b), false, &mut Vec::new());
         for _ in 0..25 {
             draft(&mut m, a, b, "x");
-            m.update(Action::DecisionsOpen);
-            key(&mut m, "n");
+            let id = ready(&m)[0];
+            answer(&mut m, id, RowAct::Decline);
         }
         draft(&mut m, a, b, "no reply");
         draft(&mut m, b, a, "a reply");
@@ -881,9 +923,82 @@ mod tests {
         assert_eq!(rows(&m, b).last().unwrap().text, noted);
         events(&mut m, b, user(&sent[..sent.len() - 20]));
         assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
+        // Another session's own `SendMessage`, mid-reply: its card, and never the user's words.
+        let words = crate::transcript::Text::new;
+        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>") });
+        let peer = rows(&m, b).pop().unwrap();
+        assert_eq!((peer.who.as_str(), peer.status), ("From another session “bright-beacon”", None));
+        assert_eq!(peer.text, "add <set-arguments>");
+        assert_eq!(m.exchanges(b).next(), Some(("other-agent", "add <set-arguments>")));
         // A refused call is a call as any other.
         events(&mut m, a, start("c2"));
         events(&mut m, a, end("c2", r#"{"ok":false,"error":"no such task"}"#));
         assert_eq!(rows(&m, a).len(), 1);
+    }
+
+    /// Its row at the foot of its sender's conversation answers it: only the user's act, and only
+    /// while that conversation shows it. At its own place it is drawn once answered.
+    #[test]
+    fn a_draft_is_answered_on_its_row_in_its_senders_conversation() {
+        use crate::chat_page::{foot_rows, held_at_foot, message_row};
+        let (mut m, a, b) = two();
+        let of = Subject::Task(a);
+        for (call, id) in [("c1", 1), ("c2", 2)] {
+            draft(&mut m, a, b, "x");
+            let start = Event::ToolStart {
+                id: call.into(),
+                parent: None,
+                tool: crate::drafts::TOOL.into(),
+                station: crate::activity::Station::Shell,
+                label: String::new(),
+                detail: Default::default(),
+                diff: None,
+                gist: None,
+            };
+            let reply = crate::transcript::Text::new(&format!(r#"{{"ok":true,"status":"pending","draft":{id}}}"#));
+            events(&mut m, a, start);
+            events(&mut m, a, Event::ToolEnd { id: call.into(), failed: false, output: Some(reply) });
+        }
+        let asks =
+            |m: &Model| foot_rows(m, &of).into_iter().map(|row| (row.asks.id, row.asks.ready)).collect::<Vec<_>>();
+        let held = |m: &Model| m.chat(&of).unwrap().transcript.items().filter(|i| held_at_foot(m, &of, i)).count();
+        let decide = |draft, act| Action::SessionSendDecide { draft, act };
+        assert_eq!((asks(&m), held(&m)), (vec![(1, true), (2, false)], 2), "in the order written");
+        // Nor by a click that was on its way.
+        assert!(sends(&m.update(decide(2, RowAct::Send))).is_empty());
+        assert_eq!(status(&m, 2), Some(Status::Pending));
+        // Another conversation shown, or a client's: nothing.
+        m.talk = Some(crate::talk::Talk { task: Subject::Task(b), ..m.talk.clone().unwrap() });
+        assert!(sends(&m.update(decide(1, RowAct::Send))).is_empty());
+        m.talk = Some(crate::talk::Talk { task: of.clone(), open: true, ..m.talk.clone().unwrap() });
+        assert!(m.update(decide(1, RowAct::Send).sent_by(Origin::Socket)).is_empty());
+        assert_eq!(status(&m, 1), Some(Status::Pending));
+        // A sub-agent's calls shown in its place: its row is not.
+        let agent = Event::ToolStart {
+            id: "s1".into(),
+            parent: None,
+            tool: "Agent".into(),
+            station: crate::activity::Station::Shell,
+            label: String::new(),
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        events(&mut m, a, agent);
+        m.chat_mut(&of).unwrap().drilled = Some("s1".into());
+        assert!(m.chat(&of).unwrap().drilled().is_some());
+        assert!(sends(&m.update(decide(1, RowAct::Send))).is_empty());
+        assert_eq!((asks(&m).len(), held(&m)), (0, 0), "each at its own place there, asking nothing");
+        // Terminal view shows no sub-agent: drawn under the terminal.
+        m.views.push((of.clone(), crate::transcript::View::Terminal));
+        assert!(m.foot_on_show(a) && asks(&m).len() == 2);
+        m.views.clear();
+        m.chat_mut(&of).unwrap().drilled = None;
+        assert_eq!(sends(&m.update(decide(1, RowAct::Send))).len(), 1);
+        m.update(decide(2, RowAct::Decline));
+        assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Delivered), Some(Status::Declined)));
+        assert_eq!((asks(&m).len(), held(&m)), (0, 0));
+        let rows = m.chat(&of).unwrap().transcript.items().filter_map(|i| message_row(&m, &of, i)?.status).count();
+        assert_eq!(rows, 2, "at their own places");
     }
 }
