@@ -116,7 +116,9 @@ impl Workspace {
             (Some(_), Some(_)) if !flying.clock.playing() => flying.clock.begin(Instant::now()),
             // Closed mid-way, or not drawn in a moment: it ends.
             (Some(_), None) if flying.clock.playing() || flying.left.elapsed().as_millis() > 500 => {
-                flying.clock.stop(if flying.clock.playing() { Why::Gone } else { Why::Late });
+                if !flying.clock.playing() {
+                    flying.clock.stop(Why::Late);
+                }
                 self.fly.now = None;
                 return None;
             }
@@ -124,7 +126,9 @@ impl Workspace {
         }
         // Its pane left the screen (another tab or space): the ghost goes with it, never over another.
         if into.is_some_and(|pane| !self.model.shown_panes().contains(&pane)) {
-            flying.clock.stop(Why::Gone);
+            if !flying.clock.playing() {
+                flying.clock.stop(Why::Gone);
+            }
             self.fly.now = None;
             return None;
         }
@@ -132,7 +136,7 @@ impl Workspace {
         let page = self.chat_page_subject().and_then(|subject| self.model.talk_pane(&subject));
         let waits = into.is_some() && page == into && !self.chat_page_shown();
         let flying = self.fly.now.as_mut()?;
-        let Some(share) = flying.clock.frame(window) else {
+        let Some(share) = flying.clock.step(Instant::now(), crate::dial::calm()) else {
             self.fly.now = None;
             return None;
         };
@@ -150,10 +154,8 @@ impl Workspace {
             return None;
         };
         let flying = self.fly.now.as_ref()?;
-        // The clock asks once it plays: till then, for the pane's first frame.
-        if !flying.clock.playing() {
-            window.request_animation_frame();
-        }
+        // Not the clock's ask (`Clock::frame`): the fill may end before its length.
+        window.request_animation_frame();
         let to = match flying.into {
             // The pane as last drawn; before its first frame, where the box is.
             Some(_) => {
