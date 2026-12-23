@@ -76,6 +76,23 @@ impl Kind {
         }
     }
 
+    /// Its name, as the state has it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Failed => "failed",
+            Kind::Refused => "refused",
+            Kind::Unsaved => "unsaved",
+            Kind::Told => "told",
+            Kind::SettingsProblem => "settings_problem",
+            Kind::SettingsRestart => "settings_restart",
+            Kind::Start => "start",
+            Kind::Keys => "keys",
+            Kind::Editor => "editor",
+            Kind::Meeting => "meeting",
+            Kind::Undo => "undo",
+        }
+    }
+
     /// Whom it is for: an answer is its sender's, the app's state is everyone's.
     pub fn about(self) -> About {
         match self {

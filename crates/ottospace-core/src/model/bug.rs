@@ -33,6 +33,7 @@ impl Model {
         let panes = panes.into_iter().filter_map(|(id, rect)| Some((id, kind(id)?, rect))).collect();
         let mut report = Report::new(word, size, controls, panes);
         (report.picture, report.motion) = (picture, motion);
+        report.notices = crate::bug::notices(&self.notice_log, self.now);
         self.bug = Some(report);
     }
 
