@@ -119,6 +119,8 @@ pub struct Hosts {
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<(crate::model::PaneId, HostId)>,
+    /// The one a repository is being cloned on.
+    pub cloning: Option<HostId>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }

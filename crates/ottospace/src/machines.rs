@@ -570,7 +570,7 @@ impl Workspace {
                     button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
                     button("host-connect", ui::Button::Primary("Connect".into()), Action::HostDo { ask: connect }, cx),
                 ],
-                (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
+                (None, false) if self.model.host_may(&connect) => {
                     let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
                     vec![button("host-ask", ghost_label(label), ask(connect), cx)]
                 }
@@ -599,6 +599,9 @@ impl Workspace {
                      Tasks run there as you, with the sign-ins it holds.",
                     host.name
                 )),
+                (None, false) if hosts.cloning.as_ref() == Some(&host.id) => {
+                    Some("Cloning a repository there… it can take minutes.".to_string())
+                }
                 (None, false) if signing => {
                     Some("Sign in in the terminal opened; it closes once you have.".to_string())
                 }
@@ -611,10 +614,19 @@ impl Workspace {
                 },
             };
             rows.extend(said.map(hint));
-            if unsigned && self.model.host_signs_in(&host.id) && !asked && !ending && under.is_none() {
+            let mut acts = Vec::new();
+            if self.model.host_clones(&host.id) {
+                let clone = Action::HostClone { host: host.id.clone() };
+                acts.push(button("host-clone", ghost_label("Clone…"), clone, cx));
+            }
+            if unsigned && self.model.host_signs_in(&host.id) {
                 let look = ui::Button::Primary("Sign in to Claude…".into());
-                let sign_in = button("host-sign-in", look, Action::HostSignIn { host: host.id.clone() }, cx);
-                rows.push(div().flex().justify_end().px_2().pb_1().child(sign_in).into_any_element());
+                acts.push(button("host-sign-in", look, Action::HostSignIn { host: host.id.clone() }, cx));
+            }
+            if !acts.is_empty() && !asked && !ending && under.is_none() {
+                rows.push(
+                    div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element(),
+                );
             }
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
             rows.extend(why.map(|(_, why)| failed(why)));

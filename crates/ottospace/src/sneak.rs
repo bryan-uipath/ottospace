@@ -424,12 +424,13 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in", _) => {
+            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.map(|host| match kind {
                     "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
                     "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
                     "host-sign-in" => Action::HostSignIn { host },
+                    "host-clone" => Action::HostClone { host },
                     "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                     _ => Action::HostDo { ask: Ask::Connect(host) },
                 })

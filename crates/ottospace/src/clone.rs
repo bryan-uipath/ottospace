@@ -216,7 +216,7 @@ fn clone(
     // never written into the new repository's config.
     command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_CONFIG_COUNT", "1");
     command.env("GIT_CONFIG_KEY_0", "core.hooksPath").env("GIT_CONFIG_VALUE_0", "/dev/null");
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"] {
+    for name in ottospace_core::clone::GIT_PLACES {
         command.env_remove(name);
     }
     command.current_dir(dest).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
@@ -327,7 +327,11 @@ impl Workspace {
         let panel = self.list_panel(panel, header, "clone", rows, "Paste owner/name, or a GitHub link");
         let line = |text: String, color: u32| div().px_3().py_1().text_xs().text_color(rgb(color)).child(text);
         let job = self.model.cloning.as_ref();
+        let on = dialog.on.as_ref();
+        let name = on.and_then(|on| self.model.hosts.find(on)).map(|host| &host.name);
+        let job = job.filter(|_| on.is_none());
         let dest = match (self.model.clone_destination(), self.model.repo_dirs.clone.is_some()) {
+            _ if on.is_some() => Some(format!("Clones on {}", name.map_or("that machine", |name| name))),
             (Some(dest), _) => Some(format!("Clones into {dest}")),
             (None, false) => Some(ottospace_core::clone::NO_DIR.to_string()),
             _ => None,
