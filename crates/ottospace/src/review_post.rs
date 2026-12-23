@@ -399,7 +399,7 @@ mod tests {
         let done = r#"{"data":{"resolveReviewThread":{"thread":{"isResolved":true,"viewerCanUnresolve":false,"viewerCanResolve":true}}}}"#;
         let (said, asked) = resolved("resolve", true, done);
         assert_eq!((said, &asked[0]["variables"]["input"]), (Ok(false), &json!({ "threadId": "T" })));
-        assert!(resolved("null", false, r#"{"data":{"unresolveReviewThread":{"thread":null}}}"#).0.is_err());
+        assert!(resolved("unresolve", false, r#"{"data":{"unresolveReviewThread":{"thread":null}}}"#).0.is_err());
         let refused = |kind: &str| format!(r#"{{"errors":[{{"type":"{kind}","message":"No."}}]}}"#);
         assert_eq!(resolved("no", true, &refused("FORBIDDEN")).0, Err("GitHub does not let you do that".into()));
         assert_eq!(resolved("odd", true, &refused("UNPROCESSABLE")).0, Err(REFUSED.into()));

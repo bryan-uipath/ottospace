@@ -26,6 +26,7 @@ mod home;
 mod join;
 mod journal;
 mod keys;
+mod load;
 mod pair;
 mod paths;
 #[cfg(windows)]

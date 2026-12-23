@@ -854,9 +854,9 @@ impl Workspace {
             Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
             Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
         };
-        // No Chromium (a lite build, or it failed to start): no page would load.
+        // No Chromium (it failed to start): no page would load.
         if !self.web.running() {
-            return drop(reply.send(control::error("no web pages in this build or run: Chromium is not running")));
+            return drop(reply.send(control::error("no web pages: Chromium is not running")));
         }
         // One open a task at a time: its name lookup holds a worker until it answers.
         if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {
