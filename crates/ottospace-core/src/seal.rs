@@ -1,7 +1,7 @@
 //! What the user's Done plays, the same whether its workspace closes or stays, over a model that
 //! has already moved on: what is on show now comes in, a ✓ draws itself over it, a little confetti
-//! falls. Where each part is `t` ms after the click. Pure: the shell keeps the clock and draws. An
-//! answered decision plays the ✓ alone. Under Reduce Motion (`calm`): a still ✓ that fades.
+//! falls. Where each part is `t` ms after the click. Pure: the shell keeps the clock and draws.
+//! Under Reduce Motion (`calm`): a still ✓ that fades.
 
 /// What is on show now comes in from the ground over this long.
 const VEIL_MS: f32 = 180.;
@@ -75,15 +75,14 @@ fn piece(n: usize, x: f32) -> Piece {
     Piece { dx, dy: 120. * x * x - up, turn, alpha: keys(x, &[(0., 0.), (0.08, 1.), (0.6, 1.), (1., 0.)]) }
 }
 
-/// How long it plays, in milliseconds (`frame`'s arguments).
-pub fn lasts(done: bool, calm: bool) -> f32 {
-    if done && !calm { END_MS } else { MARK_MS }
+/// How long it plays, in milliseconds.
+pub fn lasts(calm: bool) -> f32 {
+    if calm { MARK_MS } else { END_MS }
 }
 
-/// The frame `t` ms after the click; `None` once over: at rest, nothing to draw. `done`: a
-/// Done's, with the ground and the confetti; an answer's is the ✓ alone.
-pub fn frame(t: f32, done: bool, calm: bool) -> Option<Frame> {
-    if !(0. ..lasts(done, calm)).contains(&t) {
+/// The frame `t` ms after the click; `None` once over: at rest, nothing to draw.
+pub fn frame(t: f32, calm: bool) -> Option<Frame> {
+    if !(0. ..lasts(calm)).contains(&t) {
         return None;
     }
     let alpha = part(t, 0., 60.).min(1. - part(t, HELD_MS, MARK_MS));
@@ -92,8 +91,8 @@ pub fn frame(t: f32, done: bool, calm: bool) -> Option<Frame> {
     }
     let ring = keys(part(t, 0., DRAWN_MS), &[(0., 0.7), (0.5, 1.06), (1., 1.)]);
     let flown = part(t, BURST_MS, END_MS);
-    let confetti = if done && t >= BURST_MS { (0..PIECES).map(|n| piece(n, flown)).collect() } else { Vec::new() };
-    let veil = if done { 1. - ease_out(part(t, 0., VEIL_MS)) } else { 0. };
+    let confetti = if t >= BURST_MS { (0..PIECES).map(|n| piece(n, flown)).collect() } else { Vec::new() };
+    let veil = 1. - ease_out(part(t, 0., VEIL_MS));
     Some(Frame { veil, ring, tick: ease_out(part(t, 40., DRAWN_MS)), alpha, confetti })
 }
 
@@ -103,7 +102,7 @@ mod tests {
 
     #[test]
     fn done_comes_in_ticks_celebrates_once_and_rests() {
-        let at = |t: f32| frame(t, true, false).expect("playing");
+        let at = |t: f32| frame(t, false).expect("playing");
         // The click: the ground, no ✓ yet. What is on show is there by 180 ms.
         assert_eq!((at(0.).veil, at(0.).tick, at(0.).alpha, at(0.).confetti.len()), (1., 0., 0., 0));
         assert_eq!(at(VEIL_MS).veil, 0.);
@@ -116,15 +115,15 @@ mod tests {
         assert!(at(300.).confetti.iter().all(|p| p.dy < 0. && p.alpha == 1.));
         assert!(at(END_MS - 1.).confetti.iter().all(|p| p.dy > 0. && p.alpha < 0.01));
         assert!(at(300.).confetti.iter().all(|p| p.dx.abs() < 130. && p.dy > -130.), "small");
-        assert_eq!(frame(END_MS, true, false), None, "at rest");
-        assert_eq!((frame(-1., true, false), frame(f32::NAN, true, false)), (None, None));
+        assert_eq!(frame(END_MS, false), None, "at rest");
+        assert_eq!((frame(-1., false), frame(f32::NAN, false)), (None, None));
     }
 
     #[test]
     fn each_part_moves_by_small_steps_and_the_veil_only_lifts() {
-        let mut last = frame(0., true, false).expect("playing");
+        let mut last = frame(0., false).expect("playing");
         for t in (4..END_MS as u32).step_by(4) {
-            let now = frame(t as f32, true, false).expect("playing");
+            let now = frame(t as f32, false).expect("playing");
             assert!(now.veil <= last.veil && now.tick >= last.tick, "{t}");
             assert!((now.alpha - last.alpha).abs() < 0.1 && (now.ring - last.ring).abs() < 0.05, "{t}");
             for (a, b) in last.confetti.iter().zip(&now.confetti) {
@@ -135,13 +134,11 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_has_the_tick_alone_and_reduce_motion_a_still_tick_alone() {
-        assert!((0..600).all(|t| frame(t as f32, false, false).is_some_and(|f| f.veil == 0. && f.confetti.is_empty())));
-        assert_eq!(frame(MARK_MS, false, false), None);
+    fn reduce_motion_has_a_still_tick_alone() {
         for t in [0., 100., 300., 599.] {
-            let f = frame(t, true, true).expect("playing");
+            let f = frame(t, true).expect("playing");
             assert_eq!((f.veil, f.ring, f.tick, f.confetti.len()), (0., 1., 1., 0), "{t}");
         }
-        assert_eq!(frame(MARK_MS, true, true), None);
+        assert_eq!(frame(MARK_MS, true), None);
     }
 }

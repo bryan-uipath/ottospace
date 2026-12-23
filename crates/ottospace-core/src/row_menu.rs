@@ -637,12 +637,11 @@ impl Model {
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
-            // On the row of the space on show; never Home's own, nor Decisions'.
-            MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
-                self.tabs
-                    .get(*at)
-                    .is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB && tab.space != Owner::Decisions)
-            }),
+            // On the row of the space on show; never Home's own.
+            MenuOf::Tab(id) => self
+                .space_tabs(self.space())
+                .iter()
+                .any(|at| self.tabs.get(*at).is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB)),
         };
         there && !self.menu_items(of).is_empty()
     }
@@ -699,8 +698,8 @@ impl Model {
     fn snooze_at(&self, how: For) -> Option<u64> {
         match how {
             For::NeedsYou => None,
-            For::Hour => Some(self.now.saturating_add(crate::filed::HOUR_MS)),
-            For::Hours3 => Some(self.now.saturating_add(3 * crate::filed::HOUR_MS)),
+            For::Hour => Some(self.now.saturating_add(crate::sessions::HOUR_MS)),
+            For::Hours3 => Some(self.now.saturating_add(3 * crate::sessions::HOUR_MS)),
             For::Tomorrow => crate::later::Clock::Tomorrow.at(self.now, &self.zone),
         }
     }

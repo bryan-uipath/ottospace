@@ -29,8 +29,6 @@ pub enum Owner {
     Workbook {
         id: WorkbookId,
     },
-    /// Decisions (`decisions`): ephemeral, one at most, never kept. Its conversation is its card's task's.
-    Decisions,
 }
 
 impl Owner {
@@ -268,9 +266,8 @@ impl Model {
     /// app's, shows that app (Slack alone: Slack's icon); with tasks not done, their badges.
     pub fn glyph(&self, of: &Owner) -> Glyph {
         match of {
-            // Decisions: its card's task's badge.
-            Owner::Task { .. } | Owner::Decisions if !self.space_badges(of).is_empty() => Glyph::Tasks,
-            Owner::Home | Owner::Task { .. } | Owner::Session { .. } | Owner::Decisions => Glyph::Name,
+            Owner::Task { .. } if !self.space_badges(of).is_empty() => Glyph::Tasks,
+            Owner::Home | Owner::Task { .. } | Owner::Session { .. } => Glyph::Name,
             Owner::Workbook { .. } => {
                 let panes = self.tab_panes();
                 let leaves: Vec<_> = self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect();
@@ -284,9 +281,6 @@ impl Model {
 
     /// A space's tasks, the most urgent first.
     pub fn space_tasks(&self, of: &Owner) -> Vec<TaskId> {
-        if *of == Owner::Decisions {
-            return self.front(of).into_iter().collect();
-        }
         let mut tasks = self.members(of);
         tasks.sort_by_key(|id| self.urgency(*id));
         tasks
@@ -331,10 +325,6 @@ impl Model {
 
     /// The task in front in a space: the one set, while it is in it, else the space's own.
     pub fn front(&self, of: &Owner) -> Option<TaskId> {
-        // Decisions holds no task: its card's is in front.
-        if *of == Owner::Decisions {
-            return self.decision_card().map(|(task, _)| task);
-        }
         let members = self.members(of);
         let set = self.spaces.iter().find(|space| space.of == *of).and_then(|space| space.front);
         // A task the user put away (Done, Later) is never in front: with none else, none is.
@@ -371,7 +361,6 @@ impl Model {
         }
         match of {
             Owner::Session { runner, id } => Some(Subject::Session { runner: runner.clone(), id: id.clone() }),
-            // Decisions: its card's task (`front`): the drawer talks it over, the right rail shows it.
             _ => self.front(of).map(Subject::Task),
         }
     }
@@ -403,7 +392,6 @@ impl Model {
             }
             Owner::Session { runner, id } => self.session_title(runner, id),
             Owner::Workbook { id } => self.workbooks.get(*id).map(|book| book.name.clone()).unwrap_or_default(),
-            Owner::Decisions => super::decisions::NAME.into(),
         }
     }
 
@@ -508,7 +496,6 @@ impl Model {
             Owner::Home | Owner::Session { .. } => true,
             Owner::Task { id } => self.tasks.live(*id).is_some(),
             Owner::Workbook { id } => self.workbooks.get(*id).is_some(),
-            Owner::Decisions => self.decisions.is_some(),
         }
     }
 
@@ -551,7 +538,7 @@ impl Model {
             }),
             Owner::Session { runner, id } => Some(super::short_title(&self.session_title(runner, id))),
             Owner::Workbook { id } => self.workbooks.get(*id).map(|book| book.name.clone()),
-            Owner::Home | Owner::Decisions => None,
+            Owner::Home => None,
         };
         self.leave(effects);
         self.leave_visual(effects);
@@ -937,20 +924,13 @@ impl Model {
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
         let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
-        // Decisions opens on its card alone; a card's conversation open beside it stays (the next card's).
-        let open = match *self.space() == Owner::Decisions {
-            true => !self.talk_panes_of(self.active).is_empty(),
-            false => open,
-        };
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
-        // In Decisions the keys stay on the card: the drawer takes them only when asked (⌘L, a click).
         let keys = open
             && !left
             && drawer_keys
             && free
-            && *self.space() != Owner::Decisions
             && origin == Origin::User
             && self.talk_live(&subject)
             && self.compose_host() != Some(Host::Drawer);

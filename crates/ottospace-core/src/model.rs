@@ -73,9 +73,6 @@ pub enum Kind {
     /// A checkout's change from its base, as a list (`review`): its rows are the model's
     /// `reviews`, by pane.
     Review { root: String },
-    /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
-    /// Never made from an action's kind: only `DecisionsOpen`.
-    Decision,
     /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
     /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
     /// never in the state (it may carry a token): `{"type":"web"}`.
@@ -116,7 +113,6 @@ impl Kind {
             Kind::File { .. } => "file",
             Kind::Explorer { .. } => "explorer",
             Kind::Review { .. } => "review",
-            Kind::Decision => "decision",
             Kind::Web { .. } => "web",
             Kind::WebTools { .. } => "web_tools",
             Kind::Page { .. } => "page",
@@ -2637,41 +2633,6 @@ pub enum Action {
     TalkExpand {
         ticket: u64,
     },
-    /// The user's ⌘J or palette command: the Decisions workspace (`decisions`), with the first
-    /// card of its queue on show. Nothing waits: the next task (`TaskGo { id: None }`). Open already: it shows.
-    DecisionsOpen,
-    /// A key or click on the Decisions card (`ask::Act`), of task `task`'s card `ticket`: as
-    /// `TalkAsk`: a number picks, ↵ sends.
-    DecisionsAsk {
-        task: TaskId,
-        ticket: u64,
-        act: crate::ask::Act,
-    },
-    /// S: the card on show is left for the next time; the next one shows.
-    DecisionsSkip {
-        task: TaskId,
-        ticket: u64,
-    },
-    /// L: the card's task is snoozed until `until` (ms since 1970); the next one shows.
-    DecisionsLater {
-        task: TaskId,
-        ticket: u64,
-        until: u64,
-    },
-    /// Esc on the card, or its workspace closed: Decisions ends, nothing answered.
-    DecisionsClose,
-    /// A client files a decision (`decision_file`), as of `now`: a new one, or the next revision
-    /// of its key's. Refused as `Filed::refusal` says (`decision_sources`).
-    DecisionFile {
-        filing: Box<crate::filed::Filing>,
-        now: u64,
-    },
-    /// A client says the decision of `key` is moot (`decision_withdraw`).
-    DecisionWithdraw {
-        source: crate::filed::Source,
-        key: String,
-        now: u64,
-    },
     /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
     /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
     EvidenceAdd {
@@ -2709,36 +2670,6 @@ pub enum Action {
         why: pane_record::Stopped,
         task: Option<TaskId>,
     },
-    /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
-    RestoreDecisions {
-        kept: Vec<crate::filed::Decision>,
-        trusted: Vec<crate::filed::Trust>,
-    },
-    /// ↵ on triage's card: sort its items, the first filed first. Only the user's.
-    SortStart,
-    /// S on triage's card: not in this run. Only the user's.
-    SortSkip,
-    /// One key on the item `id` on show: kept, taken now, put off, not mine, dismissed. Only the user's.
-    SortItem {
-        id: u64,
-        how: crate::filed::Sort,
-        /// The item's revision the user was shown: another one (its filer changed it) does nothing.
-        revision: u32,
-    },
-    /// The card on show changed since it was first drawn (a newer proposal, a filer's update): the
-    /// user's next key only says they saw it. Only the user's.
-    DecisionsSeen,
-    /// U (`claims`) counts the item's claims, C flips its role, before its key. Only the user's.
-    SortToggle {
-        id: u64,
-        claims: bool,
-    },
-    /// P: the item's source's prefix skips triage from now; its waiting items with it. Only the user's.
-    SortPromote {
-        id: u64,
-    },
-    /// Z: the last sort or promotion of this run taken back. Only the user's.
-    SortUndo,
     /// The ISO week it is by the user's clock (`2026-W48`): the shell's, when it turns.
     SetWeek {
         week: String,
@@ -2747,32 +2678,9 @@ pub enum Action {
     RestoreFocus {
         kept: crate::focus::Kept,
     },
-    /// ⌘P › This Week's Focus…: the editor, the Projects entries to tick, ticked as `from` says
-    /// (this week's areas, a proposal's, last week's). Only the user's.
-    FocusEditOpen {
-        from: focus::Seed,
-    },
-    /// An agent proposes this week's focus (`focus_set`): a card for the user; it sets nothing.
-    FocusPropose {
-        week: String,
-        areas: Vec<crate::focus::Area>,
-        provenance: Option<crate::focus::Provenance>,
-        now: u64,
-    },
-    /// ↵ on the proposal card: the proposal of `revision`, the one shown, is this week's focus.
-    FocusAccept {
-        revision: u32,
-        at: u64,
-    },
-    /// N on the proposal card: the focus stays as it is.
-    FocusDecline {
-        revision: u32,
-    },
-    /// ↵ (keep) or N on "Keep last week's focus?".
-    FocusCarry {
-        keep: bool,
-        at: u64,
-    },
+    /// ⌘P › This Week's Focus…: the editor, the Projects entries to tick, this week's areas ticked.
+    /// Only the user's.
+    FocusEditOpen,
     FocusEditClose,
     FocusEditMove {
         delta: i32,
@@ -2788,6 +2696,8 @@ pub enum Action {
     /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
     /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
     SettingPropose {
+        /// Whose agent proposes it: its conversation asks the user.
+        task: TaskId,
         key: String,
         value: String,
         why: String,
@@ -2815,7 +2725,7 @@ pub enum Action {
     /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
-        choice: crate::drafts::Choice,
+        act: crate::chat_page::RowAct,
     },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
@@ -3923,8 +3833,7 @@ impl Action {
     }
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
-    /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens,
+    /// steps do: a slot made that way would have nothing to wait for. Nor a web page, which only the user's `LinkOpen` opens,
     /// nor a page's DevTools, only `WebTools`'s.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
@@ -3941,7 +3850,6 @@ impl Action {
             kind,
             Some(
                 Kind::Slot { .. }
-                    | Kind::Decision
                     | Kind::Web { .. }
                     | Kind::WebTools { .. }
                     | Kind::Page { .. }
@@ -4076,7 +3984,6 @@ impl Action {
                 | Action::TalkToggle
                 | Action::TalkKeys { .. }
                 | Action::ListenShow { on: true }
-                | Action::DecisionsOpen
                 | Action::ZoomOut
                 | Action::ZoomMove { .. }
                 | Action::ZoomCamera { .. }
@@ -4156,9 +4063,7 @@ impl Action {
             | Action::TalkKeys { on: true }
             | Action::BtwOpen
             | Action::BtwKeys { on: true }
-            // Its card takes the keys in its pane.
-            | Action::DecisionsOpen
-            | Action::FocusEditOpen { .. } => true,
+            | Action::FocusEditOpen => true,
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
@@ -4673,26 +4578,8 @@ impl Action {
             | Action::BugCancel
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::RestoreDecisions { .. }
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo
             | Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -4922,25 +4809,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
-            | Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo
-            | Action::FocusEditOpen { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            | Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -5314,7 +5183,6 @@ impl Action {
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
-            | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
             | Action::SetCalendar { .. }
@@ -5677,14 +5545,6 @@ pub enum Effect {
         task: TaskId,
         why: pane_record::Stopped,
     },
-    /// A filed decision changed: write `<home>/decisions/<id>.json`.
-    SaveDecision {
-        decision: Box<crate::filed::Decision>,
-    },
-    /// A closed decision's time is up: remove its file.
-    RemoveDecision {
-        id: u64,
-    },
     /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
         key: String,
@@ -5693,10 +5553,6 @@ pub enum Effect {
     /// The week's focus changed: write `<home>/focus.json`.
     SaveFocus {
         kept: crate::focus::Kept,
-    },
-    /// The user promoted or took back a prefix: write `<home>/decisions/trust.json`.
-    SaveTrust {
-        trusted: Vec<crate::filed::Trust>,
     },
     /// The Repos list's entries changed: write them, in this order, as `repos` in the settings
     /// file.
@@ -6383,12 +6239,10 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
-pub mod decisions;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
 mod evidence;
-mod filed;
 pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
@@ -6436,6 +6290,7 @@ mod later_start;
 mod memory;
 pub mod mention;
 mod names;
+pub mod needs;
 pub mod offers;
 pub mod overlay;
 pub mod personas;
@@ -7127,24 +6982,20 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
-    /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
-    /// others' (the shell's `filed` gives ids, kinds and counts).
-    #[serde(skip)]
-    pub filed: crate::filed::Filed,
     /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
     pub evidence: crate::evidence::Evidence,
     /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
     pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
-    /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
+    /// The week's focus. Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
     pub focus: crate::focus::Focus,
     /// The week's focus editor while open: counts and ticks, no words.
     pub focus_edit: Option<focus::Edit>,
-    /// An agent's proposal of one setting, waiting for the user (`decision_sources`). Not in the
-    /// state: its words are an agent's (the card's `week` says one waits).
+    /// An agent's proposal of one setting, waiting for the user. Not in the
+    /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
     /// The features that are on (`SetFeatures`). In the state, their names.
@@ -7256,8 +7107,6 @@ pub struct Model {
     /// The user's `windows` rules, as the settings say: a slot is offered no window they ignore.
     #[serde(skip)]
     window_rules: Vec<crate::rules::Rule>,
-    /// The Decisions workspace, while open. In the state: ids, counts and times, never a question.
-    pub decisions: Option<decisions::Run>,
     /// The overview of the space's tabs, while zoomed out (`zoom_out`). In the state: tab ids.
     pub zoom: Option<zoom::Zoom>,
     /// Each space's canvas camera as the user left it (`zoom_out`), kept in `layout.json`, with the
@@ -7269,7 +7118,7 @@ pub struct Model {
     pub(crate) placed: std::collections::HashMap<u32, [f32; 2]>,
     /// When each waiting card was first seen waiting, for the queue's age.
     #[serde(skip)]
-    pub(crate) waiting: Vec<decisions::Seen>,
+    pub(crate) waiting: Vec<needs::Waiting>,
 }
 
 impl Default for Model {
@@ -7504,7 +7353,6 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
-            filed: crate::filed::Filed::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
             focus: crate::focus::Focus::default(),
@@ -7552,7 +7400,6 @@ impl Default for Model {
             offer_panes: Default::default(),
             offer_list: None,
             window_rules: Vec::new(),
-            decisions: None,
             zoom: None,
             canvases: std::collections::HashMap::new(),
             placed: std::collections::HashMap::new(),
@@ -8248,29 +8095,13 @@ impl Model {
             {
                 Some(workbook::USERS_ALONE)
             }
-            // Decisions is the person's own block: only they open it, answer, skip, put off or close it.
-            Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo => Some(decisions::USERS_ALONE),
             // What is kept, the shell reads.
             Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
                 Some(crate::evidence::SHELLS_ALONE)
             }
             Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
-            Action::FocusEditOpen { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -8283,8 +8114,6 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
-            // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
-            action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::TaskAwait { .. } | Action::DoneUndo => {
                 Some(finish::USERS_ALONE)
@@ -8760,15 +8589,12 @@ impl Model {
             return Vec::new();
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
-        let answer = decisions::answers(&sent.action);
         let overlays = self.overlay_before(&sent);
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
-        // The user's step releases a held card; a zoom step is only a look and moves nothing.
-        let own = origin == Origin::User && !sent.action.zooms();
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
         // A capture draft's title is in the bar, not the drawer.
         let boxed = self.composing() && self.compose_host() == Some(Host::Drawer);
@@ -8829,13 +8655,10 @@ impl Model {
         self.settle_tasks(undo && origin == Origin::User, &finished);
         // A workspace its dismissed task let go of, with no tab left, goes too.
         self.drop_stranded();
-        // What expired is closed before Decisions picks what it shows.
-        self.settle_filed(&mut effects);
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
-        self.settle_changed(answer);
+        self.settle_asks();
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -9037,10 +8860,6 @@ impl Model {
             inspector.filtering = false;
         }
         if refused || unfielded {
-            return effects;
-        }
-        // The Decisions card stays in its tab.
-        if self.moves_decision_out(&action) {
             return effects;
         }
         // "Add and start" from anyone but the user adds the task and leaves the tabs on show
@@ -9679,11 +9498,19 @@ impl Model {
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
             }
-            // ⌘J: the next task's conversation; the tab stays.
+            // ⌘J: the next task's conversation, out of a sub-agent's view: what it asks is at its foot.
             Action::TaskGo { id: None } if self.by_user => {
                 // The one after the task on show (the open drawer's, else the tab's): ⌘J again moves on.
                 let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
-                if let Some(id) = self.needs_you_after(talk.or_else(|| self.tab_task())) {
+                // Not past the tab's own while it asks unseen, its conversation closed.
+                let unseen = self.tab_task().filter(|id| talk.is_none() && self.asks_user(*id) && !self.snoozed(*id));
+                let after = talk.or_else(|| self.tab_task());
+                if let Some(id) = unseen.or_else(|| self.needs_you_after(after)) {
+                    if self.tasks.get(id).is_some_and(|task| task.asks)
+                        && let Some(chat) = self.chat_mut(&Subject::Task(id))
+                    {
+                        (chat.drilled, chat.switcher) = (None, false);
+                    }
                     self.talk_to(Subject::Task(id), false, effects);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
@@ -11459,14 +11286,6 @@ impl Model {
             // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
             action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
             action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
-            action @ (Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose) => self.decisions_act(action, effects),
-            action @ (Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
             action @ (Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. }) => {
                 self.pane_record_act(action, effects)
             }
@@ -11474,24 +11293,9 @@ impl Model {
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
             | Action::EvidenceOpen { .. }) => self.evidence_act(action, effects),
-            action @ (Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo) => self.sort_act(action, effects),
-            Action::DecisionsSeen => {
-                if let Some(run) = self.decisions.as_mut() {
-                    run.changed = false;
-                }
-            }
             action @ (Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
-            | Action::FocusEditOpen { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            | Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -12703,21 +12507,17 @@ impl Model {
         if self.compose_host() == Some(Host::Drawer) {
             self.put_compose_aside();
         }
-        // The Decisions card's conversation is talked over where it is: Decisions stays on show.
-        // The card's own task, not a session looked at in place over Decisions.
-        let card = *self.space() == Owner::Decisions
-            && self.front(&Owner::Decisions).map(Subject::Task).as_ref() == Some(&subject);
         // A session no task has is looked at where the user is: its
         // conversation over the space on show, no tab. One opened so and gone on with (Resume)
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        // Home and Decisions hold no conversation pane, so a session gets a space of its own.
-        let paneless = matches!(self.space(), Owner::Home | Owner::Decisions);
+        // Home holds no conversation pane, so a session gets a space of its own.
+        let paneless = *self.space() == Owner::Home;
         let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
-        } else if !card {
+        } else {
             // A session `talk_to` let in (a hidden one's card) though no list has it: its space may be made.
             if paneless && matches!(subject, Subject::Session { .. }) {
                 self.add_space(&self.subject_space(&subject));
@@ -13160,7 +12960,6 @@ impl Model {
                 | Kind::File { .. }
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
-                | Kind::Decision
                 | Kind::Web { .. }
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
@@ -14323,7 +14122,6 @@ impl Model {
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
             || self.calendar.due(now)
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
-            || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || !self.routines.due(now).is_empty()
             || self.later_due(now)
@@ -14354,7 +14152,6 @@ impl Model {
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
-        let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due();
         let later = self.later_next();
@@ -14375,7 +14172,6 @@ impl Model {
             self.workbooks.next_due(),
             done,
             window,
-            filed,
             hold,
             routine,
             later,
@@ -16096,7 +15892,6 @@ impl Model {
             Kind::Explorer { .. } => Some("an explorer"),
             Kind::Review { .. } => Some("a review list"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
-            Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
             Kind::WebTools { .. } => Some("a page's DevTools"),
             Kind::Page { .. } => Some("a page"),
@@ -16138,6 +15933,7 @@ impl Model {
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
+        self.setting_asks.refresh(text);
         let first = self.settings_file.started().is_none();
         let settings = self.settings_file.read(text, written);
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
@@ -16581,7 +16377,7 @@ impl Model {
     /// Tabs in panes: the selected workspace's conversation is closed.
     fn talk_closed_here(&self) -> bool {
         let here = self.space_subject(self.space());
-        !matches!(self.space(), Owner::Home | Owner::Decisions)
+        *self.space() != Owner::Home
             && self.talk.as_ref().is_some_and(|talk| !talk.open && Some(&talk.task) == here.as_ref())
     }
 
@@ -17629,34 +17425,15 @@ mod tests {
         Action::QueueSendAll,
         Action::TalkAnswer { .. },
         Action::TalkExpand { .. },
-        Action::DecisionsOpen,
-        Action::DecisionsAsk { .. },
-        Action::DecisionsSkip { .. },
-        Action::DecisionsLater { .. },
-        Action::DecisionsClose,
-        Action::DecisionFile { .. },
-        Action::DecisionWithdraw { .. },
         Action::EvidenceAdd { .. },
         Action::RestoreEvidence { .. },
         Action::EvidenceChecked { .. },
         Action::EvidenceOpen { .. },
         Action::PaneRecordStart { .. },
         Action::PaneRecordStop { .. },
-        Action::RestoreDecisions { .. },
-        Action::SortStart,
-        Action::SortSkip,
-        Action::SortItem { .. },
-        Action::DecisionsSeen,
-        Action::SortToggle { .. },
-        Action::SortPromote { .. },
-        Action::SortUndo,
         Action::SetWeek { .. },
         Action::RestoreFocus { .. },
-        Action::FocusEditOpen { .. },
-        Action::FocusPropose { .. },
-        Action::FocusAccept { .. },
-        Action::FocusDecline { .. },
-        Action::FocusCarry { .. },
+        Action::FocusEditOpen,
         Action::FocusEditClose,
         Action::FocusEditMove { .. },
         Action::FocusEditToggle { .. },
@@ -18352,33 +18129,21 @@ mod tests {
             Action::ImageRemove { id: "0123456789abcdef".into() },
             Action::TalkAnswer { allow: false, ticket: 1 },
             Action::TalkExpand { ticket: 1 },
-            Action::DecisionsOpen,
-            Action::DecisionsAsk { task: 1, ticket: 1, act: crate::ask::Act::Submit },
-            Action::DecisionsSkip { task: 1, ticket: 1 },
-            Action::DecisionsLater { task: 1, ticket: 1, until: 0 },
-            Action::DecisionsClose,
-            Action::DecisionFile { filing: Box::new(crate::filed::tests::filing()), now: 1 },
-            Action::DecisionWithdraw { source: crate::filed::Source::Slack, key: "k".into(), now: 1 },
-            Action::RestoreDecisions { kept: Vec::new(), trusted: Vec::new() },
-            Action::SortStart,
-            Action::SortSkip,
-            Action::SortItem { id: 1, how: crate::filed::Sort::Keep, revision: 1 },
-            Action::DecisionsSeen,
-            Action::SortToggle { id: 1, claims: true },
-            Action::SortPromote { id: 1 },
-            Action::SortUndo,
             Action::SetWeek { week: "2026-W48".into() },
             Action::RestoreFocus { kept: crate::focus::Kept::default() },
-            Action::FocusEditOpen { from: focus::Seed::Current },
-            Action::FocusPropose { week: "2026-W48".into(), areas: Vec::new(), provenance: None, now: 0 },
-            Action::FocusAccept { revision: 1, at: 0 },
-            Action::FocusDecline { revision: 1 },
-            Action::FocusCarry { keep: true, at: 0 },
+            Action::FocusEditOpen,
             Action::FocusEditClose,
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
-            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingPropose {
+                task: 1,
+                key: "opacity".into(),
+                value: "0.8".into(),
+                why: text(),
+                current: None,
+                now: 0,
+            },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
             Action::SessionSendDraft {
@@ -18388,7 +18153,7 @@ mod tests {
                 title: None,
                 at: 0,
             },
-            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
+            Action::SessionSendDecide { draft: 1, act: crate::chat_page::RowAct::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -19344,22 +19109,7 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    Action::DecisionsOpen
-                    | Action::DecisionsAsk { .. }
-                    | Action::DecisionsSkip { .. }
-                    | Action::DecisionsLater { .. }
-                    | Action::DecisionsClose
-                    | Action::SortStart
-                    | Action::SortSkip
-                    | Action::SortItem { .. }
-                    | Action::DecisionsSeen
-                    | Action::SortToggle { .. }
-                    | Action::SortPromote { .. }
-                    | Action::SortUndo => Some(decisions::USERS_ALONE),
-                    Action::FocusEditOpen { .. }
-                    | Action::FocusAccept { .. }
-                    | Action::FocusDecline { .. }
-                    | Action::FocusCarry { .. }
+                    Action::FocusEditOpen
                     | Action::FocusEditClose
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
@@ -29919,22 +29669,7 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    Action::DecisionsOpen
-                    | Action::DecisionsAsk { .. }
-                    | Action::DecisionsSkip { .. }
-                    | Action::DecisionsLater { .. }
-                    | Action::DecisionsClose
-                    | Action::SortStart
-                    | Action::SortSkip
-                    | Action::SortItem { .. }
-                    | Action::DecisionsSeen
-                    | Action::SortToggle { .. }
-                    | Action::SortPromote { .. }
-                    | Action::SortUndo => Some(decisions::USERS_ALONE),
-                    Action::FocusEditOpen { .. }
-                    | Action::FocusAccept { .. }
-                    | Action::FocusDecline { .. }
-                    | Action::FocusCarry { .. }
+                    Action::FocusEditOpen
                     | Action::FocusEditClose
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }

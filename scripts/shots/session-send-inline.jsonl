@@ -1,5 +1,5 @@
 # An agent's message waits for the user in its sender's conversation: why, what Send does, Send and
-# Decline there (before: only "Waiting for you", answered in Decisions). Then sent by the click.
+# Decline there. Then sent by the click.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}
 {"commit":"repos/app"}

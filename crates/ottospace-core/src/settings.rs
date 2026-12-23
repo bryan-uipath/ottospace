@@ -1479,6 +1479,11 @@ pub fn for_clients(text: &str) -> serde_json::Value {
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
+/// Whether `text` reads as the file must: a JSON object, or empty.
+pub(crate) fn is_object(text: &str) -> bool {
+    object(text).is_ok()
+}
+
 fn object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let body = text.trim_start_matches('\u{feff}');
     match serde_json::from_str::<serde_json::Value>(if body.trim().is_empty() { "{}" } else { body }) {

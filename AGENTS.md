@@ -342,7 +342,7 @@ Design note: `docs/ai/attention/plan.md`.
     control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
-    gone); controls `talk:card-proof:<n>` (`decision:card-proof:<n>` in Decisions). Never the agent's words. Absent outside a test run.
+    gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
@@ -817,9 +817,7 @@ holds (it never fetches); never a meeting's link, description or attendees, the 
 `calendar_email`. One more read-only request gives a title: `note`, what a quick note (⌘⇧N) was
 filed with (the meeting's title and times, the transcript's file and how far in, what was in
 front), only what the user left on as pills; in its task's brief it is quoted and labelled
-untrusted. A filed decision's words (a Slack thread's, an issue's) are never in
-the state either: only the read-only `decision` gives them, labelled untrusted; filing one acts on
-nothing. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
+untrusted. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
 (`docs/ai/sneak-apps.md`): the core refuses a label in an app from any other origin. Requests
 that press or set values in another app are still a
 separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
