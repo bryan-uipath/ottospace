@@ -165,6 +165,17 @@ pub enum Event {
         status: Status,
         summary: Text,
     },
+    /// Its agent will be woken at `at`, in place of any wake of the same `slot` (`"wakeup"`, or a
+    /// schedule's id). `reason`: its words, for the drawer alone.
+    Wakes {
+        slot: String,
+        at: u64,
+        reason: Text,
+    },
+    /// That wake was cancelled, or fired (its turn starts next). `None`: a schedule's, the one due.
+    WakeOver {
+        slot: Option<String>,
+    },
     /// The CLI's own notification (`system/notification`): its text.
     Note {
         text: Text,
@@ -326,6 +337,10 @@ impl Call {
 #[serde(rename_all = "snake_case", tag = "notice")]
 pub enum Notice {
     Interrupted,
+    /// The wake its agent set did not come: its time passed (`LATE_MS`), or its process `ended` first.
+    NoWake {
+        ended: bool,
+    },
     Failed {
         kind: String,
     },
@@ -1053,6 +1068,10 @@ pub struct Transcript {
     /// Subtasks started and not yet ended, by the call that started them: a background shell
     /// outlives its turn, and the agent goes on when it ends. At most `MAX_SUBS`, the newest.
     open: Vec<Open>,
+    /// When its agent is woken, by its own timers: they end with its process. At most `MAX_SUBS`.
+    wakes: Vec<Wake>,
+    /// When its last turn ended: a sleep's length counts from there (`sleeps_long`).
+    rested: u64,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
     /// Where its time went, by station: the header's matrix hover.
@@ -1081,6 +1100,24 @@ pub struct Open {
     pub label: String,
     pub since: u64,
 }
+
+/// A wake its agent set: when, and why (its words, one line, may be empty; to the page alone,
+/// never in the state).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    slot: String,
+    pub at: u64,
+    pub reason: String,
+    /// When its time was first seen past with no turn running (`wake_tick`).
+    due: Option<u64>,
+}
+
+/// A sleep at least this long is Sleeping; a shorter one stays Running, so a loop that polls
+/// every few minutes does not move its row each time.
+pub const SLEEP_MS: u64 = 5 * 60_000;
+
+/// A wake this late is not coming: its task needs the user.
+pub const LATE_MS: u64 = 2 * 60_000;
 
 /// A sub-agent its agent started, as the header's faces show it: `kind` its type (`Explore`),
 /// `about` its description in one line, when it started and ended. Untrusted: never in the state.
@@ -1346,11 +1383,50 @@ impl Transcript {
         !self.open.is_empty()
     }
 
+    /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
+    pub fn goes_on(&self) -> bool {
+        self.waits_on_subtasks() || self.sleeping().is_some()
+    }
+
     /// Its turn is over, but a background task runs and it goes on when that ends: the newest
     /// such task, and how many more. None while a turn runs or a card waits.
     pub fn waiting(&self) -> Option<(&Open, usize)> {
         let newest = self.open.last().filter(|_| self.live && !self.busy())?;
         Some((newest, self.open.len() - 1))
+    }
+
+    /// Its turn is over with nothing running, and it wakes itself: the soonest wake. None while a
+    /// background task runs (`waiting`), a card waits, or its last turn failed (the user's to settle).
+    pub fn sleeping(&self) -> Option<&Wake> {
+        let rests = self.live && !self.busy() && self.open.is_empty() && self.pulse() == Pulse::Idle;
+        self.wakes.iter().min_by_key(|wake| wake.at).filter(|_| rests)
+    }
+
+    /// When it wakes, if that was `SLEEP_MS` or more away as its turn ended. Judged from there: it
+    /// does not change as the time nears.
+    pub fn sleeps_long(&self) -> Option<u64> {
+        self.sleeping().map(|wake| wake.at).filter(|at| at.saturating_sub(self.rested) >= SLEEP_MS)
+    }
+
+    /// When `wake_tick` has something to do next.
+    pub(crate) fn wake_due(&self) -> Option<u64> {
+        self.sleeping().map(|wake| wake.due.map_or(wake.at, |due| due.saturating_add(LATE_MS)))
+    }
+
+    /// Its wake's time came: noted, and `LATE_MS` on with no turn, given up. True if so. Counted
+    /// from when it was seen past, so a Mac just out of sleep gives the agent's own timer its time.
+    pub(crate) fn wake_tick(&mut self, now: u64) -> bool {
+        if self.wake_due().is_none_or(|at| at > now) {
+            return false;
+        }
+        let Some(first) = (0..self.wakes.len()).min_by_key(|&n| self.wakes[n].at) else { return false };
+        if self.wakes[first].due.is_none() {
+            self.wakes[first].due = Some(now);
+            return false;
+        }
+        self.wakes.remove(first);
+        self.push(Entry::Notice(Notice::NoWake { ended: false }));
+        true
     }
 
     /// How many sub-agents it keeps.
@@ -1462,8 +1538,9 @@ impl Transcript {
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
         // Its stream's events are timed as they come, no longer by its file's records.
         self.recorded = None;
-        // Subtasks a past process started end with it.
+        // Subtasks a past process started end with it, and its timers.
         self.open.clear();
+        self.wakes.clear();
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
@@ -1781,6 +1858,21 @@ impl Transcript {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
             }
+            Event::Wakes { slot, at, reason } => {
+                self.wakes.retain(|wake| wake.slot != slot);
+                let reason = crate::working::waits_on(Some(reason.text())).unwrap_or_default();
+                let reason = reason.chars().take(MAX_WAIT_LABEL).collect();
+                self.wakes.push(Wake { slot, at, reason, due: None });
+                let over = self.wakes.len().saturating_sub(MAX_SUBS);
+                self.wakes.drain(..over);
+            }
+            Event::WakeOver { slot: Some(slot) } => self.wakes.retain(|wake| wake.slot != slot),
+            // A schedule fires on its time or after, never before it (a second's slack).
+            Event::WakeOver { slot: None } => {
+                let due = |wake: &Wake| wake.slot != "wakeup" && wake.at <= at.saturating_add(1_000);
+                let first = (0..self.wakes.len()).filter(|&n| due(&self.wakes[n])).min_by_key(|&n| self.wakes[n].at);
+                first.map(|n| self.wakes.remove(n));
+            }
             // It may come mid-reply: the turn goes on.
             Event::Peer { name, text } => self.aside(Entry::Peer { name, text }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
@@ -1833,6 +1925,8 @@ impl Transcript {
                 self.settle();
                 self.end_calls(self.time(at));
                 (self.turn, self.cards) = (None, VecDeque::new());
+                self.rested = at;
+                self.wakes.iter_mut().for_each(|wake| wake.due = None);
                 let failed = match &outcome {
                     Outcome::Failed { kind } => Some(kind.clone()),
                     _ => None,
@@ -1857,10 +1951,16 @@ impl Transcript {
                 let when = self.time(at);
                 self.settle();
                 self.end_calls(when);
+                // Asked before `live` ends: only one that slept has a wake to miss.
+                let slept = self.sleeping().is_some();
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
                 self.open.clear();
+                self.wakes.clear();
                 self.stop_tasks(when);
                 let by_user = std::mem::take(&mut self.stopping);
+                if slept && !by_user {
+                    self.push(Entry::Notice(Notice::NoWake { ended: true }));
+                }
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
                     (_, Some(signal)) => Some(format!("signal {signal}")),
@@ -1964,6 +2064,7 @@ impl Transcript {
         self.stop_tasks(None);
         // Its sub-agents' faces and the dial's running calls with them.
         self.open.clear();
+        self.wakes.clear();
         self.activity.settle(None, 0);
     }
 

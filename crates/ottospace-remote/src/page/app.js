@@ -440,7 +440,7 @@ function cardView(card, inTask) {
     }, 'Answer') : null);
 }
 
-const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
+const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['sleeping', 'Sleeping', 'ring'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
 
 function taskRow(t, led) {
   const sub = [doingWords(t.doing), t.repo?.split('/').pop(), t.agent && `@${t.agent}`, t.needs && 'needs a reply'].filter(Boolean).join(' · ');

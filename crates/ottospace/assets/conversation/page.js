@@ -836,6 +836,7 @@
 
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
+    if (w.wakes != null) return asleep(w);
     // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
     const g = el("span", "glyph", spun("think", w.waits || reduced()));
@@ -855,8 +856,31 @@
     return d;
   }
 
+  // Its agent asleep until its own wake: when (`tick`), why, and Wake now.
+  function asleep(w) {
+    const d = el("div", "think waits asleep");
+    d.appendChild(el("span", "glyph", "◷"));
+    d.appendChild(el("span", "elapsed"));
+    d.appendChild(el("span", "what", w.label && "· " + w.label));
+    const now = ctl(el("a", "again", "Wake now"), "talk:offer-wake");
+    now.dataset.offer = "wake";
+    d.appendChild(now);
+    return d;
+  }
+
+  // As the core's `tasks::wakes`: minutes rounded up, `Waking` once its time is past.
+  function wakes(at) {
+    const left = at - Date.now(), m = Math.floor((left + 59999) / 60000);
+    return left <= 0 ? "Waking" : "Wakes in " + (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d");
+  }
+
   function tick() {
     if (!working || !workingEl) return;
+    if (working.wakes != null) {
+      const e = workingEl.querySelector(".elapsed"), said = wakes(working.wakes);
+      if (e.textContent !== said) e.textContent = said;
+      return;
+    }
     const s = Math.floor((working.elapsed_ms + performance.now() - working.at) / 1000);
     // As the core's `activity::clock`: 0:14, 12:05, from an hour 1h02.
     const said = s < 3600 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : Math.floor(s / 3600) + "h" + String(Math.floor(s / 60) % 60).padStart(2, "0");
@@ -1791,13 +1815,13 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.waits === working.waits;
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.waits === working.waits && patch.working.wakes === working.wakes;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
       workingEl = working ? think(working) : null;
       if (workingEl) stream.appendChild(workingEl);
-    } else {
+    } else if (working.wakes == null) {
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
       const g = workingEl.querySelector(".glyph"), now = spun("think", working.waits || reduced());
       if (g.textContent !== now) g.textContent = now;

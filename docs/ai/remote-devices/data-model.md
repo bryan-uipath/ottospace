@@ -47,7 +47,7 @@ Agent ── Task?           (a live session: a task's, or none's)
 |---|---|---|
 | `id` | number | |
 | `title` | string | |
-| `group` | string | The inbox's group it is listed under: `needs_you`, `running`, `captured`, `on_hold`, `done` |
+| `group` | string | The inbox's group it is listed under: `needs_you`, `running`, `sleeping`, `captured`, `on_hold`, `done` |
 | `state` | string | Its own state: `captured`, `triaged`, `running`, `needs_you`, `review`, `stale`, `parked`, `done` |
 | `priority` | number | |
 | `project` | string or null | |

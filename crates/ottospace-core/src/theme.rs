@@ -91,6 +91,8 @@ pub fn task(group: Group) -> u32 {
     match group {
         Group::NeedsYou => SNEAK,
         Group::Running => PRIMARY,
+        // Running's, dimmed.
+        Group::Sleeping => 0x155e75,
         Group::Captured => 0x71717a,
         Group::OnHold => 0x52525c,
         Group::Done => PICK,
@@ -225,7 +227,8 @@ mod tests {
 
     #[test]
     fn identity_colours_are_apart_from_each_other_and_from_the_state_colours() {
-        let states = [Group::NeedsYou, Group::Running, Group::Captured, Group::OnHold, Group::Done].map(task);
+        let states = [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::OnHold, Group::Done];
+        let states = states.map(task);
         for (at, colour) in IDENTITY.iter().enumerate() {
             assert!(!IDENTITY[..at].contains(colour) && !states.contains(colour), "{colour:06x}");
         }

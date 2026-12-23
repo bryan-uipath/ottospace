@@ -1522,7 +1522,7 @@ impl Workspace {
             let rows = self.chromium_off_body(why, again, cx);
             let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
             let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
-            let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+            let working = self.chat_working(subject, chat, cx).map(IntoElement::into_any_element);
             return self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx);
         }
         self.chat_body_native(subject, chat, cx)
@@ -1710,7 +1710,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.chat_latest(&subject, cx)))
         });
         let latest = latest.map(|button| div().flex().justify_center().py_0p5().child(button).into_any_element());
-        let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+        let working = self.chat_working(subject, chat, cx).map(IntoElement::into_any_element);
         let rows =
             div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
         self.chat_frame(subject, chat, rows, latest.into_iter().chain(working).collect(), cx)
@@ -2863,8 +2863,9 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
-    /// The turn over, a background task running: what it waits on, still.
-    fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
+    /// The turn over, a background task running: what it waits on, still. Asleep: when it wakes and
+    /// why, and Wake now.
+    fn chat_working(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let (now, still) = (crate::now_ms(), self.working_still(subject));
         let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
             (Some(turn), _) => (
@@ -2872,8 +2873,25 @@ impl Workspace {
                 working::clock(turn.since, now, turn.tokens),
             ),
             (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
-            (None, None) => return None,
+            (None, None) => {
+                let wake = chat.sleeping()?;
+                let why = if wake.reason.is_empty() { String::new() } else { format!(" · {}", wake.reason) };
+                (format!("Sleeping · {}{why}", ottospace_core::tasks::wakes(wake.at, now)), String::new())
+            }
         };
+        let asleep = chat.sleeping().is_some();
+        let group = if asleep { ottospace_core::tasks::Group::Sleeping } else { ottospace_core::tasks::Group::Running };
+        let wake = asleep.then(|| {
+            div()
+                .id("offer-wake")
+                .relative()
+                .cursor_pointer()
+                .text_color(rgb(theme::PRIMARY))
+                .hover(|s| s.underline())
+                .child("Wake now")
+                .child(self.controls.mark("talk:offer-wake"))
+                .on_click(cx.listener(|this, _, window, cx| this.dispatch(Action::TalkWake, this.input, window, cx)))
+        });
         let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
@@ -2887,9 +2905,10 @@ impl Workspace {
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
                 .text_color(rgb(theme::MUTED))
-                .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
+                .child(crate::home::dot(theme::task(group)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
                 .child(div().flex_1().child(clock))
+                .children(wake)
                 .children(next),
         )
     }
@@ -2902,8 +2921,8 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        // Waiting on a background task, `chat_working` has this row's place.
-        let taken = t.turn.is_some() || chat.waiting().is_some();
+        // Waiting on a background task, or asleep, `chat_working` has this row's place.
+        let taken = t.turn.is_some() || chat.waiting().is_some() || chat.sleeping().is_some();
         if !self.model.briefing().briefs || taken || t.items().next().is_none() {
             return None;
         }
@@ -4606,6 +4625,8 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
+        Said::Wakes { slot, at, reason } => Event::Wakes { slot, at, reason: text(&reason) },
+        Said::WakeOver { slot } => Event::WakeOver { slot },
         Said::Note { text: t } => Event::Note { text: text(&t) },
         Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
@@ -5070,6 +5091,8 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
+        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
+        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
         Notice::Allowed { tool, label, .. } => {
             format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
         }

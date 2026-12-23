@@ -120,6 +120,11 @@ impl Chat {
         self.transcript.waiting().filter(|_| self.drilled().is_none())
     }
 
+    /// The wake its agent sleeps until, for its own view: never a sub-agent's.
+    pub fn sleeping(&self) -> Option<&crate::transcript::Wake> {
+        self.transcript.sleeping().filter(|_| self.drilled().is_none())
+    }
+
     /// Up one level: the parent sub-agent if it is kept, else the agent; the list closes.
     fn back(&mut self) {
         let up = self.drilled().and_then(|face| face.parent.clone()).filter(|of| self.transcript.face(of).is_some());
@@ -759,7 +764,7 @@ impl Model {
     /// its session, in a native view (a terminal's turn is not seen), no sub-agent at work.
     pub fn effort_now(&self, subject: &Subject) -> bool {
         let linked = subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|task| task.session.is_some());
-        let idle = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.waits_on_subtasks());
+        let idle = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.goes_on());
         linked && idle && self.agent_runs(subject) && self.talk_switchable()
     }
 
@@ -873,6 +878,36 @@ impl Model {
                 effects.push(sent(&subject, RESUME.into(), Vec::new()));
                 self.chat_state(&subject);
             }
+        }
+    }
+
+    /// When a sleeping agent's wake is due, or given up (`wake_tick`).
+    pub(super) fn wake_due(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.transcript.wake_due()).min()
+    }
+
+    /// The soonest wake still to come: Auto holds the Mac awake for it.
+    pub(crate) fn wakes_next(&self) -> Option<u64> {
+        let wakes = self.chats.iter().filter_map(|chat| chat.transcript.sleeping()).map(|wake| wake.at);
+        wakes.filter(|at| *at > self.now).min()
+    }
+
+    /// Each agent whose wake did not come needs the user: never asleep for good.
+    pub(super) fn wake_tick(&mut self, now: u64) {
+        let late =
+            self.chats.iter_mut().filter_map(|chat| chat.transcript.wake_tick(now).then(|| chat.subject.clone()));
+        for subject in late.collect::<Vec<_>>() {
+            self.chat_state(&subject);
+        }
+    }
+
+    /// After every step: which tasks' agents sleep, and until when (`Task::asleep`).
+    pub(super) fn settle_asleep(&mut self) {
+        let asleep: Vec<(crate::tasks::TaskId, u64)> = (self.chats.iter())
+            .filter_map(|chat| Some((chat.subject.task()?, chat.transcript.sleeps_long()?)))
+            .collect();
+        for task in self.tasks.all_mut() {
+            task.asleep = asleep.iter().find(|(id, _)| *id == task.id).map(|(_, at)| *at);
         }
     }
 
@@ -1601,7 +1636,9 @@ impl Model {
             Pulse::Running => chat.transcript.live_label(),
             _ => None,
         });
-        Some(Chip { task: subject.clone(), space, state, line: talk::chip_line(state, label) })
+        let asleep = state == Pulse::Idle && fed.is_some_and(|chat| chat.transcript.sleeping().is_some());
+        let line = if asleep { Group::Sleeping.title().to_string() } else { talk::chip_line(state, label) };
+        Some(Chip { task: subject.clone(), space, state, line })
     }
 
     /// The conversation's working line sweeps (`TaskRow::shimmer` for the drawer): a turn runs and
@@ -2140,6 +2177,17 @@ impl Model {
                     chat.resume_at = at;
                 }
             }
+            Action::TalkWake => {
+                let now = self.now;
+                let Some(subject) = shown else { return };
+                let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.sleeping().is_some()) else {
+                    return;
+                };
+                chat.transcript.send_with(WAKE, Vec::new(), now);
+                effects.push(sent(&subject, WAKE.into(), Vec::new()));
+                self.end_snooze(&subject);
+                self.chat_state(&subject);
+            }
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
                 if let Some(chat) = self.chat_mut(&subject) {
@@ -2212,8 +2260,8 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// The task follows its native agent: running while a turn runs or a background task it
-    /// started does (it goes on when that ends), needs you while a request waits or once both are over.
+    /// The task follows its native agent: running while a turn runs or it goes on by itself (a
+    /// background task it started runs, or it wakes later: `Task::asleep`), needs you while a request waits or once both are over.
     pub(super) fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere. A
@@ -2222,7 +2270,7 @@ impl Model {
             return;
         }
         let transcript = &chat.transcript;
-        let works = transcript.turn.is_some() || (transcript.live && transcript.waits_on_subtasks());
+        let works = transcript.turn.is_some() || (transcript.live && transcript.goes_on());
         let state = if works && transcript.cards.is_empty() { State::Running } else { State::NeedsYou };
         if self.tasks.get(task).is_some_and(|task| task.state != state) {
             self.tasks.set_state(task, state);
@@ -2339,6 +2387,8 @@ impl Model {
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
 /// What a resume after a limit sends: the CLI goes on where it stopped.
 const RESUME: &str = "continue";
+/// What Wake now sends: the agent may still hold its timer, which it alone can end.
+const WAKE: &str = "Go on now: do not wait for your scheduled wake-up.";
 /// A resume waits this long past the window's reset: the server's clock may trail.
 pub const RESUME_MARGIN_MS: u64 = 60_000;
 
@@ -3510,6 +3560,109 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
         let chat = m.chat(&one);
         assert!(chat.is_some_and(|chat| !chat.transcript.waits_on_subtasks()));
+    }
+
+    /// An agent that wakes itself 5 minutes on or more sleeps: its own group, its time as the fact,
+    /// not counted at work or needing the user. Judged as its turn ends: the time nearing moves nothing.
+    #[test]
+    fn an_agent_that_wakes_itself_later_sleeps_and_a_short_nap_stays_running() {
+        use crate::tasks::{Group, Heading};
+        const MIN: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        let at = |m: &mut Model, at: u64, events: Vec<Event>| {
+            m.update(Action::Tick { now: at }.sent_by(Origin::System));
+            m.update(Action::AgentEvents { task: one.clone(), events, at }.sent_by(Origin::System))
+        };
+        let sleep = |wake: u64| {
+            let reason = Text::new("made-up reason");
+            let wakes = Event::Wakes { slot: "wakeup".into(), at: wake, reason };
+            vec![Event::TurnStarted, wakes, Event::TurnFinished { outcome: Outcome::Completed }]
+        };
+        let row = |m: &Model, now: u64| {
+            let of = |s: crate::tasks::TaskSection| {
+                s.rows.into_iter().find(|r| r.id == id).map(|r| (s.heading, r.fact, r.live))
+            };
+            m.task_sections(now).into_iter().find_map(of)
+        };
+        let asleep = |fact: &str| Some((Heading::Sleeping, Some(fact.to_string()), None));
+        at(&mut m, MIN, sleep(13 * MIN));
+        assert_eq!(row(&m, MIN), asleep("wakes in 12m"));
+        assert_eq!((m.tasks.needs_you(), m.agents().working), (1, 0), "the other task's alone");
+        assert!(!format!("{:?}", m.task_sections(MIN)).contains("made-up"), "its words are the page's alone");
+        assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze), "Done stops it");
+        // A minute left: where it was.
+        m.update(Action::Tick { now: 12 * MIN }.sent_by(Origin::System));
+        assert_eq!(row(&m, 12 * MIN), asleep("wakes in 1m"));
+        // It fires: at work, never needing the user in between.
+        at(&mut m, 13 * MIN, vec![Event::WakeOver { slot: Some("wakeup".into()) }]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Running));
+        // A nap: under Running, saying when.
+        at(&mut m, 14 * MIN, sleep(17 * MIN));
+        let nap = row(&m, 14 * MIN).map(|(heading, _, live)| (heading, live));
+        assert_eq!(nap, Some((Heading::Running, Some("wakes in 3m".into()))));
+        // A background task runs too, a card waits, a turn failed: those say more.
+        let bg = Event::Subtask { id: Some("bg".into()), description: Text::new("made up") };
+        let mut both = sleep(40 * MIN);
+        both.insert(1, bg);
+        at(&mut m, 15 * MIN, both);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Running));
+        let done = Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::default() };
+        at(&mut m, 15 * MIN, vec![done]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Sleeping));
+        at(&mut m, 16 * MIN, vec![Event::TurnStarted, ask(1)]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));
+        let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
+        at(&mut m, 17 * MIN, vec![failed]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));
+    }
+
+    /// A wake that does not come, or whose process ends first, is the user's: never asleep for good.
+    /// Wake now is theirs alone, and only while it sleeps.
+    #[test]
+    fn a_missed_or_lost_wake_needs_the_user_and_wake_now_sends_it_on() {
+        use crate::tasks::Group;
+        use crate::transcript::{LATE_MS, Notice};
+        const MIN: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let group = |m: &Model| m.tasks.get(one.task().unwrap_or_default()).and_then(|t| t.group());
+        let tick = |m: &mut Model, now: u64| m.update(Action::Tick { now }.sent_by(Origin::System));
+        let sleep = |m: &mut Model, now: u64, wake: u64| {
+            tick(m, now);
+            let wakes = Event::Wakes { slot: "wakeup".into(), at: wake, reason: Text::default() };
+            let events = vec![Event::TurnStarted, wakes, Event::TurnFinished { outcome: Outcome::Completed }];
+            m.update(Action::AgentEvents { task: one.clone(), events, at: now }.sent_by(Origin::System));
+        };
+        let last = |m: &Model| m.chat(&one).and_then(|c| c.transcript.items().last().map(|i| i.entry.clone()));
+        sleep(&mut m, MIN, 11 * MIN);
+        assert_eq!(m.wake_due(), Some(11 * MIN), "asks for its tick");
+        // The Mac slept past it: its own timer still has its time.
+        tick(&mut m, 60 * MIN);
+        assert_eq!((group(&m), m.wake_due()), (Some(Group::Sleeping), Some(60 * MIN + LATE_MS)));
+        tick(&mut m, 60 * MIN + LATE_MS);
+        assert_eq!(group(&m), Some(Group::NeedsYou));
+        assert_eq!(last(&m), Some(Entry::Notice(Notice::NoWake { ended: false })));
+        assert!(!m.due(60 * MIN + LATE_MS));
+        // Wake now: only the user's.
+        m.update(Action::TalkToggle);
+        sleep(&mut m, 70 * MIN, 90 * MIN);
+        assert!(
+            !m.update(Action::TalkWake.sent_by(Origin::Socket)).iter().any(|e| matches!(e, Effect::AgentSend { .. }))
+        );
+        let sent = m.update(Action::TalkWake);
+        assert!(sent.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == one)), "{sent:?}");
+        assert_eq!(group(&m), Some(Group::Running));
+        assert!(!m.update(Action::TalkWake).iter().any(|e| matches!(e, Effect::AgentSend { .. })), "awake already");
+        // Its process ends asleep.
+        sleep(&mut m, 71 * MIN, 90 * MIN);
+        events(&mut m, &one, vec![Event::Exited { code: Some(1), signal: None, details: false }]);
+        assert_ne!(group(&m), Some(Group::Sleeping));
+        let lost = m
+            .chat(&one)
+            .is_some_and(|c| c.transcript.items().any(|i| i.entry == Entry::Notice(Notice::NoWake { ended: true })));
+        assert!(lost);
     }
 
     /// The chip, and a remote device's list, of an agent waiting on a background task: working, not

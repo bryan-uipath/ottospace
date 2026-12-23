@@ -680,7 +680,12 @@ impl Gen<'_> {
         // Now and then a sub-agent's call: a face to drill into.
         let (tool, label) = (self.rng.pick(&["Bash", "Bash", "Agent"]).to_string(), self.name(WORDS));
         match self.rng.below(16) {
-            15 => match self.rng.below(6) {
+            15 => match self.rng.below(8) {
+                6 => {
+                    let slot = self.rng.pick(&["wakeup", "cron"]).to_string();
+                    Said::Wakes { slot, at: self.rng.below(2_000_000) as u64, reason: text }
+                }
+                7 => Said::WakeOver { slot: self.rng.coin().then(|| "wakeup".to_string()) },
                 0 => Said::Subtask { id: self.rng.coin().then_some(id), description: text },
                 1 => Said::SubtaskEnded {
                     id: self.rng.coin().then_some(id),
@@ -1132,6 +1137,7 @@ impl Gen<'_> {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -3015,6 +3021,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
+    |_| Action::TalkWake,
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -3936,6 +3943,16 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
+/// A task is under Sleeping only while its live agent has a wake to come and nothing else to do.
+fn check_asleep(m: &Model) -> Result<(), String> {
+    for task in m.tasks.all().filter(|t| t.group() == Some(tasks::Group::Sleeping)) {
+        let t = m.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript);
+        let rests = t.is_some_and(|t| t.live && !t.busy() && !t.waits_on_subtasks() && t.sleeps_long() == task.asleep);
+        ensure!(rests, "task {} is under Sleeping and does not sleep", task.id);
+    }
+    Ok(())
+}
+
 /// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
@@ -4482,6 +4499,7 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
     }
     check_run_folds(m)?;
+    check_asleep(m)?;
     check_recordings(m)?;
     let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
     ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
@@ -10428,6 +10446,12 @@ fn event_code(event: &Said) -> String {
             id.as_deref(),
             text(summary)
         ),
+        Said::Wakes { slot, at, reason } => {
+            format!("Said::Wakes {{ slot: {slot:?}.into(), at: {at}, reason: {} }}", text(reason))
+        }
+        Said::WakeOver { slot } => {
+            format!("Said::WakeOver {{ slot: {:?}.map(str::to_string) }}", slot.as_deref())
+        }
         Said::Note { text: t } => format!("Said::Note {{ text: {} }}", text(t)),
         Said::DeniedBy { tool, by } => {
             format!("Said::DeniedBy {{ tool: {tool:?}.into(), by: crate::transcript::By::{by:?} }}")

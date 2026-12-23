@@ -153,11 +153,11 @@ impl Model {
         }
     }
 
-    /// A native turn runs, or a background task it started does: it goes on when that ends.
+    /// A native turn runs, a background task it started does, or it wakes itself later: it goes on.
     fn native_turn(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| {
             let t = &chat.transcript;
-            t.live && (t.turn.is_some() || t.waits_on_subtasks())
+            t.live && (t.turn.is_some() || t.goes_on())
         })
     }
 
