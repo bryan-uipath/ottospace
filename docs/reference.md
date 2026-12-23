@@ -1434,12 +1434,13 @@ says so.
 - **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
   each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
-  the file's kind; the unchanged lines between hunks folded (`⋯ 40 unchanged lines · @@ -12 +14`).
-  `]c` and `[c` go to the next and previous hunk; `gw` leaves changes of white space out of every diff, or shows them
+  the file's kind; the whole file shows, open at its first change (past 10,000 rows: only the lines round each change, `⋯ 40 unchanged lines · @@ -12 +14` between).
+  `]c` and `[c` go to the next and previous change, a bar beside it; opened from a Review list, past the last (or first) the status bar
+  names the next file and the same keys again open it. `gw` leaves changes of white space out of every diff, or shows them
   (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
-  shows the file again. The state has the rows and hunks, never a line.
+  shows the file again. The state has the rows and changes, never a line.
 - **Diff comments** in a diff (in a file typed into: the gutter's bubble, or `gm` with vim's keys):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field under its rows (↵ keeps it, no words deletes it; on a comment,

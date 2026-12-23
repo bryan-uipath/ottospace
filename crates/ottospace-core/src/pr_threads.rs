@@ -185,8 +185,13 @@ pub fn parse(text: &str) -> Result<Page, String> {
 }
 
 /// The lines a comment on `rows` of a diff is posted on: the new side's, a removed one's the old.
-/// None: not lines of one hunk, as GitHub asks.
+/// None: not lines of one hunk, as GitHub asks: each at most `NEAR` lines from a change.
 pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
+    const NEAR: usize = 3;
+    let near = |at: usize| all[at.saturating_sub(NEAR)..all.len().min(at + NEAR + 1)].iter().any(Row::changed);
+    if last as usize >= all.len() || !(first as usize..=last as usize).all(near) {
+        return None;
+    }
     let on = |row: &Row| match row {
         Row::Line { old, new, .. } => new.map(|n| (Side::Right, n)).or(old.map(|n| (Side::Left, n))),
         Row::Hunk { .. } => None,

@@ -259,8 +259,15 @@ pub struct Viewer {
     pub playing: Option<bool>,
     /// Shows the file's change since the last commit, not the file (`review`): `top` is a row.
     pub diff: bool,
+    /// The change it opens at, by its place among them (past the last: the last); else the first.
     #[serde(skip)]
     pub start_hunk: Option<u32>,
+    /// The first row of the change `]c` or `[c` went to, drawn marked: until a move, or a read without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<u32>,
+    /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
+    #[serde(skip)]
+    pub past: Option<bool>,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]
@@ -406,6 +413,17 @@ impl Viewer {
         }
         view.mark(at);
         view
+    }
+
+    /// The change `]c` went to, while its first row is on show.
+    pub(crate) fn change_shown(&self) -> Option<u32> {
+        let on = |at: &u32| (self.top..=self.top.saturating_add(self.page)).contains(&self.insets.shown(*at));
+        self.change.filter(on)
+    }
+
+    /// The row a diff's keys start from: the change gone to, else the first on show.
+    pub(crate) fn here(&self) -> u32 {
+        self.change_shown().unwrap_or(self.insets.row(self.top))
     }
 
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not

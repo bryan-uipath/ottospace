@@ -177,6 +177,7 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
+    /// Its place among the file's changes (`Patch::hunks`).
     pub row: u32,
     pub base: String,
     pub head: String,
@@ -2849,7 +2850,7 @@ src/main.rs:9:loop
             "/code/app/src/a.rs",
             crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12], added: 2, removed: 1, cut: false },
         );
-        assert_eq!(m.viewer(pane).unwrap().top, 12);
+        assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.
         let mut m = with_change();
         m.update(Action::ReviewOpen { root: Some("/code/app".into()) });

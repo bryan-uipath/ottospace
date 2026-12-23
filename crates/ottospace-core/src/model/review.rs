@@ -349,6 +349,42 @@ mod tests {
         assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
     }
 
+    /// `]c` past a diff's last change names the list's next file, and again opens it at its first;
+    /// `[c` the one before at its last. Another key between forgets it.
+    #[test]
+    fn past_the_last_change_the_same_keys_go_on_to_the_next_file() {
+        let (mut m, id) = opened();
+        for key in ["down", "enter"] {
+            m.update(Action::ReviewKey { key: key.into() });
+        }
+        let viewer = m.focused.unwrap_or_default();
+        let read = |m: &mut Model, name: &str| {
+            let read = crate::viewer::Read::Diff { rows: 50, hunks: vec![5, 30], added: 2, removed: 1, cut: false };
+            let path = format!("{ROOT}/src/{name}");
+            m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+            m.update(Action::ViewerScrolled { pane: viewer, top: 0, most: 40, page: 10 }.sent_by(Origin::System));
+        };
+        let keys = |m: &mut Model, typed: &[&str]| {
+            for key in typed {
+                m.update(Action::ViewerKey { key: (*key).into() });
+            }
+        };
+        let change = |m: &Model| m.viewer(viewer).and_then(|v| v.change);
+        read(&mut m, "store.rs");
+        keys(&mut m, &["]", "c", "]", "c"]);
+        assert_eq!(m.viewer_past(), Some((true, "src/store_test.rs".into())));
+        keys(&mut m, &["j", "]", "c"]);
+        assert_eq!((m.viewer_past(), selected(&m, id)), (None, Some(Pick::File("src/store.rs".into()))));
+        keys(&mut m, &["]", "c", "]", "c"]);
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
+        read(&mut m, "store_test.rs");
+        assert_eq!(change(&m), Some(5));
+        keys(&mut m, &["[", "c", "[", "c"]);
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
+        read(&mut m, "store.rs");
+        assert_eq!(change(&m), Some(30), "its last");
+    }
+
     /// The generated files' row turns them, by ↵ or a click.
     #[test]
     fn the_generated_files_fold_and_open() {

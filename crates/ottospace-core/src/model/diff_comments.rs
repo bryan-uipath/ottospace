@@ -335,7 +335,7 @@ impl Model {
         match (key, view.select) {
             ("V", Some(_)) => view.select = None,
             ("V", None) => {
-                let at = view.insets.row(view.top).min(last);
+                let at = view.here().min(last);
                 (view.select, view.pending) = (Some([at, at]), vim::Keys::default());
             }
             ("escape", Some(_)) => (view.select, view.pending) = (None, vim::Keys::default()),

@@ -108,12 +108,13 @@ fn scopes(id: &str, text: &str) -> Option<(Vec<Part>, tree_sitter::Tree)> {
 
 fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
     let mut parts = Vec::new();
-    let (mut hunk, mut pos) = (0, 0);
+    // Which change it is, by its place among them (`Patch::hunks`).
+    let (mut hunk, mut pos) = (0u32, 0);
     let mut editing = false;
-    for (i, row) in patch.rows.iter().enumerate() {
+    let mut changes = 0u32;
+    for row in &patch.rows {
         match row {
             Row::Hunk { new, .. } => {
-                hunk = i as u32;
                 pos = new.saturating_sub(1) as usize;
                 editing = false;
             }
@@ -125,6 +126,9 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
                 let added = *sign == Sign::Added;
                 let color = if added { theme::PICK } else { theme::ERROR };
                 let line = pos.min(lines - 1);
+                if !editing {
+                    (hunk, changes) = (changes, changes + 1);
+                }
                 if editing
                     && let Some(Part { color: last, end, .. }) = parts.last_mut()
                     && *last == color
@@ -215,7 +219,12 @@ fn read(
             .into_iter()
             .chain([rel])
             .collect();
-        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels, true) {
+        if let Ok(patch) = crate::viewer::git_patch(
+            top.to_str()?,
+            &["-M", ancestor, head],
+            &rels,
+            crate::viewer::Show { space: true, whole: false },
+        ) {
             parts.extend(edits(patch, lines));
         }
     }
@@ -741,7 +750,7 @@ mod tests {
         let parts = edits(patch, 13);
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
-            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(4))]
+            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]
         );
     }
 }
