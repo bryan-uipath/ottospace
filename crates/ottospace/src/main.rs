@@ -2893,7 +2893,7 @@ impl Workspace {
                         drop(self.dispatch(failed, Origin::System, window, cx));
                     }
                 }
-                Effect::ImagesDrop { images } => self.drop_images(images),
+                Effect::ImagesDrop { images } => self.drop_images(images, cx),
                 Effect::AgentAnswer { task, ticket, allow, message } => {
                     let answer = NativeInput::Answer { ticket: *ticket, allow: *allow, message: message.clone() };
                     drop(self.native_input(task, answer));

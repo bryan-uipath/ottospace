@@ -3668,6 +3668,15 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's: the picture of the look it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
+    /// in the private images folder.
+    AppPictured {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+        id: String,
+        kind: String,
+    },
     /// The shell's: `task`'s agent starts to use `pane`'s open page at `at`, before the use reaches it.
     PageUsed {
         task: TaskId,
@@ -4553,6 +4562,7 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
             | Action::PageUsed { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
@@ -4971,6 +4981,7 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
             | Action::PageUsed { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
@@ -7680,7 +7691,9 @@ impl Model {
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
-            Action::AppUsed { .. } | Action::PageUsed { .. } if origin == Origin::Socket => {
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::agent_mode::SHELLS_ALONE)
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
@@ -12033,6 +12046,7 @@ impl Model {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
             | Action::PageUsed { .. }) => self.agent_act(action, effects),
             action @ (Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
@@ -17717,6 +17731,7 @@ mod tests {
         Action::AgentMenuChoose { .. },
         Action::AgentMenuClose,
         Action::AppUsed { .. },
+        Action::AppPictured { .. },
         Action::PageUsed { .. },
         Action::AxFacts { .. },
         Action::AxModeChecked { .. },
@@ -18429,6 +18444,7 @@ mod tests {
             Action::AgentMenuChoose { index: None },
             Action::AgentMenuClose,
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::AppPictured { task: 1, pane: 1, at: 0, id: "00000000000000ab".into(), kind: "png".into() },
             Action::PageUsed { task: 1, pane: 1, at: 0 },
             Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
             Action::AxModeChecked { pid: 1, check: 1, already: false },
@@ -18553,7 +18569,9 @@ mod tests {
             {
                 Some(crate::agent_mode::USERS_ALONE)
             }
-            Action::AppUsed { .. } | Action::PageUsed { .. } if origin == Origin::Socket => {
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
                 Some(crate::agent_mode::SHELLS_ALONE)
             }
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
