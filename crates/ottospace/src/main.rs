@@ -10318,8 +10318,8 @@ impl Workspace {
                     drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
                 }))
         });
-        // A diff's unchanged lines folded, all of them, or open again.
-        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty());
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
             div()
                 .id(("folds", id))

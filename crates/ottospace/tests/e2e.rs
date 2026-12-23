@@ -2258,6 +2258,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     });
     assert_eq!(otto.control_opt(&format!("viewer-edit:{after}")), None);
     assert!(otto.control_opt(&format!("viewer-edit:{id}")).is_some());
+    assert_eq!(otto.control_opt(&format!("diff-folds:{id}")), None, "a narrow header keeps Edit, not this");
 }
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
