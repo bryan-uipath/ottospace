@@ -3148,7 +3148,7 @@ impl Workspace {
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
                 Effect::WebPaints { pane } => {
-                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
+                    self.web.paints(*pane, self.web_seen(*pane));
                 }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
@@ -6254,6 +6254,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
                 // "New window" asks by recipe: `open` with arguments, `tell` an Apple Event, its
@@ -12618,8 +12619,7 @@ impl Render for Workspace {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
                 // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
-                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
             }
             _ => None,
         });
