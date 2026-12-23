@@ -150,7 +150,7 @@ impl Model {
                 let task = self.tasks.live(id)?;
                 let name = clean(task.shown_name(self.briefing.names));
                 let label = format!("Filed “{}”", cut(&name, crate::gist::MAX_LINE));
-                Link { mark: "○", label, said: stands(task.state), lit: false, goes: true }
+                Link { mark: "○", label, said: stands(task.shown()), lit: false, goes: true }
             }
             Go::Setting { key, value } => {
                 // Waiting, it is drawn here only in a sub-agent's view (`held_at_foot`).

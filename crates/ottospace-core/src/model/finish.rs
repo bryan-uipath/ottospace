@@ -101,7 +101,7 @@ pub struct DoneOffer {
 pub struct Buttons {
     /// ✓ Done: always, but while its agent stops. Mid-turn it stops the turn too.
     pub done: bool,
-    /// Snooze: while its agent runs (working, or idle and waiting on something of its own).
+    /// Snooze: while its agent or a member's runs (working, or idle and waiting on something of its own).
     pub snooze: bool,
 }
 
@@ -164,16 +164,17 @@ impl Model {
         }
         let ending = self.is_ending(subject);
         let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty()) || self.foot_asks(task.id);
-        let snooze = !ending && self.agent_runs(subject) && task.state != State::Parked && !asks;
+        let asks = asks || self.call_needs(task.id);
+        let snooze = !ending && self.call_runs(task.id) && task.state != State::Parked && !asks;
         Some(Buttons { done: !ending, snooze })
     }
 
-    /// ⌘↵ in the conversation: its Done, while its agent idles. Mid-turn ⌘↵ sends now: a second
+    /// ⌘↵ in the conversation: its Done, while its agent and its members' idle. Mid-turn ⌘↵ sends now: a second
     /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        let idle = !self.works(&talk.task);
+        let idle = !self.works(&talk.task) && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
         (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 
@@ -251,7 +252,7 @@ impl Model {
                     return;
                 }
                 let subject = Subject::Task(id);
-                let worked = self.works(&subject);
+                let worked = self.works(&subject) || self.call_works(id);
                 let last = self.chat(&subject).and_then(|chat| chat.transcript.items().last().map(|item| item.id));
                 let until = until.filter(|at| *at > self.now);
                 self.finish.snoozed.retain(|snooze| snooze.task != id);
@@ -323,7 +324,7 @@ impl Model {
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
     /// workspace is in front; the drawer folds into the rail.
     fn put_task_away(&mut self, id: TaskId, state: State, effects: &mut Vec<Effect>) {
-        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.stop_call(id, effects);
         self.tasks.set_state(id, state);
         self.set_aside(id, effects);
     }
@@ -335,7 +336,7 @@ impl Model {
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         // As Done's: a Later ends, else its agent stopped would wake it.
         self.finish.snoozed.retain(|snooze| snooze.task != id);
-        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.stop_call(id, effects);
         self.tasks.set_state(id, State::Done);
         if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
             self.set_aside(id, effects);
@@ -444,7 +445,8 @@ impl Model {
                 return sleeps;
             }
             let subject = Subject::Task(snooze.task);
-            let running = self.tasks.live(snooze.task).is_some_and(|t| t.state == State::Running);
+            let running =
+                self.tasks.live(snooze.task).is_some_and(|t| t.state == State::Running) || self.call_works(snooze.task);
             let chat = self.chat(&subject).map(|chat| &chat.transcript);
             let replied = chat.is_some_and(|t| {
                 t.items()
@@ -453,9 +455,11 @@ impl Model {
                     .any(|item| matches!(item.entry, Entry::Assistant { .. }))
             });
             snooze.worked |= running || replied;
-            let asks = chat.is_some_and(|t| !t.cards.is_empty()) || self.foot_asks(snooze.task);
+            let asks = chat.is_some_and(|t| !t.cards.is_empty())
+                || self.foot_asks(snooze.task)
+                || self.call_needs(snooze.task);
             // Opened since (a preview), still snoozed: only its agent's news wakes it.
-            let sleeps = self.agent_runs(&subject) && !asks && (running || !snooze.worked);
+            let sleeps = self.call_runs(snooze.task) && !asks && (running || !snooze.worked);
             if !sleeps {
                 woke.push(snooze.task);
             }
