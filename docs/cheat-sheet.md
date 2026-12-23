@@ -44,7 +44,7 @@ ottospace            # opens on the Repos list
 | Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page, or its header's ⋯; again goes back and forth |
 | Open a web page right / below (web bundle) | ⌘B / ⌘⇧B, type its address (or a file's `/path`), ↵. ‹ › ↻ in its header, ↗ opens it (a local file too) in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘O: the File Explorer (⌘⇧O below). `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
-| See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
+| See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk, `gw` hides or shows changes of white space |
 | Comment on a diff's lines | In a diff: V selects, moves extend it, c writes a comment (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent or Only me, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
 | Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
@@ -56,7 +56,7 @@ ottospace            # opens on the Repos list
 | Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
 | Back to the workspace you were on (a new task's or bug report's opened) | ⌃-, or ‹ on the top row; ⌃= (or ⌃+, ⌃⇧-), or ›, forward again. Right-click ‹ (or hold it) for the last 10 |
 | Tabs in panes | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
-| Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
+| Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. Without Chromium it is drawn natively |
 | New workspace | ⌘T on Welcome |
 | Hide the task on show (a workspace: close it) | ⌘⌃W. A task's row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |

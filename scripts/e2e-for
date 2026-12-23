@@ -42,7 +42,7 @@ import time
 
 E2E = "crates/ottospace/tests/e2e.rs"
 CI_SIZE = "1024x674"
-FULL = "cargo nextest run -p ottospace --features web --test e2e --run-ignored only --profile e2e --locked"
+FULL = "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked"
 SRC = re.compile(r"^crates/[^/]+/src/")
 # Built into the app or its test, read by no test or not: a change to one still runs smoke (it
 # builds). Outside crates/, what an `include_str!` names (`--check` holds this to them).
@@ -383,7 +383,7 @@ def run(names, total, ci_size, wait):
         build = FULL.split() + ["--no-run"]
     else:
         print("e2e-for: cargo-nextest is not installed: plain cargo test, no retries", file=sys.stderr)
-        cmd = ["cargo", "test", "-p", "ottospace", "--features", "web", "--test", "e2e", "--locked", "--", "--ignored",
+        cmd = ["cargo", "test", "-p", "ottospace", "--test", "e2e", "--locked", "--", "--ignored",
                "--test-threads=1", *(["--exact", *names] if names is not None else [])]
         build = cmd[:cmd.index("--")] + ["--no-run"]
     slot = Slot(total if names is None else len(names))
