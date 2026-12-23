@@ -312,7 +312,7 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
         let one = places.next()?.id.clone();
         places.next().is_none().then_some(one)
     });
-    at.or_else(|| near.iter().find_map(|path| plan.places.iter().find(|place| place.id == *path)).map(|p| p.id.clone()))
+    at.or_else(|| near.iter().find(|path| plan.index(path).is_some()).cloned())
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
@@ -1487,7 +1487,7 @@ fn make(
     // The agents' places, by the box drawn for each (a closed one stands for its files): their
     // beams and glowing roofs, standing (none while the city rises).
     let block = |id: &str| {
-        let place = plan.places.iter().position(|place| place.id == id)?;
+        let place = plan.index(id)?;
         let mut i = scene.blocks.iter().position(|block| block.place == Some(place))?;
         while !scene.is_shown(i) {
             i = tree.parent(i)?;
@@ -4011,7 +4011,7 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.places.iter().position(|place| place.id == id)?;
+    let at = made.plan.index(id)?;
     made.scene.blocks.iter().position(|block| block.place == Some(at))
 }
 

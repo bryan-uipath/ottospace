@@ -250,7 +250,7 @@ impl Run {
 
     /// A path with whether it is a place of the plan.
     fn mark(&self, path: &str) -> String {
-        let known = self.plan.as_ref().map(|plan| plan.places.iter().any(|place| place.id == path));
+        let known = self.plan.as_ref().map(|plan| plan.index(path).is_some());
         let mark = match known {
             Some(true) => "✓",
             Some(false) => "✗ no place",
