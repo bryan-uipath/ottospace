@@ -26,7 +26,10 @@ impl Model {
         let new = of.filter(|of| !shown.iter().any(|(_, at)| at == of));
         // Beside its pane, in the layout on show: a background workspace's waits until shown.
         let on_show = |of: &PaneId| self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(of));
-        let Some(of) = new.filter(on_show) else { return };
+        // Nor while the user types in the chat, e.g. a client's focus put its pane on show: it would take
+        // their keys (seed 135). Opened from there, the chat has given them up by now.
+        let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let Some(of) = new.filter(on_show).filter(|_| !typing) else { return };
         // As any new pane: a live app gives the keyboard back (`open`).
         let id = self.open(Kind::Inspector { of }, Axis::Right, Some(of), effects);
         // Focused, its rows take the keys, as the drawer's did.

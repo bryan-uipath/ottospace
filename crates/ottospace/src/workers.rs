@@ -478,7 +478,7 @@ impl Workspace {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
         }
         // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
-        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        let jobs: Vec<_> = self.model.tasks.all().filter_map(|t| Some((t.id, t.job.clone()?))).collect();
         if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
             self.workers.kept = jobs;
             self.workers.jobs.saved();

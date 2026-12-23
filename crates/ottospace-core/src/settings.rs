@@ -1378,6 +1378,40 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
+/// `text` with `change` made to web profile `name`'s rule in `web_profiles`: its other keys (`about`),
+/// the other profiles and every other key as they were. Of keys that name it twice (`Work`, `work`)
+/// the stricter holds, so each gets the change.
+pub fn with_profile_rule(
+    text: &str,
+    name: &str,
+    (agents, devtools, reach): crate::profile_rules::Change,
+) -> Result<String, String> {
+    use crate::agent_mode::{ProfileRule, profile_key};
+    // Never what is there: a profile's name is not for a toast.
+    let wrong = || "`web_profiles` is not as it should be: { \"work\": { \"agents\": \"see\" } }".to_string();
+    let mut rules = match object(text)?.remove("web_profiles") {
+        None | Some(serde_json::Value::Null) => serde_json::Map::new(),
+        Some(serde_json::Value::Object(rules)) => rules,
+        Some(_) => return Err(wrong()),
+    };
+    if rules.values().any(|rule| serde_json::from_value::<ProfileRule>(rule.clone()).is_err()) {
+        return Err(wrong());
+    }
+    if !rules.keys().any(|key| profile_key(key).as_deref() == Some(name)) {
+        rules.insert(name.to_string(), serde_json::json!({}));
+    }
+    let named = rules.iter_mut().filter(|(key, _)| profile_key(key).as_deref() == Some(name));
+    for rule in named.filter_map(|(_, rule)| rule.as_object_mut()) {
+        let changed = [
+            ("agents", agents.map(|v| serde_json::json!(v))),
+            ("devtools", devtools.map(|v| serde_json::json!(v))),
+            ("reach", reach.map(|v| serde_json::json!(v))),
+        ];
+        rule.extend(changed.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))));
+    }
+    with_value(text, "web_profiles", &serde_json::Value::Object(rules))
+}
+
 /// `text` with `workers.interfaces` set to `interfaces`: its port, and every other key, as they were.
 pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<String, String> {
     let mut keys = match object(text)?.remove("workers") {
@@ -1445,6 +1479,11 @@ pub fn for_clients(text: &str) -> serde_json::Value {
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
+/// Whether `text` reads as the file must: a JSON object, or empty.
+pub(crate) fn is_object(text: &str) -> bool {
+    object(text).is_ok()
+}
+
 fn object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let body = text.trim_start_matches('\u{feff}');
     match serde_json::from_str::<serde_json::Value>(if body.trim().is_empty() { "{}" } else { body }) {

@@ -109,7 +109,7 @@ pub const RETIRED: &[&str] = &[
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
 
 /// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
 const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
@@ -209,7 +209,7 @@ impl Feature {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
             }
             Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; its row in the sender's conversation has Send and Decline (Copy for an agent ottospace does not run), Command-J shows it too, and only you send it (design: docs/ai/session-send.md)"
+                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
         }
     }

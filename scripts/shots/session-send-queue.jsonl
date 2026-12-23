@@ -1,5 +1,5 @@
-# An agent's message to a task whose agent works (`session_send` flag): its card says it will be
-# queued; the user's ↵ puts it in that task's queue, a row with no Edit; a second one waits after it.
+# An agent's message to a task whose agent works (`session_send` flag): its row says it will be
+# queued; the user's Send puts it in that task's queue, a row with no Edit; a second one waits after it.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}
 {"commit":"repos/app"}
@@ -18,20 +18,15 @@
 {"keep_file":"agent-record/pass","as":"PASS"}
 {"settle":500}
 {"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Please note: I am changing src/auth/refresh.ts today.","why":"You both touch that file."}
-{"cmd":"key","keys":"cmd-j","as":"user"}
-{"until":"state.decisions.week"}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions","is":null}
+{"settle":500}
+{"click":"chat-draft:1:1:send"}
 {"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there.","why":"Your retry policy is about to retry 401; that causes this loop."}
 {"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"The guard is in src/auth/refresh.ts, line 48.","why":"Where to look."}
-{"cmd":"key","keys":"cmd-j","as":"user"}
-{"until":"state.decisions.week"}
 {"settle":500}
-{"shot":"card"}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions.week.draft","is":3}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions","is":null}
+{"shot":"waiting"}
+{"click":"chat-draft:1:2:send"}
+{"settle":500}
+{"click":"chat-draft:1:3:send"}
 {"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"settle":1000}
