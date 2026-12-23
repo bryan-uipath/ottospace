@@ -277,7 +277,7 @@ Design note: `docs/ai/attention/plan.md`.
     rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
     panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
     `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `frame`) is null outside a
+    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is beside it, `frame`) is null outside a
     test run and with no rail. Outside a test run only the user's own hand calls or moves it.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the

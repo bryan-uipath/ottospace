@@ -13175,7 +13175,8 @@ impl Model {
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
         // are centred too.
-        self.compose_host() == Some(Host::Drawer) && !self.pen_marking()
+        // Nor beside the side rail, on the other display.
+        self.compose_host() == Some(Host::Drawer) && !self.pen_marking() && !self.side_rail_box()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -13197,6 +13198,7 @@ impl Model {
         self.compose_routine = false;
         self.compose_agent = None;
         self.compose_comments.clear();
+        self.side_rail.boxed = false;
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word

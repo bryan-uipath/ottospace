@@ -19,6 +19,13 @@
 {"hover":"side-rail:comment"}
 {"settle":300}
 {"shot":"tooltip"}
+{"click":"side-rail:new-task"}
+{"until":"side_rail.boxed","is":true}
+{"keys_typed":"fix the login redirect"}
+{"settle":500}
+{"shot":"new-task"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"side_rail.boxed","is":false}
 {"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"right"}
 {"until":"side_rail.side","is":"left"}
 {"settle":500}

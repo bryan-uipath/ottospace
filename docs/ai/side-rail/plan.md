@@ -146,7 +146,9 @@ After 2, a week's use: stop there if the rail goes unused.
 - ottospace dragged across by its title bar swaps once macOS says it is on the other display (most of
   the window is over it), not on release.
 - A drop that swaps puts a filled window into the other display's usable area.
-- New task's box opens in ottospace's window, which comes forward.
+- New task's box opens beside the rail (Bryan, 2026-12-23) and takes the keyboard without bringing
+  ottospace forward; closed, the app in front before has it back. The native box, also in the web build.
+  Its ⌃G editor and ✎ still open in ottospace's window.
 - It does not hide while its display is shared (slice 4): the flag is off by default.
 
 ### The city beside a new task

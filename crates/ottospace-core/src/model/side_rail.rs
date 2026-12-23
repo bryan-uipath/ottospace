@@ -41,6 +41,8 @@ pub enum Act {
     Pointer { x: f64, y: f64, now: u64 },
     /// Kept out, or let go. The user's.
     Pin,
+    /// The new-task box just opened is drawn beside the rail, where it was asked for. The user's.
+    Box,
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -52,6 +54,8 @@ pub struct SideRail {
     side: Side,
     out: bool,
     pinned: bool,
+    /// The open new-task box is beside it (`compose_reset` ends it).
+    pub(super) boxed: bool,
     /// Since when the pointer is at the edge (in), or off the rail (out).
     since: Option<u64>,
     /// The displays as last read with their bars shown: while ottospace fills its own, macOS says no
@@ -67,8 +71,17 @@ pub struct Shown {
     pub side: Side,
     pub out: bool,
     pub pinned: bool,
+    /// The new-task box is drawn beside it: it stays out.
+    pub boxed: bool,
     /// Where it is while out.
     pub frame: Frame,
+}
+
+impl Shown {
+    /// It comes and goes with the pointer.
+    fn follows(&self) -> bool {
+        !self.pinned && !self.boxed
+    }
 }
 
 /// Where a drop at a point takes the rail.
@@ -127,31 +140,39 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, out, pinned, .. } = self.side_rail;
+        let SideRail { side, pinned, .. } = self.side_rail;
+        let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
+        let out = self.side_rail.out || boxed;
         let area = self.side_rail_area(display);
         let x = match side {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
         };
-        Some(Shown { display, side, out, pinned, frame: Frame { x, w: WIDTH, ..area } })
+        Some(Shown { display, side, out, pinned, boxed, frame: Frame { x, w: WIDTH, ..area } })
+    }
+
+    /// The new-task box is drawn beside the rail, not in ottospace's window. The rail gone (one display,
+    /// the Curtain), or the line in the user's editor: the window has it.
+    pub fn side_rail_box(&self) -> bool {
+        self.side_rail().is_some_and(|rail| rail.boxed)
     }
 
     /// The pointer at (`x`, `y`) starts, ends or keeps a wait: the shell says where it is
     /// (`Act::Pointer`) only then.
     pub fn side_rail_minds(&self, x: f64, y: f64) -> bool {
         self.side_rail().is_some_and(|rail| {
-            !rail.pinned && (self.side_rail.since.is_some() || self.side_rail_at(rail, x, y) != rail.out)
+            rail.follows() && (self.side_rail.since.is_some() || self.side_rail_at(rail, x, y) != rail.out)
         })
     }
 
     /// A wait runs: it ends with no move of the pointer.
     pub fn side_rail_waits(&self) -> bool {
-        self.side_rail.since.is_some() && self.side_rail().is_some_and(|rail| !rail.pinned)
+        self.side_rail.since.is_some() && self.side_rail().is_some_and(|rail| rail.follows())
     }
 
     /// Where a move of the pointer matters: in the area at rest, out of it (`false`) while out.
     pub fn side_rail_wakes(&self) -> Option<(Frame, bool)> {
-        let rail = self.side_rail().filter(|rail| !rail.pinned)?;
+        let rail = self.side_rail().filter(Shown::follows)?;
         Some((self.side_rail_zone(rail), !rail.out))
     }
 
@@ -181,14 +202,14 @@ impl Model {
     pub(super) fn side_rail_refusal(&self, act: Act, origin: Origin) -> Option<&'static str> {
         match act {
             Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
-            Act::Pin | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
+            Act::Pin | Act::Box | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
         }
     }
 
     pub(super) fn side_rail_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
         match act {
             Act::Pointer { x, y, now } => {
-                let Some(rail) = self.side_rail().filter(|rail| !rail.pinned) else { return };
+                let Some(rail) = self.side_rail().filter(Shown::follows) else { return };
                 // At its edge while in, or off it while out: the wait runs. Else none does.
                 if self.side_rail_at(rail, x, y) == rail.out {
                     self.side_rail.since = None;
@@ -204,6 +225,11 @@ impl Model {
                     let pinned = !self.side_rail.pinned;
                     self.side_rail.pinned = pinned;
                     (self.side_rail.out, self.side_rail.since) = (true, None);
+                }
+            }
+            Act::Box => {
+                if self.side_rail().is_some() && self.compose_modal() {
+                    (self.side_rail.boxed, self.side_rail.out, self.side_rail.since) = (true, true, None);
                 }
             }
             Act::Drop { x, y, window } => {
@@ -363,6 +389,29 @@ mod tests {
         m.fill_display = false;
         on(&mut m, &displays, "b");
         assert_eq!(m.side_rail().unwrap().frame.y, 0.);
+    }
+
+    #[test]
+    fn a_new_task_from_the_rail_is_beside_it_and_keeps_it_out() {
+        let (mut m, displays) = two();
+        let open = |m: &mut Model| {
+            m.update(Action::OpenCompose { text: String::new() }.sent_by(Origin::User));
+        };
+        user(&mut m, Act::Box);
+        assert!(!m.side_rail().unwrap().out, "no box: nothing");
+        open(&mut m);
+        assert!(m.compose_centred());
+        user(&mut m, Act::Box);
+        assert!(m.side_rail_box() && !m.compose_centred() && !m.compose_placed() && m.compose_keys());
+        assert!(at(&mut m, 500., 0) && at(&mut m, 500., 9000) && !m.side_rail_waits());
+        // The rail's display gone: the window has the box.
+        on(&mut m, &displays[1..], "b");
+        assert!(!m.side_rail_box() && m.compose_centred());
+        // Closed, the rail goes back in; the next ⌘N is the window's.
+        on(&mut m, &displays, "b");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        open(&mut m);
+        assert!(!m.side_rail_box() && m.compose_centred());
     }
 
     #[test]

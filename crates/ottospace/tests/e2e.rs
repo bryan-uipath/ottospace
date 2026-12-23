@@ -22548,10 +22548,17 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     });
     at(2000.0, 2000);
     assert_eq!(rail(&at(2000.0, 9000)), is(1, "right", true, true));
-    // New task opens its box.
+    // New task opens its box beside it.
     press("side-rail:new-task");
-    otto.wait_for("the new-task box", |o| (!o.call(json!({"cmd": "state"}))["compose_rects"].is_null()).then_some(()));
+    let beside = otto.wait_for("the box beside the rail", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["side_rail"]["boxed"] == true && !s["compose_rects"].is_null()).then_some(s)
+    });
+    assert_eq!(beside["compose_centred"], false, "not over the panes");
+    otto.user_key("f i x");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix");
     otto.user_key("escape");
+    otto.wait_for("the box closed", |o| (o.call(json!({"cmd": "state"}))["side_rail"]["boxed"] == false).then_some(()));
     // Dropped on ottospace's display: ottospace would move (a test run's does not), and the rail
     // follows once it is there, at that display's far edge.
     let dropped = otto.call(json!({"cmd": "side_rail", "drop": [500.0, 500.0]}));

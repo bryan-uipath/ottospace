@@ -2692,6 +2692,9 @@ impl Workspace {
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        if self.side_rail_box_window(window) {
+            return self.dispatch_in_main(action, origin, cx);
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:

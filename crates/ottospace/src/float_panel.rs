@@ -18,6 +18,8 @@ pub(crate) type Draw = fn(&mut Workspace, usize, &mut Window, &mut Context<Works
 /// The panel `at` of those a workspace keeps for one use.
 pub(crate) type Slot = fn(&mut Workspace, usize) -> &mut Panel;
 /// A key (`"enter"`, no modifier) pressed while the panel is key: true if the workspace took it.
+/// A ⌘ key in a panel that takes text.
+pub(crate) type Typed = fn(&mut Workspace, &gpui::Keystroke, &mut Window, &mut Context<Workspace>);
 pub(crate) type Keys = fn(&mut Workspace, &str, &mut Window, &mut Context<Workspace>) -> bool;
 
 /// The panel's root: the workspace draws it.
@@ -50,6 +52,9 @@ pub(crate) struct Panel {
     pub(crate) rail: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
+    /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and it is drawn
+    /// again whenever the workspace is.
+    pub(crate) typed: Option<Typed>,
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
     /// never quits ottospace.
     intercept: Option<gpui::Subscription>,
@@ -144,9 +149,16 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         ..Default::default()
     };
     let view = ws.clone();
-    let kind = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).rail, slot(ws, at).keys));
-    let (cover, rail, keys) = kind.unwrap_or((false, false, None));
-    let opened = cx.open_window(options, move |_, cx| cx.new(|_| View { ws: view, draw, at }));
+    let kind = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).rail, slot(ws, at).keys, slot(ws, at).typed));
+    let (cover, rail, keys, typed) = kind.unwrap_or((false, false, None, None));
+    let opened = cx.open_window(options, move |_, cx| {
+        cx.new(|cx| {
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some()) {
+                cx.observe(&ws, |_, _, cx| cx.notify()).detach();
+            }
+            View { ws: view, draw, at }
+        })
+    });
     let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
     let intercept = handle.zip(keys).map(|(handle, keys)| {
         let ws = ws.clone();
@@ -162,6 +174,16 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
             cx.stop_propagation();
         })
     });
+    let typing = handle.zip(typed).map(|(handle, typed)| {
+        let ws = ws.clone();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == handle && event.keystroke.modifiers.platform {
+                let _ = ws.update(cx, |ws, cx| typed(ws, &event.keystroke, window, cx));
+                cx.stop_propagation();
+            }
+        })
+    });
+    let intercept = intercept.or(typing);
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| {
             if let Some(view) = ns_view(window) {

@@ -6,7 +6,7 @@
 use gpui::{AnyElement, App, Context, MouseButton, Window, div, prelude::*, px, rgb, svg};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{Act, SLIVER, Side, WIDTH};
+use ottospace_core::model::side_rail::{Act, SLIVER, Shown, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::{input, wheel};
@@ -31,6 +31,22 @@ const GAP: f32 = 4.;
 /// The strip beside the rail: its shadow, and the tooltip of the cell under the pointer.
 const BESIDE: f32 = 260.;
 const SHADOW: f32 = 20.;
+
+/// The new-task box beside the rail: its width, the gap to the rail, the clear margin its shadow has
+/// in its panel, and that panel's height, with room for its lists.
+const BOX_WIDTH: f32 = 480.;
+const BOX_GAP: f32 = 12.;
+const BOX_MARGIN: f32 = 12.;
+const BOX_HIGH: f64 = 540.;
+
+/// The box's panel: beside the rail, its top at the New task cell's.
+fn box_frame(rail: Shown) -> Frame {
+    let (f, w) = (rail.frame, f64::from(BOX_WIDTH + 2. * BOX_MARGIN));
+    let gap = f64::from(BOX_GAP - BOX_MARGIN);
+    let x = if rail.side == Side::Left { f.x + f.w + gap } else { f.x - gap - w };
+    let y = f.y + f64::from(Press::NewTask.middle(0.) - CELL / 2. - BOX_MARGIN);
+    Frame { x, y, w, h: BOX_HIGH.min(f.h) }
+}
 
 impl Press {
     /// The middle of its cell, down a rail this tall.
@@ -57,7 +73,12 @@ impl Press {
 #[derive(Default)]
 pub(crate) struct SideRail {
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
-    panels: [float_panel::Panel; 3],
+    /// Last, the new-task box.
+    panels: [float_panel::Panel; 4],
+    /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
+    keys: Option<Option<i32>>,
+    /// The box is to take the keyboard: it opened, or was clicked.
+    take: bool,
     /// The cell under the pointer.
     hovered: Option<Press>,
     /// How far out it is drawn, 0 to 1.
@@ -84,7 +105,12 @@ impl Workspace {
     /// The rail needs each frame: it slides, is held, or waits on the pointer.
     pub(crate) fn side_rail_busy(&self) -> bool {
         let rail = &self.side_rail;
-        rail.moves || rail.held.is_some() || !rail.pressed.is_empty() || !test_run() && self.model.side_rail_waits()
+        rail.keys.is_some()
+            || rail.take
+            || rail.moves
+            || rail.held.is_some()
+            || !rail.pressed.is_empty()
+            || !test_run() && self.model.side_rail_waits()
     }
 
     /// Each tick: what was pressed, where the pointer is, then the panels.
@@ -104,6 +130,7 @@ impl Workspace {
         if self.model.side_rail().is_some() {
             self.side_rail_pointer(window, cx);
         }
+        self.side_rail_keys(cx);
         self.sync_side_rail(cx);
     }
 
@@ -115,8 +142,10 @@ impl Workspace {
             }
             Press::NewTask => {
                 self.with_origin(Origin::User, |this| this.new_task(window, cx));
-                // The box is in ottospace's window: it comes forward with it.
-                if !test_run() {
+                self.dispatch(Action::SideRail(Act::Box), Origin::User, window, cx);
+                self.side_rail.take = self.model.side_rail_box();
+                // Refused a place beside the rail, the box is in ottospace's window: it comes forward.
+                if !self.side_rail.take && !test_run() {
                     if let Some(view) = ns_view(window) {
                         // SAFETY: GPUI's own view, on the main thread.
                         unsafe { ottospace_mac::window::unminimize(view) };
@@ -172,7 +201,10 @@ impl Workspace {
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
-        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside];
+        // The box's stays, empty, until ↵ is up: its repeats never reach the app under it.
+        let boxed = shown.filter(|rail| rail.boxed || self.side_rail.keys.is_some()).map(box_frame);
+        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed];
+        self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
@@ -207,6 +239,7 @@ impl Workspace {
         }
         let view = match at {
             2 => self.side_rail_beside(f32::from(window.viewport_size().height)),
+            3 => self.side_rail_box_view(window, cx),
             _ => self.side_rail_view(window, cx),
         };
         view.unwrap_or_else(|| div().into_any_element())
@@ -226,7 +259,93 @@ impl Workspace {
         };
         let rail = from_edge(0., WIDTH as f32).child(view);
         let beside = beside.map(|beside| from_edge(WIDTH as f32, BESIDE).child(beside));
-        Some(div().absolute().inset_0().child(rail).children(beside).into_any_element())
+        let boxed = self.model.side_rail_box().then(|| {
+            let top = Press::NewTask.middle(0.) - CELL / 2.;
+            let at = from_edge(WIDTH as f32 + BOX_GAP, BOX_WIDTH).top(px(crate::TOP_BAR + top));
+            at.child(self.native_task_centred(cx))
+        });
+        Some(div().absolute().inset_0().child(rail).children(beside).children(boxed).into_any_element())
+    }
+
+    /// The new-task box in its panel, at the top; a click on the clear room under it (its lists' room)
+    /// is a click outside the box: it closes, as over the panes.
+    fn side_rail_box_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.model.side_rail_box() {
+            return None;
+        }
+        // As the workspace's root: the field takes text while it has the focus.
+        window.focus(&self.focus);
+        let root = div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event, window, cx| this.compose_key(event, window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.side_rail.take = true;
+                ottospace_mac::wake::post();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::CloseCompose, Origin::User, window, cx))),
+            );
+        let margin = px(BOX_MARGIN);
+        Some(root.px(margin).pt(margin).child(self.native_task_centred(cx)).into_any_element())
+    }
+
+    /// A ⌘ key in the box's panel: the box's own; no binding of ottospace's window runs there.
+    fn side_rail_typed(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let event = gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, native_key_code: None };
+        self.compose_key(&event, window, cx);
+    }
+
+    /// `window` is the box's panel.
+    pub(crate) fn side_rail_box_window(&self, window: &Window) -> bool {
+        self.side_rail.panels[3].handle().is_some_and(|handle| handle == Window::window_handle(window))
+    }
+
+    /// An action sent from the box's panel, carried out in ottospace's window, which its effects are
+    /// about: next, in the order they came. What it did is not known here.
+    pub(crate) fn dispatch_in_main(
+        &self,
+        action: Action,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) -> Vec<ottospace_core::Effect> {
+        let (main, ws) = (self.main_window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.dispatch(action, origin, window, cx);
+                    cx.notify();
+                })
+            });
+        });
+        Vec::new()
+    }
+
+    /// The keyboard: the box's panel takes it as it opens or is clicked, without bringing ottospace
+    /// forward (as Ask's), and gives it back once the box is gone and ↵ is up.
+    fn side_rail_keys(&mut self, cx: &mut Context<Self>) {
+        let open = self.model.side_rail_box();
+        let handle = self.side_rail.panels[3].handle();
+        self.side_rail.take &= open;
+        let view = handle.and_then(|handle| handle.update(cx, |_, w, _| ns_view(w)).ok()).flatten();
+        if let Some(view) = view.filter(|_| self.side_rail.take) {
+            self.side_rail.take = false;
+            // SAFETY: GPUI's own view of a live window, on the main thread.
+            if !unsafe { ottospace_mac::window::is_key(view) } {
+                // SAFETY: as above.
+                self.side_rail.keys = Some(unsafe { ottospace_mac::window::take_keys(view) });
+            }
+        }
+        if !open
+            && !ottospace_mac::window::return_down()
+            && let Some(pid) = self.side_rail.keys.take()
+        {
+            // Under the Curtain no other app is brought forward.
+            let pid = pid.filter(|_| self.model.curtain.is_none());
+            // SAFETY: as above.
+            unsafe { ottospace_mac::window::give_keys(view, pid) };
+        }
     }
 
     /// Beside the rail, `height` tall: its shadow over the app there, and the hovered cell's words.
@@ -236,7 +355,7 @@ impl Workspace {
         let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha * share), at);
         let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.4, 0.), stop(0., 1.));
         let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
-        let tip = self.side_rail.hovered.filter(|_| rail.out && share == 1.).map(|press| {
+        let tip = self.side_rail.hovered.filter(|_| rail.out && !rail.boxed && share == 1.).map(|press| {
             let row = div().absolute().top(px(press.middle(height) - CELL / 2.)).h(px(CELL)).flex().items_center();
             let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
             row.child(crate::ui::tooltip(press.says(rail.pinned).into(), crate::ui::Tip::Hint))
@@ -294,7 +413,7 @@ impl Workspace {
                 Press::Comment,
                 cx,
             ))
-            .child(self.side_rail_cell("new-task", "icons/plus.svg", false, Press::NewTask, cx))
+            .child(self.side_rail_cell("new-task", "icons/plus.svg", rail.boxed, Press::NewTask, cx))
             .child(div().flex_1())
             .child(self.side_rail_cell("pin", "icons/pin.svg", rail.pinned, Press::Pin, cx));
         let sliver = div().absolute().top_0().h_full().w(px(SLIVER as f32)).bg(rgb(theme::BORDER_STRONG));
