@@ -1758,6 +1758,7 @@ impl Drawn {
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
+            "read": place.and_then(|place| place.roof.as_ref()?.read_at.get()).map(crate::rect),
             "first_ms": place.and_then(|place| place.first_ms),
             "glass": made.map(|made| made.key.glass),
             "agents": agents,

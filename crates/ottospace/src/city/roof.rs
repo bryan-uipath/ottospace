@@ -23,6 +23,8 @@ pub(super) struct Roof {
     source: Rc<Source>,
     /// Its source open to read: where it is scrolled, and the clock it grows on.
     pub(super) reading: Option<(gpui::UniformListScrollHandle, Clock)>,
+    /// Where its Read → was last drawn, for the state.
+    pub(super) read_at: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 #[derive(Default)]
 struct Source {
@@ -318,6 +320,7 @@ impl Workspace {
                     selected: None,
                     source: Default::default(),
                     reading: None,
+                    read_at: Default::default(),
                 });
             }
             cx.spawn(async move |this, cx| {
@@ -607,7 +610,10 @@ impl Workspace {
             bar = bar.child(SharedString::from(format!("  L{}–{}", lines.first, lines.last)));
         }
         if !reading {
-            bar = bar.child(button("Read →".into()).on_mouse_down(
+            let read_at = roof.read_at.clone();
+            let note = canvas(move |bounds, _, _| read_at.set(Some(bounds)), |_, _, _, _| {});
+            let read = button("Read →".into()).relative().child(note.absolute().top_0().left_0().size_full());
+            bar = bar.child(read.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -616,7 +622,7 @@ impl Workspace {
                         if let Some(lines) = r.selected {
                             scroll.scroll_to_item(lines.first.saturating_sub(2) as usize, gpui::ScrollStrategy::Top);
                         }
-                        let mut clock = Clock::new(Anim::RoofReader, None, Duration::from_millis(240));
+                        let mut clock = Clock::new(Anim::RoofReader, pane_of(floor), Duration::from_millis(240));
                         clock.begin(Instant::now());
                         r.reading = Some((scroll, clock));
                         cx.notify();

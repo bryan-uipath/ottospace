@@ -29612,7 +29612,7 @@ fn city_shown(name: &str) -> (Otto, PathBuf, PathBuf) {
 /// it is there at once.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_roofs_reader_opens_once_and_at_once_under_reduce_motion() {
+fn a_citys_roof_reader_opens_once_and_at_once_under_reduce_motion() {
     let source = "struct Route {\n    name: String,\n}\n\nfn go() {\n    run();\n}\n".repeat(6);
     for calm in [false, true] {
         let name = if calm { "roof-reader-calm" } else { "roof-reader" };
@@ -29632,33 +29632,16 @@ fn a_roofs_reader_opens_once_and_at_once_under_reduce_motion() {
         otto.call(json!({"cmd": "close"}));
         let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
         let spot = otto.wait_for("a building", |o| Some(city(o)["spots"]["file"].clone()).filter(|s| !s.is_null()));
-        let click = |x: f64, y: f64, modifiers: Value| {
-            for action in ["down", "up"] {
-                let (cmd, by) = ("mouse", "user");
-                let at = json!({"cmd": cmd, "action": action, "x": x, "y": y, "modifiers": modifiers, "as": by});
-                otto.call(at);
-            }
-        };
-        // ⌥-click: its roof fills the view, its crumbs along the top, Read → the last of them.
-        click(spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap(), json!(["alt"]));
+        // ⌥-click: its roof fills the view, its crumbs along the top once its source is read.
+        let point = |v: &Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
+        click_with(&otto, point(&spot), &["alt"], true);
+        let read = otto.wait_for("Read →", |o| Some(city(o)["read"].clone()).filter(|r| !r.is_null()));
+        otto.user_click(at(rect(&read), 0.5, 0.5));
         let ended = if calm { "gave_up" } else { "end" };
-        otto.wait_for("its source open", |o| {
-            let bounds = rect(&city(o)["bounds"]);
-            for x in (0..24).map(|i| bounds[0] + bounds[2] * 0.7 - 12. * f64::from(i)) {
-                click(x, bounds[1] + 24., json!([]));
-                if !o.motions("roof_reader").is_empty() {
-                    return Some(());
-                }
-            }
-            None
-        });
         let opened =
             otto.wait_for("it at rest", |o| Some(o.motions("roof_reader")).filter(|m| m.contains(&ended.into())));
         let once: &[&str] = if calm { &["gave_up"] } else { &["start", "end"] };
         assert_eq!(opened, once);
-        drop(otto);
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&home);
     }
 }
 
