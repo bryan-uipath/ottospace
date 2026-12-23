@@ -15158,10 +15158,11 @@ impl Model {
         folds
     }
 
-    /// A State view place counts toward its routine's cap under its heading: Needs you or Running, not snoozed.
+    /// A State view place counts toward its routine's cap under its heading: Needs you, Running or Sleeping, not snoozed.
     fn run_folds_of(&self, places: &[TaskPlace]) -> RunFolds {
         let open = |p: &TaskPlace| {
-            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running) && !self.snoozed(p.task.id);
+            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running | Heading::Sleeping)
+                && !self.snoozed(p.task.id);
             counts.then_some(p.heading as usize)
         };
         self.run_folds(places.iter().map(|p| (open(p), p.task)))
@@ -15232,9 +15233,9 @@ impl Model {
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
         let shimmer = running && sweeps && !waiting && nap.is_none() && (live.is_some() || thinking.is_some());
-        // Its pull request says more than an age: `#877 ✓` in place of `6h`.
+        // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
-        let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
+        let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
         let worktree = self.worktree_label(task.id);
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
@@ -15349,10 +15350,11 @@ impl Model {
             .collect()
     }
 
-    /// The Project view's cap, within each project: a run counts while it needs you or runs, not snoozed.
+    /// The Project view's cap, within each project: a run counts while it needs you, runs or sleeps, not snoozed.
     fn project_folds(&self, groups: &[(Option<String>, Vec<(tasks::Group, &Task)>)]) -> RunFolds {
         let open = |(group, task): &(tasks::Group, &Task)| {
-            matches!(group, tasks::Group::NeedsYou | tasks::Group::Running) && !self.snoozed(task.id)
+            matches!(group, tasks::Group::NeedsYou | tasks::Group::Running | tasks::Group::Sleeping)
+                && !self.snoozed(task.id)
         };
         let places = groups.iter().enumerate().flat_map(|(at, (_, places))| places.iter().map(move |p| (at, p)));
         self.run_folds(places.map(|(at, p)| (open(p).then_some(at), p.1)))

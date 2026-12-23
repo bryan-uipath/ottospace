@@ -14,8 +14,8 @@ use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace, home};
 
-/// The segments' colours, in the bar's order: needs you, running, later, done.
-const SEGMENTS: [u32; 5] = [theme::SNEAK, theme::PRIMARY, 0x155e75, 0x71717a, theme::PICK];
+/// The segments' colours, in the bar's order: needs you, running, sleeping, later, done.
+const SEGMENTS: [u32; 5] = [theme::SNEAK, theme::PRIMARY, theme::SLEEPING, 0x71717a, theme::PICK];
 
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
 pub(crate) fn frame(title: String, color: u32, state: String) -> Div {

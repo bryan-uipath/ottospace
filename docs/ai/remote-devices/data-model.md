@@ -152,7 +152,7 @@ What it does not say (the city's limits, kept):
 | `session` | string or null | Its runner's id for the session, once known |
 | `runner` | string or null | `claude`, `codex` |
 | `model` | string or null | As its runner names it |
-| `state` | string | `working`, `waiting` (a failed turn too: the next is the user's), `ended` |
+| `state` | string | `working`, `sleeping` (until its own wake, 5 minutes on or more), `waiting` (a failed turn too: the next is the user's), `ended` |
 | `waits_for` | string | Only while `waiting`: `permission`, `question`, `input`, `turn` (its turn ended: the next prompt is the user's) |
 | `station` | string or null | Where its running call goes: `you`, `model`, `memory`, `files`, `shell`, `network`, `mcp`, `apps`, `agents`, `skills`, `hooks`, `other` |
 | `file` | string or null | The file its running call is at: its path's last two parts (`src/main.rs`) |

@@ -1112,6 +1112,9 @@ pub struct Wake {
     due: Option<u64>,
 }
 
+/// The slot of the one wake `ScheduleWakeup` sets: a second call replaces it.
+pub const WAKEUP: &str = "wakeup";
+
 /// A sleep at least this long is Sleeping; a shorter one stays Running, so a loop that polls
 /// every few minutes does not move its row each time.
 pub const SLEEP_MS: u64 = 5 * 60_000;
@@ -1425,7 +1428,8 @@ impl Transcript {
             self.wakes[first].due = Some(now);
             return false;
         }
-        self.wakes.remove(first);
+        // Its other timers are no better trusted: with one left, the task would stay Sleeping.
+        self.wakes.clear();
         self.push(Entry::Notice(Notice::NoWake { ended: false }));
         true
     }
@@ -1868,9 +1872,9 @@ impl Transcript {
                 self.wakes.drain(..over);
             }
             Event::WakeOver { slot: Some(slot) } => self.wakes.retain(|wake| wake.slot != slot),
-            // A schedule fires on its time or after, never before it (a second's slack).
+            // Not said which: only one already due, or a repeating schedule's fire would end another's.
             Event::WakeOver { slot: None } => {
-                let due = |wake: &Wake| wake.slot != "wakeup" && wake.at <= at.saturating_add(1_000);
+                let due = |wake: &Wake| wake.slot != WAKEUP && wake.at <= at;
                 let first = (0..self.wakes.len()).filter(|&n| due(&self.wakes[n])).min_by_key(|&n| self.wakes[n].at);
                 first.map(|n| self.wakes.remove(n));
             }

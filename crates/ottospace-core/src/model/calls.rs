@@ -17,9 +17,10 @@ impl Model {
         self.agent_runs(&Subject::Task(id)) || self.call(id).any(|task| self.agent_runs(&Subject::Task(task.id)))
     }
 
-    /// A member's agent works.
+    /// A member's agent works: one asleep until its own wake does not.
     pub(super) fn call_works(&self, id: TaskId) -> bool {
-        self.call(id).any(|task| task.state == State::Running)
+        let sleeps = |id| self.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.sleeps_long().is_some());
+        self.call(id).any(|task| task.state == State::Running && !sleeps(task.id))
     }
 
     /// The agents of the task and its members stop, as its Stop, Done or dismissal says.

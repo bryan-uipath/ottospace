@@ -42,6 +42,8 @@ pub struct AgentRow {
 #[serde(rename_all = "snake_case")]
 pub enum Presence {
     Working,
+    /// Until its own wake: nothing runs, and it needs nobody.
+    Sleeping,
     Waiting,
     Ended,
 }
@@ -97,7 +99,8 @@ impl Model {
             Pulse::NeedsYou => {
                 (Presence::Waiting, Some(if asking { WaitsFor::Question } else { WaitsFor::Permission }))
             }
-            // It goes on by itself: a background task it started runs, or it wakes later.
+            Pulse::Idle if t.sleeps_long().is_some() => (Presence::Sleeping, None),
+            // It goes on by itself: a background task it started runs, or it wakes in a few minutes.
             Pulse::Idle if t.goes_on() => (Presence::Working, None),
             Pulse::Idle => (Presence::Waiting, Some(WaitsFor::Turn)),
             // A turn that failed: its process runs on, the next turn the user's.

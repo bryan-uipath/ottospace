@@ -9,7 +9,7 @@ use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
-use ottospace_core::transcript::{By, Outcome, Status, Text};
+use ottospace_core::transcript::{By, Outcome, Status, Text, WAKEUP};
 use ottospace_sessions::claude::describe;
 use ottospace_sessions::station;
 use serde_json::{Value, json};
@@ -173,9 +173,6 @@ enum WakeCall {
     Cron { reason: Untrusted },
     CronDelete,
 }
-
-/// The one wake `ScheduleWakeup` sets: a second call replaces it.
-const WAKEUP: &str = "wakeup";
 
 const MOST_WAKES: usize = 16;
 
@@ -442,11 +439,17 @@ impl Claude {
                     emit.push(Event::Windows { windows, whole: false });
                 }
             }
-            // A wake fired: {state, wakeup_source, scheduled_for}. Every other command's start and
-            // end is said by its turn.
+            // A wake fired: {state, wakeup_source, scheduled_for}. Its turn starts here, seconds
+            // before its first output, or the agent would look idle between. Every other command's
+            // start and end is said by its turn.
             Some("command_lifecycle") => match record["wakeup_source"].as_str() {
                 Some(source) if record["state"] == "started" => {
-                    emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) })
+                    emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) });
+                    if !std::mem::replace(&mut self.announced, true) {
+                        self.pending = self.pending.max(1);
+                        self.after_steer = false;
+                        emit.push(Event::TurnStarted);
+                    }
                 }
                 _ => {}
             },
@@ -1001,11 +1004,14 @@ mod tests {
             over(Some(&id))
         );
         assert_eq!(call("Read", json!({}), json!({"id": "x"}), null), []);
+        // `Read` above was a turn's first output: a result ends it, and the fire starts the next.
+        c.read(r#"{"type":"result","subtype":"success"}"#);
         let mut fired = |state: &str, source: Option<&str>| {
             c.read(&json!({"type": "command_lifecycle", "state": state, "wakeup_source": source}).to_string()).events
         };
-        assert_eq!(fired("started", Some("loop_wakeup")), over(Some(WAKEUP)));
-        assert_eq!(fired("started", Some("schedule_wakeup")), over(None));
+        let started = |slot| [over(slot), vec![Event::TurnStarted]].concat();
+        assert_eq!(fired("started", Some("loop_wakeup")), started(Some(WAKEUP)));
+        assert_eq!(fired("started", Some("schedule_wakeup")), over(None), "its turn runs already");
         assert_eq!((fired("completed", Some("loop_wakeup")), fired("started", None)), (vec![], vec![]), "never unread");
     }
 

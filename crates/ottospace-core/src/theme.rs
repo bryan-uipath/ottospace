@@ -22,6 +22,8 @@ pub const MUTED: u32 = 0x9f9fa9;
 /// Code's brackets and separators: a step under `TEXT`, above `MUTED` comments.
 pub const CODE_PUNCTUATION: u32 = 0xd4d4d8;
 pub const PRIMARY: u32 = 0x00b8db;
+/// `PRIMARY` dimmed: an agent asleep until its own wake.
+pub const SLEEPING: u32 = 0x155e75;
 pub const APP: u32 = 0xff8904;
 pub const PICK: u32 = 0x00d492;
 /// A routine armed to fire by itself: a light green beside running's cyan, apart from done's.
@@ -91,8 +93,7 @@ pub fn task(group: Group) -> u32 {
     match group {
         Group::NeedsYou => SNEAK,
         Group::Running => PRIMARY,
-        // Running's, dimmed.
-        Group::Sleeping => 0x155e75,
+        Group::Sleeping => SLEEPING,
         Group::Captured => 0x71717a,
         Group::OnHold => 0x52525c,
         Group::Done => PICK,

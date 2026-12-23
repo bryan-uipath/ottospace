@@ -891,10 +891,9 @@ impl Model {
         self.chats.iter().filter_map(|chat| chat.transcript.wake_due()).min()
     }
 
-    /// The soonest wake still to come: Auto holds the Mac awake for it.
+    /// The soonest wake, a late one too until it is given up: Auto holds the Mac awake for it.
     pub(crate) fn wakes_next(&self) -> Option<u64> {
-        let wakes = self.chats.iter().filter_map(|chat| chat.transcript.sleeping()).map(|wake| wake.at);
-        wakes.filter(|at| *at > self.now).min()
+        self.chats.iter().filter_map(|chat| chat.transcript.sleeping()).map(|wake| wake.at).min()
     }
 
     /// Each agent whose wake did not come needs the user: never asleep for good.
@@ -1635,10 +1634,11 @@ impl Model {
         let task = subject.task().and_then(|id| self.tasks.get(id));
         let needs = task.is_some_and(|task| task.group() == Some(Group::NeedsYou));
         // Alive and waiting, its task under Needs you: its turn is over, the next word is the user's.
-        let waiting = fed.is_some_and(|chat| chat.transcript.waiting().is_some());
+        let long = fed.is_some_and(|chat| chat.transcript.sleeps_long().is_some());
+        let waiting = !long && fed.is_some_and(|chat| chat.transcript.goes_on());
         let state = match pulse {
             Pulse::Idle if needs => Pulse::NeedsYou,
-            // A background task it started runs: not idle.
+            // A background task it started runs, or it naps: not idle.
             Pulse::Idle if waiting => Pulse::Running,
             pulse => pulse,
         };
@@ -1647,8 +1647,11 @@ impl Model {
             Pulse::Running => chat.transcript.live_label(),
             _ => None,
         });
-        let asleep = state == Pulse::Idle && fed.is_some_and(|chat| chat.transcript.sleeping().is_some());
-        let line = if asleep { Group::Sleeping.title().to_string() } else { talk::chip_line(state, label) };
+        let line = if long && state == Pulse::Idle {
+            Group::Sleeping.title().to_string()
+        } else {
+            talk::chip_line(state, label)
+        };
         Some(Chip { task: subject.clone(), space, state, line })
     }
 
@@ -2194,6 +2197,12 @@ impl Model {
             Action::TalkWake => {
                 let now = self.now;
                 let Some(subject) = shown else { return };
+                // Never to an agent on its way out: a handover picked, or its process ending.
+                let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
+                if handing || self.is_ending(&subject) || self.switching.contains(&subject) {
+                    effects.push(Effect::Notice { text: "Its agent is changing: send a message instead.".into() });
+                    return;
+                }
                 let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.sleeping().is_some()) else {
                     return;
                 };
@@ -3609,6 +3618,9 @@ pub(in crate::model) mod tests {
         // A minute left: where it was.
         m.update(Action::Tick { now: 12 * MIN }.sent_by(Origin::System));
         assert_eq!(row(&m, 12 * MIN), asleep("wakes in 1m"));
+        // A phone says it sleeps too.
+        let remote = |m: &Model| m.remote_agents().into_iter().find(|r| r.task == Some(id)).map(|r| r.state);
+        assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Sleeping));
         // It fires: at work, never needing the user in between.
         at(&mut m, 13 * MIN, vec![Event::WakeOver { slot: Some("wakeup".into()) }]);
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Running));
@@ -3616,6 +3628,7 @@ pub(in crate::model) mod tests {
         at(&mut m, 14 * MIN, sleep(17 * MIN));
         let nap = row(&m, 14 * MIN).map(|(heading, _, live)| (heading, live));
         assert_eq!(nap, Some((Heading::Running, Some("wakes in 3m".into()))));
+        assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Working));
         // A background task runs too, a card waits, a turn failed: those say more.
         let bg = Event::Subtask { id: Some("bg".into()), description: Text::new("made up") };
         let mut both = sleep(40 * MIN);
@@ -3659,8 +3672,16 @@ pub(in crate::model) mod tests {
         assert_eq!(group(&m), Some(Group::NeedsYou));
         assert_eq!(last(&m), Some(Entry::Notice(Notice::NoWake { ended: false })));
         assert!(!m.due(60 * MIN + LATE_MS));
+        // One of two missed: the other does not keep it asleep.
+        let cron = Event::Wakes { slot: "cron".into(), at: 600 * MIN, reason: Text::default() };
+        sleep(&mut m, 62 * MIN, 68 * MIN);
+        events(&mut m, &one, vec![cron]);
+        assert!(m.awake_due() == Some(68 * MIN));
+        tick(&mut m, 68 * MIN);
+        assert_eq!(m.awake_due(), Some(68 * MIN), "the Mac held awake while it may still come");
+        tick(&mut m, 68 * MIN + LATE_MS);
+        assert_eq!((group(&m), m.awake_due()), (Some(Group::NeedsYou), None));
         // Wake now: only the user's.
-        m.update(Action::TalkToggle);
         sleep(&mut m, 70 * MIN, 90 * MIN);
         assert!(
             !m.update(Action::TalkWake.sent_by(Origin::Socket)).iter().any(|e| matches!(e, Effect::AgentSend { .. }))

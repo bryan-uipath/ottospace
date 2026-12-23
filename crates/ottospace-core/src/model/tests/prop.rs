@@ -3962,7 +3962,7 @@ fn check_asleep(m: &Model) -> Result<(), String> {
 fn check_run_folds(m: &Model) -> Result<(), String> {
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
-        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
+        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Sleeping);
         task.is_some_and(|t| t.undone() && t.snoozed_until().is_none() && group.is_some() && !m.snoozed(id))
     };
     let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));

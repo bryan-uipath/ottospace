@@ -868,10 +868,13 @@
     return d;
   }
 
+  // Minutes in one unit, as the core's `tasks::age`: 5m, 3h, 2d.
+  const age = m => m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
+
   // As the core's `tasks::wakes`: minutes rounded up, `Waking` once its time is past.
   function wakes(at) {
     const left = at - Date.now(), m = Math.floor((left + 59999) / 60000);
-    return left <= 0 ? "Waking" : "Wakes in " + (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d");
+    return left <= 0 ? "Waking" : "Wakes in " + age(m);
   }
 
   function tick() {
@@ -893,7 +896,7 @@
   function ago() {
     if (!said || !saidEl) return false;
     const m = Math.floor(Math.max(0, Date.now() - said) / 60000);
-    const words = m < 1 ? "just now" : (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d") + " ago";
+    const words = m < 1 ? "just now" : age(m) + " ago";
     if (saidEl.textContent === words) return false;
     saidEl.textContent = words;
     return true;
