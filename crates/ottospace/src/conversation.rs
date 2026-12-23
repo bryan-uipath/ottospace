@@ -1195,7 +1195,6 @@ impl Workspace {
     /// reaches nothing here, as in the terminal.
     pub(crate) fn chat_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let Some(chat) = self.model.shown_draft_chat() else { return };
-        let subject = chat.subject.clone();
         let (key, mods) = (&event.keystroke.key, crate::mods(event.keystroke.modifiers));
         // ↵ held on a question card: one answer, not the next tab's and Send's too.
         // Nor, on the `@` dropdown or the tag it just finished, the send of a tag alone.
