@@ -170,7 +170,9 @@ impl Model {
         }
         // A workspace's comments: one row, by its name.
         let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
-        for comment in &self.diff_comments {
+        // The user's own too: nothing else keeps them.
+        let unsent = |c: &&super::diff_comments::DiffComment| c.waits() || c.to == super::threads::Audience::Me;
+        for comment in self.diff_comments.iter().filter(unsent) {
             if !spaces.contains(&&comment.space) {
                 spaces.push(&comment.space);
             }

@@ -515,7 +515,7 @@ impl Model {
             vim.mode = crate::vim_edit::Mode::Normal;
             view.caret = Some(Caret::at(caret.head));
         }
-        effects.extend(self.comment_open(pane));
+        effects.extend(self.comment_open(pane, true));
     }
 }
 

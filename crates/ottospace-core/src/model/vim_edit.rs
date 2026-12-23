@@ -113,6 +113,10 @@ impl Model {
                 effects.extend(step);
                 return true;
             }
+            Command::Fold(all) => {
+                self.threads_fold(id, all);
+                return true;
+            }
             // `i` and `a` in Visual start a text object: not yet.
             Command::Insert(_) if visual => return true,
             Command::Insert(enter) => {
@@ -289,7 +293,7 @@ mod tests {
         comment(&mut m, "why");
         keys(&mut m, &["G", "g", "m"]);
         comment(&mut m, "ok");
-        let rows: Vec<_> = m.viewer_comments(id).iter().map(|c| (c.rows, c.text.clone())).collect();
+        let rows: Vec<_> = m.viewer_comments(id).iter().map(|c| (c.rows, c.said[0].clone())).collect();
         assert_eq!(rows, [([1, 2], "why".to_string()), ([3, 3], "ok".to_string())]);
         // The caret goes to each comment's first line; none further, it stays.
         let line = |m: &Model| m.viewer_buffer(id).map(|b| b.line_of(at(m, id).1));
@@ -432,9 +436,9 @@ mod tests {
         let line = |m: &Model| m.viewer_buffer(id).unwrap().line_of(at(m, id).1);
         let effects = keys(&mut m, &["5", "0", "G"]);
         assert_eq!(line(&m), 49);
-        assert!(effects.contains(&Effect::ViewerScroll { pane: id, top: 38 }), "{effects:?}");
+        assert!(effects.contains(&Effect::ViewerScroll { pane: id, top: 39 }), "{effects:?}");
         keys(&mut m, &["G"]);
-        assert_eq!((line(&m), m.viewer(id).map(|v| v.top)), (199, Some(188)));
+        assert_eq!((line(&m), m.viewer(id).map(|v| v.top)), (199, Some(189)));
         keys(&mut m, &["1", "2", "g", "g"]);
         assert_eq!(line(&m), 11);
         keys(&mut m, &["3", "k"]);

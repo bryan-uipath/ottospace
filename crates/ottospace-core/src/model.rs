@@ -2339,6 +2339,12 @@ pub enum Action {
         pane: PaneId,
         line: u32,
     },
+    /// The user's act on comment thread `thread` of viewer `pane` (`threads`).
+    Thread {
+        pane: PaneId,
+        thread: u32,
+        act: threads::ThreadAct,
+    },
     /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
     ViewerPoint {
@@ -4614,6 +4620,7 @@ impl Action {
             | Action::DiffCommentsAnchored { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -4796,6 +4803,7 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::EvidenceChecked { .. }
             | Action::PaneRecordStart { .. }
             | Action::PaneRecordStop { .. }
@@ -6381,6 +6389,7 @@ pub mod reorder;
 pub mod repo_dots;
 mod review;
 pub mod slots;
+pub mod threads;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -8103,7 +8112,10 @@ impl Model {
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
-            Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo
+            Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::Thread { .. }
                 if origin != Origin::User =>
             {
                 Some(diff_comments::USERS_ALONE)
@@ -8789,6 +8801,7 @@ impl Model {
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_diff_comments();
+        self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
@@ -8913,6 +8926,9 @@ impl Model {
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // And who sees the comment being typed.
+        let own_mark =
+            own_mark || (renaming && matches!(action, Action::Thread { act: threads::ThreadAct::To(_), .. }));
         if user && !own_mark {
             self.mark_input = None;
         }
@@ -11206,6 +11222,7 @@ impl Model {
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
+            Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -17370,6 +17387,7 @@ mod tests {
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
+        Action::Thread { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -18055,6 +18073,7 @@ mod tests {
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
+            Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
@@ -19258,9 +19277,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -29827,9 +29847,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

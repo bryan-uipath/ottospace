@@ -27,12 +27,12 @@ impl Model {
         (!text.is_empty()).then_some((id, text))
     }
 
-    /// The comment foot shows in viewer `id`: a comment typed, or a selection or a comment where its
-    /// keys work (not rendered markdown).
+    /// The comment foot shows in viewer `id`: a selection or a comment where its keys work (not
+    /// rendered markdown). A comment is typed in its inset.
     pub fn comment_foot_shows(&self, id: PaneId) -> bool {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let tray = !self.space_comments().is_empty() || self.space_discarded().is_some();
-        typing || self.viewer(id).is_some_and(|view| view.selectable() && (view.select.is_some() || tray))
+        !typing && self.viewer(id).is_some_and(|view| view.selectable() && (view.select.is_some() || tray))
     }
 
     /// A foot (a comment's, a conflict's) covers the last rows of viewer `id`.

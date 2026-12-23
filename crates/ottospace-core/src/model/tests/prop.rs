@@ -2686,6 +2686,18 @@ const MAKERS: &[Make] = &[
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
+    |g| {
+        use crate::model::threads::{Audience, ThreadAct};
+        let act = g.rng.pick(&[
+            ThreadAct::Focus,
+            ThreadAct::Reply,
+            ThreadAct::Fold,
+            ThreadAct::Close,
+            ThreadAct::To(Audience::Me),
+            ThreadAct::To(Audience::Agent),
+        ]);
+        Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
+    },
     |g| Action::ChangesBase {
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
@@ -5323,7 +5335,7 @@ fn check(m: &Model) -> Result<(), String> {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
-        Some(MarkInput::Comment { pane, comment, text }) => {
+        Some(MarkInput::Comment { pane, comment, text, .. }) => {
             let selects = m.viewers.get(pane).is_some_and(|view| view.select.is_some());
             ensure!(selects, "a comment is typed for viewer {pane}, which selects nothing");
             let known = comment.is_none_or(|id| m.diff_comments.iter().any(|c| c.id == id));
@@ -5345,7 +5357,14 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
         ensure!(m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space", c.id);
-        ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
+        let words = !c.said.is_empty() && c.said.iter().all(|said| !said.trim().is_empty());
+        ensure!(c.rows[0] <= c.rows[1] && words, "comment {} on {:?}: {:?}", c.id, c.rows, c.said);
+        ensure!(c.sent <= c.said.len(), "comment {}: {} sent of {}", c.id, c.sent, c.said.len());
+        ensure!(
+            c.to == crate::model::threads::Audience::Agent || c.sent == 0,
+            "comment {}, the user's alone, sent",
+            c.id
+        );
     }
     if m.mark_input.is_some() {
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some();

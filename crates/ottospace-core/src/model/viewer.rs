@@ -51,6 +51,9 @@ impl Model {
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
+        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key)) {
+            return true;
+        }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
@@ -70,6 +73,7 @@ impl Model {
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
+                || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
                 || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
@@ -80,6 +84,7 @@ impl Model {
         match view.bracket {
             Some(forward) => Some(if forward { "]" } else { "[" }.into()),
             None if view.delete => Some("d".into()),
+            None if view.fold => Some("z".into()),
             None => view.vim.as_ref().and_then(crate::vim_edit::Vim::pending).or_else(|| view.pending.pending()),
         }
     }
@@ -378,6 +383,10 @@ impl Model {
         if key == "tab" && view.routine.is_some() {
             return self.viewer_tab(Some(id), None, effects);
         }
+        if self.thread_key(id, key, effects) {
+            return;
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
@@ -399,6 +408,16 @@ impl Model {
             }
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.selectable() && view.caret.is_none() {
+            match (std::mem::take(&mut view.fold), key) {
+                (false, "z") => {
+                    (view.fold, view.pending) = (true, vim::Keys::default());
+                    return;
+                }
+                (true, "a" | "M" | "R") => return self.threads_fold(id, (key != "a").then_some(key == "M")),
+                _ => {}
+            }
+        }
         if view.diff || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
