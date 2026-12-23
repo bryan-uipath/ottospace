@@ -75,6 +75,7 @@ use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
+mod all_clear;
 mod app_wheel;
 mod apps;
 mod ask_panel;
@@ -155,6 +156,7 @@ mod new_task;
 mod notices;
 mod overlays;
 mod pane_record;
+mod pane_slide;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -1425,6 +1427,8 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    all_clear: all_clear::AllClear,
+    pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -2416,6 +2420,8 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            all_clear: all_clear::AllClear::default(),
+            pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -10870,7 +10876,7 @@ impl Workspace {
     fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
             Node::Leaf(id) => match self.model.pane(*id) {
-                Some(pane) => self.render_pane(pane, cx).into_any_element(),
+                Some(pane) => self.pane_revealed(*id, self.render_pane(pane, cx).into_any_element()),
                 None => div().into_any_element(),
             },
             Node::Split { axis, ratio, a, b } => {
@@ -11780,6 +11786,7 @@ Open the conversation (⌘⇧R)"
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .relative()
             .child(mark(&self.marks, Mark::Status))
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
@@ -11836,6 +11843,8 @@ Open the conversation (⌘⇧R)"
             .child(segments.agents)
             .child(segments.awake)
             .child(segments.apps)
+            // Over the words too.
+            .children(self.all_clear_sweep())
     }
 }
 
@@ -12961,8 +12970,10 @@ impl Render for Workspace {
         let (zoom, covered) = self.render_zoom(window, cx);
         // The tab on show: the live tree.
         let panes = Instant::now();
+        let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -13124,6 +13135,7 @@ impl Render for Workspace {
                                                     .children(home)
                                                     .children(behind)
                                                     .children(tree)
+                                                    .children(slide)
                                                     .child(self.zoom_area())
                                                     .children(zoom),
                                             ),

@@ -7147,6 +7147,56 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
 }
 
+/// Two agents ask. The first answer's mark counts `1 of 2`, the second's is brighter and clears all: the status
+/// bar's sweep plays once, by the clock's own log.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn answers_in_a_row_glow_and_the_last_says_all_clear_once() {
+    let line = |v: Value| v.to_string();
+    let sid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let said = |content: Value| {
+        line(
+            json!({"type": "assistant", "parent_tool_use_id": null, "session_id": sid, "message": {"content": [content]}}),
+        )
+    };
+    let push = json!({"command": "git push"});
+    let turn = [
+        line(
+            json!({"type": "system", "subtype": "init", "model": "m", "permissionMode": "default", "session_id": sid}),
+        ),
+        said(json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": push})),
+        line(json!({"type": "control_request", "request_id": "1", "request":
+            {"subtype": "can_use_tool", "tool_name": "Bash", "input": push, "tool_use_id": "toolu_1"}})),
+    ];
+    // Allowed, the agent goes on working: its task needs no one.
+    let fixtures =
+        [("turn1.jsonl", turn.join("\n")), ("turn1-allowed.jsonl", said(json!({"type": "text", "text": "Pushed."})))];
+    let (_root, _record, env) = native_setup("streak", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    let otto = launch_env("streak", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    for title in ["fix login", "write docs"] {
+        otto.call(json!({"cmd": "task_new", "line": format!("{title} >app")}));
+    }
+    let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+    for id in [1, 2] {
+        // The started one's conversation takes the list's place.
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(id);
+        otto.wait_for("its card", |o| (o.call(json!({"cmd": "state"}))["needs_you"] == id).then_some(()));
+    }
+    otto.wait_for("the last one's card shown", |o| o.control_opt("talk:chat-allow"));
+    otto.user_key("a");
+    let first = otto.wait_for("the first mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
+    assert_eq!(first, json!({"level": 1, "count": [1, 2]}));
+    assert_eq!(otto.motions("all_clear"), Vec::<String>::new(), "one more needs the user");
+    otto.user_key("cmd-j");
+    otto.wait_for("the other's card", |o| o.control_opt("talk:chat-allow"));
+    otto.user_key("a");
+    let second = otto.wait_for("the second mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
+    assert_eq!(second, json!({"level": 2, "count": [2, 2]}));
+    otto.wait_for("all clear, over", |o| (o.motions("all_clear") == ["start", "end"]).then_some(()));
+}
+
 /// The sidebar, zoom-out and the drawer's width each play once a toggle, by the clock's own log: no
 /// restart, no cut, none for a pin or an unpin. Under Reduce Motion none starts.
 #[test]
@@ -7185,6 +7235,51 @@ fn each_slide_plays_once_a_toggle() {
     assert_eq!(left, ["gave_up"; 2]);
     assert_eq!(zoom, ["gave_up"; 2]);
     assert_eq!(drawer, ["gave_up"]);
+}
+
+/// A pane opened or closed slides the edge once, each at its final size from the first frame; a resize,
+/// a swap or another tab slides nothing. Under Reduce Motion it is at once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_opened_or_closed_slides_its_edge_once() {
+    let otto = Otto::launch("pane-slide");
+    let ended = |o: &Otto, times: usize| {
+        o.wait_for("the edge at rest", |o| {
+            (o.motions("pane_slide").iter().filter(|phase| *phase == "end").count() == times).then_some(())
+        });
+    };
+    // A terminal takes its columns as it is painted: the state says them a frame later.
+    let wide = |o: &Otto| {
+        o.drawn();
+        o.call(json!({"cmd": "state"}))["terminals"]["1"]["cols"].as_u64()
+    };
+    otto.call(json!({"cmd": "split"}));
+    let whole = wide(&otto);
+    assert_eq!(otto.motions("pane_slide"), Vec::<String>::new(), "a tab's first pane has no edge to slide");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let half = wide(&otto);
+    assert!(half < whole, "wrapped at its new width at once: {half:?} of {whole:?}");
+    ended(&otto, 1);
+    otto.call(json!({"cmd": "split", "axis": "down"}));
+    ended(&otto, 2);
+    // Another tab (a task's own, with no pane), and back.
+    let active = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    let here = active(&otto);
+    otto.call(json!({"cmd": "task_new", "line": "write docs"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
+    otto.drawn();
+    assert_ne!(active(&otto), here);
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.drawn();
+    assert_eq!(otto.motions("pane_slide").len(), 4, "another tab slides nothing");
+    otto.call(json!({"cmd": "close", "pane": 1}));
+    ended(&otto, 3);
+    assert_eq!(otto.motions("pane_slide"), ["start", "end"].repeat(3));
+
+    let calm = Otto::launch_with("pane-slide-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
+    calm.call(json!({"cmd": "split"}));
+    calm.call(json!({"cmd": "split", "axis": "right"}));
+    calm.wait_for("no slide", |o| (o.motions("pane_slide") == ["gave_up"]).then_some(()));
 }
 
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).

@@ -532,7 +532,8 @@ impl Workspace {
             .items_center()
             .gap(px(6.))
             .children(parts)
-            .child(mark(&self.marks, Mark::StatusAgents));
+            .child(mark(&self.marks, Mark::StatusAgents))
+            .children(self.all_clear_words());
         match agents == Agents::default() {
             true => segment,
             false => segment
