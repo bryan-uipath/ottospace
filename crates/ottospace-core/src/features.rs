@@ -42,10 +42,11 @@ pub enum Feature {
     PrThreads,
     PrPost,
     SideRail,
+    UsageLimits,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -59,6 +60,7 @@ pub const ALL: [Feature; 13] = [
     Feature::PrThreads,
     Feature::PrPost,
     Feature::SideRail,
+    Feature::UsageLimits,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -136,6 +138,7 @@ impl Feature {
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
+            Feature::UsageLimits => "usage_limits",
         }
     }
 
@@ -153,7 +156,8 @@ impl Feature {
             | Feature::SessionSend
             | Feature::PrThreads
             | Feature::PrPost
-            | Feature::SideRail => Stage::Experimental,
+            | Feature::SideRail
+            | Feature::UsageLimits => Stage::Experimental,
         }
     }
 
@@ -178,6 +182,7 @@ impl Feature {
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
+            Feature::UsageLimits => "Usage limits in the status bar",
         }
     }
 
@@ -228,6 +233,9 @@ impl Feature {
             Feature::SideRail => {
                 "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
+            Feature::UsageLimits => {
+                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
+            }
         }
     }
 
@@ -251,6 +259,7 @@ impl Feature {
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
+            Feature::UsageLimits => "feature off: usage_limits",
         }
     }
 }
@@ -384,6 +393,7 @@ mod tests {
             Feature::PrThreads,
             Feature::PrPost,
             Feature::SideRail,
+            Feature::UsageLimits,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -409,7 +419,8 @@ mod tests {
                 Feature::SessionSend,
                 Feature::PrThreads,
                 Feature::PrPost,
-                Feature::SideRail
+                Feature::SideRail,
+                Feature::UsageLimits
             ])
         );
         assert_eq!(
@@ -426,10 +437,11 @@ mod tests {
                 .with(Feature::SessionSend, true)
                 .with(Feature::PrThreads, true)
                 .with(Feature::PrPost, true)
-                .with(Feature::SideRail, true),
+                .with(Feature::SideRail, true)
+                .with(Feature::UsageLimits, true),
             Features::all()
         );
-        let list = " side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -479,7 +491,8 @@ mod tests {
                     ("session_send", false),
                     ("pr_threads", false),
                     ("pr_post", false),
-                    ("side_rail", false)
+                    ("side_rail", false),
+                    ("usage_limits", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -504,7 +517,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

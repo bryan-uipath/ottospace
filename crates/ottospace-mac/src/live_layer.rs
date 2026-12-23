@@ -11,10 +11,13 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
+use crate::motion_layer::{Mark, Motions};
+
 /// The view and its layer. Removed from its window when dropped.
 pub struct LiveLayer {
     view: Retained<NSView>,
     layer: Retained<CAMetalLayer>,
+    motions: Motions,
 }
 
 impl LiveLayer {
@@ -39,7 +42,8 @@ impl LiveLayer {
         view.setWantsLayer(true);
         view.setHidden(true);
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(gpui));
-        Some(LiveLayer { view, layer })
+        let motions = Motions::over(&layer);
+        Some(LiveLayer { view, layer, motions })
     }
 
     /// The `CAMetalLayer`, held, for a GPU surface on another thread.
@@ -57,11 +61,24 @@ impl LiveLayer {
         let frame = NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h));
         self.view.setFrame(frame);
         self.layer.setContentsScale(scale);
+        self.motions.resize(w, h);
         self.view.setHidden(false);
     }
 
+    /// Hidden, and nothing on it moves: the next `show` says its marks again.
     pub fn hide(&self) {
+        self.motions.show(&[], self.layer.contentsScale());
         self.view.setHidden(true);
+    }
+
+    /// Shows `marks` over its picture, and no other, at `scale` pixels a point.
+    pub fn show(&self, marks: &[Mark], scale: f64) {
+        self.motions.show(marks, scale);
+    }
+
+    /// How many of its marks move now.
+    pub fn moving(&self) -> usize {
+        self.motions.moving()
     }
 }
 

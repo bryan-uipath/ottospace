@@ -899,6 +899,7 @@ impl Workspace {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
+            NativeInput::ReadLimits => Input::ReadLimits,
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -919,7 +920,11 @@ impl Workspace {
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
-        if let Err(err) = native.driver.send(input) {
+        // The limits' read is ours: one that fails is not the user's to know.
+        let quiet = matches!(input, Input::ReadLimits);
+        if let Err(err) = native.driver.send(input)
+            && !quiet
+        {
             self.broke(err.to_string());
             return !sends;
         }
@@ -2858,10 +2863,18 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
+    /// The turn over, a background task running: what it waits on, still.
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
-        let turn = chat.transcript.turn.as_ref()?;
         let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let said: gpui::SharedString = working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()).into();
+        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
+            (Some(turn), _) => (
+                working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()),
+                working::clock(turn.since, now, turn.tokens),
+            ),
+            (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
+            (None, None) => return None,
+        };
+        let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
             div()
@@ -2876,7 +2889,7 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(working::clock(turn.since, now, turn.tokens)))
+                .child(div().flex_1().child(clock))
                 .children(next),
         )
     }
@@ -2889,7 +2902,9 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
+        // Waiting on a background task, `chat_working` has this row's place.
+        let taken = t.turn.is_some() || chat.waiting().is_some();
+        if !self.model.briefing().briefs || taken || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
@@ -4498,6 +4513,7 @@ pub enum NativeInput {
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
     SetModel(String),
+    ReadLimits,
 }
 
 impl Native {
@@ -4602,6 +4618,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Compaction => Event::Compaction,
         Said::Limit { resets } => Event::Limit { resets },
+        Said::Windows { windows, whole } => Event::Windows { windows, whole },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.

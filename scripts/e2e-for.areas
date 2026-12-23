@@ -47,6 +47,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-core/src/hosts\.rs                                           machines
+^crates/ottospace-core/src/load\.rs                                            status_bar|machines|a_paired_worker_runs_there
 ^crates/ottospace-link/                                                       machines
 ^crates/ottospace-worker-core/                                                -
 ^crates/ottospace-worker/                                                     machines
@@ -129,7 +130,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?(caps_return|dock)(\.rs|/)                                             -
 /src/(.*/)?scrollbar(\.rs|/)                                                 scrollbar|scrolls|fades|long_list|wheel
-/src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
+/src/(.*/)?(status_bar|load|limits|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block|usage_limits
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/model/call_rows\.rs                                                    a_pane_a_call_opened|a_task_a_call_filed
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
@@ -147,6 +148,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace/src/desktop\.rs$                                         windows_lists_the_desktop|an_agent_places_a_window
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
+^crates/ottospace-core/src/(call|model/(calls|rounds))\.rs$                       a_native_conversation|done_on_an_idle_task
+^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence

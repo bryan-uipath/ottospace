@@ -221,7 +221,7 @@ pub struct Usage {
 
 /// How full a share `used` is, as a figure is coloured: calm, amber from 85% (a disk: under 15%
 /// free), red from 95% (under 5%).
-fn load(used: u8) -> Level {
+pub(crate) fn load(used: u8) -> Level {
     match used {
         95.. => Level::Red,
         85.. => Level::Amber,
@@ -357,6 +357,20 @@ pub struct Widths {
     pub meeting_short: f32,
     pub agents: f32,
     pub agents_short: f32,
+    /// The conversation's usage limits (`limits`), with their gap: bars and figures, figures
+    /// alone, the fuller window's figure alone.
+    pub limits: f32,
+    pub limits_figures: f32,
+    pub limits_fuller: f32,
+}
+
+/// The usage limits as drawn: they shorten, and never go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LimitsForm {
+    #[default]
+    Bars,
+    Figures,
+    Fuller,
 }
 
 /// How the segments are drawn in the room the bar has.
@@ -368,6 +382,8 @@ pub struct Fit {
     pub cores_hidden: bool,
     /// The Mac's load is left out: then.
     pub usage_hidden: bool,
+    /// The usage limits' bars go next, then the emptier window.
+    pub limits: LimitsForm,
     /// The folder's name alone; cut further by the bar if still too wide.
     pub folder_name: bool,
     pub meeting_short: bool,
@@ -375,7 +391,7 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 6.
+    /// How many steps it took: 0 (all whole) to 8.
     pub fn steps(&self) -> usize {
         let steps = [
             self.awake_left_hidden,
@@ -385,22 +401,33 @@ impl Fit {
             self.meeting_short,
             self.agents_short,
         ];
-        steps.iter().filter(|s| **s).count()
+        steps.iter().filter(|s| **s).count() + self.limits as usize
     }
 }
 
 /// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
-/// first (its cores' dots before its figures), then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// first (its cores' dots before its figures), then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
-    if w.awake_left > 0. && w.folder + w.meeting + w.agents + w.usage + w.cores + w.awake_left > room {
+    let whole = w.folder + w.meeting + w.agents + w.limits;
+    if w.awake_left > 0. && whole + w.usage + w.cores + w.awake_left > room {
         return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
     }
-    if w.cores > 0. && w.folder + w.meeting + w.agents + w.usage + w.cores > room {
+    if w.cores > 0. && whole + w.usage + w.cores > room {
         return Fit { cores_hidden: true, ..fit(room, Widths { cores: 0., ..w }) };
     }
-    if w.usage > 0. && w.folder + w.meeting + w.agents + w.usage > room {
+    if w.usage > 0. && whole + w.usage > room {
         return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
+    }
+    if w.limits > 0. {
+        // Their room is taken first: what is left is the others' to shorten in.
+        let others = w.folder + w.meeting + w.agents;
+        let (limits, width) = match () {
+            _ if others + w.limits <= room => (LimitsForm::Bars, w.limits),
+            _ if others + w.limits_figures <= room => (LimitsForm::Figures, w.limits_figures),
+            _ => (LimitsForm::Fuller, w.limits_fuller),
+        };
+        return Fit { limits, ..fit(room - width, Widths { limits: 0., ..w }) };
     }
     let fits = |folder: f32, meeting: f32, agents: f32| folder + meeting + agents <= room;
     let cut = w.folder_name.min(FOLDER_MIN);
@@ -592,6 +619,9 @@ mod tests {
         meeting_short: 50.,
         agents: 180.,
         agents_short: 60.,
+        limits: 0.,
+        limits_figures: 0.,
+        limits_fuller: 0.,
     };
 
     #[test]
@@ -611,6 +641,7 @@ mod tests {
                 meeting_short: true,
                 agents_short: true,
                 usage_hidden: false,
+                limits: LimitsForm::Bars,
                 cores_hidden: false,
                 awake_left_hidden: false
             }
@@ -725,6 +756,19 @@ mod tests {
         assert_eq!(fit(629., with), Fit { usage_hidden: true, ..Fit::default() }, "the load goes first");
         assert_eq!(fit(529., with), Fit { usage_hidden: true, folder_name: true, ..Fit::default() });
         assert_eq!(fit(629., with).steps(), 1);
+    }
+
+    #[test]
+    fn the_usage_limits_shorten_after_the_load_goes_and_never_go() {
+        let with = Widths { usage: 100., limits: 200., limits_figures: 100., limits_fuller: 50., ..WIDE };
+        assert_eq!(fit(830., with), Fit::default(), "all whole");
+        let load = Fit { usage_hidden: true, ..Fit::default() };
+        assert_eq!(fit(829., with), load, "the load goes first");
+        assert_eq!(fit(729., with), Fit { limits: LimitsForm::Figures, ..load });
+        assert_eq!(fit(629., with), Fit { limits: LimitsForm::Fuller, ..load });
+        let folder = Fit { limits: LimitsForm::Fuller, folder_name: true, ..load };
+        assert_eq!(fit(579., with), folder, "then the folder");
+        assert_eq!(fit(0., with).steps(), 6);
     }
 
     #[test]

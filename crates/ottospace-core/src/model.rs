@@ -432,6 +432,8 @@ struct KeptDraft {
 pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
+    /// The paired worker it runs on: `None`, this Mac.
+    pub(crate) machine: Option<String>,
     pub(crate) agent: Option<String>,
     /// The effort's picker's level: `None`, the agent's own.
     pub(crate) effort: Option<String>,
@@ -439,6 +441,8 @@ pub(crate) struct Picked {
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
     pub(crate) when: crate::later::Clock,
+    /// A client made one of them: none goes to a worker so (`box_refused`).
+    pub(crate) theirs: bool,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -468,11 +472,21 @@ pub const PICKS: usize = 4;
 
 /// What a line in the new-task box may hold, shown under it while the box is open.
 pub const TAG_HINT: &str = "#project · >repo · @agent · /path · $skill · ^open · p1–p9";
+/// With a worker paired.
+const TAG_HINT_MACHINE: &str = "#project · >repo · @agent · %machine · /path · $skill · ^open · p1–p9";
 
 /// The same, as the shell draws it: each key's cap and its word. A one-character key is a mark
 /// a click types (`ComposeTag`).
-pub const TAG_KEYS: [(&str, &str); 7] =
-    [("#", "project"), (">", "repo"), ("@", "agent"), ("/", "path"), ("$", "skill"), ("^", "open"), ("p1", "priority")];
+pub const TAG_KEYS: [(&str, &str); 8] = [
+    ("#", "project"),
+    (">", "repo"),
+    ("@", "agent"),
+    ("%", "machine"),
+    ("/", "path"),
+    ("$", "skill"),
+    ("^", "open"),
+    ("p1", "priority"),
+];
 
 /// The new-task line's one-click picks: repository names (WHERE) and agent names (WHO).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1617,6 +1631,11 @@ pub enum Action {
         power: crate::awake::Power,
         battery: Option<u8>,
     },
+    /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
+    /// window is in front (`usage_limits` flag): the shell's alone.
+    LimitsAsk {
+        now: u64,
+    },
     /// The user paired a worker (`workers` flag): it joins the list, its link up.
     WorkerPaired {
         worker: crate::workers::Worker,
@@ -1792,7 +1811,7 @@ pub enum Action {
     /// "?" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
     /// may hold shows, or goes.
     ComposeSheet,
-    /// A click on a picker in the box's edge (`#`, `>`, `@`): its list opens, or closes if open.
+    /// A click on a picker in the box's edge (`#`, `>`, `%`, `@`): its list opens, or closes if open.
     /// `None` closes any.
     ComposePicker {
         mark: Option<char>,
@@ -3076,6 +3095,18 @@ pub enum Action {
     /// The local day began at `day` (ms since 1970): what Done today counts from. The shell's.
     LocalDay {
         day: u64,
+    },
+    /// The disk is nearly full, or no longer (`call::LOW_DISK`): a call's members are told not to
+    /// build. The shell's.
+    DiskLow {
+        low: bool,
+    },
+    /// What git says of the worktree asked for at `asked` from a task's checkout (a call's member's),
+    /// before the made or failed one: the untracked files left out, and why it was refused. The shell's.
+    CallWorktree {
+        asked: String,
+        left: Vec<String>,
+        why: Option<String>,
     },
     /// What `git worktree remove` did with the worktree at `path`, a done task's own (`task`) or
     /// the user's Delete worktree… (none): removed (`kept` none), or kept and why ("Kept the
@@ -4445,6 +4476,7 @@ impl Action {
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
             | Action::SetPower { .. }
+            | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4490,6 +4522,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::OverlayDismiss
             | Action::TalkKeys { on: false }
@@ -4766,6 +4800,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
@@ -5298,6 +5333,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
@@ -5924,13 +5961,15 @@ pub enum Effect {
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
-    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. `force`: the user's yes to
-    /// discarding a done task's changes, `--force` only while the worktree is on this branch still.
+    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. A task's goes only while on its
+    /// `branch` still: commits made elsewhere may be on no other. `force`: the user's yes to
+    /// discarding a done task's changes.
     RemoveWorktree {
         task: Option<TaskId>,
         repo: String,
         path: String,
-        force: Option<String>,
+        branch: Option<String>,
+        force: bool,
     },
     /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
     /// worktree at `path`, of the repository at `repo`; then the list read again.
@@ -6337,6 +6376,10 @@ pub enum Effect {
         task: Subject,
         model: String,
     },
+    /// Ask its agent for its account's usage limits, with no turn: answered by `Event::Windows`.
+    AgentReadLimits {
+        task: Subject,
+    },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
     OpenEditor {
@@ -6434,6 +6477,7 @@ pub mod side_rail;
 mod space_history;
 pub mod spaces;
 pub mod stacks;
+pub mod start_picks;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -6485,6 +6529,7 @@ pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
 mod review;
+mod rounds;
 pub mod slots;
 pub mod threads;
 mod transcribe;
@@ -6755,6 +6800,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// The disk is nearly full (`DiskLow`).
+    #[serde(skip)]
+    pub(crate) low_disk: bool,
     /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
     #[serde(skip)]
     naming: Vec<TaskId>,
@@ -7161,6 +7209,8 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// The conversation whose usage limits were on show at the last `LimitsAsk`.
+    pub(crate) limits_seen: Option<Subject>,
     /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
@@ -7427,6 +7477,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            low_disk: false,
             naming: Vec::new(),
             needs_asked: Vec::new(),
             needs_lines: Vec::new(),
@@ -7579,6 +7630,7 @@ impl Default for Model {
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
+            limits_seen: None,
             curtain: None,
             curtain_noted: false,
             skills: crate::skills::Skills::default(),
@@ -7813,6 +7865,8 @@ impl Model {
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
+            // A page opens by the user's act: no client's go brings a marked tab's back.
+            Action::MarkGo { mark, .. } if self.mark_opens_page(mark) => Some(crate::marks::PAGES_USERS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
@@ -8067,6 +8121,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
             }
@@ -8124,12 +8179,18 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_), .. } => {
-                Some(chat::USERS_ALONE)
-            }
+            // So is what a task's start uses (`MenuOf::Start`).
+            Action::RowMenu {
+                row:
+                    crate::row_menu::MenuOf::Model(_)
+                    | crate::row_menu::MenuOf::Effort(_)
+                    | crate::row_menu::MenuOf::Start(..),
+                ..
+            } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
-                    matches!(menu.row, crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_))
+                    use crate::row_menu::MenuOf;
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Start(..))
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -8404,6 +8465,9 @@ impl Model {
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+            Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                Some(rounds::SHELLS_ALONE)
+            }
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(repos::DELETE_USERS),
             Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
@@ -8949,6 +9013,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -9443,7 +9508,12 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_inspector_pane(&mut effects);
+        // Its pane closed over a slot's, now on show: once more (seed 1510).
+        if self.layout.as_ref().map(Node::leaves) != shown {
+            self.settle_slots(&mut effects);
+        }
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -9736,6 +9806,10 @@ impl Model {
                         .map(|m| m.task)
                         .collect();
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
+                    for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
+                    {
+                        self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                    }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -9798,6 +9872,7 @@ impl Model {
             }
             Action::Tick { now } => {
                 let kept = self.list_row();
+                self.call_tick(self.now, now);
                 self.now = now;
                 // A hide past its least time that a new ask ends: ended now, kept no more.
                 if !self.hidden.is_empty() {
@@ -10260,6 +10335,11 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
+                // The machine named cannot take it: said, the line kept. Never run here instead.
+                if let Some(why) = self.box_refused() {
+                    self.compose_note = Some(why);
+                    return;
+                }
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10303,7 +10383,8 @@ impl Model {
                     self.capture_keep(id, effects);
                     match (at, worktree) {
                         (Some(at), new) => {
-                            if shares && new.is_none() {
+                            // Also with a new worktree: "this checkout" picked later is this one.
+                            if shares {
                                 self.share_place(id);
                             }
                             let fresh = new.map(worktrees::NewWorktree::fresh);
@@ -10324,7 +10405,7 @@ impl Model {
             Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. }
                 if !self.composing() => {}
             Action::ComposeTag { .. } if !self.composing() => {}
-            Action::ComposeTag { mark } if TAG_KEYS.iter().any(|(key, _)| key.chars().eq([mark])) => {
+            Action::ComposeTag { mark } if self.tag_keys().any(|(key, _)| key.chars().eq([mark])) => {
                 // A mark typed: its dropdown, not a picker's list.
                 self.compose_picker = None;
                 // In place of the selection, spaced from the words either side: `fix|bug` becomes
@@ -11678,6 +11759,8 @@ impl Model {
                 self.talk_to(Subject::Task(id), false, effects)
             }
             Action::LocalDay { day } => self.local_day = day,
+            Action::DiskLow { low } => self.low_disk = low,
+            Action::CallWorktree { asked, left, why } => self.call_worktree(&asked, &left, why),
             action @ (Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
@@ -11863,6 +11946,9 @@ impl Model {
                 }
             }
             Action::TaskStop { id } => {
+                if let Some(task) = id.task() {
+                    self.call_stop(task, effects);
+                }
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
@@ -12048,6 +12134,10 @@ impl Model {
                 self.awake.battery = battery;
             }
             Action::SetPower { .. } => {}
+            Action::LimitsAsk { now } if !self.by_user => {
+                effects.extend(self.limits_ask(now).map(|task| Effect::AgentReadLimits { task }));
+            }
+            Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -12341,6 +12431,10 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // A call's: its mediator waits for the members, a member starts only while they work.
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.session.is_none()) && !self.call_lets(*id) => {
+                None
+            }
             // Its machine is being deleted: no task starts there.
             Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
@@ -12399,6 +12493,7 @@ impl Model {
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
+                        let body = joined(body, self.call_words(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -12618,6 +12713,10 @@ impl Model {
     /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
     fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
         for task in std::mem::take(&mut self.resume_left) {
+            // A call cut by the quit is paused: no agent of it goes on by itself.
+            if self.call_phase(self.tasks.host(task)) == Some(crate::call::Phase::Paused) {
+                continue;
+            }
             let subject = Subject::Task(task);
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
@@ -12813,6 +12912,11 @@ impl Model {
             Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
             _ => start,
         };
+        // A new worktree chosen for it: made first, its agent then.
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.chosen_worktree(*id, effects),
+            _ => start,
+        };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
         // Its own worktree gone: back first, then its session goes on there (`readded`).
@@ -12922,6 +13026,12 @@ impl Model {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
         };
+        // A call's: its members first, its own agent once they are through.
+        if let Some(id) = subject.task().filter(|_| runner.is_some())
+            && self.call_takes(id, effects)
+        {
+            return;
+        }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
         let added = match &start {
@@ -13120,11 +13230,19 @@ impl Model {
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
     fn with_picks(&self, draft: &mut Draft) {
-        let Picked { project, repo, agent, effort, .. } = &self.compose_picked;
+        let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
+        // A routine's or an agent's file is written here.
+        let here = self.compose_routine || self.compose_agent.is_some();
+        draft.machine = draft.machine.take().or_else(|| machine.clone()).filter(|_| !here);
+        // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
+        let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
+        if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+        }
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -13234,12 +13352,16 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
+        let taken = self.taken_named()?;
+        (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
+    }
+
+    /// The folder taken, while the line names it, whichever repository a `./` one is in.
+    fn taken_named(&self) -> Option<&Taken> {
         let (taken, line) = (self.compose_folder.as_ref()?, self.compose_line()?);
         let folder = taken.typed.as_str();
         let bare = folder.strip_suffix('/').unwrap_or(folder);
-        let named = compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare);
-        let same = !compose::relative(folder) || self.compose_repo() == taken.repo;
-        (named && same).then_some(taken)
+        compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare).then_some(taken)
     }
 
     /// What the shell's listing for `folder` in `line` is good for: the folder, and the
@@ -13412,7 +13534,11 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+            return;
+        }
+        // Only the user sends work to another machine, and says which folder, agent and effort it has there.
+        if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
         // Only a name its picker lists.
@@ -13421,13 +13547,14 @@ impl Model {
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
         }
-        self.compose_picker = None;
+        (self.compose_picker, self.compose_note) = (None, None);
         // The clock's choice is no tag: nothing in the line changes.
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
             self.compose_picked.when = clock.unwrap_or_default();
             return;
         }
+        self.compose_picked.theirs |= !self.by_user;
         // The default agent is no choice: none is kept for it.
         let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
         // The quick note keeps its project as its own (its pill's × too).
@@ -13446,6 +13573,22 @@ impl Model {
                 }
             }
             ('!', _) => self.compose_picked.effort = name,
+            ('%', _) => {
+                // What a client picked is not sent there: chosen again.
+                if name.is_some() && std::mem::take(&mut self.compose_picked.theirs) {
+                    let picked = &mut self.compose_picked;
+                    (picked.repo, picked.agent, picked.effort) = (None, None, None);
+                }
+                // A folder picked for the machine before, not on this one: chosen again.
+                let has = |repo: &String| match name.as_deref().and_then(|name| self.worker_named(name)) {
+                    Some(worker) => worker.shares(self.alias_there(worker, repo)),
+                    None => self.repo_named(repo).is_some(),
+                };
+                if !self.compose_picked.repo.as_ref().is_none_or(has) {
+                    self.compose_picked.repo = None;
+                }
+                self.compose_picked.machine = name;
+            }
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -13464,7 +13607,9 @@ impl Model {
         let (line, mut text, mut at) = (field.text(), String::new(), 0);
         let tag = |word: &str| {
             let word = word.trim_end_matches(compose::clause_end);
-            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
+            // A `%PATH%` that names no worker is the user's text.
+            let named = |rest: &str| mark != '%' || self.worker_named(rest).is_some();
+            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest) && named(rest))
         };
         // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
         let level = |word: &str| {
@@ -13509,6 +13654,10 @@ impl Model {
         // The quick note box's ↵ files it: nothing starts.
         let starts = self.quick.is_none()
             && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
+        // On a worker: the folder it shares, by name.
+        if draft.machine.is_some() {
+            return Some(Plan { agent, starts, dir: draft.repo, branch: None });
+        }
         if let Some(folder) = self.compose_folder() {
             return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
         }
@@ -13592,10 +13741,17 @@ impl Model {
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
+    /// The tags the box's line may hold: `%machine` once a worker is paired.
+    pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let machines = self.box_machines();
+        TAG_KEYS.into_iter().filter(move |(key, _)| *key != "%" || machines)
+    }
+
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
     /// dropdown teaches the rest.
     pub fn compose_hint(&self) -> Option<&'static str> {
-        self.compose_line().filter(|_| self.compose_sheet).map(|_| TAG_HINT)
+        let hint = if self.box_machines() { TAG_HINT_MACHINE } else { TAG_HINT };
+        self.compose_line().filter(|_| self.compose_sheet).map(|_| hint)
     }
 
     /// The folder the shell lists next, as typed (`~/`, `./src/`): that of the path at the
@@ -13627,6 +13783,10 @@ impl Model {
         }
         let before = &field.text()[..field.cursor()];
         let (mark, typed) = compose::completing(before)?;
+        // With no worker paired a `%` is the user's text.
+        if mark == '%' && !self.box_machines() {
+            return None;
+        }
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
@@ -13647,6 +13807,11 @@ impl Model {
                 projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
                 let detail = |n: usize| format!("{n} task{}", if n == 1 { "" } else { "s" });
                 projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
+            }
+            '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
+            // On a worker: the folders it shares.
+            '>' if let Some(worker) = self.compose_draft().as_ref().and_then(|draft| self.box_machine(draft)) => {
+                worker.aliases.iter().map(|alias| of("repo", alias, format!("on {}", worker.name))).collect()
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
@@ -13924,7 +14089,10 @@ impl Model {
         // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
         // its routing checked: a worktree's `>name` is its repository's (`machine_for`).
         let alias = match machine {
-            Some(_) => draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name).to_string()),
+            Some(id) => {
+                let worker = self.workers.iter().find(|w| w.id == id);
+                worker.zip(draft.repo.as_deref()).map(|(w, name)| self.alias_there(w, name).to_string())
+            }
             None => draft.repo.clone().filter(|_| path.is_none()),
         };
         self.tasks.set_alias(id, alias);
@@ -14487,6 +14655,7 @@ impl Model {
             || self.record_ends().is_some_and(|at| at <= now)
             || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
+            || self.call_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14538,6 +14707,7 @@ impl Model {
             local,
             page_use,
             self.resume_next(),
+            self.call_ends(),
         ]
         .into_iter()
         .flatten()
@@ -14760,13 +14930,18 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        self.joins().filter(|_| !(self.compose_worktree && self.compose_where().is_some()))
+        // A worker's task gets its own: this workspace's folder is not where it runs.
+        self.joins().filter(|_| !self.box_sends() && !(self.compose_worktree && self.compose_where().is_some()))
     }
 
     /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
     /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
+        // On a worker it runs in the folder shared there.
+        if self.box_sends() {
+            return None;
+        }
         if let Some(choice) = self.compose_worktree() {
             return Some(if choice.new { "new worktree" } else { "this checkout" });
         }
@@ -15099,9 +15274,12 @@ impl Model {
         // Before its session is read, the call its native turn waits on, cut as the chip's.
         let call = || waits.map(|tool| tool.chars().take(talk::CHIP_LABEL).collect());
         let live = self.task_session(task).and_then(Found::doing).or_else(call).filter(|_| thinking.is_none());
+        // Its turn over, a background task runs. Fixed words: the task's own are not for the state.
+        let waiting = running && self.chat(&subject).is_some_and(|chat| chat.transcript.waiting().is_some());
+        let live = if waiting { Some("waiting on a background task".to_string()) } else { live };
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
-        let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
+        let shimmer = running && sweeps && !waiting && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
@@ -17682,6 +17860,8 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::LocalDay { .. },
+        Action::DiskLow { .. },
+        Action::CallWorktree { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
         Action::TalkKeys { .. },
@@ -17753,6 +17933,7 @@ mod tests {
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
         Action::SetPower { .. },
+        Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
         Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
@@ -17940,7 +18121,7 @@ mod tests {
         Action::OfferGone { .. }
     );
 
-    fn sample_worker() -> crate::workers::Worker {
+    pub(crate) fn sample_worker() -> crate::workers::Worker {
         crate::workers::Worker {
             id: crate::workers::WorkerId(1),
             name: "atlas".into(),
@@ -17953,6 +18134,7 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: None,
         }
     }
@@ -18399,6 +18581,8 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
+            Action::DiskLow { low: true },
+            Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
             Action::TalkToggle,
             Action::OverlayDismiss,
             Action::TalkFront { task: 1 },
@@ -18471,6 +18655,7 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
@@ -19449,6 +19634,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }
@@ -19590,6 +19776,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
@@ -22971,6 +23160,7 @@ mod tests {
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
         assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*second));
+        assert!(m.tasks.get(3).is_some_and(|task| task.fresh.is_some()), "its next Start makes the worktree");
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -24996,7 +25186,7 @@ mod tests {
         assert_eq!((m.compose_hint(), m.keys), (None, true));
         m.update(Action::CloseKeys);
         // Each key of the hint is in its text.
-        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT.contains(&format!("{key}{word}")) || *key == "p1"));
+        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT_MACHINE.contains(&format!("{key}{word}")) || *key == "p1"));
         // A row to take: ↵ takes it, and the line says so.
         keys(&mut m, "fix zoom >");
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
@@ -28751,7 +28941,8 @@ mod tests {
             task: None,
             repo: "/code/app".into(),
             path: format!("/code/app-{n}"),
-            force: None,
+            branch: None,
+            force: false,
         };
         assert_eq!(m.update(Action::QuitConfirm), [remove("a"), remove("b")]);
         assert!(m.confirm.is_none());
@@ -30174,6 +30365,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }
@@ -30315,6 +30507,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {

@@ -213,6 +213,12 @@ pub enum Event {
     Limit {
         resets: Option<u64>,
     },
+    /// The account's usage windows, read again. Whole and empty: the agent, asked, cannot say.
+    Windows {
+        windows: Vec<crate::limits::Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -1014,6 +1020,8 @@ pub struct Transcript {
     pub session: Option<String>,
     /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
     pub limit_resets: Option<u64>,
+    /// How full its account's windows are, by its process's readings (`Event::Windows`).
+    pub limits: crate::limits::Limits,
     pub model: Option<String>,
     pub mode: Option<String>,
     pub context: Option<u64>,
@@ -1044,7 +1052,7 @@ pub struct Transcript {
     subs: Vec<Face>,
     /// Subtasks started and not yet ended, by the call that started them: a background shell
     /// outlives its turn, and the agent goes on when it ends. At most `MAX_SUBS`, the newest.
-    open: Vec<String>,
+    open: Vec<Open>,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
     /// Where its time went, by station: the header's matrix hover.
@@ -1061,6 +1069,18 @@ pub struct Transcript {
 
 /// The most sub-agent calls kept.
 const MAX_SUBS: usize = 64;
+
+/// The most characters kept of what a running subtask says it is.
+const MAX_WAIT_LABEL: usize = 200;
+
+/// A subtask that runs: the call that started it, what it is (the agent's words, one line, may be
+/// empty) and since when. Its words go to the page alone, never in the state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    id: String,
+    pub label: String,
+    pub since: u64,
+}
 
 /// A sub-agent its agent started, as the header's faces show it: `kind` its type (`Explore`),
 /// `about` its description in one line, when it started and ended. Untrusted: never in the state.
@@ -1112,8 +1132,9 @@ pub const MAX_KINDS: usize = 8;
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
-    pub fn preview(text: &str, images: Vec<Pasted>) -> Self {
-        let mut t = Transcript { preview: true, ..Default::default() };
+    /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
+    pub fn preview(text: &str, images: Vec<Pasted>, after: u64) -> Self {
+        let mut t = Transcript { preview: true, revision: after, ..Default::default() };
         t.push(Entry::User { text: Text::new(text), images });
         t.push(Entry::Notice(Notice::Paused));
         t
@@ -1324,6 +1345,13 @@ impl Transcript {
     /// A subtask it started still runs.
     pub fn waits_on_subtasks(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// Its turn is over, but a background task runs and it goes on when that ends: the newest
+    /// such task, and how many more. None while a turn runs or a card waits.
+    pub fn waiting(&self) -> Option<(&Open, usize)> {
+        let newest = self.open.last().filter(|_| self.live && !self.busy())?;
+        Some((newest, self.open.len() - 1))
     }
 
     /// How many sub-agents it keeps.
@@ -1735,8 +1763,10 @@ impl Transcript {
             }
             // The call that started it runs on in its row; with no row, a note says so.
             Event::Subtask { id, description } => {
-                if let Some(id) = id.clone().filter(|id| !self.open.contains(id)) {
-                    self.open.push(id);
+                if let Some(id) = id.clone().filter(|id| !self.open.iter().any(|open| open.id == *id)) {
+                    let label = crate::working::waits_on(Some(description.text())).unwrap_or_default();
+                    let label = label.chars().take(MAX_WAIT_LABEL).collect();
+                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at) });
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
@@ -1745,7 +1775,7 @@ impl Transcript {
                 }
             }
             Event::SubtaskEnded { id, status, summary } => {
-                self.open.retain(|open| Some(open) != id.as_ref());
+                self.open.retain(|open| Some(&open.id) != id.as_ref());
                 // Only a completed one says nothing more: a failure or a stop keeps its why.
                 let when = self.time(at);
                 if !self.task(id.as_deref(), Task::Ended(status), when) || status != Status::Completed {
@@ -1799,6 +1829,7 @@ impl Transcript {
             }
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
             Event::Limit { resets } => self.limit_resets = resets,
+            Event::Windows { windows, whole } => self.limits.read(windows, whole, at),
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));

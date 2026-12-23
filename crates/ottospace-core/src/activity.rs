@@ -562,7 +562,7 @@ impl Ended {
 }
 
 /// How long ago `at` was: `just now`, `3d ago`.
-fn ago(at: u64, now: u64) -> String {
+pub fn ago(at: u64, now: u64) -> String {
     match crate::tasks::age(at, now).as_str() {
         "now" => "just now".to_string(),
         age => format!("{age} ago"),

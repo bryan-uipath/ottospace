@@ -36,6 +36,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),
+        MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -79,6 +80,15 @@ impl Workspace {
         let of = ottospace_core::model::Owner::Workbook { id: *id };
         let place = self.model.shown_spaces().iter().position(|space| space.of == of)?;
         Some(format!("space:{place}"))
+    }
+
+    /// A foot chip's menu whose conversation's page draws it.
+    fn page_draws_menu(&self, row: &MenuOf) -> bool {
+        match row {
+            MenuOf::Model(subject) | MenuOf::Effort(subject) => self.chat_page_footed(subject),
+            MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
+            _ => false,
+        }
     }
 
     /// Where a row's … was last painted.
@@ -238,8 +248,7 @@ impl Workspace {
         };
         // A left press on a row the page drew: picked here, as the native row's click, before anything
         // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
-        let drawn =
-            matches!(&menu.row, MenuOf::Model(subject) | MenuOf::Effort(subject) if self.chat_page_footed(subject));
+        let drawn = self.page_draws_menu(&menu.row);
         if drawn
             && event.button == MouseButton::Left
             && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
@@ -258,10 +267,8 @@ impl Workspace {
     /// under.
     pub(crate) fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (menu, items) = self.model.row_menu()?;
-        // The model menu of a conversation whose page holds its composer: the page draws it.
-        if let MenuOf::Model(subject) | MenuOf::Effort(subject) = &menu.row
-            && self.chat_page_footed(subject)
-        {
+        // A foot chip's menu, of a conversation whose page holds its composer: the page draws it.
+        if self.page_draws_menu(&menu.row) {
             return None;
         }
         let dots = menu.dots?;
@@ -420,6 +427,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
