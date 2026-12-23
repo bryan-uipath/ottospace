@@ -24,7 +24,7 @@ use gpui::{
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
     Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, rgb, size, surface, svg, transparent_black,
+    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -71,6 +71,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
 
+use crate::look::rgb;
+
 mod agent_mode;
 mod agents_section;
 mod app_wheel;
@@ -85,7 +87,6 @@ mod calendar;
 mod caps_return;
 mod changes;
 mod chat_page;
-mod chat_select;
 mod chat_trace;
 mod child;
 mod city;
@@ -141,6 +142,7 @@ mod listen_file;
 mod listen_live;
 mod listen_meter;
 mod local_access;
+mod look;
 mod machines;
 mod markdown;
 mod marks;
@@ -633,6 +635,18 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
+            "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
+            "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
+            "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
+            "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
+            "icons/tool-mcp.svg" => Some(include_bytes!("../assets/icons/tool-mcp.svg")),
+            "icons/tool-apps.svg" => Some(include_bytes!("../assets/icons/tool-apps.svg")),
+            "icons/tool-agents.svg" => Some(include_bytes!("../assets/icons/tool-agents.svg")),
+            "icons/tool-skills.svg" => Some(include_bytes!("../assets/icons/tool-skills.svg")),
+            "icons/tool-memory.svg" => Some(include_bytes!("../assets/icons/tool-memory.svg")),
+            "icons/tool-hooks.svg" => Some(include_bytes!("../assets/icons/tool-hooks.svg")),
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
@@ -808,6 +822,8 @@ const HEADER_TITLE_MIN: f32 = 72.;
 /// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
 const HEADER_NARROW: f32 = 240.;
 const HEADER_NARROW_TITLE_MIN: f32 = 40.;
+/// A diff's header narrower than this has no Before and After: `gb` still turns it.
+const HEADER_SIDES: f32 = 340.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -1238,6 +1254,8 @@ struct Workspace {
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
     diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
+    /// Lines to be at the top of their views once their new rows are taken.
+    lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1566,8 +1584,6 @@ struct Workspace {
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
-    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
-    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -2158,6 +2174,7 @@ impl Workspace {
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
+                        this.tell_disk(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
@@ -2310,6 +2327,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2467,7 +2485,6 @@ impl Workspace {
             city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
-            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -3157,6 +3174,8 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // Attach a file, from the box's + menu: only the user's choice asks.
+                Effect::ComposeFiles => self.pick_files(window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3261,6 +3280,9 @@ impl Workspace {
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
+                Effect::WorkSend { task, worker, alias, dir, name } => {
+                    self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -3327,14 +3349,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }
@@ -3449,6 +3471,7 @@ impl Workspace {
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
@@ -6386,7 +6409,6 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
-                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
@@ -6470,6 +6492,12 @@ impl Workspace {
                     "picker:@",
                     "picker:!",
                     "picker:~",
+                    "picker:&",
+                    "picker:…",
+                    "compose-comment",
+                    "attached-off:0",
+                    "attached-off:1",
+                    "attached-off:2",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -7986,6 +8014,18 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Space on a changed file: done, or not.
+        if key.key == "space"
+            && !event.is_held
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && self.model.sidebar() == Some(Section::Changes)
+            && self.model.rail_focus.is_none()
+            && let Some(row) = self.model.list
+        {
+            self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
+            return cx.notify();
+        }
         // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
         let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
         if let Some(key) = vim
@@ -8127,8 +8167,7 @@ impl Workspace {
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
         // The conversation page's selection, unless the composer has one (`chat_page`).
-        if self.transcript_copy(cx)
-            || self.web_edit(web::WebEdit::Copy)
+        if self.web_edit(web::WebEdit::Copy)
             || (!self.field_selected() && self.chat_page_copy())
             || self.field_copy(false, window, cx)
             || self.viewer_copy(cx)
@@ -8907,8 +8946,14 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, taken, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // What a call's member is told of its worktree, or its call why it has none.
+            let why = result.as_ref().err().cloned();
+            if why.is_some() || !left.is_empty() {
+                let said = Action::CallWorktree { asked: asked.clone(), left, why };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
                 // A bug report's repository need not be listed (`developer.ottospace_repo`): made
@@ -10233,8 +10278,12 @@ impl Workspace {
 
     /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
     pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        self.header_under(pane, HEADER_NARROW)
+    }
+
+    fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
-        width > 1. && width < HEADER_NARROW
+        width > 1. && width < least
     }
 
     /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
@@ -10300,22 +10349,45 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
+        // A word of the header that does `action`: `on`, lit as what shows now.
+        let word_for = |id_of: &'static str, word: &'static str, on: bool, mark: String, action: Action| {
             div()
-                .id(("edit", id))
+                .id((id_of, id))
                 .flex_none()
                 .relative()
                 .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child("Edit")
-                .child(self.controls.mark(format!("viewer-edit:{id}")))
+                .child(word)
+                .child(self.controls.mark(mark))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
+                    drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
+        };
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
+            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        });
+        // A diff's page: the file as it was, or as it is. First to go where the header has no room.
+        let sides = self
+            .model
+            .viewer(id)
+            .filter(|view| {
+                matches!(view.read, ottospace_core::viewer::Read::Diff { .. }) && !self.header_under(id, HEADER_SIDES)
+            })
+            .map(|view| {
+                let side = |word: &'static str, before: bool| {
+                    let mark = format!("diff-{}:{id}", if before { "before" } else { "after" });
+                    word_for(word, word, view.before == before, mark, Action::DiffSide { pane: id, before })
+                };
+                div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
+            });
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
+        let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
+            word_for("folds", word, false, format!("diff-folds:{id}"), Action::DiffFold { pane: id, at: None })
         });
         // After a copy from it or a paste into it: "Copied 3 lines" in the header, and one pulse.
         let now = now_ms();
@@ -10442,6 +10514,8 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(sides)
+                    .children(folds)
                     .children(edit)
                     .children(strip)
                     // ⋯: keep this pane as a slot, or edit the slot it is.
@@ -10826,7 +10900,7 @@ impl Workspace {
     /// buttons on the right.
     /// `room`: the points the top row has for its spaces.
     /// The colour a space is drawn in: its task's (`Model::space_task`), else the accent.
-    fn space_colour(&self, of: &Owner) -> u32 {
+    fn space_colour(&self, of: &Owner) -> theme::Token {
         let task = self.model.space_task(of).and_then(|id| self.model.tasks.get(id));
         task.map_or(theme::PRIMARY, |task| theme::identity(task.colour))
     }
@@ -11840,7 +11914,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 }
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
-fn shade(top: bool, depth: f32, strength: f32) -> Div {
+pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
     let (dark, clear) = (black().opacity(strength), black().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));
@@ -12409,8 +12483,7 @@ impl Workspace {
             // Copy, in the menu too, only with something selected: in a field, else in the terminal;
             // a page's, always (its selection is Chromium's).
             .when(
-                self.transcript_selected()
-                    || self.field_selected()
+                self.field_selected()
                     || self.chat_page_selected()
                     || self.copy_pane().is_some()
                     || self.model.viewer_copy().is_some()
@@ -12424,10 +12497,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx)
-                    && !this.web_edit(web::WebEdit::SelectAll)
-                    && !this.viewer_select_all(window, cx)
-                {
+                if !this.web_edit(web::WebEdit::SelectAll) && !this.viewer_select_all(window, cx) {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

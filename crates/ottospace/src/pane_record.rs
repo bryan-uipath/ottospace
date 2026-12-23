@@ -11,11 +11,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px};
 use ottospace_core::model::pane_record::Stopped;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::pass::Pass;
 use crate::terminal::Screen;
 use crate::{Workspace, control};

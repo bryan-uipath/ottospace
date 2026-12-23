@@ -50,6 +50,13 @@ pub struct Handover {
     pub colour: Option<u8>,
 }
 
+impl Handover {
+    /// `%atlas`, not `@bob`.
+    pub(super) fn is_machine(&self) -> bool {
+        self.key.starts_with('%')
+    }
+}
+
 /// A handover the user picked, waiting for their next message.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Handing {
@@ -63,6 +70,13 @@ pub(crate) struct Handing {
     pub asked: Option<Option<u64>>,
     /// A turn ended with none saved: the user's next ↵ asks again (a later handoff still counts).
     pub again: bool,
+}
+
+impl Handing {
+    /// To a machine, not another agent here.
+    pub(super) fn moves(&self) -> bool {
+        self.to.is_machine()
+    }
 }
 
 /// One conversation drawn natively.
@@ -118,6 +132,11 @@ impl Chat {
     /// What the agent waits on (`Transcript::waiting`), for its own view: never a sub-agent's.
     pub fn waiting(&self) -> Option<(&crate::transcript::Open, usize)> {
         self.transcript.waiting().filter(|_| self.drilled().is_none())
+    }
+
+    /// The wake its agent sleeps until, for its own view: never a sub-agent's.
+    pub fn sleeping(&self) -> Option<&crate::transcript::Wake> {
+        self.transcript.sleeping().filter(|_| self.drilled().is_none())
     }
 
     /// Up one level: the parent sub-agent if it is kept, else the agent; the list closes.
@@ -219,7 +238,7 @@ fn first_message(task: &crate::tasks::Task) -> (String, Vec<Pasted>, Vec<crate::
 }
 
 /// A message that waited on a start back in the composer, unless the user wrote another since.
-fn unqueue(chat: &mut Chat) {
+pub(super) fn unqueue(chat: &mut Chat) {
     if let Some(text) = chat.queued.take().filter(|_| chat.draft.text().is_empty()) {
         chat.draft = Field::lines(MAX_DRAFT);
         chat.draft.apply(crate::edit::Edit::Paste(text));
@@ -502,7 +521,7 @@ impl Model {
 
     /// The row's key of the agent tag `who` starts, as `personas` files it: a saved agent's
     /// (`@bob`), a built-in's file its row (`briefer`), else the worker.
-    fn agent_key(&self, who: Option<&str>) -> String {
+    pub(super) fn agent_key(&self, who: Option<&str>) -> String {
         let Some(name) = who.filter(|name| self.is_saved(name)) else { return WORKER.to_string() };
         let name = name.to_lowercase();
         if crate::agents::BUILTIN.contains(&name.as_str()) { name } else { format!("@{name}") }
@@ -527,6 +546,7 @@ impl Model {
         self.handing(id).is_some_and(|handing| handing.armed)
             || self.switching.contains(subject)
             || self.continuing.contains(&id)
+            || self.move_holds(id)
     }
 
     /// The user's message, a handover picked: it waits for it from now on.
@@ -541,7 +561,7 @@ impl Model {
 
     /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
     /// the user's, one of our panes, a process holding it. One writer at a time.
-    fn session_away(&self, id: crate::tasks::TaskId) -> bool {
+    pub(super) fn session_away(&self, id: crate::tasks::TaskId) -> bool {
         let Some(link) = self.tasks.get(id).and_then(|task| task.session.as_ref()) else { return false };
         let ours = self.agent_runs(&Subject::Task(id));
         let found = self.facts(&link.runner, &link.id).flatten();
@@ -563,7 +583,11 @@ impl Model {
             Some(key) => return self.handover_pick(id, &key, effects),
         };
         let Some(tag) = tag else { return };
-        // The card's Continue takes over from a handover picked.
+        // The card's Continue takes over from a handover picked, not from work on its way to a machine.
+        if self.move_holds(id) {
+            return effects.push(Effect::Notice { text: "It is moving to a machine: stop that first".into() });
+        }
+        self.move_drop(id);
         self.handing.retain(|handing| handing.task != id);
         self.continue_with(id, tag, effects);
     }
@@ -571,8 +595,9 @@ impl Model {
     /// The model menu's pick of a handover: it waits for the user's next message (`handing`); its
     /// own agent takes the pick back, the messages held going to it. An ask already sent stays sent.
     fn handover_pick(&mut self, id: crate::tasks::TaskId, key: &str, effects: &mut Vec<Effect>) {
-        let was = self.handing(id).cloned();
         let Some(to) = self.talk_agents(&Subject::Task(id)).into_iter().find(|to| to.key == key) else { return };
+        self.move_drop(id);
+        let was = self.handing(id).cloned();
         self.handing.retain(|handing| handing.task != id);
         if self.handover_own(id, key) {
             return self.send_queued(&Subject::Task(id), effects);
@@ -620,6 +645,9 @@ impl Model {
         let busy = self.chat(&subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Only a handoff newer than the ask.
         if saved.is_none() || saved <= before {
+            if ended && to.is_machine() {
+                return self.move_failed(id, &to.name, "its agent saved no handoff".into(), effects);
+            }
             if ended {
                 // Asked again at the user's next ↵; the messages wait for it.
                 if let Some(handing) = self.handing.iter_mut().find(|handing| handing.task == id) {
@@ -638,6 +666,9 @@ impl Model {
             return;
         }
         self.handing.retain(|handing| handing.task != id);
+        if let Some(worker) = self.mover(&to.key) {
+            return self.move_go(id, worker, effects);
+        }
         // Gone since the pick (its file deleted): nothing stops; the messages wait for the user's ↵.
         let Some(to) = self.talk_agents(&subject).into_iter().find(|now| now.key == to.key) else {
             if let Some(chat) = self.chat_mut(&subject) {
@@ -683,7 +714,7 @@ impl Model {
     }
 
     /// A continued task's new session: the last runner's is followed no more.
-    fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+    pub(super) fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
         self.tasks.unlink(id);
         let subject = Subject::Task(id);
         // The outgoing agent's, until the new one says its own.
@@ -764,7 +795,7 @@ impl Model {
     /// its session, in a native view (a terminal's turn is not seen), no sub-agent at work.
     pub fn effort_now(&self, subject: &Subject) -> bool {
         let linked = subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|task| task.session.is_some());
-        let idle = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.waits_on_subtasks());
+        let idle = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.goes_on());
         linked && idle && self.agent_runs(subject) && self.talk_switchable()
     }
 
@@ -830,6 +861,10 @@ impl Model {
     /// terminal at any time: the TUI is hung up on, as Stop does, whatever it was doing.
     pub fn talk_switchable(&self) -> bool {
         let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return false };
+        // A call goes on by its agents' events, which a terminal does not give.
+        if subject.task().is_some_and(|id| self.call_draws(id)) {
+            return false;
+        }
         let busy = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Stopping: the stop stands; a switch now would start it again in the other view.
         self.drawable(subject) && !busy && !self.is_ending(subject) && !self.on_worker(subject)
@@ -881,6 +916,33 @@ impl Model {
         }
     }
 
+    /// When a sleeping agent's wake is due, or given up (`wake_tick`).
+    pub(super) fn wake_due(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.transcript.wake_due()).min()
+    }
+
+    /// The soonest wake, a late one too until it is given up: Auto holds the Mac awake for it.
+    pub(crate) fn wakes_next(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.transcript.sleeping()).map(|wake| wake.at).min()
+    }
+
+    /// Each agent whose wake did not come needs the user: never asleep for good.
+    pub(super) fn wake_tick(&mut self, now: u64) {
+        let late =
+            self.chats.iter_mut().filter_map(|chat| chat.transcript.wake_tick(now).then(|| chat.subject.clone()));
+        for subject in late.collect::<Vec<_>>() {
+            self.chat_state(&subject);
+        }
+    }
+
+    /// After every step: which tasks' agents sleep, and until when (`Task::asleep`).
+    pub(super) fn settle_asleep(&mut self) {
+        for task in self.tasks.all_mut() {
+            let chat = self.chats.iter().find(|chat| chat.subject.task() == Some(task.id));
+            task.asleep = chat.and_then(|chat| chat.transcript.sleeps_long());
+        }
+    }
+
     /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
     pub fn restart_unset(&self, subject: &Subject) -> bool {
         self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| !self.account_switch.contains_key(&r))
@@ -889,7 +951,7 @@ impl Model {
     /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
     /// natively, and idles, with no subtask or side question open; its session is known; nothing
     /// was said since.
-    fn limit_stopped(&self, subject: &Subject) -> bool {
+    pub(super) fn limit_stopped(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
         let Some(runner) = self.runner_of(subject) else { return false };
@@ -1063,8 +1125,10 @@ impl Model {
     /// and not held by the user's stop. Each is a turn of its own; the next waits for its end.
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
+        // A move needs no message to go on.
+        let moving = subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.moves());
         let Some(chat) = self.chat_mut(subject) else { return };
-        if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
+        if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving) {
             return;
         }
         // A handover waiting: its agent saves a handoff first; the messages wait for the next one.
@@ -1393,6 +1457,9 @@ impl Model {
         if self.agent_runs(&subject) {
             return;
         }
+        if subject.task().is_some_and(|id| self.move_send(id, effects)) {
+            return;
+        }
         if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
             return self.continue_start(id, effects);
         }
@@ -1600,10 +1667,11 @@ impl Model {
         let task = subject.task().and_then(|id| self.tasks.get(id));
         let needs = task.is_some_and(|task| task.group() == Some(Group::NeedsYou));
         // Alive and waiting, its task under Needs you: its turn is over, the next word is the user's.
-        let waiting = fed.is_some_and(|chat| chat.transcript.waiting().is_some());
+        let long = fed.is_some_and(|chat| chat.transcript.sleeps_long().is_some());
+        let waiting = !long && fed.is_some_and(|chat| chat.transcript.goes_on());
         let state = match pulse {
             Pulse::Idle if needs => Pulse::NeedsYou,
-            // A background task it started runs: not idle.
+            // A background task it started runs, or it naps: not idle.
             Pulse::Idle if waiting => Pulse::Running,
             pulse => pulse,
         };
@@ -1612,7 +1680,12 @@ impl Model {
             Pulse::Running => chat.transcript.live_label(),
             _ => None,
         });
-        Some(Chip { task: subject.clone(), space, state, line: talk::chip_line(state, label) })
+        let line = if long && state == Pulse::Idle {
+            Group::Sleeping.title().to_string()
+        } else {
+            talk::chip_line(state, label)
+        };
+        Some(Chip { task: subject.clone(), space, state, line })
     }
 
     /// The conversation's working line sweeps (`TaskRow::shimmer` for the drawer): a turn runs and
@@ -2083,6 +2156,9 @@ impl Model {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
                     chat.held = true;
                     let subject = chat.subject.clone();
+                    if let Some(id) = subject.task() {
+                        self.move_drop(id);
+                    }
                     // A handover picked ends with it: the messages wait for the user's ↵.
                     self.handing.retain(|handing| Some(handing.task) != subject.task());
                     effects.push(Effect::AgentInterrupt { task: subject });
@@ -2095,6 +2171,7 @@ impl Model {
                 let turn = chat.transcript.turn.is_some();
                 // It takes back a handover picked: the messages held go to the agent it runs.
                 if let Some(id) = subject.task().filter(|id| self.handing(*id).is_some()) {
+                    self.move_drop(id);
                     self.handing.retain(|handing| handing.task != id);
                     self.send_queued(&subject, effects);
                 }
@@ -2153,6 +2230,23 @@ impl Model {
                 if let Some(chat) = self.chat_mut(&subject).filter(|_| !on || at.is_some()) {
                     chat.resume_at = at;
                 }
+            }
+            Action::TalkWake => {
+                let now = self.now;
+                let Some(subject) = shown else { return };
+                // Never to an agent on its way out: a handover picked, or its process ending.
+                let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
+                if handing || self.is_ending(&subject) || self.switching.contains(&subject) {
+                    effects.push(Effect::Notice { text: "Its agent is changing: send a message instead.".into() });
+                    return;
+                }
+                let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.sleeping().is_some()) else {
+                    return;
+                };
+                chat.transcript.send_with(WAKE, Vec::new(), now);
+                effects.push(sent(&subject, WAKE.into(), Vec::new()));
+                self.end_snooze(&subject);
+                self.chat_state(&subject);
             }
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
@@ -2226,8 +2320,8 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// The task follows its native agent: running while a turn runs or a background task it
-    /// started does (it goes on when that ends), needs you while a request waits or once both are over.
+    /// The task follows its native agent: running while a turn runs or it goes on by itself (a
+    /// background task it started runs, or it wakes later: `Task::asleep`), needs you while a request waits or once both are over.
     pub(super) fn chat_state(&mut self, subject: &Subject) {
         let (Some(task), Some(chat)) = (subject.task(), self.chat(subject)) else { return };
         // Done or put away by the user: what its stopping agent says last moves it nowhere. A
@@ -2236,7 +2330,7 @@ impl Model {
             return;
         }
         let transcript = &chat.transcript;
-        let works = transcript.turn.is_some() || (transcript.live && transcript.waits_on_subtasks());
+        let works = transcript.turn.is_some() || (transcript.live && transcript.goes_on());
         let state = if works && transcript.cards.is_empty() { State::Running } else { State::NeedsYou };
         if self.tasks.get(task).is_some_and(|task| task.state != state) {
             self.tasks.set_state(task, state);
@@ -2353,6 +2447,8 @@ impl Model {
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
 /// What a resume after a limit sends: the CLI goes on where it stopped.
 const RESUME: &str = "continue";
+/// What Wake now sends: the agent may still hold its timer, which it alone can end.
+const WAKE: &str = "Go on now: do not wait for your scheduled wake-up.";
 /// A resume waits this long past the window's reset: the server's clock may trail.
 pub const RESUME_MARGIN_MS: u64 = 60_000;
 
@@ -3524,6 +3620,121 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
         let chat = m.chat(&one);
         assert!(chat.is_some_and(|chat| !chat.transcript.waits_on_subtasks()));
+    }
+
+    /// An agent that wakes itself 5 minutes on or more sleeps: its own group, its time as the fact,
+    /// not counted at work or needing the user. Judged as its turn ends: the time nearing moves nothing.
+    #[test]
+    fn an_agent_that_wakes_itself_later_sleeps_and_a_short_nap_stays_running() {
+        use crate::tasks::{Group, Heading};
+        const MIN: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        let at = |m: &mut Model, at: u64, events: Vec<Event>| {
+            m.update(Action::Tick { now: at }.sent_by(Origin::System));
+            m.update(Action::AgentEvents { task: one.clone(), events, at }.sent_by(Origin::System))
+        };
+        let sleep = |wake: u64| {
+            let reason = Text::new("made-up reason");
+            let wakes = Event::Wakes { slot: "wakeup".into(), at: wake, reason };
+            vec![Event::TurnStarted, wakes, Event::TurnFinished { outcome: Outcome::Completed }]
+        };
+        let row = |m: &Model, now: u64| {
+            let of = |s: crate::tasks::TaskSection| {
+                s.rows.into_iter().find(|r| r.id == id).map(|r| (s.heading, r.fact, r.live))
+            };
+            m.task_sections(now).into_iter().find_map(of)
+        };
+        let asleep = |fact: &str| Some((Heading::Sleeping, Some(fact.to_string()), None));
+        at(&mut m, MIN, sleep(13 * MIN));
+        assert_eq!(row(&m, MIN), asleep("wakes in 12m"));
+        assert_eq!((m.tasks.needs_you(), m.agents().working), (1, 0), "the other task's alone");
+        assert!(!format!("{:?}", m.task_sections(MIN)).contains("made-up"), "its words are the page's alone");
+        assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze), "Done stops it");
+        // A minute left: where it was.
+        m.update(Action::Tick { now: 12 * MIN }.sent_by(Origin::System));
+        assert_eq!(row(&m, 12 * MIN), asleep("wakes in 1m"));
+        // A phone says it sleeps too.
+        let remote = |m: &Model| m.remote_agents().into_iter().find(|r| r.task == Some(id)).map(|r| r.state);
+        assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Sleeping));
+        // It fires: at work, never needing the user in between.
+        at(&mut m, 13 * MIN, vec![Event::WakeOver { slot: Some("wakeup".into()) }]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Running));
+        // A nap: under Running, saying when.
+        at(&mut m, 14 * MIN, sleep(17 * MIN));
+        let nap = row(&m, 14 * MIN).map(|(heading, _, live)| (heading, live));
+        assert_eq!(nap, Some((Heading::Running, Some("wakes in 3m".into()))));
+        assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Working));
+        // A background task runs too, a card waits, a turn failed: those say more.
+        let bg = Event::Subtask { id: Some("bg".into()), description: Text::new("made up") };
+        let mut both = sleep(40 * MIN);
+        both.insert(1, bg);
+        at(&mut m, 15 * MIN, both);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Running));
+        let done = Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::default() };
+        at(&mut m, 15 * MIN, vec![done]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Sleeping));
+        at(&mut m, 16 * MIN, vec![Event::TurnStarted, ask(1)]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));
+        let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
+        at(&mut m, 17 * MIN, vec![failed]);
+        assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));
+    }
+
+    /// A wake that does not come, or whose process ends first, is the user's: never asleep for good.
+    /// Wake now is theirs alone, and only while it sleeps.
+    #[test]
+    fn a_missed_or_lost_wake_needs_the_user_and_wake_now_sends_it_on() {
+        use crate::tasks::Group;
+        use crate::transcript::{LATE_MS, Notice};
+        const MIN: u64 = 60_000;
+        let mut m = two_live();
+        let one = first(&m);
+        let group = |m: &Model| m.tasks.get(one.task().unwrap_or_default()).and_then(|t| t.group());
+        let tick = |m: &mut Model, now: u64| m.update(Action::Tick { now }.sent_by(Origin::System));
+        let sleep = |m: &mut Model, now: u64, wake: u64| {
+            tick(m, now);
+            let wakes = Event::Wakes { slot: "wakeup".into(), at: wake, reason: Text::default() };
+            let events = vec![Event::TurnStarted, wakes, Event::TurnFinished { outcome: Outcome::Completed }];
+            m.update(Action::AgentEvents { task: one.clone(), events, at: now }.sent_by(Origin::System));
+        };
+        let last = |m: &Model| m.chat(&one).and_then(|c| c.transcript.items().last().map(|i| i.entry.clone()));
+        sleep(&mut m, MIN, 11 * MIN);
+        assert_eq!(m.wake_due(), Some(11 * MIN), "asks for its tick");
+        // The Mac slept past it: its own timer still has its time.
+        tick(&mut m, 60 * MIN);
+        assert_eq!((group(&m), m.wake_due()), (Some(Group::Sleeping), Some(60 * MIN + LATE_MS)));
+        tick(&mut m, 60 * MIN + LATE_MS);
+        assert_eq!(group(&m), Some(Group::NeedsYou));
+        assert_eq!(last(&m), Some(Entry::Notice(Notice::NoWake { ended: false })));
+        assert!(!m.due(60 * MIN + LATE_MS));
+        // One of two missed: the other does not keep it asleep.
+        let cron = Event::Wakes { slot: "cron".into(), at: 600 * MIN, reason: Text::default() };
+        sleep(&mut m, 62 * MIN, 68 * MIN);
+        events(&mut m, &one, vec![cron]);
+        assert!(m.awake_due() == Some(68 * MIN));
+        tick(&mut m, 68 * MIN);
+        assert_eq!(m.awake_due(), Some(68 * MIN), "the Mac held awake while it may still come");
+        tick(&mut m, 68 * MIN + LATE_MS);
+        assert_eq!((group(&m), m.awake_due()), (Some(Group::NeedsYou), None));
+        // Wake now: only the user's.
+        sleep(&mut m, 70 * MIN, 90 * MIN);
+        assert!(
+            !m.update(Action::TalkWake.sent_by(Origin::Socket)).iter().any(|e| matches!(e, Effect::AgentSend { .. }))
+        );
+        let sent = m.update(Action::TalkWake);
+        assert!(sent.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == one)), "{sent:?}");
+        assert_eq!(group(&m), Some(Group::Running));
+        assert!(!m.update(Action::TalkWake).iter().any(|e| matches!(e, Effect::AgentSend { .. })), "awake already");
+        // Its process ends asleep.
+        sleep(&mut m, 71 * MIN, 90 * MIN);
+        events(&mut m, &one, vec![Event::Exited { code: Some(1), signal: None, details: false }]);
+        assert_ne!(group(&m), Some(Group::Sleeping));
+        let lost = m
+            .chat(&one)
+            .is_some_and(|c| c.transcript.items().any(|i| i.entry == Entry::Notice(Notice::NoWake { ended: true })));
+        assert!(lost);
     }
 
     /// The chip, and a remote device's list, of an agent waiting on a background task: working, not
@@ -4848,6 +5059,7 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
+            moves: false,
             os: atlas.os,
             arch: atlas.arch,
             runners: atlas.runners,
