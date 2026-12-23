@@ -107,7 +107,7 @@ impl Model {
             Pulse::Error if t.live => (Presence::Waiting, Some(WaitsFor::Turn)),
             Pulse::Ended | Pulse::Error => (Presence::Ended, None),
         };
-        let subs = t.sub_agents();
+        let subs = t.sub_agents(self.now);
         // Its sub-agents' calls are their own: with any, it goes by its own alone, as the city's icon.
         let (station, file) = if subs.is_empty() {
             (t.calling_station(), t.file_at())

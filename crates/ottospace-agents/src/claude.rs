@@ -281,8 +281,16 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        let starts =
-            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        // A wake fired ({state, wakeup_source, scheduled_for}) starts one too, seconds before its first
+        // output, or the agent would look idle between.
+        let fired = record["wakeup_source"]
+            .as_str()
+            .filter(|_| kind == Some("command_lifecycle") && record["state"] == "started");
+        if let Some(source) = fired {
+            emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) });
+        }
+        let starts = (fired.is_some() || matches!(kind, Some("stream_event" | "assistant")))
+            && !std::mem::replace(&mut self.announced, true);
         if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
@@ -439,20 +447,8 @@ impl Claude {
                     emit.push(Event::Windows { windows, whole: false });
                 }
             }
-            // A wake fired: {state, wakeup_source, scheduled_for}. Its turn starts here, seconds
-            // before its first output, or the agent would look idle between. Every other command's
-            // start and end is said by its turn.
-            Some("command_lifecycle") => match record["wakeup_source"].as_str() {
-                Some(source) if record["state"] == "started" => {
-                    emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) });
-                    if !std::mem::replace(&mut self.announced, true) {
-                        self.pending = self.pending.max(1);
-                        self.after_steer = false;
-                        emit.push(Event::TurnStarted);
-                    }
-                }
-                _ => {}
-            },
+            // A wake's is read above; every other command's start and end is said by its turn.
+            Some("command_lifecycle") => {}
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {

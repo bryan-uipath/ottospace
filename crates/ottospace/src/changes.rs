@@ -61,9 +61,17 @@ fn status(root: &str, roots: &[String]) -> Option<Vec<Local>> {
     let top = crate::explorer_pane::listed_top(root, roots)?;
     let mut ask = crate::child::git_read(&top);
     ask.env("GIT_NO_LAZY_FETCH", "1");
-    ask.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    ask.args(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
     let said = crate::child::run(ask, STATUS_TIME, STATUS_BYTES).ok()?;
-    (said.ok && (said.out.len() as u64) < STATUS_BYTES).then(|| parse_status(&said.out))
+    (said.ok && (said.out.len() as u64) < STATUS_BYTES).then(|| {
+        let mut files = parse_status(&said.out);
+        // Git has no id of a file as saved: its time and size.
+        for file in files.iter_mut().filter(|file| file.area != Area::Staged) {
+            let meta = std::fs::symlink_metadata(top.join(&file.path)).ok();
+            file.seen += &format!(" {:?}", meta.and_then(crate::repos::stamp));
+        }
+        files
+    })
 }
 
 impl Workspace {
@@ -144,7 +152,7 @@ impl Workspace {
                 children.push(self.virtual_row(Some(at), Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
                     let change = &files[at];
                     let ((area, path), status) = change;
-                    let read = this.model.changes_bar.read.contains(&change.0);
+                    let done = this.model.changes_done(&change.0);
                     let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
                     let lines = count.as_ref().filter(|_| *area == Area::Branch).map(|(add, del)| {
                         let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
@@ -152,7 +160,12 @@ impl Workspace {
                         let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
                         div().flex_none().flex().gap_1().children(add).children(del)
                     });
-                    let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
+                    let tick = crate::review_pane::done_box(("change-done", at), done).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.dispatch(Action::ChangesDone { row: at }, this.input, window, cx);
+                        },
+                    ));
                     // A rename's hover names the file it was renamed from.
                     let from = (*status == Status::Renamed)
                         .then(|| this.model.changes_from(&change.0))
@@ -161,7 +174,7 @@ impl Workspace {
                     sidebar_row(("change", at), this.model.list == Some(at))
                         .gap_1()
                         .pl(px(indent(depth)))
-                        .when(read, |row| row.opacity(0.55))
+                        .when(done, |row| row.opacity(0.55))
                         // The icon in the change's colour, as the city's changes layer; a removed file struck out.
                         .child(icon(file, false).text_color(rgb(tint(*area, *status))))
                         .child(
@@ -170,7 +183,7 @@ impl Workspace {
                                 .when(*status == Status::Removed, |name| name.line_through()),
                         )
                         .children(lines)
-                        .children(tick)
+                        .child(tick)
                         .when_some(from, |row, from| {
                             row.tooltip(move |window, cx| {
                                 let tip = format!("Renamed from {}", fit_path(&from, window));

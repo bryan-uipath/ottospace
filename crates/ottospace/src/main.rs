@@ -1237,6 +1237,8 @@ struct Workspace {
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
     diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
+    /// Lines to be at the top of their views once their new rows are taken.
+    lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -2156,6 +2158,7 @@ impl Workspace {
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
+                        this.tell_disk(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
@@ -2308,6 +2311,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -3324,14 +3328,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }
@@ -3446,6 +3450,7 @@ impl Workspace {
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
@@ -7983,6 +7988,18 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Space on a changed file: done, or not.
+        if key.key == "space"
+            && !event.is_held
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && self.model.sidebar() == Some(Section::Changes)
+            && self.model.rail_focus.is_none()
+            && let Some(row) = self.model.list
+        {
+            self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
+            return cx.notify();
+        }
         // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
         let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
         if let Some(key) = vim
@@ -8904,8 +8921,14 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, taken, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // What a call's member is told of its worktree, or its call why it has none.
+            let why = result.as_ref().err().cloned();
+            if why.is_some() || !left.is_empty() {
+                let said = Action::CallWorktree { asked: asked.clone(), left, why };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
                 // A bug report's repository need not be listed (`developer.ottospace_repo`): made
@@ -10314,6 +10337,23 @@ impl Workspace {
                     drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
                 }))
         });
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
+        let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
+            div()
+                .id(("folds", id))
+                .flex_none()
+                .relative()
+                .cursor_pointer()
+                .text_color(rgb(theme::MUTED))
+                .hover(|s| s.text_color(rgb(theme::TEXT)))
+                .child(word)
+                .child(self.controls.mark(format!("diff-folds:{id}")))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::DiffFold { pane: id, at: None }, this.input, window, cx))
+                }))
+        });
         // After a copy from it or a paste into it: "Copied 3 lines" in the header, and one pulse.
         let now = now_ms();
         let clip = self.model.clip.as_ref().filter(|clip| clip.pane == Some(id) && clip.shows(now));
@@ -10439,6 +10479,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(folds)
                     .children(edit)
                     .children(strip)
                     // ⋯: keep this pane as a slot, or edit the slot it is.

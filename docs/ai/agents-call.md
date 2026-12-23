@@ -1,7 +1,8 @@
 # A call: several agents on one task
 
 Step 12 of [agents.md](agents.md). Decided with the owner on 2026-12-22 (task 467), from two independent
-designs. Built: the member, kept apart. The rest is planned, in the order at the end.
+designs. Built: the member, kept apart, and the apart round's rules (`call`, `model/rounds.rs`), which
+nothing starts yet. The rest is planned, in the order at the end.
 
 `@bob @alice why is login slow? fix it` calls two agents; the agent in the picker is the mediator.
 
@@ -63,6 +64,17 @@ place of its own, so it is kept apart: `Tasks::members`, beside `Tasks::list`, i
 - Caps: 3 posts a turn; 20 minutes apart and 10 a cross-talk turn (to tune), paused while a card waits; 4 members.
   At a cap the member is interrupted and what it posted counts. No token cap: it would cut an edit in two.
 - In a running conversation the task's agent saves a handoff first, and members start from it.
+
+How it is built: the task's `board` (`call::Call`) says who is in the call and where it is: filed, apart, closing
+(members stop, their clean worktrees go), answer, over, or paused by a quit. `settle_rounds` moves it on after every
+step, from the members' transcripts alone; there is no action for it, so no client can. Until the members are
+through, `agent_start` starts no mediator. A member is always drawn from its agent's events, whatever
+`conversation_view` says: a terminal's turn end is not seen. In a task of no listed repository no member gets a
+worktree, so the mediator does it alone and says so.
+
+A turn that failed or was stopped is no post. No worktree is asked to go under an agent not gone yet, nor one
+switched from its own branch; ignored files go with a clean one, and members are told so. A member's memory is as
+the call began, so another's note does not reach it.
 
 ## The board
 

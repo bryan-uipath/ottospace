@@ -11,13 +11,14 @@ use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
+use crate::insets::Insets;
 use crate::marks::MarkInput;
 use crate::pr_threads::Lines;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::clean;
 use crate::viewer::Viewer;
-use crate::vim::{self, Press};
+use crate::vim::{self, Motion, Press};
 
 /// Why a client may not send, discard or bring back the user's comments.
 pub const USERS_ALONE: &str = "only the user sends or discards review comments";
@@ -350,7 +351,18 @@ impl Model {
             }
             (_, Some([anchor, cursor])) => match view.pending.press(key) {
                 Press::Move { motion, count } => {
-                    let cursor = vim::moved(motion, count, cursor, last, view.page);
+                    // Folded lines are stepped over as the one row they show as; a line named is the file's.
+                    let folds = Insets::default().folding(view.insets.folds().to_vec());
+                    let to = match (motion, count) {
+                        (Motion::Top | Motion::Bottom, _) => vim::moved(motion, count, cursor, last, view.page),
+                        _ => {
+                            let [at, end] = [cursor, last].map(|row| folds.shown(row));
+                            folds.row(vim::moved(motion, count, at, end, view.page))
+                        }
+                    };
+                    // On those that end the file, all of them.
+                    let ends = folds.fold_of(to).is_some_and(|[_, end]| end == last && to > cursor);
+                    let cursor = if ends { last } else { to };
                     (view.select, view.change) = (Some([anchor, cursor]), None);
                     // The cursor stays on show.
                     if let Some(top) = view.follow(cursor, [0, 0]) {
@@ -908,7 +920,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         (m, pane)
@@ -1032,7 +1044,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "9f3a61c2d4e5b708".into() });
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         keys(&mut m, &["V", "c"]);
         write(&mut m, "kept");
@@ -1166,11 +1178,11 @@ mod tests {
         assert_eq!(now, [([5, 6], false), ([9, 9], true)]);
         keys(&mut m, &["]", "n", "]", "n"]);
         assert_eq!(m.focused_thread(pane).map(|c| c.id), Some(ids[1]), "an outdated one is a step");
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         let effects = m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         assert!(effects.contains(&Effect::CommentsAnchor { pane }), "read again: found again");
         // A file now shorter: at its end.
-        let read = Read::Diff { rows: 6, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 6, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         let moved = vec![Anchored { id: ids[1], rows: None, lines: None, on: None }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
@@ -1197,7 +1209,7 @@ mod tests {
         let mut m = crate::model::chat::tests::two_live();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         comment(&mut m, pane, [1, 1], "one");
         comment(&mut m, pane, [5, 5], "two");
@@ -1239,7 +1251,7 @@ mod tests {
         let mut m = crate::model::chat::tests::two_live();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         comment(&mut m, pane, [1, 1], "why?");
         let Some(task) = m.space().task() else { panic!("a task's space") };

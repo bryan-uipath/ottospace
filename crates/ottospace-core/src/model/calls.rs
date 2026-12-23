@@ -12,22 +12,34 @@ impl Model {
         self.tasks.members.iter().filter(move |task| task.member_of == Some(host) && !task.dismissed)
     }
 
-    /// The task's own agent runs, or a member's.
-    pub(crate) fn call_runs(&self, id: TaskId) -> bool {
-        self.agent_runs(&Subject::Task(id)) || self.call(id).any(|task| self.agent_runs(&Subject::Task(task.id)))
+    /// Its members have the task (`call::Phase::waits`), an agent of theirs up or not yet.
+    pub(super) fn call_waits(&self, id: TaskId) -> bool {
+        self.call_phase(id).is_some_and(crate::call::Phase::waits)
     }
 
-    /// A member's agent works: one asleep until its own wake does not.
+    /// The task's own agent runs, or a member's.
+    pub(crate) fn call_runs(&self, id: TaskId) -> bool {
+        self.call_waits(id)
+            || self.agent_runs(&Subject::Task(id))
+            || self.call(id).any(|task| self.agent_runs(&Subject::Task(task.id)))
+    }
+
+    /// A member's agent works (one asleep until its own wake does not), or the call goes on without
+    /// the task's own.
     pub(super) fn call_works(&self, id: TaskId) -> bool {
         let sleeps = |id| self.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.sleeps_long().is_some());
-        self.call(id).any(|task| task.state == State::Running && !sleeps(task.id))
+        self.call_waits(id) || self.call(id).any(|task| task.state == State::Running && !sleeps(task.id))
     }
 
     /// The agents of the task and its members stop, as its Stop, Done or dismissal says.
     pub(super) fn stop_call(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let ids: Vec<TaskId> = std::iter::once(id).chain(self.call(id).map(|task| task.id)).collect();
-        for id in ids {
-            self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        // Its own first: a call at work stops its members with it, once.
+        for task in ids {
+            if task != id && self.is_ending(&Subject::Task(task)) {
+                continue;
+            }
+            self.act(Action::TaskStop { id: Subject::Task(task) }, effects);
         }
     }
 
@@ -64,10 +76,11 @@ impl Model {
     /// After every step, once `Task::asks` is settled: each task's `Task::call`. A routine's run
     /// whose call is over has its verdict read, as `settle_verdicts` does with no call.
     pub(super) fn settle_calls(&mut self, effects: &mut Vec<Effect>) {
-        let calls: Vec<Option<State>> = match self.tasks.members.is_empty() {
-            true => Vec::new(),
-            false => self.tasks.list.iter().map(|task| self.call_state(task)).collect(),
-        };
+        let calls: Vec<Option<State>> =
+            match self.tasks.members.is_empty() && self.tasks.list.iter().all(|task| task.board.is_none()) {
+                true => Vec::new(),
+                false => self.tasks.list.iter().map(|task| self.call_state(task)).collect(),
+            };
         let mut over = Vec::new();
         for (at, task) in self.tasks.list.iter_mut().enumerate() {
             let was = std::mem::replace(&mut task.call, calls.get(at).copied().flatten());
