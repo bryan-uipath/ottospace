@@ -77,7 +77,7 @@ mod tests {
             assign: Assign::default(),
         };
         m.update(add.sent_by(Origin::Socket));
-        let usage = Usage { cpu: Some(23), gpu: None, memory: Some(61), disk: Some((412, 994)) };
+        let usage = Usage { cpu: Some(23), memory: Some(61), disk: Some((412, 994)), ..Usage::default() };
         let json = serde_json::to_value(m.remote_status(&usage)).unwrap();
         assert_eq!(
             json,

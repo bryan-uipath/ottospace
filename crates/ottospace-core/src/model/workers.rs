@@ -208,7 +208,11 @@ impl Model {
                     Said::Vitals(vitals) => {
                         let disk =
                             vitals.disk.filter(|(_, total)| *total > 0).map(|(free, total)| (free.min(total), total));
-                        w.vitals = Some(workers::Vitals { disk, ..vitals });
+                        // Memory likewise: never more used than there is.
+                        let ram =
+                            vitals.ram.filter(|(_, total)| *total > 0).map(|(used, total)| (used.min(total), total));
+                        let cores = vitals.cores.iter().take(crate::load::MAX_CORES).map(|c| *c.min(&100)).collect();
+                        w.vitals = Some(workers::Vitals { disk, ram, cores, ..vitals });
                     }
                 }
             }
@@ -365,6 +369,7 @@ impl Model {
         let disk = |d: Option<(u64, u64)>| {
             d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
         };
+        let ram = |(used, total): (u64, u64)| workers::Ram { used, total };
         let runs_here = |t: &&crate::tasks::Task| t.machine.is_none() && self.agent_runs(&Subject::Task(t.id));
         let mine: Vec<ListedTask> =
             self.tasks.list.iter().filter(|t| t.undone()).filter(runs_here).map(listed).collect();
@@ -379,7 +384,9 @@ impl Model {
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
+            cores: Some(here.cores.len()).filter(|n| *n > 0),
             memory: here.memory,
+            ram: here.ram.map(ram),
             disk: disk(here.disk),
             lease_left: None,
         };
@@ -387,7 +394,7 @@ impl Model {
         let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
         let worker = |(at, w): (usize, &Worker)| {
             // Its load while up only: the last reading is stale once its link is lost.
-            let up = w.vitals.filter(|_| w.link == Link::Up);
+            let up = w.vitals.as_ref().filter(|_| w.link == Link::Up);
             let started = self.worker_tasks(w.id).into_iter().filter(running);
             Listed {
                 id: Some(at + 1),
@@ -400,7 +407,9 @@ impl Model {
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
+                cores: up.map(|v| v.cores.len()).filter(|n| *n > 0),
                 memory: up.map(|v| v.memory),
+                ram: up.and_then(|v| v.ram).map(ram),
                 disk: disk(up.and_then(|v| v.disk)),
                 lease_left: w.lease_left(now),
             }
@@ -519,7 +528,7 @@ impl Model {
         // A call's members too: what they do there would be lost.
         let tasks: Vec<_> = self.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).collect();
         let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
-        tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
+        tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.as_ref().is_some_and(|v| v.jobs > 0) || runs()))
     }
 
     fn ask_signed(&mut self, host: HostId, effects: &mut Vec<Effect>) {
@@ -759,7 +768,16 @@ mod tests {
     #[test]
     fn machines_lists_this_mac_then_each_worker_with_its_load_and_tasks() {
         let mut m = paired();
-        let vitals = Vitals { cpu: 12, memory: 50, disk: Some((40, 100)), on_battery: false, jobs: 1, at: 5 };
+        let vitals = Vitals {
+            cpu: 12,
+            cores: vec![4, 255],
+            memory: 50,
+            ram: Some((9, 8)),
+            disk: Some((40, 100)),
+            on_battery: false,
+            jobs: 1,
+            at: 5,
+        };
         m.update(
             Action::WorkerSaid { worker: WorkerId(9), said: Said::Vitals(vitals) }.sent_by(Origin::Worker(WorkerId(9))),
         );
@@ -776,7 +794,14 @@ mod tests {
         m.update(Action::TaskJob { task: refused, job: kept(crate::workers::JobState::Gone) }.sent_by(Origin::System));
         // A worker's arch is its own text: a sentence or an address is not passed on.
         m.workers[0].arch = "10.0.0.7".into();
-        let here = crate::status_bar::Usage { cpu: Some(3), gpu: None, memory: Some(70), disk: Some((9, 10)) };
+        let here = crate::status_bar::Usage {
+            cpu: Some(3),
+            cores: vec![3; 10],
+            memory: Some(70),
+            ram: Some((7, 10)),
+            disk: Some((9, 10)),
+            ..Default::default()
+        };
         let listed = m.machines_listed(6, &here).expect("the flag is on");
         let json = serde_json::to_value(&listed).unwrap_or_default();
         let mac = &json[0];
@@ -808,6 +833,10 @@ mod tests {
             (&atlas["cpu"], &atlas["memory"], &atlas["disk"]),
             (&serde_json::json!(12), &serde_json::json!(50), &serde_json::json!({"free": 40, "total": 100}))
         );
+        let (ten, two) = (serde_json::json!(10), serde_json::json!(2));
+        assert_eq!((&mac["cores"], &mac["ram"]), (&ten, &serde_json::json!({"used": 7, "total": 10})));
+        assert_eq!((&atlas["cores"], &atlas["ram"]), (&two, &serde_json::json!({"used": 8, "total": 8})), "held to it");
+        assert_eq!(m.workers[0].vitals.as_ref().map(|v| v.cores.clone()), Some(vec![4, 100]));
         // Lost with a job running: no load, a lease.
         m.workers[0].offline_limit = 60_000;
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
@@ -1099,17 +1128,18 @@ mod tests {
             );
         }
         assert_eq!(m.workers.len(), 1, "a name no `%` tag can name");
-        let vitals = Vitals { cpu: 12, memory: 50, disk: None, on_battery: true, jobs: 1, at: 5 };
+        let vitals =
+            Vitals { cpu: 12, cores: Vec::new(), memory: 50, ram: None, disk: None, on_battery: true, jobs: 1, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
-        m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+        m.update(said(Said::Vitals(vitals.clone())).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!(m.workers[0].state(5), State::Busy);
         // A disk of no size is none said; more free than its size, its size.
-        let disk = |m: &Model| m.workers[0].vitals.and_then(|v| v.disk);
+        let disk = |m: &Model| m.workers[0].vitals.as_ref().and_then(|v| v.disk);
         for (said_disk, kept) in
             [(Some((0, 0)), None), (Some((u64::MAX, 7)), Some((7, 7))), (Some((3, 9)), Some((3, 9)))]
         {
-            let vitals = Vitals { disk: said_disk, ..vitals };
-            m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+            let vitals = Vitals { disk: said_disk, ..vitals.clone() };
+            m.update(said(Said::Vitals(vitals.clone())).sent_by(Origin::Worker(WorkerId(9))));
             assert_eq!(disk(&m), kept, "{said_disk:?}");
         }
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
@@ -1286,7 +1316,8 @@ mod tests {
         shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
         assert_eq!((m.workers.len(), m.hosts.connecting.clone()), (1, None));
         // Busy: setting it up again would end its task.
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
         m.workers[0].vitals = Some(busy);
         user(&mut m, ask("up"));
         assert_eq!(m.hosts.asked, None);
@@ -1388,7 +1419,8 @@ mod tests {
         shell(&mut m, said(&[here.clone()]));
         // Its worker in use, it stays: by its last word, the link up or lost until the lease ends; by a job
         // sent; under another provider's name.
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
         m.workers.push(Worker { host: Some(id.clone()), vitals: Some(busy), offline_limit: 50, ..atlas() });
         m.now = 100;
         let may = |m: &Model| m.host_may(&delete);
@@ -1604,8 +1636,10 @@ mod tests {
 
     #[test]
     fn a_lost_workers_lease_counts_down_only_with_jobs_and_a_limit() {
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
-        let w = Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy), offline_limit: 60_000, ..atlas() };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let w =
+            Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy.clone()), offline_limit: 60_000, ..atlas() };
         assert_eq!(w.lease_left(31_000), Some(30_000));
         assert_eq!(w.lease_left(90_000), Some(0), "past it: stopped");
         assert_eq!(Worker { offline_limit: 0, ..w.clone() }.lease_left(2_000), None, "no limit said");
@@ -1797,7 +1831,8 @@ mod tests {
     #[test]
     fn a_reconnect_drops_old_vitals_and_bad_aliases() {
         let mut m = paired();
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 2, at: 5 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 2, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
@@ -1810,7 +1845,7 @@ mod tests {
             offline_limit: 0,
         };
         m.update(said(hello));
-        assert_eq!((m.workers[0].vitals, m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
+        assert_eq!((m.workers[0].vitals.clone(), m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
         assert_eq!(m.workers[0].folders, 4, "each listed: a folder shared, if not taggable");
         assert_eq!(m.workers[0].state(6), State::Online);
     }
