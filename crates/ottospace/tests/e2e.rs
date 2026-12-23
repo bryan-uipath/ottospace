@@ -2165,8 +2165,8 @@ fn cmd_shift_o_opens_the_explorer_below() {
 }
 
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
-/// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
-/// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
+/// in the viewer beside, which takes the keyboard: the whole file, its two changes marked; `]c` and
+/// `[c` step between them, past the last naming no file (it is the only one). D on an unchanged file opens nothing. The state has
 /// the rows and hunks, never a line. The diff's Edit opens its after
 /// beside it to type into, which draws no Edit.
 #[test]
@@ -2181,8 +2181,8 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     std::fs::write(app.join("README.md"), "# Made up\n").unwrap();
     git(&app, &["add", "."]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
-    // Two changes far apart: two hunks, the unchanged lines between them folded; the first one
-    // taller than the pane, so the second is below it.
+    // Two changes far apart, the unchanged lines between them shown; the first one taller than the
+    // pane, so the second is below it.
     let mut changed = lines.clone();
     for line in &mut changed[2..32] {
         *line = format!("{line} SECRET-ONE");
@@ -2233,17 +2233,18 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert_eq!((&view["diff"], &state["state"]["focused"]), (&json!(true), &json!(id)), "{view}");
     assert_eq!((&view["read"]["added"], &view["read"]["removed"]), (&json!(31), &json!(31)), "{view}");
     let hunks: Vec<u64> = view["read"]["hunks"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
-    assert_eq!((hunks.len(), hunks[0]), (2, 0), "{view}");
+    assert_eq!(hunks, [2, 79], "each change's first row, the whole file shown: {view}");
+    assert_eq!(view["read"]["rows"], 91, "{view}");
     assert_eq!(state["viewers"][id.to_string()]["hunks"], 2);
     assert!(!state.to_string().contains("SECRET"), "no line of the diff in the state");
     assert_ne!(explorer_id, id);
-    // ]c: the second hunk at the top (or as far as the view goes); [c: back to the first.
+    // ]c: the second change, 3 rows below the top (or as far as the view goes); [c: back to the first.
     let top = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["viewers"][id.to_string()]["top"].as_u64();
     let most = otto
         .wait_for("laid out", |o| o.call(json!({"cmd": "state"}))["state"]["viewers"][id.to_string()]["most"].as_u64());
     assert!(most > 0, "the diff is taller than the pane: {most}");
     otto.user_key("] c");
-    assert_eq!(top(&otto), Some(hunks[1].min(most)));
+    assert_eq!(top(&otto), Some((hunks[1] - 3).min(most)));
     assert!(top(&otto) > Some(0));
     otto.user_key("[ c");
     assert_eq!(top(&otto), Some(0));
@@ -3466,6 +3467,52 @@ fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A deferred task's chips, at its conversation's foot: the user picks its agent and its repository,
+/// kept on the task; a client's click opens no menu.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_deferred_tasks_agent_and_repository_are_picked_at_its_foot() {
+    let home = user_folder("deferred", "{}\n");
+    deferred_picks(&Otto::launch_with("deferred", &[("OTTOSPACE_HOME", home.to_str().unwrap())]));
+}
+
+/// The same on the conversation's page, which draws the chips and their menu.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_picks_a_deferred_tasks_agent_and_repository() {
+    let home = user_folder("deferred-page", "{}\n");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let otto = Otto::launch_with("deferred-page", &env);
+    deferred_picks(&otto);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"], true, "drawn by the page");
+}
+
+fn deferred_picks(otto: &Otto) {
+    let root = support::temp(&format!("ottospace-e2e-deferred-repos-{}", std::process::id()));
+    for name in ["app", "web"] {
+        fake_repo(&root.join(name));
+        otto.call(json!({"cmd": "repo_add", "path": root.canonicalize().unwrap().join(name)}));
+    }
+    otto.call(json!({"cmd": "task_new", "line": "tidy the helpers >app @claude"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let chip = |name: &str| at(otto.wait_for("the chip drawn", |o| o.control_opt(name)), 0.5, 0.5);
+    otto.click(chip("talk:start-agent"), 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client opens no menu");
+    let pick = |name: &str, label: &str| {
+        let open = otto.user_click(chip(name));
+        let items = open["row_menu"]["items"].as_array().unwrap_or_else(|| panic!("no menu: {open}")).clone();
+        let row = items.iter().position(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {items:?}"));
+        otto.user_click(chip(&format!("row-menu:{row}")))
+    };
+    pick("talk:start-agent", "codex");
+    let reply = pick("talk:start-repo", "web");
+    let task = &reply["state"]["tasks"]["list"][0];
+    let repo = task["repo"].as_str().unwrap_or_default();
+    assert!(task["agent"] == "codex" && repo.ends_with("/web"), "{task}");
+    assert!(task["session"].is_null() && otto.control_opt("talk:talk-start").is_some(), "nothing started");
 }
 
 /// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
@@ -16695,6 +16742,44 @@ fn streamed_turn(steps: usize, pause: f64) -> String {
     turn.join("\n")
 }
 
+/// A turn over while a background task it started runs does not look at rest: the page says it
+/// waits, as its row does, never the task's words in the state. Once it ends: how long ago it spoke.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_over_with_a_background_task_running_says_it_waits() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let turn = [
+        format!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default",{S}}}"#),
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_use","id":"toolu_k","name":"Bash","input":{{"command":"made-up","run_in_background":true}}}}]}}}}"#
+        ),
+        format!(
+            r#"{{"type":"system","subtype":"task_started","task_id":"k","tool_use_id":"toolu_k","description":"Zebra run","task_type":"local_bash",{S}}}"#
+        ),
+        format!(
+            r#"{{"type":"user","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_k","content":"ok","is_error":false}}]}}}}"#
+        ),
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"text","text":"It runs."}}]}}}}"#
+        ),
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,{S}}}"#),
+        r#"{"_sleep":10}"#.to_string(),
+        format!(
+            r#"{{"type":"system","subtype":"task_notification","task_id":"k","tool_use_id":"toolu_k","status":"completed","summary":"done",{S}}}"#
+        ),
+    ];
+    let (otto, root, _) = web_started("page-waits", true, &[("turn1.jsonl", turn.join("\n"))], "", &[]);
+    let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+    let waits = otto.wait_for("the wait", |o| Some(rows(o)).filter(|r| r["waiting"] == true));
+    assert_eq!((&waits["working"], &waits["said"]), (&json!(false), &json!(false)), "{waits}");
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(state.contains("waiting on a background task"), "its row says so");
+    assert!(!state.contains("Zebra"), "the task's words are not in the state");
+    otto.wait_for("the task's end", |o| Some(rows(o)).filter(|r| r["waiting"] == false && r["said"] == true));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page sticks to the bottom while a turn streams and it is there: each new call's row is drawn
 /// whole over the composer. Scrolled up by the user's wheel, what shows stays put as rows come; back
 /// at the bottom, it sticks again. After, a group or a row the user opens stays where it was: its
@@ -27851,9 +27936,9 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
         otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
     let mut all: Vec<_> = all.as_array().unwrap().clone();
     all.sort_by_key(|t| t["rows"][0].as_u64());
-    // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
+    // Rows: a line each, the whole file; the removed line 4 before the added one.
     let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
-    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = [([3, 3], 1, false), ([9, 9], 1, true), ([9, 9], 1, true), ([13, 14], 2, false)];
     let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
     assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
     let state = otto.wait_for("two insets", |o| {
@@ -32599,7 +32684,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let centre = (icon[0] + icon[2] / 2., icon[1] + icon[3] / 2.);
     let beam = numbers(&hovered["beam"]);
     let x = beam[0] + (centre.1 - beam[1]) / (beam[3] - beam[1]) * (beam[2] - beam[0]);
-    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.06).max(32.) + 1.);
+    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.06).max(56.) + 1.);
     assert!((centre.0 - x).abs() < 2. && centre.1 < top[1], "{icon:?} on {beam:?} over {top:?}");
     let glides = || otto.call(json!({"cmd": "state"}))["counts"]["city_agent_frames"].as_u64().unwrap();
     let still = glides();
@@ -34233,13 +34318,18 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
+        Self::with(name, fixtures, json!({"workers": true}))
+    }
+
+    fn with(name: &str, fixtures: &[(&str, Vec<String>)], features: Value) -> Self {
         use std::process::Stdio;
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // This Mac's `app` too: Run here runs there, never in the home folder.
         let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
         fake_repo(&app);
         let app = app.canonicalize().unwrap();
-        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
+        let settings =
+            json!({"features": features, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
         // A saved agent, and two skills: a page, and one with more files.
         let skills = home.join("made-up/.claude/skills");
@@ -34438,6 +34528,25 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// A worker's conversation says its own account's usage limits in the status bar, the machine's name
+/// first, read over the link with no turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
+    let usage = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "{ID}", "response": {
+        "rate_limits_available": true, "rate_limits": {"five_hour": {"utilization": 43}, "seven_day": {"utilization": 5}}}}});
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let fixtures = [("turn1.jsonl", turn), ("usage.jsonl", vec![usage.to_string()])];
+    let rig = Rig::with("machines-limits", &fixtures, json!({"workers": true, "usage_limits": true}));
+    let task = rig.file("s a y space h i space % a t l a s space > a p p");
+    assert!(task["machine"].is_u64(), "{task}");
+    let limits = rig.otto().wait_for("its limits", |o| {
+        Some(o.drawn()["status_bar"]["limits"].clone()).filter(|l| l["text"] == "5h 43% · wk 5%")
+    });
+    assert_eq!((&limits["machine"], &limits["bars"]), (&json!("atlas"), &json!(true)), "{limits}");
+    assert_eq!(rig.stdin().matches("get_usage").count(), 1, "once, not each tick");
 }
 
 /// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker

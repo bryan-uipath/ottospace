@@ -306,9 +306,9 @@ pub struct Settings {
     /// Highlight Git history in the city with a minimum count, e.g. {"hotspots": 10} or {"fixes": 3}.
     #[serde(default)]
     pub city_layer: Option<crate::strata::Layer>,
-    /// Use an indigo city with cyan and pink grid lighting. Off by default.
+    /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
-    pub city_synthwave: bool,
+    pub city_synthwave: Option<bool>,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -1927,10 +1927,16 @@ mod tests {
     }
 
     #[test]
-    fn synthwave_is_opt_in() {
-        assert!(!Settings::read("{}").0.city_synthwave);
-        let (settings, errors) = Settings::read(r#"{"city_synthwave":true}"#);
-        assert!(settings.city_synthwave && errors.is_empty());
+    fn synthwave_is_on_unless_turned_off() {
+        for (text, on) in [
+            ("{}", true),
+            (r#"{"city_synthwave":null}"#, true),
+            (r#"{"city_synthwave":true}"#, true),
+            (r#"{"city_synthwave":false}"#, false),
+        ] {
+            let (settings, errors) = Settings::read(text);
+            assert!(settings.city_synthwave.unwrap_or(true) == on && errors.is_empty(), "{text}");
+        }
     }
 
     /// `agent_colors` names a palette colour per agent; one wrong is said.

@@ -14,6 +14,7 @@ use gpui::{
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
+use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
@@ -625,6 +626,10 @@ impl Workspace {
                 }
                 return true;
             }
+            ("talk", _, Some(id)) if let Some(pick) = StartPick::ALL.into_iter().find(|p| p.control() == name) => {
+                self.open_row_menu(MenuOf::Start(id, pick), true, window, cx);
+                return true;
+            }
             ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -945,6 +950,12 @@ impl Workspace {
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
     pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        // Not started: what its start uses, each chip opening its menu.
+        if let Some(id) = subject.task()
+            && let Some(chips) = self.start_chip_row(id, cx)
+        {
+            return Some(chips.children(self.effort_button(subject, cx)));
+        }
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -1017,6 +1028,33 @@ impl Workspace {
                 }))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
         )
+    }
+
+    /// The chips of a task not started (`Model::start_picks`).
+    fn start_chip_row(&self, id: TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let picks = self.model.start_picks(id);
+        let open = self.model.row_menu_of();
+        let chips = picks.iter().map(|(pick, label)| {
+            let (pick, of) = (*pick, MenuOf::Start(id, *pick));
+            div()
+                .id(pick.control())
+                .min_w_0()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(theme::BORDER_STRONG))
+                .cursor_pointer()
+                .when(open == Some(&of), |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(div().truncate().child(format!("{label} ▾")))
+                .child(self.controls.mark(format!("talk:{}", pick.control())))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(pick.tip().into()))))
+        });
+        let row = div().flex_none().px_3().pb_1().w_full().flex().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        (!picks.is_empty()).then(|| row.children(chips))
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved

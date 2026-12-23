@@ -317,7 +317,8 @@ impl Workspace {
                 let bars = limit_bars(shown, form);
                 let track = if form == LimitsForm::Bars { LIMIT_TRACK + 6. } else { 0. };
                 let each = |bar: &&Bar| width(window, &bar.name) + 6. + track + width(window, &limit_figure(bar));
-                bars.iter().map(each).sum::<f32>() + bars.len() as f32 * GAP
+                let machine = limits_machine(shown, form).map_or(0., |name| width(window, name) + GAP);
+                machine + bars.iter().map(each).sum::<f32>() + bars.len() as f32 * GAP
             })
         };
         let widths = Widths {
@@ -417,6 +418,10 @@ impl Workspace {
             .items_center()
             .gap(px(GAP))
             .when(shown.stale, |segment| segment.opacity(0.5))
+            .children(
+                limits_machine(shown, form)
+                    .map(|name| div().flex_none().text_color(rgb(theme::TEXT)).child(name.to_string())),
+            )
             .children(bars)
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .child(mark(&self.marks, Mark::StatusLimits))
@@ -691,6 +696,7 @@ impl Workspace {
             })),
             "limits": self.model.limits_shown(now_ms()).filter(|_| test).map(|shown| serde_json::json!({
                 "text": limit_bars(&shown, fit.limits).iter().map(|b| format!("{} {}", b.name, limit_figure(b))).collect::<Vec<_>>().join(" · "),
+                "machine": limits_machine(&shown, fit.limits),
                 "bars": fit.limits == LimitsForm::Bars,
                 "stale": shown.stale,
                 "rect": drawn(Mark::StatusLimits),
@@ -728,6 +734,11 @@ fn limit_bars(shown: &Shown, form: LimitsForm) -> Vec<&Bar> {
     }
 }
 
+/// The worker's name before its bars; a narrow bar leaves it to the hover.
+fn limits_machine(shown: &Shown, form: LimitsForm) -> Option<&str> {
+    shown.machine.as_deref().filter(|_| form != LimitsForm::Fuller)
+}
+
 /// `38%`; from amber on, when it starts again too: `92% · 1:30 PM`.
 fn limit_figure(bar: &Bar) -> String {
     match bar.resets.filter(|_| bar.level() != Level::Calm) {
@@ -751,8 +762,10 @@ fn limits_tip(shown: &Shown) -> String {
         }
     };
     let read = shown.at.map(|at| format!("Read {}", ago(at, now_ms())));
-    let head = format!("{}'s usage limits", shown.runner);
-    [head].into_iter().chain(shown.bars.iter().map(line)).chain(read).collect::<Vec<_>>().join("\n")
+    let on = shown.machine.as_ref().map_or(String::new(), |name| format!(" on {name}"));
+    let head = format!("{}'s usage limits{on}", shown.runner);
+    let older = shown.older.then(|| "Its worker is an older version: update it to read them".to_string());
+    [head].into_iter().chain(older).chain(shown.bars.iter().map(line)).chain(read).collect::<Vec<_>>().join("\n")
 }
 
 /// A core's dot and the gap after it, in points.

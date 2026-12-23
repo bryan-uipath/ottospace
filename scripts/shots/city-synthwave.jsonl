@@ -1,4 +1,3 @@
-{"write":"home/settings.json","text":"{\"city_synthwave\":true}"}
 {"tree":"repos/app","files":400}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
@@ -25,3 +24,6 @@
 {"until":"city.places","is":6}
 {"settle":1400}
 {"shot":"roofs"}
+{"write":"home/settings.json","text":"{\"city_synthwave\":false}"}
+{"settle":1400}
+{"shot":"slate"}
