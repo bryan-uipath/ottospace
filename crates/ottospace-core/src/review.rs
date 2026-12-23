@@ -42,6 +42,8 @@ pub struct Patch {
     pub cut: bool,
     /// The file is removed.
     pub gone: bool,
+    /// Its file's parts by its rows, as it is and as it was: the shell's to find (`outline`).
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
 }

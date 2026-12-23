@@ -45,7 +45,7 @@ read and posted, with back-and-forth navigation.
   insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
   stretch, `zM` leaves only the changes, `zR` opens everything (folding: done). `]c` / `[c` go on to the next file when pressed again at the last change,
   `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen (done; the other side's rows stay in their place, drawn sunk).
-- **The owner, 2026-12-23:** at the top, the file's full path, then what holds the line in the file (module, type, function), each
+- **The owner, 2026-12-23:** (done: `crumbs.rs`, `gs`) at the top, the file's full path, then what holds the line in the file (module, type, function), each
   part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one
   with what changed in each. It speaks of the caret's line, or of the first on show once the caret is scrolled out of sight.
 - **The owner, 2026-12-23:** a diff can leave out changes of white space only; said while it does.
@@ -60,6 +60,9 @@ read and posted, with back-and-forth navigation.
   editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
   new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
   approved (today only its hash is kept). A conversation keeps its small diff cards; a click opens the diff.
+- **The owner, 2026-12-23:** a diff says when a block only moved, within a file or from another ("moved from
+  `prepareDebug.ts`"), not as new code. `git diff --color-moved` over the whole change found the owner's example
+  (exact lines, indentation aside); a renamed or edited move needs more. A task of its own.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
   retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.

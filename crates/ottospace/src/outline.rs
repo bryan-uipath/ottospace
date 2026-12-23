@@ -1,8 +1,13 @@
 //! A code file's modules, types and functions (`ottospace_core::outline`), read off the tree its
 //! colours come from.
 
+use ottospace_core::diff::Sign;
 use ottospace_core::outline::Outline;
+use ottospace_core::review::{Patch, Row};
+use ottospace_core::viewer::lang_of;
 use tree_sitter::{Node, Tree};
+
+use crate::syntax;
 
 /// The most parts of one file: past it, the rest are left out.
 const MAX: usize = 5_000;
@@ -98,14 +103,42 @@ pub(crate) fn outline(tree: &Tree, text: &str) -> Outline {
     }
 }
 
+/// The parts of diff `patch` of `path` by its rows: of the file as it is, and as it was. None where git
+/// left lines out: a part's end may be among them.
+pub(crate) fn of_patch(path: &str, patch: &Patch) -> [Outline; 2] {
+    let lang = lang_of(path).filter(|_| !patch.cut && !patch.rows.iter().any(|row| matches!(row, Row::Hunk { .. })));
+    let Some(lang) = lang else { return Default::default() };
+    // Its two sides, one budget.
+    let deadline = syntax::deadline(syntax::BUDGET);
+    [Sign::Removed, Sign::Added].map(|other| {
+        let (mut text, mut rows) = (String::new(), Vec::new());
+        for (at, row) in patch.rows.iter().enumerate() {
+            if let Row::Line { sign, text: line, .. } = row
+                && *sign != other
+            {
+                text.push_str(line);
+                text.push('\n');
+                rows.push(at as u32);
+            }
+        }
+        let is = |at: usize, of: Sign| matches!(&patch.rows[at], Row::Line { sign, .. } if *sign == of);
+        // Its rows, and how many of them changed. What its first line replaced is its own too.
+        let place = |[first, last]: [u32; 2]| {
+            let over = (0..first).rev().take_while(|at| is(*at as usize, Sign::Removed)).count() as u32;
+            let first = first - if is(first as usize, Sign::Added) { over } else { 0 };
+            let count = |sign| (first..=last).filter(|at| is(*at as usize, sign)).count() as u32;
+            ([first, last], [Sign::Added, Sign::Removed].map(count))
+        };
+        let tree = syntax::parse(lang, &text, deadline);
+        tree.map(|tree| outline(&tree, &text).on_rows(&rows, place)).unwrap_or_default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use ottospace_core::viewer::lang_of;
-
     use super::*;
-    use crate::syntax;
 
     /// `mod a > fn b` for each part of `text`, in order.
     fn said(path: &str, text: &str) -> Vec<String> {
@@ -118,6 +151,22 @@ mod tests {
             ups.into_iter().rev().collect::<Vec<_>>().join(" > ")
         };
         (0..all.len()).map(path).collect()
+    }
+
+    #[test]
+    fn a_diffs_parts_are_its_rows_and_count_what_changed_in_each() {
+        let text =
+            "@@ -1,6 +1,7 @@\n fn a() {\n-    x();\n+    y();\n+    z();\n }\n-fn b() {\n+fn c() {\n     x();\n }\n";
+        let [now, was] = of_patch("a.rs", &ottospace_core::review::parse(text).whole());
+        let said = |o: &Outline| -> Vec<_> {
+            (0..o.len()).filter_map(|n| o.get(n)).map(|p| (p.name.clone(), p.lines, p.changed)).collect()
+        };
+        assert_eq!(said(&now), [("a".into(), [0, 4], [2, 1]), ("c".into(), [5, 8], [1, 1])]);
+        assert_eq!(said(&was), [("a".into(), [0, 4], [2, 1]), ("b".into(), [5, 8], [1, 1])]);
+        // Two new ones in a row: each its own lines.
+        let [now, _] =
+            of_patch("a.rs", &ottospace_core::review::parse("@@ -1 +1,3 @@\n x!();\n+fn a() {}\n+fn b() {}\n").whole());
+        assert_eq!(said(&now), [("a".into(), [1, 1], [1, 0]), ("b".into(), [2, 2], [1, 0])]);
     }
 
     #[test]

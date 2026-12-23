@@ -42,6 +42,7 @@ use crate::recolour::{Base, Live};
 use crate::syntax::{self, Colours};
 use crate::ui;
 use crate::viewer_picture::{self, Picture};
+use ottospace_core::outline::Outline;
 
 /// One line of code or text, and one step of a markdown view (`Viewer::top`), in points.
 pub const LINE: f32 = 18.;
@@ -143,6 +144,8 @@ pub struct FileView {
     looked: Instant,
     /// A look in progress, off the main thread: a stat on a share that stopped answering waits.
     looking: Option<Receiver<Stamp>>,
+    /// The outline the core was last told.
+    outlined: Arc<[Outline; 2]>,
     scroll: ScrollHandle,
     lines: UniformListScrollHandle,
     /// The view goes to the core's line once the read is laid out (a restore, a reload).
@@ -433,6 +436,7 @@ impl FileView {
             seen: None,
             looked: Instant::now(),
             looking: None,
+            outlined: Arc::default(),
             scroll: ScrollHandle::new(),
             lines: UniformListScrollHandle::new(),
             place: true,
@@ -524,6 +528,16 @@ impl FileView {
         }
     }
 
+    /// Its file's parts, as last read or coloured.
+    fn outline(&self) -> Arc<[Outline; 2]> {
+        let live = self.live.as_ref().and_then(Live::outline);
+        match &self.body {
+            Body::Diff(patch, _) => patch.outline.clone(),
+            Body::Lines(_, _, colours) => live.or(colours.as_ref().map(|c| c.outline.clone())).unwrap_or_default(),
+            _ => Arc::default(),
+        }
+    }
+
     /// The scroll handle of what is drawn: a list keeps its offset in a plain one, shared.
     fn handle(&self) -> ScrollHandle {
         match self.body {
@@ -543,7 +557,7 @@ fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
     let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
     match tree {
-        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text)), kept),
+        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text).outlined()), kept),
         None => {
             let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
             Loaded::Lines(lines, marks, None, kept)
@@ -800,6 +814,7 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         .collect();
     let text = text.join("\n");
     let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
+    let patch = review::Patch { outline: Arc::new(crate::outline::of_patch(path, &patch)), ..patch };
     let read = Read::Diff {
         rows: patch.rows.len() as u32,
         hunks: patch.hunks(),
@@ -1193,6 +1208,11 @@ impl Workspace {
             }
             if view.live.as_mut().is_some_and(Live::take) {
                 cx.notify();
+            }
+            let outline = view.outline();
+            if !Arc::ptr_eq(&outline, &view.outlined) {
+                view.outlined = outline.clone();
+                actions.push(Action::ViewerOutline { pane: *id, of: outline });
             }
             // A change on disk: read again once it has held still for `SETTLE` (an editor's save
             // may write twice). Looked at more often while a change settles.

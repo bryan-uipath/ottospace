@@ -67,6 +67,14 @@ impl Live {
         Live { base, based, text, version: None, lines, making: None, sent: None }
     }
 
+    /// The parts of the text its colours are of.
+    pub(crate) fn outline(&self) -> Option<Arc<[ottospace_core::outline::Outline; 2]>> {
+        match &self.base {
+            Base::Tree(colours) => Some(colours.outline.clone()),
+            Base::Lexed(..) => None,
+        }
+    }
+
     /// Line `at`'s runs, by byte within it.
     pub(crate) fn line(&self, at: usize) -> Vec<Mark> {
         match self.lines.get(at) {
@@ -257,7 +265,7 @@ fn reparse(lang: ottospace_core::viewer::Lang, mut old: Tree, was: &str, text: &
         new_end_position: point(text, at + inserted),
     });
     let tree = syntax::reparse(lang, text, &old, syntax::deadline(syntax::BUDGET))?;
-    let colours = Colours::new(lang, tree, text.to_string());
+    let colours = Colours::new(lang, tree, text.to_string()).outlined();
     let row = point(text, at).row;
     colours.warm(row.saturating_sub(SCREEN)..row + SCREEN);
     Some(colours)

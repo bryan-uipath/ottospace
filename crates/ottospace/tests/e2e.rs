@@ -27412,6 +27412,45 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
     assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
 }
 
+/// A file's breadcrumbs: `gs` lists the functions beside the caret's, `h` the types beside its type; ↵ and a
+/// click go to one. Its names are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_files_breadcrumbs_list_its_parts_and_go_to_one() {
+    let dir = support::temp(&format!("ottospace-e2e-crumbs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let body = "        one();\n".repeat(60);
+    let text = format!(
+        "impl Alpha {{\n    fn beta() {{\n{body}    }}\n    fn gamma() {{\n{body}    }}\n}}\nfn delta() {{}}\n"
+    );
+    std::fs::write(&file, &text).unwrap();
+    let home = user_folder("crumbs", &json!({"editor": {"vim": true}}).to_string());
+    let otto = Otto::launch_with("crumbs", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, text.lines().count() as u64);
+    // On row 1, in `beta` in `Alpha`: the breadcrumbs 1 and 0 (outside a checkout: no folders).
+    otto.user_key("j");
+    let menu = |reply: &Value| {
+        let menu = &reply["row_menu"];
+        (menu["items"].as_array().map_or(0, Vec::len), menu["selected"].clone())
+    };
+    let reply = otto.user_key("g s");
+    assert_eq!(menu(&reply), (2, json!(0)));
+    assert!(!reply.to_string().contains("gamma"), "a name is in the state");
+    assert_eq!(menu(&otto.user_key("h")), (2, json!(0)));
+    assert_eq!(menu(&otto.user_key("l")), (2, json!(0)));
+    let reply = otto.user_key("j enter");
+    let caret = |line: usize| text.split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+    assert_eq!((menu(&reply).0, view(&reply, 2)["cursor"].clone()), (0, json!(caret(63) + 4)));
+    // The outer one by a click: its list, then `delta`.
+    assert_eq!(menu(&otto.user_click(at(otto.control("crumb:2:0"), 0.5, 0.5))).0, 2);
+    let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
+    let reply = otto.user_click(at(item, 0.5, 0.5));
+    assert_eq!(view(&reply, 2)["cursor"], caret(125));
+}
+
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
 /// (the user's alone), a double click a word, a drag across lines; read again shorter, it stays
 /// within. Never the file's text in the state.

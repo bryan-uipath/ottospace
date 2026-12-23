@@ -66,8 +66,8 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
-                // `gw`: its changes of white space; `gb`: its other side.
-                || (view.diff && matches!(key, "w" | "b") && view.pending.after_g())
+                // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs.
+                || (view.diff && matches!(key, "w" | "b" | "s") && view.pending.after_g())
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -449,6 +449,10 @@ impl Model {
         if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
             return self.whitespace_turn(effects);
         }
+        if key == "s" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
+            self.viewers.entry(id).and_modify(Viewer::drop_typed);
+            return self.crumbs_ask(id, effects);
+        }
         if key == "b"
             && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.diff && view.pending.after_g())
         {
@@ -584,7 +588,7 @@ impl Model {
     }
 
     /// The review list that opened diff `id`, and the file of it shown, if it is one.
-    fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
+    pub(super) fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
         let view = self.viewers.get(&id)?;
         let list = view.opener.filter(|opener| self.reviews.contains_key(opener))?;
         let rel = match (&self.pane(id)?.kind, &view.base) {

@@ -286,6 +286,9 @@ pub struct Viewer {
     /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub before: bool,
+    /// The parts of its file by its rows: as it is, and (a diff's) as it was. Never in the state.
+    #[serde(skip)]
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The page the user turned to: else a removed file's is what it was.
     #[serde(skip)]
     pub side: Option<bool>,

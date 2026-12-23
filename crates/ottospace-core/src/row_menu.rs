@@ -127,6 +127,9 @@ pub enum Item {
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
+    /// A breadcrumb's: a part of the file, by its place in the outline; a changed file, in its review.
+    CrumbPart(u16),
+    CrumbFile(u16),
 }
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
@@ -209,6 +212,8 @@ impl Item {
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
             Item::Front(_) => "front",
+            Item::CrumbPart(_) => "crumb_part",
+            Item::CrumbFile(_) => "crumb_file",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
@@ -270,6 +275,8 @@ impl Item {
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
             Item::Front(_) => "Front",
+            Item::CrumbPart(_) => "Part",
+            Item::CrumbFile(_) => "File",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
@@ -311,6 +318,8 @@ pub enum MenuOf {
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
     Title(crate::model::PaneId),
+    /// A breadcrumb of a file pane, by its place (`Model::crumbs`): what is beside it.
+    Crumb(crate::model::PaneId, u16),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
     /// A task row's Snooze: for a time, while its row is listed.
@@ -359,6 +368,19 @@ pub fn menu_key(key: &str) -> Action {
         "up" => Action::RowMenuMove { delta: -1 },
         "enter" => Action::RowMenuChoose { index: None },
         _ => Action::RowMenuClose,
+    }
+}
+
+/// As `menu_key`, in a breadcrumb's list: vim's keys too, and ← → (`h` `l`) go along the path.
+pub fn crumb_key(pane: crate::model::PaneId, at: u16, key: &str) -> Action {
+    let along = |at: u16| Action::RowMenu { row: MenuOf::Crumb(pane, at), dots: None, keys: true };
+    match key {
+        "j" => menu_key("down"),
+        "k" => menu_key("up"),
+        "h" | "left" if at == 0 => Action::RowMenuMove { delta: 0 },
+        "h" | "left" => along(at - 1),
+        "l" | "right" => along(at + 1),
+        key => menu_key(key),
     }
 }
 
@@ -497,6 +519,7 @@ impl Model {
                 }
                 _ => &[],
             },
+            MenuOf::Crumb(pane, at) => return self.crumb_items(*pane, *at),
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
             MenuOf::Title(id) => match self.title_path(*id) {
                 Some((path, page)) if page || crate::viewer::shows(path) == crate::viewer::Shows::Image => {
@@ -616,6 +639,10 @@ impl Model {
                 format!("{check}{title}{place}")
             }
             // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::CrumbPart(_) | Item::CrumbFile(_) => match menu.row {
+                MenuOf::Crumb(pane, at) => self.crumb_label(pane, at, item),
+                _ => String::new(),
+            },
             Item::Front(at) => {
                 let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
                 self.front_label(*pane, *field, at)
@@ -697,7 +724,9 @@ impl Model {
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
-            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
+            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
+                self.shown_panes().contains(pane)
+            }
             // On the row of the space on show; never Home's own.
             MenuOf::Tab(id) => self
                 .space_tabs(self.space())
@@ -715,7 +744,11 @@ impl Model {
             self.desktop.listed = self.desktop_apps();
         }
         let listed = self.menu_there(&row);
-        let selected = (keys || row == MenuOf::ReposAdd).then_some(0);
+        let selected = match row {
+            // On the breadcrumb itself, a click's too: the list says where you are.
+            MenuOf::Crumb(pane, at) => self.crumb_on(pane, at).or(keys.then_some(0)),
+            _ => (keys || row == MenuOf::ReposAdd).then_some(0),
+        };
         let items = self.menu_items(&row);
         self.row_menu = (!open && listed).then_some(RowMenu { row, selected, dots, items });
     }
@@ -836,7 +869,7 @@ impl Model {
             }
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
-            (MenuOf::Title(_), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -896,6 +929,12 @@ impl Model {
         if let Some(RowMenu { row: MenuOf::Explorer(pane, path), selected, items, .. }) = menu {
             if let Some(item) = index.or(selected).and_then(|at| items.get(at)) {
                 self.explorer_act(pane, &path, *item, effects);
+            }
+            return;
+        }
+        if let Some(RowMenu { row: MenuOf::Crumb(pane, _), selected, items, .. }) = &menu {
+            if let Some(item) = index.or(*selected).and_then(|at| items.get(at)) {
+                self.crumb_go(*pane, *item, effects);
             }
             return;
         }
