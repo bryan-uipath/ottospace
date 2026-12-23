@@ -301,7 +301,7 @@
     d.appendChild(icon("robot", "ic"));
     d.appendChild(el("span", "app", r.app));
     const steps = el("span", "steps");
-    for (const s of r.steps) steps.appendChild(el("span", "step" + (s.acts ? " acts" : ""), s.words + (s.times > 1 ? " ×" + s.times : "")));
+    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
     d.appendChild(steps);
     d.appendChild(el("span", "pane", "pane " + r.pane));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));

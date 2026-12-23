@@ -239,7 +239,8 @@ pub enum Row {
         id: u64,
         app: String,
         pane: crate::model::PaneId,
-        steps: Vec<transcript::Step>,
+        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
+        steps: Vec<(String, bool)>,
         refused: Option<String>,
     },
     /// A call denied without asking.
@@ -441,7 +442,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
         _ => false,
     };
-    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let all = transcript::drawn(t.items().filter(mine).collect());
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let uses = transcript::uses(&all);
@@ -453,7 +454,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
                 id: all[n].id,
                 app: run.app.clone(),
                 pane: run.pane,
-                steps: run.steps.clone(),
+                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
                 refused: run.refused.clone(),
             });
             n = run.items.end;
@@ -2886,14 +2887,15 @@ mod tests {
         use crate::agent_mode::AppUse;
         let mut t = transcript();
         for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
-            let used = Notice::AppUsed { what, app: "a web page".into(), pane: 3, refused: None };
+            let used = Notice::AppUsed { what, app: crate::agent_mode::WEB_PAGE.into(), pane: 3, refused: None };
             t.app_used(used, "used", false, 1);
         }
         let first = t.items().nth_back(2).map(|item| item.id);
         let view = view(&t, &look(&|_| false, &|_| false));
         assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
         let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
-        assert_eq!((Some(*id), steps.len()), (first, 2));
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(Some(*id), first);
     }
 
     #[test]

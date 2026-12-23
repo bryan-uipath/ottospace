@@ -729,7 +729,7 @@ pub struct Uses {
 }
 
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub words: &'static str,
     pub times: usize,
@@ -738,8 +738,28 @@ pub struct Step {
 
 impl Step {
     pub fn said(&self) -> String {
-        if self.times > 1 { format!("{} ×{}", self.words, self.times) } else { self.words.to_string() }
+        let words = self.words[..1].to_uppercase() + &self.words[1..];
+        if self.times > 1 { format!("{words} ×{}", self.times) } else { words }
     }
+}
+
+/// `items` as drawn: in a stretch of calls and uses of app panes alone, the uses after the calls.
+/// Each call an agent makes on a pane is followed by its use: in order, neither would be one row.
+/// E.g. call, click, call, click: call, call, click, click. `groups` and `uses` are given this.
+pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
+    let (mut out, mut held) = (Vec::with_capacity(items.len()), Vec::new());
+    for item in items {
+        match &item.entry {
+            Entry::Notice(Notice::AppUsed { .. }) => held.push(item),
+            Entry::Tool { tool, output, .. } if !own_row(tool, output.as_ref()) => out.push(item),
+            _ => {
+                out.append(&mut held);
+                out.push(item);
+            }
+        }
+    }
+    out.append(&mut held);
+    out
 }
 
 /// Each run of uses of one pane with nothing between them, one row: a line for each buried the
@@ -748,13 +768,12 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
         let Entry::Notice(Notice::AppUsed { what, app, pane, refused }) = &item.entry else { continue };
-        // The model's own words for a pane with no name (`Model::app_used`), as a row's name.
         let app = match app.as_str() {
-            "a web page" => "Web page",
-            "an app" => "App",
+            crate::agent_mode::WEB_PAGE => "Web page",
+            crate::agent_mode::NO_NAME => "App",
             name => name,
         };
-        let step = Step { words: what.step(), times: 1, acts: what.acts() };
+        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
         let joins = |run: &&mut Uses| {
             run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
         };
@@ -1856,8 +1875,8 @@ impl Transcript {
 
     /// What the socket's state says of it: structure, counts and labels, never its text.
     pub fn summary(&self) -> Summary {
-        let entries = self.items.iter().map(|item| Shape::of(&item.entry)).collect();
-        let items: Vec<&Item> = self.items.iter().collect();
+        let items = drawn(self.items.iter().collect());
+        let entries = items.iter().map(|item| Shape::of(&item.entry)).collect();
         let groups = groups(&items, |_| false).into_iter().map(|group| {
             let running = group.calls.iter().filter(|call| **call == Call::Running).count();
             GroupShape {
@@ -2117,6 +2136,22 @@ mod tests {
         );
         assert_eq!(runs[0].app, "Web page");
         assert_eq!(runs[0].steps.iter().map(|step| step.acts).collect::<Vec<_>>(), [true, false, true]);
+    }
+
+    #[test]
+    fn uses_between_an_agents_calls_split_neither_the_calls_nor_themselves() {
+        use crate::agent_mode::AppUse::Click;
+        // Call, use, call, use, prose, call, use: as an agent that clicks one call at a time.
+        let mut items = run("cccctcc");
+        for n in [1, 3, 6] {
+            let app = crate::agent_mode::WEB_PAGE.into();
+            items[n].entry = Entry::Notice(Notice::AppUsed { what: Click, app, pane: 3, refused: None });
+        }
+        let items = drawn(items.iter().collect());
+        assert_eq!(items.iter().map(|item| item.id).collect::<Vec<_>>(), [0, 2, 1, 3, 4, 5, 6]);
+        assert_eq!(groups(&items, |_| false).into_iter().map(|group| group.items).collect::<Vec<_>>(), [0..2]);
+        let said: Vec<_> = uses(&items).into_iter().map(|run| (run.items, run.steps[0].said())).collect();
+        assert_eq!(said, [(2..4, "Clicked ×2".into()), (6..7, "Clicked".into())]);
     }
 
     #[test]

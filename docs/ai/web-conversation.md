@@ -45,7 +45,8 @@ of its own.
   `call`, `note`, `notice`, `uses`, `denied`; the working line; `still`), made by `chat_page::view` from the
   transcript and the drawer's look. The shell pushes it on change (`window.chat(patch)`): a
   signature gates it, rows are diffed by id, only changed rows are sent (`reset`, `order`, `rows`).
-  `uses`: a task's uses of one app pane in a row, one line (`transcript::uses`).
+  `uses`: a task's uses of one app pane in a row, one line (`transcript::uses`),
+  under the calls that made them (`transcript::drawn`).
   A reply's markdown is the shell's own parse (`markdown::Block`), sent as plain spans.
 - **Page → core:** `console.log("ottospace-chat:" + json)`, heard only from this page's handler
   (`Shapes { chat: true }`), at most 256 queued. A closed set, parsed by `chat_page::ask`:
