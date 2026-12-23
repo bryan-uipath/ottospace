@@ -408,9 +408,13 @@ impl Model {
         let known = |task: Option<TaskId>| task.filter(|id| self.tasks.get(*id).is_some());
         // A mark is named by its id for good, if no other mark has it.
         let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
+        // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
+        let signing = self.hosts.signing.as_ref().map(|(pane, _)| *pane);
         // An editor's screen is not history: the Settings pane keeps none.
-        let histories: Vec<(PaneId, History)> =
-            histories.into_iter().filter(|(pane, _)| Some(*pane) != self.settings_pane).collect();
+        let histories: Vec<(PaneId, History)> = histories
+            .into_iter()
+            .filter(|(pane, _)| Some(*pane) != self.settings_pane && Some(*pane) != signing)
+            .collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -424,7 +428,7 @@ impl Model {
                 Owner::Workbook { id } => {
                     ("workbook", None, Some(self.workbooks.get(*id).filter(|book| book.closing.is_none())?))
                 }
-                Owner::Session { .. } | Owner::Decisions => return None,
+                Owner::Session { .. } => return None,
             };
             let (workbook, name) = (book.map(|book| book.uid.clone()), book.map(|book| book.name.clone()));
             let worktree = book.and_then(|book| book.worktree.clone());
@@ -464,12 +468,17 @@ impl Model {
         }
         let (mut records, mut links, mut selected) = (Vec::new(), Vec::new(), None);
         // Home's own tab is not kept: it is always there.
-        // Nor Decisions: it ends with the run.
-        let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
+        let ephemeral = |of: &Owner| closing(of) || dropped.contains(of);
         let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
         // Each tab's record, if the file would read it back.
         let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
             let mut record = self.tab_record(index, cwds, &histories)?;
+            if record.panes.iter().all(|pane| Some(pane.id) == signing) && !record.panes.is_empty() {
+                return None;
+            }
+            for pane in record.panes.iter_mut().filter(|pane| Some(pane.id) == signing) {
+                (pane.kind, pane.cwd) = (RecordKind::Empty, None);
+            }
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
             for pane in record.panes.iter_mut().filter(|pane| pane.unsound().is_some()) {
                 pane.cwd = None;
@@ -550,8 +559,8 @@ impl Model {
             width: self.talk_width,
             wide: self.talk_wide,
             // Of live tasks only, as a restore keeps them: a dismissed task's pick goes with it.
-            views: self.saved_views().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
-            dials: self.saved_dials().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
+            views: self.saved_views().into_iter().filter(|(task, _)| self.tasks.there(*task).is_some()).collect(),
+            dials: self.saved_dials().into_iter().filter(|(task, _)| self.tasks.there(*task).is_some()).collect(),
             // Not a snoozed one: its agent ends with the app, so it is back on the rail.
             away: (self.finish.away.iter().copied())
                 .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
@@ -843,12 +852,14 @@ impl Model {
         self.sidebar_pinned = layout.sidebar_pinned;
         self.talk_wide = layout.drawer.wide;
         let live = |task: &TaskId| self.tasks.live(*task).is_some();
-        let views = layout.drawer.views.iter().filter(|(task, _)| live(task)).map(|(task, view)| (*task, *view));
+        // A member's too: its agent goes on after a restart.
+        let there = |task: &TaskId| self.tasks.there(*task).is_some();
+        let views = layout.drawer.views.iter().filter(|(task, _)| there(task)).map(|(task, view)| (*task, *view));
         let views: Vec<_> = views.collect();
-        let dials = layout.drawer.dials.iter().filter(|(task, _)| live(task)).map(|(task, c)| (*task, *c));
+        let dials = layout.drawer.dials.iter().filter(|(task, _)| there(task)).map(|(task, c)| (*task, *c));
         let dials: Vec<_> = dials.collect();
         let away: Vec<TaskId> = layout.drawer.away.iter().copied().filter(live).collect();
-        let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(live).collect();
+        let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(there).collect();
         let snoozed: Vec<(TaskId, u64)> =
             layout.drawer.snoozed.iter().copied().filter(|(task, _)| live(task)).collect();
         self.restore_views(views);

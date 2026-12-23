@@ -43,6 +43,85 @@ pub struct Splice {
     pub at: usize,
     pub removed: usize,
     pub inserted: usize,
+    /// The line `at` was on, and how many line endings were taken out and put in.
+    line: u32,
+    cut: u32,
+    added: u32,
+    /// Text was left on that line before the change, and after it on the last line it reached.
+    head: bool,
+    tail: bool,
+    /// The first and last line some text or ending of was in what was taken out.
+    out: [u32; 2],
+    /// What went in ended with a line ending.
+    ended: bool,
+}
+
+impl Splice {
+    /// Where lines `[first, last]` are after this change: lines above it stay, those below move, a
+    /// line cut in two grows. `None`: every one was taken out, or gave way with lines not theirs.
+    fn rows(&self, [first, last]: [u32; 2]) -> Option<[u32; 2]> {
+        let (line, end, now) = (self.line, self.line + self.cut, self.line + self.added);
+        let below = |r: u32| r + self.added - self.cut;
+        let has = |r: u32| first <= r && r <= last;
+        // Some of their text is left; or they are all that gave way, and what came is theirs.
+        let left = first < line || last > end || (has(line) && self.head) || (has(end) && self.tail);
+        // (Joined to the line above, it is that one's.)
+        let came = self.cut == 0 || self.added > 0 || (self.inserted > 0 && self.out[0] == line);
+        let theirs = has(self.out[0]) && has(self.out[1]) && came;
+        if !left && !theirs {
+            return None;
+        }
+        // Nothing of the last line it reached is left: the next one starts after `now`.
+        let next = if self.tail || self.added > 0 { now } else { now + 1 };
+        let start = match first {
+            r if r < line => r,
+            r if r > end => below(r),
+            // A line put in above it pushes it down.
+            r if r == line && (self.cut > 0 || self.head || !self.tail) => r,
+            r if r == end => next,
+            _ => (line + u32::from(self.head)).min(next),
+        };
+        let whole = !self.head && (self.ended || self.inserted == 0);
+        let stop = match last {
+            r if r < line => r,
+            r if r > end => below(r),
+            // A line put in below it is not its own.
+            r if r == line && self.cut == 0 && !self.tail => r,
+            r if r == end && self.tail => now,
+            // The last of what took their place.
+            _ => now.saturating_sub(u32::from(whole)),
+        };
+        Some([start, stop.max(start)])
+    }
+
+    /// The lines it put in, or changed.
+    pub(crate) fn lines(&self) -> [u32; 2] {
+        [self.line, self.line + self.added]
+    }
+
+    /// As many lines as before.
+    pub(crate) fn level(&self) -> bool {
+        self.cut == self.added
+    }
+
+    /// It changed some of lines `[first, last]`.
+    fn touches(&self, [first, last]: [u32; 2]) -> bool {
+        first <= self.line + self.cut && self.line <= last
+    }
+}
+
+/// Where lines `rows` are after `splices`, and whether any of them changed; `Err`: all taken out,
+/// with the line they were last at.
+pub(crate) fn moved_rows(splices: &[Splice], mut rows: [u32; 2]) -> (Result<[u32; 2], u32>, bool) {
+    let mut touched = false;
+    for splice in splices {
+        touched |= splice.touches(rows);
+        match splice.rows(rows) {
+            Some(now) => rows = now,
+            None => return (Err(rows[0].min(splice.line)), true),
+        }
+    }
+    (Ok(rows), touched)
 }
 
 #[derive(Clone, Debug)]
@@ -140,7 +219,7 @@ impl Buffer {
         start..if len == 0 { start } else { self.snap_up(at + len) }
     }
 
-    fn top(&self) -> u64 {
+    pub(crate) fn top(&self) -> u64 {
         self.undo.last().map_or(self.floor, |step| step.id)
     }
 
@@ -242,9 +321,27 @@ impl Buffer {
     /// go, the new text's are added, those after shift.
     fn put(&mut self, start: usize, end: usize, text: &str) {
         self.version += 1;
-        self.splices.push(Splice { at: start, removed: end - start, inserted: text.len() });
+        let (first, last) = (self.line_of(start), self.line_of(end));
+        self.splices.push(Splice {
+            at: start,
+            removed: end - start,
+            inserted: text.len(),
+            line: first as u32,
+            cut: (last - first) as u32,
+            added: text.matches('\n').count() as u32,
+            head: start > self.starts[first],
+            tail: end < self.starts[last] + self.line(last).len(),
+            out: match last - first {
+                0 => [first as u32; 2],
+                // From a line's end, its break alone goes; to a line's start, nothing of that one.
+                _ => {
+                    let bare = start > self.starts[first] && start >= self.starts[first] + self.line(first).len();
+                    [(first + usize::from(bare)) as u32, (last - usize::from(end == self.starts[last])) as u32]
+                }
+            },
+            ended: text.ends_with('\n'),
+        });
         self.text.replace_range(start..end, text);
-        let first = self.line_of(start);
         let after = self.starts.partition_point(|s| *s <= end);
         let tail: Vec<usize> = self.starts[after..].iter().map(|s| s + text.len() - (end - start)).collect();
         self.starts.truncate(first + 1);
@@ -359,6 +456,77 @@ mod tests {
         assert_eq!(b.undo(), None);
         // "a" was never saved: the step that typed it is gone, but the text still differs.
         assert!(b.dirty());
+    }
+
+    /// `rows` of `text` after `over` gives way to `with`.
+    fn moved(text: &str, over: Range<usize>, with: &str, rows: [u32; 2]) -> Option<[u32; 2]> {
+        let mut b = Buffer::new(text);
+        b.take_splices();
+        b.replace(over, with);
+        moved_rows(&b.take_splices(), rows).0.ok()
+    }
+
+    #[test]
+    fn rows_move_with_the_lines_put_in_and_taken_out() {
+        let text = "a\nbb\ncc\nd\n";
+        // A line above, below, and in the middle of `bb` and `cc`.
+        assert_eq!(moved(text, 0..0, "x\n", [1, 2]), Some([2, 3]));
+        assert_eq!(moved(text, 2..2, "x\n", [1, 2]), Some([2, 3]), "`O` on its first");
+        assert_eq!(moved(text, 1..1, "\nx", [1, 2]), Some([2, 3]), "`o` above it");
+        assert_eq!(moved(text, 7..7, "\nx", [1, 2]), Some([1, 2]), "`o` on its last");
+        assert_eq!(moved(text, 4..4, "\nx", [1, 2]), Some([1, 3]));
+        assert_eq!(moved(text, 3..3, "\n", [1, 1]), Some([1, 2]), "cut in two");
+        assert_eq!(moved(text, 3..4, "x", [1, 2]), Some([1, 2]));
+        // Lines out: above, one of its two, then all.
+        assert_eq!(moved(text, 0..2, "", [1, 2]), Some([0, 1]));
+        assert_eq!(moved(text, 2..5, "", [1, 2]), Some([1, 1]));
+        assert_eq!(moved(text, 5..8, "", [1, 2]), Some([1, 1]));
+        assert_eq!(moved(text, 2..8, "", [1, 2]), None);
+        assert_eq!(moved(text, 0..9, "", [1, 1]), None);
+        // Other lines in their place are theirs; two joined are one.
+        assert_eq!(moved(text, 2..8, "x\ny\nz\n", [1, 2]), Some([1, 3]));
+        assert_eq!(moved(text, 2..7, "x", [1, 2]), Some([1, 1]));
+        assert_eq!(moved(text, 1..7, "\nx\ny", [1, 2]), Some([1, 2]));
+        assert_eq!(moved(text, 1..7, "x", [1, 2]), None, "joined to the line above");
+        assert_eq!(moved(text, 4..5, " ", [1, 2]), Some([1, 1]));
+        // Taken out with the break before them, from inside a line above, or among others.
+        assert_eq!(moved(text, 1..4, "", [1, 1]), None);
+        assert_eq!(moved(text, 1..4, "", [1, 2]), Some([1, 1]));
+        assert_eq!(moved("aa\nb\ncc", 1..6, "", [1, 1]), None);
+        assert_eq!(moved(text, 0..10, "x\ny\n", [1, 1]), None);
+        assert_eq!(moved(text, 0..10, "x\ny\n", [0, 3]), Some([0, 1]));
+        assert_eq!(moved("a\n\nb", 2..2, "\nx", [1, 1]), Some([1, 1]), "`o` on an empty line");
+    }
+
+    #[test]
+    fn a_line_no_change_touched_is_found_at_its_row() {
+        for seed in 0..2_000 {
+            let rng = &mut Rng::new(seed);
+            let text: String = (0..12).map(|n| format!("line {n}\n")).collect();
+            let mut b = Buffer::new(&text);
+            b.take_splices();
+            for _ in 0..4 {
+                let from = rng.below(b.text().len() + 1);
+                let to = (from + rng.below(14)).min(b.text().len());
+                b.replace(from..to, rng.pick(&["", "x", "\n", "y\n", "\nz", "p\nq\n"]));
+            }
+            if rng.below(2) == 0 {
+                b.seal();
+                b.undo();
+            }
+            let splices = b.take_splices();
+            for row in 0..12 {
+                if let (Ok([first, last]), false) = moved_rows(&splices, [row, row]) {
+                    assert_eq!((first, b.line(first as usize)), (last, format!("line {row}").as_str()), "seed {seed}");
+                }
+            }
+            // Never out of the text, nor upside down.
+            for (first, last) in (0..12).flat_map(|a| (a..12).map(move |b| (a, b))) {
+                if let Ok([a, z]) = moved_rows(&splices, [first, last]).0 {
+                    assert!(a <= z && (z as usize) < b.lines(), "seed {seed}: {first}-{last}: {a}-{z}");
+                }
+            }
+        }
     }
 
     #[derive(Clone, Debug)]

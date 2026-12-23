@@ -1,5 +1,0 @@
-#!/bin/sh
-# A stand-in for janus: made-up agents, no SSH.
-[ "$2" = list ] && exec cat "{ROOT}/agents.json"
-echo "ssh: connect to host atlas: Operation timed out" >&2
-exit 1

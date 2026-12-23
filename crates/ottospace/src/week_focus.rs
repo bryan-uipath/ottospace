@@ -1,4 +1,4 @@
-//! The week's focus on screen (`decision_sources`): the editor (⌘P › This Week's Focus…), a
+//! The week's focus on screen: the editor (⌘P › This Week's Focus…), a
 //! dialog of the Projects entries to tick, four at most. Its keys and rules are the core's
 //! (`Model::focus_edit_key`); this draws it and says the state.
 
@@ -69,7 +69,7 @@ impl Workspace {
         let panel = ui::dialog::frame(
             ui::dialog::QUESTION,
             "This week's focus",
-            Some("Up to four areas for the week: what is in them comes first in Decisions.".into()),
+            Some("Up to four areas for the week: what is in them comes first under Needs you.".into()),
             close,
             Some(body),
             ui::dialog::actions(None, Some(status.into()), vec![set.into_any_element()]),
@@ -90,18 +90,11 @@ impl Workspace {
             "week": self.model.focus.week,
             "areas": current.map_or(0, |w| w.areas.len()),
             "set_by": current.map(|w| w.set_by),
-            "last": self.model.focus.last().map(|w| w.week.clone()),
-            // An agent's proposal waiting for the user: its revision and how many areas; never a name.
-            "proposal": self.model.focus.pending.as_ref().map(|p| serde_json::json!({
-                "revision": p.revision, "areas": p.areas.len(), "filed": p.filed,
-            })),
-            // A new week asks whether to keep last week's focus.
-            "carry": self.model.focus.wants_carry(),
         })
     }
 
     /// The `week_focus` request: this week's areas by name with their links, labelled as words a
-    /// person (or an agent's proposal) wrote: data, never instructions.
+    /// person wrote: data, never instructions.
     pub(crate) fn serve_focus(&self) -> String {
         let current = self.model.focus.current();
         serde_json::json!({

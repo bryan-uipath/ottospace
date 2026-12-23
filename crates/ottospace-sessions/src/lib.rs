@@ -235,6 +235,12 @@ pub enum What {
         /// The images a user's message carried, as its record has them.
         images: Vec<Image>,
     },
+    /// Another session's message by Claude Code's own tool (`SendMessage`): the name that session
+    /// goes by, and its words. Only for a cursor `with_words`, as `Words`.
+    Peer {
+        name: ottospace_core::transcript::Text,
+        text: ottospace_core::transcript::Text,
+    },
     /// `diff`: an edit's change, and `gist`: what its row shows, only for a cursor `with_edits`.
     ToolStart {
         id: String,

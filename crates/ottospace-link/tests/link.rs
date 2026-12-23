@@ -361,6 +361,8 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
         mode: None,
         prompt: "build the installer".into(),
         policy_rev: 1,
+        effort: None,
+        told: None,
     };
     let wire = main.seal(&start).unwrap();
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));

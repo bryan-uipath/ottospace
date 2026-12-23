@@ -455,8 +455,9 @@ impl Model {
         };
         let chats = self.chats.iter().filter_map(|chat| {
             let task = chat.subject.task()?;
+            // Never a call's member: it is on no city, as on no list.
             let works = works(task);
-            works.then(|| Some((task, self.tasks.get(task)?.colour, &chat.transcript)))?
+            works.then(|| Some((task, self.tasks.live(task)?.colour, &chat.transcript)))?
         });
         let chats: Vec<_> = chats.collect();
         let now = self.now;
@@ -512,7 +513,7 @@ impl Model {
         // them shows by it, not twice.
         let mut drawn: Vec<&crate::sessions::Found> = Vec::new();
         let in_terminal = (self.at_work.iter()).filter_map(|s| {
-            let task = self.tasks.adopter(&s.runner, &s.id)?;
+            let task = self.tasks.adopter(&s.runner, &s.id).filter(|task| task.member_of.is_none())?;
             let works = works(task.id);
             let chatted = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live);
             let agent = self.session_agent(s, Who::Task(task.id), task.colour, dir);
@@ -563,7 +564,13 @@ impl Model {
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
             // A session that waits is drawn by its task or itself.
-            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            Some(at) => {
+                // Nor a call's member's.
+                let member = |t: &crate::tasks::Task| t.session.as_ref().is_some_and(|link| link.id == at.id);
+                drawn.iter().chain(&waits).any(|s| s.id == at.id)
+                    || cards.iter().any(|(_, id)| *id == at.id)
+                    || self.tasks.members.iter().any(member)
+            }
             None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
@@ -748,9 +755,17 @@ impl Model {
     /// you has. Each runner and id.
     fn sessions_waiting(&self) -> Vec<(String, String)> {
         let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
-        let tasks = (self.found.iter())
-            .filter(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| self.task_waits(t.id)))
-            .map(|s| (s.runner.clone(), s.id.clone()));
+        // From the few tasks that wait, not every session found: each would search every task, on
+        // each frame a city draws.
+        let tasks = self.tasks.list.iter().filter_map(|t| {
+            if t.group() != Some(crate::tasks::Group::NeedsYou) || self.snoozed(t.id) {
+                return None;
+            }
+            let s = self.task_session(t)?;
+            // Two tasks may name one session: it is the first's.
+            let owner = self.tasks.adopter(&s.runner, &s.id)?;
+            (owner.id == t.id).then(|| (s.runner.clone(), s.id.clone()))
+        });
         cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
@@ -1775,6 +1790,41 @@ mod tests {
         m.update(Action::PaneAgents { found: vec![found("/code/app")] }.sent_by(Origin::System));
         m.update(Action::Close { pane: Some(pane) });
         assert_eq!(who(&m).map(|w| w.len()), Some(0), "its pane closed");
+    }
+
+    /// A task's session waits when it is listed and its task, the first that has it, waits.
+    #[test]
+    fn a_listed_session_of_a_waiting_task_waits() {
+        let mut m = task_in_app();
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(m.task_waits(1));
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None };
+        m.tasks.list[0].session = Some(link);
+        assert!(m.sessions_waiting().is_empty(), "its session is not listed");
+        let found = |id: &str| crate::sessions::Found {
+            runner: "claude".into(),
+            id: id.into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            len: None,
+            last_activity: Some(2),
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        m.found = vec![found("s0"), found("s1")];
+        assert_eq!(m.sessions_waiting(), [("claude".to_string(), "s1".to_string())]);
+        // An earlier task that has it and does not wait: the session is that one's.
+        let mut first = m.tasks.list[0].clone();
+        (first.id, first.dismissed) = (99, true);
+        m.tasks.list.insert(0, first);
+        assert!(m.sessions_waiting().is_empty());
     }
 
     /// A task under Needs you whose session runs in one of our panes: drawn by its task, once,

@@ -188,10 +188,7 @@ impl Model {
         if !RunnerId::named(runner).is_some_and(|runner| runner.spec().disk.cwd_moves) {
             return;
         }
-        let of = |task: &crate::tasks::Task| {
-            task.session.as_ref().is_some_and(|link| link.runner == runner && link.id == session)
-        };
-        let Some(id) = self.tasks.list.iter().find(|task| of(task)).map(|task| task.id) else { return };
+        let Some(id) = self.tasks.adopter(runner, session).map(|task| task.id) else { return };
         // Said again (each read says the last one): nothing new.
         if self.agent_cwds.iter().any(|(task, seen)| *task == id && *seen == cwd) {
             return;
@@ -274,7 +271,7 @@ impl Model {
     /// until now) when it is the workspace's only task; with others there, it stays as it is.
     fn moved(&mut self, id: TaskId, was: &str, new: String) {
         self.default_follows(id, was, &new);
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.worktree = Some(new);
         }
     }
@@ -360,6 +357,7 @@ impl Model {
             root,
             fresh: true,
             restore: false,
+            from: None,
         });
         (making.asked, making.branch) = (path, branch);
         self.making.push(making);
@@ -466,18 +464,18 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
     /// default with it, if it is its one task), and its agent starts, unless it went or runs.
     pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
-        let Some(task) = self.tasks.live(id) else { return };
+        let Some(task) = self.tasks.there(id) else { return };
         let (was, brief) = (task.dir().cloned(), task.materials_dir().map(str::to_string));
         if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
             self.default_follows(id, &was, &path);
         }
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             (task.repo, task.folder, task.bug_saved) = (Some(path), None, false);
         }
         let subject = super::Subject::Task(id);
@@ -510,7 +508,7 @@ impl Model {
         let id = match of {
             Owner::Workbook { id } => Some(*id),
             Owner::Task { id } => self.workbooks.bound_to(*id),
-            Owner::Home | Owner::Session { .. } | Owner::Decisions => None,
+            Owner::Home | Owner::Session { .. } => None,
         };
         self.workbooks.get(id?)
     }
@@ -680,10 +678,14 @@ impl Model {
     /// The tasks a checkout's row asks about (not done, or its agent runs), each with its checkout
     /// (`task_checkout`): found once for every row of a frame, not once a row.
     pub(super) fn placed(&self) -> Vec<Placed<'_>> {
-        let works = |t: &&crate::tasks::Task| {
-            !t.dismissed && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
-        };
-        self.tasks.list.iter().filter(works).filter_map(|t| Some((t, self.task_checkout(t)?))).collect()
+        let works = self.tasks.list.iter().filter(|t| self.works_there(t));
+        works.filter_map(|t| Some((t, self.task_checkout(t)?))).collect()
+    }
+
+    /// A task that holds its checkout: not done, or its agent runs.
+    fn works_there(&self, t: &crate::tasks::Task) -> bool {
+        self.tasks.there(t.id).is_some()
+            && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
     }
 
     fn busy(&self, path: &str, placed: &[Placed]) -> Option<&'static str> {
@@ -694,7 +696,10 @@ impl Model {
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }
-        placed.iter().any(|(_, at)| sessions::below(at, path)).then_some(crate::repos::TASK_IN)
+        // A call's members work in worktrees of their own: no row says so, but none may be removed.
+        let members = self.tasks.members.iter().filter(|t| self.works_there(t)).filter_map(|t| self.task_checkout(t));
+        let mut held = placed.iter().map(|(_, at)| *at).chain(members);
+        held.any(|at| sessions::below(at, path)).then_some(crate::repos::TASK_IN)
     }
 
     /// A linked worktree ready to delete; Repos draws × in its dot's place. One the new-task box
@@ -714,7 +719,7 @@ impl Model {
                 !m.removed && m.path == path && m.repo == repo.path && tree.branch.as_deref() == Some(m.branch.as_str())
             })
         };
-        let mut owners = self.tasks.list.iter().filter(made).peekable();
+        let mut owners = self.tasks.all().filter(made).peekable();
         let branch = self.checkout_branch(path);
         let finished = |t: &crate::tasks::Task| {
             (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
@@ -833,7 +838,7 @@ impl Model {
         }
         self.workbooks.default_gone(path, &repo);
         // A done task's own: removed, as its Done would (Undo adds it back).
-        for task in self.tasks.list.iter_mut() {
+        for task in self.tasks.all_mut() {
             if let Some(made) = task.made.as_mut().filter(|made| made.path == path) {
                 made.removed = true;
             }

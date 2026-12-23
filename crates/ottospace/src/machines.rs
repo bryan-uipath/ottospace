@@ -2,6 +2,7 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
+use ottospace_core::hosts::{Ask, Login};
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
@@ -105,25 +106,21 @@ pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
 
 impl Workspace {
     /// A heading, marked for tests (`machines:workers`), its count after it.
-    fn machines_heading(&self, id: &'static str, label: &'static str, n: usize) -> gpui::AnyElement {
+    fn machines_heading(&self, id: &str, label: &str, n: usize) -> gpui::AnyElement {
         // None: the label alone, never `· 0`.
         let heading = match n {
-            0 => div().px_2().pt_1().text_xs().text_color(rgb(theme::MUTED)).child(label).into_any_element(),
+            0 => {
+                div().px_2().pt_1().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()).into_any_element()
+            }
             n => sub_heading(label, n).into_any_element(),
         };
-        div().child(heading).child(self.controls.mark(id)).into_any_element()
+        div().child(heading).child(self.controls.mark(id.to_string())).into_any_element()
     }
 
     /// A button of the pane: its click is the user's act, refused in the core from anyone else.
-    fn machines_button(
-        &self,
-        id: &'static str,
-        kind: ui::Button,
-        action: Action,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        ui::button(id, kind, ui::State::Rest)
-            .child(self.controls.mark(id))
+    fn machines_button(&self, id: &str, kind: ui::Button, action: Action, cx: &mut Context<Self>) -> gpui::AnyElement {
+        ui::button(gpui::SharedString::from(id.to_string()), kind, ui::State::Rest)
+            .child(self.controls.mark(id.to_string()))
             .on_click(
                 cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
             )
@@ -464,38 +461,88 @@ impl Workspace {
         children.push(hint(open));
     }
 
-    /// The user's Janus agents: listed on their word, each one set up as a worker on their confirm.
-    fn render_janus(&self, children: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+    /// Provider `nth`'s machines: listed on the user's word, each one set up as a worker on their
+    /// confirm. A row is numbered from `first`, over every provider's (`Hosts::all`).
+    fn render_hosts(
+        &self,
+        (nth, key, provider): (usize, &str, &ottospace_core::settings::Provider),
+        first: usize,
+        children: &mut Vec<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
         let hosts = &self.model.hosts;
-        let list = hosts.list.as_deref().unwrap_or_default();
-        let label = match (hosts.reading, &hosts.list) {
+        let none = Default::default();
+        let listing = hosts.of.get(key).unwrap_or(&none);
+        let list = listing.list.as_deref().unwrap_or_default();
+        let label = match (listing.reading, &listing.list) {
             (true, _) => "Listing…",
-            (false, None) => "Show my agents",
+            (false, None) => "Show machines",
             (false, Some(_)) => "Refresh",
         };
+        let read = Action::HostsRead { provider: key.to_string() };
+        let create = Ask::Create(key.to_string());
+        let asking = hosts.asked.as_ref() == Some(&create);
+        let ask = |ask: Ask| Action::HostAsk { ask: Some(ask) };
+        let new = ask(create.clone());
+        let make = self.model.host_may(&create) && !asking;
+        let make = make.then(|| self.machines_button(&format!("host-new:{nth}"), ghost_label("New…"), new, cx));
         let heading = div()
             .flex()
             .items_center()
             .justify_between()
-            .child(self.machines_heading("machines:janus", "Janus agents", list.len()))
-            .child(self.machines_button("janus:list", ghost_label(label), Action::HostsRead, cx));
+            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), list.len()))
+            .child(div().flex().items_center().children(make).child(self.machines_button(
+                &format!("host-list:{nth}"),
+                ghost_label(label),
+                read,
+                cx,
+            )));
         children.push(heading.into_any_element());
-        if hosts.list.is_none() {
-            children.push(hint("Your cloud VMs: connect one over SSH and tasks can run there."));
+        // What will run, as the user wrote it: what it makes, and costs, is in it.
+        if let Some(argv) = provider.create.as_ref().filter(|_| asking) {
+            let (program, args) = argv.split_first().map_or(("", &[][..]), |(p, args)| (p.as_str(), args));
+            let program = program.rsplit('/').next().unwrap_or(program);
+            children.push(hint(format!("Makes a machine: {program} {}", args.join(" "))));
+            let (no, yes) = (Action::HostAsk { ask: None }, Action::HostDo { ask: create });
+            let buttons = div()
+                .flex()
+                .justify_end()
+                .gap_1()
+                .px_2()
+                .pb_1()
+                .child(self.machines_button(&format!("host-keep:{nth}"), ghost_label("Cancel"), no, cx))
+                .child(self.machines_button(
+                    &format!("host-create:{nth}"),
+                    ui::Button::Primary("Create".into()),
+                    yes,
+                    cx,
+                ));
+            children.push(buttons.into_any_element());
+        }
+        if hosts.making.contains(key) {
+            children.push(hint("Making one… it can take minutes. It is listed once it is there."));
+        }
+        if listing.list.is_none() {
+            children.push(hint("Connect one over SSH and tasks can run there."));
         }
         let failed = |why: &str| {
             let line = div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR));
             line.child(why.to_string()).into_any_element()
         };
-        children.extend(hosts.why.as_deref().map(failed));
-        if hosts.list.as_ref().is_some_and(Vec::is_empty) {
-            children.push(hint("None yet: janus agents create makes one."));
+        children.extend(hosts.unmade.get(key).map(|why| failed(&format!("Not made: {why}"))));
+        children.extend(listing.why.as_deref().map(failed));
+        if listing.list.as_ref().is_some_and(Vec::is_empty) {
+            children.push(hint("None listed."));
         }
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for (at, host) in list.iter().enumerate() {
+        for (at, host) in (first..).zip(list) {
             let worker = self.model.host_worker(&host.id);
             let under = hosts.connecting.as_ref().filter(|(id, _)| *id == host.id).map(|(_, stage)| *stage);
-            let asked = hosts.asked.as_ref() == Some(&host.id);
+            let connect = Ask::Connect(host.id.clone());
+            let delete = Ask::Delete(host.id.clone());
+            let asked = hosts.asked.as_ref() == Some(&connect);
+            let ending = hosts.asked.as_ref() == Some(&delete);
+            let going = hosts.deleting.as_ref() == Some(&host.id);
             let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
             let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
                 ui::button((kind, at), look, ui::State::Rest)
@@ -506,38 +553,66 @@ impl Workspace {
                     }))
                     .into_any_element()
             };
-            let id = Some(host.id.clone());
-            let ends = match (under, asked) {
+            let login = self.model.host_login(&host.id);
+            let unsigned = hosts.signed.get(&host.id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
+            let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
+            // ⋯, then Delete to confirm, as a worker's Remove.
+            let more = self.model.host_may(&delete);
+            let more = more.then(|| button("host-more", ghost_label("⋯"), ask(delete.clone()), cx));
+            let mut ends = match (under, asked) {
                 (Some(_), _) => Vec::new(),
-                (None, true) => vec![
-                    button("janus-cancel", ghost_label("Cancel"), Action::HostAsk { host: None }, cx),
-                    button(
-                        "janus-connect",
-                        ui::Button::Primary("Connect".into()),
-                        Action::HostConnect { host: host.id.clone() },
-                        cx,
-                    ),
+                _ if going => Vec::new(),
+                _ if ending => vec![
+                    // Keep where ⋯ was: a double-click on ⋯ deletes nothing.
+                    button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
+                    button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
                 ],
-                (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
+                (None, true) => vec![
+                    button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
+                    button("host-connect", ui::Button::Primary("Connect".into()), Action::HostDo { ask: connect }, cx),
+                ],
+                (None, false) if self.model.host_may(&connect) => {
                     let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
-                    vec![button("janus-ask", ghost_label(label), Action::HostAsk { host: id }, cx)]
+                    vec![button("host-ask", ghost_label(label), ask(connect), cx)]
                 }
                 _ => Vec::new(),
             };
-            let row = sidebar_row(("janus", at), false)
+            let status = ends.is_empty();
+            ends.extend(more.filter(|_| !asked && !ending));
+            let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
-                .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
+                .when(status, |r| r.child(row_meta(host.status.clone())))
                 .children(ends);
             rows.push(row.into_any_element());
             let said = match (under, asked) {
                 (Some(stage), _) => Some(stage.words().to_string()),
+                _ if going => Some("Deleting it…".to_string()),
+                _ if ending => Some(match worker.map(|w| self.model.worker_tasks(w.id).len()) {
+                    Some(1) => format!("Deletes {} for good, with all on it: 1 task there is not done.", host.name),
+                    Some(n) if n > 1 => {
+                        format!("Deletes {} for good, with all on it: {n} tasks there are not done.", host.name)
+                    }
+                    _ => format!("Deletes {} for good, with all on it.", host.name),
+                }),
                 (None, true) => Some(format!(
                     "Installs the ottospace worker on {} over SSH and shares the repositories in its home folder. \
                      Tasks run there as you, with the sign-ins it holds.",
                     host.name
                 )),
+                (None, false) if hosts.cloning.as_ref() == Some(&host.id) => {
+                    Some("Cloning a repository there… it can take minutes.".to_string())
+                }
+                (None, false) if signing => {
+                    Some("Sign in in the terminal opened; it closes once you have.".to_string())
+                }
+                (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
                 (None, false) => match (worker, unfit) {
+                    (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
+                        "Set up: a task tagged %{} runs there. Sign in to GitHub for your private repositories: \
+                         tasks there can then use it as you.",
+                        w.name
+                    )),
                     (Some(w), _) => Some(format!("Set up: a task tagged %{} runs there.", w.name)),
                     // Its state says it already.
                     (None, Some("not running")) => None,
@@ -545,8 +620,27 @@ impl Workspace {
                 },
             };
             rows.extend(said.map(hint));
+            let mut acts = Vec::new();
+            if self.model.host_clones(&host.id) {
+                let clone = Action::HostClone { host: host.id.clone() };
+                acts.push(button("host-clone", ghost_label("Clone…"), clone, cx));
+            }
+            if let Some(login) = login {
+                let label = format!("{}…", login.title());
+                // No task runs without Claude; GitHub is only for private repositories.
+                let look = match login {
+                    Login::Claude => ui::Button::Primary(label.into()),
+                    Login::GitHub => ui::Button::Ghost(ui::Face::Label(label.into())),
+                };
+                acts.push(button("host-sign-in", look, Action::HostSignIn { host: host.id.clone(), login }, cx));
+            }
+            if !acts.is_empty() && !asked && !ending && under.is_none() {
+                rows.push(
+                    div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element(),
+                );
+            }
             let why = hosts.failed.as_ref().filter(|(id, _)| *id == host.id && under.is_none());
-            rows.extend(why.map(|(_, why)| failed(&format!("Not connected: {why}"))));
+            rows.extend(why.map(|(_, why)| failed(why)));
         }
         children.extend(well(rows, 0.));
     }
@@ -609,11 +703,13 @@ impl Workspace {
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
-            if down.is_some() && !self.workers.listens(Some(crate::workers::loopback(port))) {
+            if let Some(host) = down.filter(|h| !self.model.workers_reach.providers.contains_key(&h.provider)) {
+                rows.push(hint(format!("SSH: no {:?} in the settings' workers.providers.", host.provider)));
+            } else if down.is_some() && !self.workers.listens(Some(crate::workers::loopback(port))) {
                 rows.push(hint(format!("SSH: port {port} is not open on this Mac: another program may hold it.")));
             }
             rows.extend(
-                down.and_then(|host| self.workers.janus.why(host))
+                down.and_then(|host| self.workers.hosts.why(host))
                     .map(|why| hint(format!("SSH: {}", why.trim_start_matches("ssh: ")))),
             );
             if self.model.machines_open.contains(&id) {
@@ -622,7 +718,7 @@ impl Workspace {
                     rows.push(hint("No tasks on it."));
                 }
                 for task in tasks {
-                    let group = task.state.group().map_or("", |g| g.title());
+                    let group = task.shown().group().map_or("", |g| g.title());
                     let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
                     let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
@@ -679,8 +775,10 @@ impl Workspace {
                 children.extend(well(rows, 0.));
             }
         }
-        if self.workers.janus.there() {
-            self.render_janus(&mut children, cx);
+        let mut first = 0;
+        for (nth, (key, provider)) in self.model.workers_reach.providers.iter().enumerate() {
+            self.render_hosts((nth, key, provider), first, &mut children, cx);
+            first += self.model.hosts.of.get(key).and_then(|l| l.list.as_ref()).map_or(0, Vec::len);
         }
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);

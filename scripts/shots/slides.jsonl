@@ -1,0 +1,15 @@
+# The slides on the shared clock: the sidebar in and back, zoom-out both ways. Record it: `--record`.
+{"cmd":"split"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"sleep_ms":600}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-shift-l","as":"user"}
+{"sleep_ms":400}
+{"cmd":"key","keys":"cmd-shift-l","as":"user"}
+{"sleep_ms":400}
+{"cmd":"key","keys":"cmd-|","as":"user"}
+{"sleep_ms":500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":500}
+{"record":"stop"}
+{"shot":"end"}

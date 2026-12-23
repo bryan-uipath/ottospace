@@ -107,7 +107,6 @@ commands! {
     // After New Task: a query of a name ranks a later tie lower.
     MoveTabToTask: "Move Tab to…", Tabs;
     NextNeedsYou: "Next Task", Tasks;
-    Decisions: "Decisions", Tasks;
     WeekFocus: "This Week's Focus…", Tasks;
     // After Next Task: a query of its name ranks a later tie lower.
     NextChat: "Next in the Drawer's Rail", Tabs;

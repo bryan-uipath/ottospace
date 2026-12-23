@@ -73,9 +73,6 @@ pub enum Kind {
     /// A checkout's change from its base, as a list (`review`): its rows are the model's
     /// `reviews`, by pane.
     Review { root: String },
-    /// The Decisions workspace's card (`decisions`): what it shows is the model's `decisions`.
-    /// Never made from an action's kind: only `DecisionsOpen`.
-    Decision,
     /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
     /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
     /// never in the state (it may carry a token): `{"type":"web"}`.
@@ -116,7 +113,6 @@ impl Kind {
             Kind::File { .. } => "file",
             Kind::Explorer { .. } => "explorer",
             Kind::Review { .. } => "review",
-            Kind::Decision => "decision",
             Kind::Web { .. } => "web",
             Kind::WebTools { .. } => "web_tools",
             Kind::Page { .. } => "page",
@@ -414,6 +410,8 @@ struct KeptDraft {
     routine: bool,
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
+    /// The diff comments it was opened with (`compose_comments`).
+    comments: Vec<(u32, usize)>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -960,7 +958,7 @@ pub enum Action {
     SpaceCycle {
         delta: i32,
     },
-    /// ⌃- (negative) and ⌃⇧-: back or forward that many spaces through those visited.
+    /// ⌃- (negative) and ⌃=: back or forward that many spaces through those visited.
     SpaceHistory {
         steps: i32,
     },
@@ -1331,6 +1329,28 @@ pub enum Action {
     },
     /// Esc or Cancel in the dialog. Only the user's.
     CookieImportClose,
+    /// The user's Agent Permissions… on web pane `pane` (`profile_rules`): what agents may do in
+    /// its profile. Only the user's, as the five below.
+    ProfileRulesOpen {
+        pane: PaneId,
+    },
+    /// ↓ ↑: the row the keys are on.
+    ProfileRulesMove {
+        delta: i32,
+    },
+    /// → ←: that row's next or previous option.
+    ProfileRulesStep {
+        delta: i32,
+    },
+    /// A click on an option.
+    ProfileRulesPick {
+        row: crate::profile_rules::Row,
+        option: usize,
+    },
+    /// Save: written to `web_profiles` (`Effect::SaveProfileRule`).
+    ProfileRulesSave,
+    /// Esc or Cancel.
+    ProfileRulesClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
@@ -1584,23 +1604,55 @@ pub enum Action {
         interface: String,
         on: bool,
     },
-    /// The user's Show my agents (or Refresh): the provider's machines listed (`hosts`).
-    HostsRead,
+    /// The user's Show machines (or Refresh): that provider's listed (`hosts`).
+    HostsRead {
+        provider: String,
+    },
     /// What the listing said. The shell's alone.
     HostsSaid {
+        provider: String,
+        /// The commands it was asked by: changed since, its answer is dropped.
+        by: Box<crate::settings::Provider>,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
-    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    /// The user's Connect…, New… or ⋯ (Delete): it asks to confirm; `None`: Cancel.
     HostAsk {
-        host: Option<String>,
+        ask: Option<crate::hosts::Ask>,
     },
-    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
-    HostConnect {
-        host: String,
+    /// The user's yes to the confirm on show: `ottospace-worker` installed over SSH, paired and
+    /// started; a machine made; or one deleted.
+    HostDo {
+        ask: crate::hosts::Ask,
+    },
+    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
+    HostSignIn {
+        host: crate::hosts::HostId,
+        login: crate::hosts::Login,
+    },
+    /// The user's Clone…: the clone dialog, for that machine.
+    HostClone {
+        host: crate::hosts::HostId,
+    },
+    /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
+    HostCloned {
+        host: crate::hosts::HostId,
+        result: Result<(), String>,
+    },
+    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
+    HostSigned {
+        host: crate::hosts::HostId,
+        ask: u64,
+        claude: Option<bool>,
+        github: Option<crate::hosts::Gh>,
+    },
+    /// How a making or a deletion ended. The shell's alone.
+    HostDone {
+        ask: crate::hosts::Ask,
+        result: Result<(), String>,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
     HostStepped {
-        host: String,
+        host: crate::hosts::HostId,
         step: crate::hosts::Step,
     },
     /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
@@ -2065,7 +2117,7 @@ pub enum Action {
     /// picture of its own window, to file it as a task in a new worktree of its repository. The
     /// shell took the picture first (`picture`: there is one). `size`: the window's, in points;
     /// `controls` and `panes`: what the shell drew where, in points. `word`: letters and digits
-    /// the shell made up for its folder and fence. Only the user starts one, and only while
+    /// the shell made up for its folder and fence. `motion`: the animations just before. Only the user starts one, and only while
     /// `developer.ottospace_repo` is a checkout.
     BugStart {
         word: String,
@@ -2073,6 +2125,7 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        motion: Vec<crate::motion::Moment>,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -2262,6 +2315,11 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
+    ViewerInsets {
+        pane: PaneId,
+        insets: Vec<crate::insets::Inset>,
+    },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
     ViewerRead {
         pane: PaneId,
@@ -2302,6 +2360,12 @@ pub enum Action {
     ViewerComment {
         pane: PaneId,
         line: u32,
+    },
+    /// The user's act on comment thread `thread` of viewer `pane` (`threads`).
+    Thread {
+        pane: PaneId,
+        thread: u32,
+        act: threads::ThreadAct,
     },
     /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
@@ -2577,41 +2641,6 @@ pub enum Action {
     TalkExpand {
         ticket: u64,
     },
-    /// The user's ⌘J or palette command: the Decisions workspace (`decisions`), with the first
-    /// card of its queue on show. Nothing waits: the next task (`TaskGo { id: None }`). Open already: it shows.
-    DecisionsOpen,
-    /// A key or click on the Decisions card (`ask::Act`), of task `task`'s card `ticket`: as
-    /// `TalkAsk`: a number picks, ↵ sends.
-    DecisionsAsk {
-        task: TaskId,
-        ticket: u64,
-        act: crate::ask::Act,
-    },
-    /// S: the card on show is left for the next time; the next one shows.
-    DecisionsSkip {
-        task: TaskId,
-        ticket: u64,
-    },
-    /// L: the card's task is snoozed until `until` (ms since 1970); the next one shows.
-    DecisionsLater {
-        task: TaskId,
-        ticket: u64,
-        until: u64,
-    },
-    /// Esc on the card, or its workspace closed: Decisions ends, nothing answered.
-    DecisionsClose,
-    /// A client files a decision (`decision_file`), as of `now`: a new one, or the next revision
-    /// of its key's. Refused as `Filed::refusal` says (`decision_sources`).
-    DecisionFile {
-        filing: Box<crate::filed::Filing>,
-        now: u64,
-    },
-    /// A client says the decision of `key` is moot (`decision_withdraw`).
-    DecisionWithdraw {
-        source: crate::filed::Source,
-        key: String,
-        now: u64,
-    },
     /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
     /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
     EvidenceAdd {
@@ -2649,36 +2678,6 @@ pub enum Action {
         why: pane_record::Stopped,
         task: Option<TaskId>,
     },
-    /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
-    RestoreDecisions {
-        kept: Vec<crate::filed::Decision>,
-        trusted: Vec<crate::filed::Trust>,
-    },
-    /// ↵ on triage's card: sort its items, the first filed first. Only the user's.
-    SortStart,
-    /// S on triage's card: not in this run. Only the user's.
-    SortSkip,
-    /// One key on the item `id` on show: kept, taken now, put off, not mine, dismissed. Only the user's.
-    SortItem {
-        id: u64,
-        how: crate::filed::Sort,
-        /// The item's revision the user was shown: another one (its filer changed it) does nothing.
-        revision: u32,
-    },
-    /// The card on show changed since it was first drawn (a newer proposal, a filer's update): the
-    /// user's next key only says they saw it. Only the user's.
-    DecisionsSeen,
-    /// U (`claims`) counts the item's claims, C flips its role, before its key. Only the user's.
-    SortToggle {
-        id: u64,
-        claims: bool,
-    },
-    /// P: the item's source's prefix skips triage from now; its waiting items with it. Only the user's.
-    SortPromote {
-        id: u64,
-    },
-    /// Z: the last sort or promotion of this run taken back. Only the user's.
-    SortUndo,
     /// The ISO week it is by the user's clock (`2026-W48`): the shell's, when it turns.
     SetWeek {
         week: String,
@@ -2687,32 +2686,9 @@ pub enum Action {
     RestoreFocus {
         kept: crate::focus::Kept,
     },
-    /// ⌘P › This Week's Focus…: the editor, the Projects entries to tick, ticked as `from` says
-    /// (this week's areas, a proposal's, last week's). Only the user's.
-    FocusEditOpen {
-        from: focus::Seed,
-    },
-    /// An agent proposes this week's focus (`focus_set`): a card for the user; it sets nothing.
-    FocusPropose {
-        week: String,
-        areas: Vec<crate::focus::Area>,
-        provenance: Option<crate::focus::Provenance>,
-        now: u64,
-    },
-    /// ↵ on the proposal card: the proposal of `revision`, the one shown, is this week's focus.
-    FocusAccept {
-        revision: u32,
-        at: u64,
-    },
-    /// N on the proposal card: the focus stays as it is.
-    FocusDecline {
-        revision: u32,
-    },
-    /// ↵ (keep) or N on "Keep last week's focus?".
-    FocusCarry {
-        keep: bool,
-        at: u64,
-    },
+    /// ⌘P › This Week's Focus…: the editor, the Projects entries to tick, this week's areas ticked.
+    /// Only the user's.
+    FocusEditOpen,
     FocusEditClose,
     FocusEditMove {
         delta: i32,
@@ -2728,6 +2704,8 @@ pub enum Action {
     /// An agent proposes one setting (`settings_propose`): a card for the user; it writes nothing.
     /// `value` and `current` (the file's value of `key` now, read by the shell) are JSON text.
     SettingPropose {
+        /// Whose agent proposes it: its conversation asks the user.
+        task: TaskId,
         key: String,
         value: String,
         why: String,
@@ -2752,10 +2730,10 @@ pub enum Action {
         title: Option<String>,
         at: u64,
     },
-    /// ↵, N or C on draft `draft`'s card. Only the user's.
+    /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
-        choice: crate::drafts::Choice,
+        act: crate::chat_page::RowAct,
     },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
@@ -3622,6 +3600,21 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's: the picture of the look it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
+    /// in the private images folder.
+    AppPictured {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+        id: String,
+        kind: String,
+    },
+    /// The shell's: `task`'s agent starts to use `pane`'s open page at `at`, before the use reaches it.
+    PageUsed {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+    },
     /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
     /// (`crate::act`).
@@ -3848,8 +3841,7 @@ impl Action {
     }
 
     /// Whether it would put a slot's kind in a pane, which only `SlotMake` and a slot's own
-    /// steps do: a slot made that way would have nothing to wait for. Nor a Decisions card,
-    /// which only `DecisionsOpen` makes, nor a web page, which only the user's `LinkOpen` opens,
+    /// steps do: a slot made that way would have nothing to wait for. Nor a web page, which only the user's `LinkOpen` opens,
     /// nor a page's DevTools, only `WebTools`'s.
     fn makes_slot_kind(&self) -> bool {
         let kind = match self {
@@ -3866,7 +3858,6 @@ impl Action {
             kind,
             Some(
                 Kind::Slot { .. }
-                    | Kind::Decision
                     | Kind::Web { .. }
                     | Kind::WebTools { .. }
                     | Kind::Page { .. }
@@ -3949,6 +3940,7 @@ impl Action {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::ViewerTab { .. }
@@ -4000,7 +3992,6 @@ impl Action {
                 | Action::TalkToggle
                 | Action::TalkKeys { .. }
                 | Action::ListenShow { on: true }
-                | Action::DecisionsOpen
                 | Action::ZoomOut
                 | Action::ZoomMove { .. }
                 | Action::ZoomCamera { .. }
@@ -4065,6 +4056,13 @@ impl Action {
             | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose
+            // And a profile's rule.
+            | Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -4073,9 +4071,7 @@ impl Action {
             | Action::TalkKeys { on: true }
             | Action::BtwOpen
             | Action::BtwKeys { on: true }
-            // Its card takes the keys in its pane.
-            | Action::DecisionsOpen
-            | Action::FocusEditOpen { .. } => true,
+            | Action::FocusEditOpen => true,
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
@@ -4355,10 +4351,15 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4495,6 +4496,8 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -4542,6 +4545,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -4571,6 +4575,7 @@ impl Action {
             | Action::DiffCommentsAnchored { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -4582,26 +4587,8 @@ impl Action {
             | Action::BugCancel
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::RestoreDecisions { .. }
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo
             | Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -4665,6 +4652,8 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            // A command begun ends, the flag on or off.
+            Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4676,10 +4665,14 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4747,6 +4740,7 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::EvidenceChecked { .. }
             | Action::PaneRecordStart { .. }
             | Action::PaneRecordStop { .. }
@@ -4789,7 +4783,13 @@ impl Action {
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
-            | Action::CookieImportClose => None,
+            | Action::CookieImportClose
+            | Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4819,25 +4819,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ChangesOpen { .. }
-            | Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo
-            | Action::FocusEditOpen { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            | Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -4903,6 +4885,8 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -5209,7 +5193,6 @@ impl Action {
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
             | Action::RestoreProjects { .. }
-            | Action::RestoreDecisions { .. }
             | Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
             | Action::SetCalendar { .. }
@@ -5236,6 +5219,7 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5400,11 +5384,41 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
-    /// The user asked for the provider's machines: list them (`Action::HostsSaid`).
-    HostsRead,
+    /// The user asked for a provider's machines: list them (`Action::HostsSaid`).
+    HostsRead {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
+    },
+    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditSettings`.
+    HostSignIn {
+        pane: PaneId,
+        host: crate::hosts::HostId,
+        login: crate::hosts::Login,
+    },
+    /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
+    HostClone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+    },
+    /// Ask a machine set up what is signed in there (`Action::HostSigned`).
+    HostSignCheck {
+        host: crate::hosts::HostId,
+        ask: u64,
+    },
+    /// The user's Create: the provider's `create` run (`Action::HostDone`).
+    HostCreate {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
+    HostDelete {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
     },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
@@ -5530,19 +5544,16 @@ pub enum Effect {
         pane: PaneId,
         task: TaskId,
     },
+    /// A task's use of web pane `pane` began, went on or ended: its page is live or hidden as
+    /// `Model::web_paints` says, now, not at the next frame (none comes while no one sees the window).
+    WebPaints {
+        pane: PaneId,
+    },
     /// `pane`'s recording stopped: finish its mp4.
     PaneRecordEnd {
         pane: PaneId,
         task: TaskId,
         why: pane_record::Stopped,
-    },
-    /// A filed decision changed: write `<home>/decisions/<id>.json`.
-    SaveDecision {
-        decision: Box<crate::filed::Decision>,
-    },
-    /// A closed decision's time is up: remove its file.
-    RemoveDecision {
-        id: u64,
     },
     /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
@@ -5552,10 +5563,6 @@ pub enum Effect {
     /// The week's focus changed: write `<home>/focus.json`.
     SaveFocus {
         kept: crate::focus::Kept,
-    },
-    /// The user promoted or took back a prefix: write `<home>/decisions/trust.json`.
-    SaveTrust {
-        trusted: Vec<crate::filed::Trust>,
     },
     /// The Repos list's entries changed: write them, in this order, as `repos` in the settings
     /// file.
@@ -5607,6 +5614,12 @@ pub enum Effect {
     },
     /// The import ended: drop Chrome's copy and every value kept.
     CookieImportEnd,
+    /// The user's Save in Agent Permissions…: what they changed of web profile `profile`'s rule in
+    /// `web_profiles`, the rest of the file as it is. The model takes it once the file is read again.
+    SaveProfileRule {
+        profile: String,
+        change: crate::profile_rules::Change,
+    },
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -5656,6 +5669,8 @@ pub enum Effect {
         root: String,
         fresh: bool,
         restore: bool,
+        /// A new branch starts from this checkout, its uncommitted tracked work included: not the repository's HEAD.
+        from: Option<String>,
     },
     /// Pane `pane` was just opened (`Opened`) for the user's editor on `settings.json`: its
     /// terminal runs that, not a shell. Carried out with the pane's `Opened`.
@@ -5765,9 +5780,11 @@ pub enum Effect {
         path: String,
         lock: bool,
     },
-    /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
+    /// The user's Done on this task plays its seal (`seal`): over its conversation, or, its
+    /// workspace on show `closed`, over what shows in its place.
     Seal {
         task: TaskId,
+        closed: bool,
     },
     /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
     /// the flag ended may still be closing: the shell closes it first.
@@ -6234,12 +6251,10 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
-pub mod decisions;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
 mod evidence;
-mod filed;
 pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
@@ -6268,6 +6283,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod call_rows;
+mod calls;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -6287,12 +6303,14 @@ mod later_start;
 mod memory;
 pub mod mention;
 mod names;
+pub mod needs;
 pub mod offers;
 pub mod overlay;
 pub mod personas;
 mod pick;
 pub mod pickers;
 mod place_box;
+mod profile_rules;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -6300,8 +6318,10 @@ pub mod reorder;
 pub mod repo_dots;
 mod review;
 pub mod slots;
+pub mod threads;
 mod transcribe;
 mod viewer;
+mod vim_edit;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -6507,6 +6527,10 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
+    /// The diff comments the box was opened with, each with how many of its words: sent once it is
+    /// submitted, not when it opens (Esc sends nothing).
+    #[serde(skip)]
+    pub(crate) compose_comments: Vec<(u32, usize)>,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
@@ -6738,13 +6762,16 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
+    #[serde(skip)]
+    pub profile_rules: Option<crate::profile_rules::Dialog>,
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
-    /// The provider's machines (Janus's agents) as listed, and the one being set up.
+    /// The providers' machines as listed, and the one being set up.
     #[serde(skip)]
     pub hosts: crate::hosts::Hosts,
     /// The workers whose rows show their tasks: the user's clicks.
@@ -6973,24 +7000,20 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
-    /// Decisions filed from any source (`decision_sources`). Not in the state: their words are
-    /// others' (the shell's `filed` gives ids, kinds and counts).
-    #[serde(skip)]
-    pub filed: crate::filed::Filed,
     /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
     pub evidence: crate::evidence::Evidence,
     /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
     pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
-    /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
+    /// The week's focus. Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
     pub focus: crate::focus::Focus,
     /// The week's focus editor while open: counts and ticks, no words.
     pub focus_edit: Option<focus::Edit>,
-    /// An agent's proposal of one setting, waiting for the user (`decision_sources`). Not in the
-    /// state: its words are an agent's (the card's `week` says one waits).
+    /// An agent's proposal of one setting, waiting for the user. Not in the
+    /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
     /// The features that are on (`SetFeatures`). In the state, their names.
@@ -7007,6 +7030,9 @@ pub struct Model {
     /// `Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
+    /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
+    #[serde(skip)]
+    pub(crate) vim: bool,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7099,8 +7125,6 @@ pub struct Model {
     /// The user's `windows` rules, as the settings say: a slot is offered no window they ignore.
     #[serde(skip)]
     window_rules: Vec<crate::rules::Rule>,
-    /// The Decisions workspace, while open. In the state: ids, counts and times, never a question.
-    pub decisions: Option<decisions::Run>,
     /// The overview of the space's tabs, while zoomed out (`zoom_out`). In the state: tab ids.
     pub zoom: Option<zoom::Zoom>,
     /// Each space's canvas camera as the user left it (`zoom_out`), kept in `layout.json`, with the
@@ -7112,7 +7136,7 @@ pub struct Model {
     pub(crate) placed: std::collections::HashMap<u32, [f32; 2]>,
     /// When each waiting card was first seen waiting, for the queue's age.
     #[serde(skip)]
-    pub(crate) waiting: Vec<decisions::Seen>,
+    pub(crate) waiting: Vec<needs::Waiting>,
 }
 
 impl Default for Model {
@@ -7171,6 +7195,7 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
+            compose_comments: Vec::new(),
             compose_picker: None,
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -7254,6 +7279,7 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            profile_rules: None,
             workers: Vec::new(),
             pairing: None,
             hosts: Default::default(),
@@ -7346,7 +7372,6 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
-            filed: crate::filed::Filed::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
             focus: crate::focus::Focus::default(),
@@ -7360,6 +7385,7 @@ impl Default for Model {
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
+            vim: false,
             saves: 0,
             diff_comments: Vec::new(),
             next_comment: 0,
@@ -7393,7 +7419,6 @@ impl Default for Model {
             offer_panes: Default::default(),
             offer_list: None,
             window_rules: Vec::new(),
-            decisions: None,
             zoom: None,
             canvases: std::collections::HashMap::new(),
             placed: std::collections::HashMap::new(),
@@ -7491,8 +7516,9 @@ impl Model {
     }
 
     pub fn keyboard_terminal(&self) -> Option<PaneId> {
-        // The week's focus editor over it has the keys: ⌘V types into no terminal under it.
-        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.focus_edit.is_none())?;
+        // The week's focus editor or Agent Permissions… over it has the keys: ⌘V types into no terminal under it.
+        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !over)?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
 
@@ -7518,6 +7544,7 @@ impl Model {
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
         let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
+        let boxed = boxed || self.profile_rules.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         let menu = self.row_menu.is_some();
         let bug = self.bug.is_some();
@@ -7562,7 +7589,11 @@ impl Model {
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
@@ -7628,7 +7659,10 @@ impl Model {
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
-            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+            Action::ViewerRead { .. }
+            | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
+            | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
                 Some(viewer::SHELLS_ALONE)
@@ -7638,6 +7672,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
@@ -7991,6 +8026,12 @@ impl Model {
             | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+            Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
             Action::CookieImportListed { .. }
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -8010,11 +8051,25 @@ impl Model {
             {
                 Some(web::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
-            Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo
+            Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::Thread { .. }
                 if origin != Origin::User =>
             {
                 Some(diff_comments::USERS_ALONE)
@@ -8074,29 +8129,13 @@ impl Model {
             {
                 Some(workbook::USERS_ALONE)
             }
-            // Decisions is the person's own block: only they open it, answer, skip, put off or close it.
-            Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose
-            | Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::DecisionsSeen
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo => Some(decisions::USERS_ALONE),
             // What is kept, the shell reads.
             Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
                 Some(crate::evidence::SHELLS_ALONE)
             }
             Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
-            Action::FocusEditOpen { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -8109,8 +8148,6 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
-            // Nor closes its card or its workspace, or moves its card out (`touches_decisions`).
-            action if origin == Origin::Socket && self.touches_decisions(action) => Some(decisions::USERS_ALONE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::TaskAwait { .. } | Action::DoneUndo => {
                 Some(finish::USERS_ALONE)
@@ -8143,11 +8180,9 @@ impl Model {
             // A done task's Clear (its word, or `x` on it) is the user's.
             Action::RowDismiss { id } if self.done_row(*id) => Some(tasks::CLEAR_USERS),
             Action::ListDismiss if self.selected_task().is_some_and(|id| self.done_row(id)) => Some(tasks::CLEAR_USERS),
-            // Dismissing a task whose agent runs would stop the agent: the user is asked.
-            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.agent_runs(&Subject::Task(*id)) => {
-                Some(agents::USERS_ALONE)
-            }
-            Action::ListDismiss if self.selected_task().is_some_and(|id| self.agent_runs(&Subject::Task(id))) => {
+            // Dismissing a task whose agent, or a member's, runs would stop the agent: the user is asked.
+            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.call_runs(*id) => Some(agents::USERS_ALONE),
+            Action::ListDismiss if self.selected_task().is_some_and(|id| self.call_runs(id)) => {
                 Some(agents::USERS_ALONE)
             }
             // Which space a tab is of is the user's to say.
@@ -8176,6 +8211,12 @@ impl Model {
                         || self.closes_talk_pane(action)) =>
             {
                 Some(spaces::CHAT_TYPING)
+            }
+            // Nor sends the user's comments by the box they are in.
+            Action::ComposeSubmit { .. } | Action::ComposeEnter
+                if self.compose.is_some() && !self.compose_comments.is_empty() =>
+            {
+                Some(diff_comments::USERS_ALONE)
             }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
             Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
@@ -8393,6 +8434,11 @@ impl Model {
         if self.bug.is_some() && !action.bugs() && !named_close && (for_panes || picker || action.takes_keyboard()) {
             return Some(crate::bug::OPEN);
         }
+        // Agent Permissions… too: no ⌘W, ⌘E or ⌘N acts behind it, or takes the ↵ meant for its Save.
+        let boxes = matches!(action, Action::OpenCompose { .. } | Action::QuickOpen { .. } | Action::RoutineNew);
+        if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
+            return Some(crate::profile_rules::OPEN);
+        }
         // The key reference covers the workspace, so pane actions wait behind it, and the
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
@@ -8426,7 +8472,7 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen) && held {
+        if matches!(action, Action::CloneOpen | Action::HostClone { .. } | Action::ProfileRulesOpen { .. }) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -8537,7 +8583,8 @@ impl Model {
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
-            | Action::EditSettings => Some(true),
+            | Action::EditSettings
+            | Action::HostSignIn { .. } => Some(true),
             _ => None,
         }
     }
@@ -8580,15 +8627,12 @@ impl Model {
             return Vec::new();
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
-        let answer = decisions::answers(&sent.action);
         let overlays = self.overlay_before(&sent);
-        let states: Vec<(TaskId, State)> = self.tasks.list.iter().map(|task| (task.id, task.state)).collect();
+        let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
-        // The user's step releases a held card; a zoom step is only a look and moves nothing.
-        let own = origin == Origin::User && !sent.action.zooms();
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
         // A capture draft's title is in the bar, not the drawer.
         let boxed = self.composing() && self.compose_host() == Some(Host::Drawer);
@@ -8649,17 +8693,16 @@ impl Model {
         self.settle_tasks(undo && origin == Origin::User, &finished);
         // A workspace its dismissed task let go of, with no tab left, goes too.
         self.drop_stranded();
-        // What expired is closed before Decisions picks what it shows.
-        self.settle_filed(&mut effects);
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_decisions(own, drawer_keys, matches!(origin, Origin::Remote(_)), &mut effects);
-        self.settle_changed(answer);
+        self.settle_asks();
+        self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
         self.settle_zoom();
+        self.settle_sign_in(&mut effects);
         // Once the tab on show is known, before what the box's opening changes is settled.
         let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
@@ -8698,6 +8741,7 @@ impl Model {
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_diff_comments();
+        self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
@@ -8717,6 +8761,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_page_uses(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -8822,6 +8867,10 @@ impl Model {
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // And who sees the comment being typed.
+        let own_mark = own_mark
+            || (renaming
+                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
         }
@@ -8855,10 +8904,6 @@ impl Model {
             inspector.filtering = false;
         }
         if refused || unfielded {
-            return effects;
-        }
-        // The Decisions card stays in its tab.
-        if self.moves_decision_out(&action) {
             return effects;
         }
         // "Add and start" from anyone but the user adds the task and leaves the tabs on show
@@ -8966,6 +9011,7 @@ impl Model {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -9078,6 +9124,12 @@ impl Model {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
+            _ if matches!(action, Action::ComposeSubmit { .. }) => {
+                let boxed = std::mem::take(&mut self.compose_comments);
+                let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
+                self.act(action, &mut effects);
+                self.comments_boxed(boxed, &line);
+            }
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -9161,7 +9213,7 @@ impl Model {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
-                Some(id) => self.agent_runs(&Subject::Task(id)),
+                Some(id) => self.call_runs(id),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -9336,6 +9388,12 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
+            action @ (Action::ProfileRulesOpen { .. }
+            | Action::ProfileRulesMove { .. }
+            | Action::ProfileRulesStep { .. }
+            | Action::ProfileRulesPick { .. }
+            | Action::ProfileRulesSave
+            | Action::ProfileRulesClose) => self.profile_rules_act(action, effects),
             // A page by its address; a local file (`file:///…`) by its path.
             Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
                 Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
@@ -9380,7 +9438,7 @@ impl Model {
                             removed: false,
                             own: true,
                         };
-                        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == making.task) {
+                        if let Some(task) = self.tasks.get_mut(making.task) {
                             task.made = Some(made);
                         }
                         self.worktree_made(making.task, path, effects);
@@ -9490,11 +9548,19 @@ impl Model {
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
             }
-            // ⌘J: the next task's conversation; the tab stays.
+            // ⌘J: the next task's conversation, out of a sub-agent's view: what it asks is at its foot.
             Action::TaskGo { id: None } if self.by_user => {
                 // The one after the task on show (the open drawer's, else the tab's): ⌘J again moves on.
                 let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
-                if let Some(id) = self.needs_you_after(talk.or_else(|| self.tab_task())) {
+                // Not past the tab's own while it asks unseen, its conversation closed.
+                let unseen = self.tab_task().filter(|id| talk.is_none() && self.asks_user(*id) && !self.snoozed(*id));
+                let after = talk.or_else(|| self.tab_task());
+                if let Some(id) = unseen.or_else(|| self.needs_you_after(after)) {
+                    if self.tasks.get(id).is_some_and(|task| task.asks)
+                        && let Some(chat) = self.chat_mut(&Subject::Task(id))
+                    {
+                        (chat.drilled, chat.switcher) = (None, false);
+                    }
                     self.talk_to(Subject::Task(id), false, effects);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
@@ -9809,6 +9875,7 @@ impl Model {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
+                    self.comment_typed(effects);
                 }
                 Some("cookie") => {
                     if let Some(dialog) = &mut self.cookie_import {
@@ -10332,10 +10399,8 @@ impl Model {
                 if let Some(cwd) = cwd {
                     self.agent_cwd(&work.runner, &work.session, cwd, effects);
                 }
-                let of = |task: &Task| {
-                    task.session.as_ref().is_some_and(|link| (&link.runner, &link.id) == (&work.runner, &work.session))
-                };
-                if let Some(task) = self.tasks.list.iter_mut().find(|task| of(task)) {
+                let of = self.tasks.adopter(&work.runner, &work.session).map(|task| task.id);
+                if let Some(task) = of.and_then(|id| self.tasks.get_mut(id)) {
                     progress::record(&mut task.work, work);
                 }
             }
@@ -10944,7 +11009,7 @@ impl Model {
             Action::QuitConfirm if let Some(id) = self.confirm.as_ref().and_then(|confirm| confirm.dismiss) => {
                 self.confirm = None;
                 let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
-                self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+                self.stop_call(id, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
             // Yes to "Close <title>?": the pane closes, and its window with it.
@@ -11078,8 +11143,15 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
-            Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
+            Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
+            Action::ViewerText { pane, path, file, text, stamp } => {
+                self.viewer_text(pane, &path, &file, &text, stamp);
+                // Its rows came first (`ViewerRead`): its comments found again in the text itself.
+                if !self.viewer_comments(pane).is_empty() {
+                    effects.push(Effect::CommentsAnchor { pane });
+                }
+            }
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
@@ -11120,6 +11192,7 @@ impl Model {
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
+            Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -11144,8 +11217,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture } => {
-                self.bug_start(word, size, (controls, panes), picture, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion } => {
+                self.bug_start(word, size, (controls, panes), picture, motion, effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -11278,14 +11351,6 @@ impl Model {
             // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
             action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
             action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
-            action @ (Action::DecisionsOpen
-            | Action::DecisionsAsk { .. }
-            | Action::DecisionsSkip { .. }
-            | Action::DecisionsLater { .. }
-            | Action::DecisionsClose) => self.decisions_act(action, effects),
-            action @ (Action::DecisionFile { .. }
-            | Action::DecisionWithdraw { .. }
-            | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
             action @ (Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. }) => {
                 self.pane_record_act(action, effects)
             }
@@ -11293,24 +11358,9 @@ impl Model {
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
             | Action::EvidenceOpen { .. }) => self.evidence_act(action, effects),
-            action @ (Action::SortStart
-            | Action::SortSkip
-            | Action::SortItem { .. }
-            | Action::SortToggle { .. }
-            | Action::SortPromote { .. }
-            | Action::SortUndo) => self.sort_act(action, effects),
-            Action::DecisionsSeen => {
-                if let Some(run) = self.decisions.as_mut() {
-                    run.changed = false;
-                }
-            }
             action @ (Action::SetWeek { .. }
             | Action::RestoreFocus { .. }
-            | Action::FocusEditOpen { .. }
-            | Action::FocusPropose { .. }
-            | Action::FocusAccept { .. }
-            | Action::FocusDecline { .. }
-            | Action::FocusCarry { .. }
+            | Action::FocusEditOpen
             | Action::FocusEditClose
             | Action::FocusEditMove { .. }
             | Action::FocusEditToggle { .. }
@@ -11408,7 +11458,7 @@ impl Model {
             }
             Action::AgentSessions { found, home, now } => {
                 // Every task's session, followed or not, and those of the conversations no task owns.
-                let links = self.tasks.list.iter().filter_map(|task| task.session.as_ref());
+                let links = self.tasks.all().filter_map(|task| task.session.as_ref());
                 let mut taken: Vec<(String, String)> =
                     links.map(|link| (link.runner.clone(), link.id.clone())).collect();
                 let open =
@@ -11725,10 +11775,15 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::HostsRead
+            | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -11744,10 +11799,9 @@ impl Model {
             }
             // Every run of it: `TaskStop` ends an agent, or a resume still on its way.
             Action::RoutineStop { name } => {
-                let runs =
-                    self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| Subject::Task(task.id));
+                let runs = self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| task.id);
                 for id in runs.collect::<Vec<_>>() {
-                    self.act(Action::TaskStop { id }, effects);
+                    self.stop_call(id, effects);
                 }
             }
             Action::RoutineArmsChanged => {
@@ -11872,7 +11926,9 @@ impl Model {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AppUsed { .. }) => self.agent_act(action, effects),
+            | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }) => self.agent_act(action, effects),
             action @ (Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -11918,7 +11974,13 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
-            self.hosts = Default::default();
+            // A making or a deletion goes on: its end is still told.
+            let was = std::mem::take(&mut self.hosts);
+            (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
+            // An open sign-in's terminal stays: its text is still in no file.
+            (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
+            self.hosts.cloning = was.cloning;
+            self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -11959,7 +12021,7 @@ impl Model {
         let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
         let left = self.resume_left.iter().chain(&self.resume_reads).copied();
         let tasks = subjects.filter_map(Subject::task).chain(left);
-        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.there(*id).is_some()).collect();
         tasks.sort_unstable();
         tasks.dedup();
         tasks
@@ -11999,6 +12061,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its machine is being deleted: no task starts there.
+            Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
             // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
             // the same job, which the worker's journal runs once.
@@ -12255,10 +12319,10 @@ impl Model {
             };
             Some((link.runner.clone(), link.id.clone(), until))
         };
-        let left: Vec<_> = self.tasks.list.iter().filter(idle).filter_map(until).collect();
+        let left: Vec<_> = self.tasks.all().filter(idle).filter_map(until).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
         let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
-        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
+        let links: Vec<_> = self.tasks.all().filter(idle).filter(stale).map(links).collect();
         self.left = (left, None);
         for (id, ran) in links {
             // Not a dismissed task's state: a state set would bring it back.
@@ -12512,21 +12576,17 @@ impl Model {
         if self.compose_host() == Some(Host::Drawer) {
             self.put_compose_aside();
         }
-        // The Decisions card's conversation is talked over where it is: Decisions stays on show.
-        // The card's own task, not a session looked at in place over Decisions.
-        let card = *self.space() == Owner::Decisions
-            && self.front(&Owner::Decisions).map(Subject::Task).as_ref() == Some(&subject);
         // A session no task has is looked at where the user is: its
         // conversation over the space on show, no tab. One opened so and gone on with (Resume)
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        // Home and Decisions hold no conversation pane, so a session gets a space of its own.
-        let paneless = matches!(self.space(), Owner::Home | Owner::Decisions);
+        // Home holds no conversation pane, so a session gets a space of its own.
+        let paneless = *self.space() == Owner::Home;
         let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
-        } else if !card {
+        } else {
             // A session `talk_to` let in (a hidden one's card) though no list has it: its space may be made.
             if paneless && matches!(subject, Subject::Session { .. }) {
                 self.add_space(&self.subject_space(&subject));
@@ -12731,7 +12791,9 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent });
+            let comments = std::mem::take(&mut self.compose_comments);
+            self.compose_kept =
+                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments });
         }
         self.compose_reset();
     }
@@ -12855,6 +12917,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
+            self.compose_comments = kept.comments;
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -12887,6 +12950,7 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.compose_routine = false;
         self.compose_agent = None;
+        self.compose_comments.clear();
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -12973,7 +13037,6 @@ impl Model {
                 | Kind::File { .. }
                 | Kind::Explorer { .. }
                 | Kind::Review { .. }
-                | Kind::Decision
                 | Kind::Web { .. }
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
@@ -13613,7 +13676,7 @@ impl Model {
         // The box's images, with its first message: only the user's own filing of their line.
         if own && self.by_user && !self.compose_theirs {
             let images = std::mem::take(&mut self.compose_images);
-            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            if let Some(task) = self.tasks.get_mut(id) {
                 task.images = images;
             }
         }
@@ -13663,21 +13726,23 @@ impl Model {
     /// A routine run whose turn just ended (running before this step, needing the user now): its
     /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
-    /// permission prompt: its verdict is read when it exits.
+    /// permission prompt: its verdict is read when it exits. One with a call at work: once that is over (`settle_calls`).
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
         let ran = |id: TaskId| before.contains(&(id, State::Running));
-        let ended = |id: TaskId| {
-            let run = Subject::Task(id);
-            let idle = |chat: &chat::Chat| {
-                let t = &chat.transcript;
-                t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
-            };
-            !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
-        };
         let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
-        let reads: Vec<Effect> =
-            runs.filter(|t| ended(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
+        let runs = runs.filter(|t| t.call.is_none() && self.call_state(t).is_none() && self.run_over(t.id));
+        let reads: Vec<Effect> = runs.map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
         effects.extend(reads);
+    }
+
+    /// Run `id`'s own agent is known to be done: idle with no card waiting, or gone.
+    fn run_over(&self, id: TaskId) -> bool {
+        let run = Subject::Task(id);
+        let idle = |chat: &chat::Chat| {
+            let t = &chat.transcript;
+            t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+        };
+        !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
     }
 
     /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
@@ -13691,7 +13756,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         use crate::routines::{Level, Verdict};
-        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
+        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou && self.call_state(t).is_none();
         // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
         if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
@@ -13726,10 +13791,10 @@ impl Model {
         }
     }
 
-    /// Run `id`'s agent runs, or a start or resume of it is on its way.
+    /// Run `id`'s agent or a member's runs, or a start or resume of it is on its way.
     fn run_at_work(&self, id: TaskId) -> bool {
         let run = Subject::Task(id);
-        self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
+        self.call_runs(id) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
     }
 
     /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
@@ -13902,12 +13967,13 @@ impl Model {
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
-    /// asks the user). One whose turn ended, its process idle, is not.
+    /// asks the user), or a member of it. One whose turn ended, its process idle, is not.
     fn routine_at_work(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
             let run = Subject::Task(task.id);
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
-            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+            let own = self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn);
+            own || self.call_state(task).is_some()
         })
     }
 
@@ -14092,7 +14158,7 @@ impl Model {
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.state, level, report: task.report }
+            crate::routines::Run { task: task.id, state: task.shown(), level, report: task.report }
         };
         self.routine_last(name).map(run)
     }
@@ -14147,7 +14213,6 @@ impl Model {
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
             || self.calendar.due(now)
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
-            || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || !self.routines.due(now).is_empty()
             || self.later_due(now)
@@ -14158,6 +14223,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.page_use_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14177,7 +14243,6 @@ impl Model {
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
-        let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due();
         let later = self.later_next();
@@ -14185,6 +14250,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let page_use = self.page_use_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -14197,7 +14263,6 @@ impl Model {
             self.workbooks.next_due(),
             done,
             window,
-            filed,
             hold,
             routine,
             later,
@@ -14206,6 +14271,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            page_use,
             self.resume_next(),
         ]
         .into_iter()
@@ -14297,7 +14363,7 @@ impl Model {
     /// Dismisses a task. One whose agent runs is asked about first (`Confirm::dismiss`): a
     /// client's dismissal of it is refused. `moved`: the move the notice offers back.
     fn dismiss(&mut self, id: TaskId, moved: Option<Moved>, effects: &mut Vec<Effect>) {
-        if self.agent_runs(&Subject::Task(id)) && self.tasks.live(id).is_some() {
+        if self.call_runs(id) && self.tasks.live(id).is_some() {
             // The question is ottospace's own UI: a live window would cover it.
             self.leave(effects);
             self.confirm = Some(Confirm { dismiss: Some(id), ..Confirm::default() });
@@ -14502,7 +14568,7 @@ impl Model {
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).
     pub(crate) fn share_place(&mut self, id: TaskId) {
         let (repo, folder) = self.shared_place();
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id && task.dir().is_none()) {
+        if let Some(task) = self.tasks.get_mut(id).filter(|task| task.dir().is_none()) {
             (task.repo, task.folder) = (repo, folder);
         }
     }
@@ -14997,7 +15063,7 @@ impl Model {
             }
             Some((task.id, next))
         };
-        let moves: Vec<(TaskId, State)> = self.tasks.list.iter().filter_map(follows).collect();
+        let moves: Vec<(TaskId, State)> = self.tasks.all().filter_map(follows).collect();
         for (id, state) in moves {
             self.tasks.set_state(id, state);
             self.tasks.followed(id, state);
@@ -15011,7 +15077,7 @@ impl Model {
             let link = task.session.as_ref().filter(|link| link.state == Some(task.state))?;
             Some((link.runner.clone(), link.id.clone()))
         };
-        self.tasks.list.iter().filter_map(follows).collect()
+        self.tasks.all().filter_map(follows).collect()
     }
 
     /// The time of the last `Tick` (milliseconds since 1970).
@@ -15058,7 +15124,7 @@ impl Model {
             Some(tasks::Group::Done) => lately(task),
             group => group.is_some(),
         };
-        let mut linked: Vec<&Task> = self.tasks.list.iter().filter(read).filter(|t| t.session.is_some()).collect();
+        let mut linked: Vec<&Task> = self.tasks.all().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
         let key =
             |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
@@ -15937,7 +16003,6 @@ impl Model {
             Kind::Explorer { .. } => Some("an explorer"),
             Kind::Review { .. } => Some("a review list"),
             Kind::Empty | Kind::Slot { .. } => Some("empty"),
-            Kind::Decision => Some("a Decisions card"),
             Kind::Web { .. } => Some("a web page"),
             Kind::WebTools { .. } => Some("a page's DevTools"),
             Kind::Page { .. } => Some("a page"),
@@ -15959,20 +16024,27 @@ impl Model {
         if let Some(id) = open {
             return self.focus(id, effects);
         }
+        let id = self.home_terminal("Settings", effects);
+        self.settings_pane = Some(id);
+        effects.push(Effect::EditSettings { pane: id });
+    }
+
+    /// A new tab `title` with a terminal, for a program of ours to run in.
+    pub(crate) fn home_terminal(&mut self, title: &str, effects: &mut Vec<Effect>) -> PaneId {
         self.leave(effects);
         self.park_active();
         self.push_tab_of(Owner::Home);
         let id = self.open(Kind::Terminal, Axis::Right, None, effects);
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.title = "Settings".into();
+            tab.title = title.into();
         }
-        self.settings_pane = Some(id);
-        effects.push(Effect::EditSettings { pane: id });
+        id
     }
 
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
+        self.setting_asks.refresh(text);
         let first = self.settings_file.started().is_none();
         let settings = self.settings_file.read(text, written);
         // At start what is right key by key applies, as the shell's own settings do: a wrong key
@@ -15988,7 +16060,8 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
-            self.workers_reach = started.workers.clone().unwrap_or_default();
+            self.vim = started.editor.vim;
+            self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
@@ -16021,7 +16094,8 @@ impl Model {
         self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
-        self.workers_reach = settings.workers.clone().unwrap_or_default();
+        self.set_reach(settings.workers.clone().unwrap_or_default());
+        self.vim = settings.editor.vim;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -16198,7 +16272,7 @@ impl Model {
     fn repo_busy(&self, repo: &Repo) -> bool {
         let paths: Vec<&str> =
             std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|w| w.path.as_str())).collect();
-        let busy = |task: &&Task| !task.dismissed && matches!(task.state, State::Running | State::NeedsYou);
+        let busy = |task: &&Task| !task.dismissed && matches!(task.shown(), State::Running | State::NeedsYou);
         self.tasks.list.iter().filter(busy).any(|task| self.task_checkout(task).is_some_and(|dir| paths.contains(&dir)))
     }
 
@@ -16281,7 +16355,7 @@ impl Model {
 
     /// The checkouts live tasks work in (`task_worktree`), each once.
     pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
-        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
+        self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -16372,7 +16446,7 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false, from: None });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -16414,7 +16488,7 @@ impl Model {
     /// Tabs in panes: the selected workspace's conversation is closed.
     fn talk_closed_here(&self) -> bool {
         let here = self.space_subject(self.space());
-        !matches!(self.space(), Owner::Home | Owner::Decisions)
+        *self.space() != Owner::Home
             && self.talk.as_ref().is_some_and(|talk| !talk.open && Some(&talk.task) == here.as_ref())
     }
 
@@ -17098,6 +17172,12 @@ mod tests {
         Action::CookieImportWritten { .. },
         Action::CookieImportFailed { .. },
         Action::CookieImportClose,
+        Action::ProfileRulesOpen { .. },
+        Action::ProfileRulesMove { .. },
+        Action::ProfileRulesStep { .. },
+        Action::ProfileRulesPick { .. },
+        Action::ProfileRulesSave,
+        Action::ProfileRulesClose,
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -17273,6 +17353,7 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerInsets { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -17302,6 +17383,7 @@ mod tests {
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
+        Action::Thread { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -17414,10 +17496,15 @@ mod tests {
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
-        Action::HostsRead,
+        Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
-        Action::HostConnect { .. },
+        Action::HostSignIn { .. },
+        Action::HostClone { .. },
+        Action::HostDo { .. },
+        Action::HostDone { .. },
+        Action::HostSigned { .. },
+        Action::HostCloned { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -17450,34 +17537,15 @@ mod tests {
         Action::QueueSendAll,
         Action::TalkAnswer { .. },
         Action::TalkExpand { .. },
-        Action::DecisionsOpen,
-        Action::DecisionsAsk { .. },
-        Action::DecisionsSkip { .. },
-        Action::DecisionsLater { .. },
-        Action::DecisionsClose,
-        Action::DecisionFile { .. },
-        Action::DecisionWithdraw { .. },
         Action::EvidenceAdd { .. },
         Action::RestoreEvidence { .. },
         Action::EvidenceChecked { .. },
         Action::EvidenceOpen { .. },
         Action::PaneRecordStart { .. },
         Action::PaneRecordStop { .. },
-        Action::RestoreDecisions { .. },
-        Action::SortStart,
-        Action::SortSkip,
-        Action::SortItem { .. },
-        Action::DecisionsSeen,
-        Action::SortToggle { .. },
-        Action::SortPromote { .. },
-        Action::SortUndo,
         Action::SetWeek { .. },
         Action::RestoreFocus { .. },
-        Action::FocusEditOpen { .. },
-        Action::FocusPropose { .. },
-        Action::FocusAccept { .. },
-        Action::FocusDecline { .. },
-        Action::FocusCarry { .. },
+        Action::FocusEditOpen,
         Action::FocusEditClose,
         Action::FocusEditMove { .. },
         Action::FocusEditToggle { .. },
@@ -17566,6 +17634,8 @@ mod tests {
         Action::AgentMenuChoose { .. },
         Action::AgentMenuClose,
         Action::AppUsed { .. },
+        Action::AppPictured { .. },
+        Action::PageUsed { .. },
         Action::AxFacts { .. },
         Action::AxModeChecked { .. },
         Action::AxModeFilled { .. },
@@ -17622,6 +17692,7 @@ mod tests {
     /// One of each action.
     fn samples() -> Vec<Action> {
         let text = String::new;
+        let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
@@ -17743,6 +17814,12 @@ mod tests {
             Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
             Action::CookieImportFailed { id: 1, failed: crate::cookie_import::Failure::Unreadable },
             Action::CookieImportClose,
+            Action::ProfileRulesOpen { pane: 1 },
+            Action::ProfileRulesMove { delta: 1 },
+            Action::ProfileRulesStep { delta: 1 },
+            Action::ProfileRulesPick { row: crate::profile_rules::Row::Agents, option: 0 },
+            Action::ProfileRulesSave,
+            Action::ProfileRulesClose,
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -17887,6 +17964,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                motion: Vec::new(),
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -17940,6 +18018,7 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
@@ -17979,6 +18058,7 @@ mod tests {
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
+            Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
@@ -18112,11 +18192,16 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
-            Action::HostsRead,
-            Action::HostsSaid { result: Ok(Vec::new()) },
-            Action::HostAsk { host: None },
-            Action::HostConnect { host: "h".into() },
-            Action::HostStepped { host: "h".into(), step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
+            Action::HostsRead { provider: "p".into() },
+            Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
+            Action::HostAsk { ask: None },
+            Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
+            Action::HostClone { host: host.clone() },
+            Action::HostCloned { host: host.clone(), result: Err(text()) },
+            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
+            Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
@@ -18157,33 +18242,21 @@ mod tests {
             Action::ImageRemove { id: "0123456789abcdef".into() },
             Action::TalkAnswer { allow: false, ticket: 1 },
             Action::TalkExpand { ticket: 1 },
-            Action::DecisionsOpen,
-            Action::DecisionsAsk { task: 1, ticket: 1, act: crate::ask::Act::Submit },
-            Action::DecisionsSkip { task: 1, ticket: 1 },
-            Action::DecisionsLater { task: 1, ticket: 1, until: 0 },
-            Action::DecisionsClose,
-            Action::DecisionFile { filing: Box::new(crate::filed::tests::filing()), now: 1 },
-            Action::DecisionWithdraw { source: crate::filed::Source::Slack, key: "k".into(), now: 1 },
-            Action::RestoreDecisions { kept: Vec::new(), trusted: Vec::new() },
-            Action::SortStart,
-            Action::SortSkip,
-            Action::SortItem { id: 1, how: crate::filed::Sort::Keep, revision: 1 },
-            Action::DecisionsSeen,
-            Action::SortToggle { id: 1, claims: true },
-            Action::SortPromote { id: 1 },
-            Action::SortUndo,
             Action::SetWeek { week: "2026-W48".into() },
             Action::RestoreFocus { kept: crate::focus::Kept::default() },
-            Action::FocusEditOpen { from: focus::Seed::Current },
-            Action::FocusPropose { week: "2026-W48".into(), areas: Vec::new(), provenance: None, now: 0 },
-            Action::FocusAccept { revision: 1, at: 0 },
-            Action::FocusDecline { revision: 1 },
-            Action::FocusCarry { keep: true, at: 0 },
+            Action::FocusEditOpen,
             Action::FocusEditClose,
             Action::FocusEditMove { delta: 1 },
             Action::FocusEditToggle { row: None },
             Action::FocusEditSave { at: 0 },
-            Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: text(), current: None, now: 0 },
+            Action::SettingPropose {
+                task: 1,
+                key: "opacity".into(),
+                value: "0.8".into(),
+                why: text(),
+                current: None,
+                now: 0,
+            },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
             Action::SessionSendDraft {
@@ -18193,7 +18266,7 @@ mod tests {
                 title: None,
                 at: 0,
             },
-            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
+            Action::SessionSendDecide { draft: 1, act: crate::chat_page::RowAct::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },
@@ -18268,6 +18341,8 @@ mod tests {
             Action::AgentMenuChoose { index: None },
             Action::AgentMenuClose,
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::AppPictured { task: 1, pane: 1, at: 0, id: "00000000000000ab".into(), kind: "png".into() },
+            Action::PageUsed { task: 1, pane: 1, at: 0 },
             Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
@@ -18391,7 +18466,11 @@ mod tests {
             {
                 Some(crate::agent_mode::USERS_ALONE)
             }
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
             }
@@ -18905,15 +18984,20 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
-                    | Action::HostsRead
+                    | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -19069,7 +19153,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
@@ -19108,6 +19195,12 @@ mod tests {
                     | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::ProfileRulesOpen { .. }
+                    | Action::ProfileRulesMove { .. }
+                    | Action::ProfileRulesStep { .. }
+                    | Action::ProfileRulesPick { .. }
+                    | Action::ProfileRulesSave
+                    | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -19129,22 +19222,7 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    Action::DecisionsOpen
-                    | Action::DecisionsAsk { .. }
-                    | Action::DecisionsSkip { .. }
-                    | Action::DecisionsLater { .. }
-                    | Action::DecisionsClose
-                    | Action::SortStart
-                    | Action::SortSkip
-                    | Action::SortItem { .. }
-                    | Action::DecisionsSeen
-                    | Action::SortToggle { .. }
-                    | Action::SortPromote { .. }
-                    | Action::SortUndo => Some(decisions::USERS_ALONE),
-                    Action::FocusEditOpen { .. }
-                    | Action::FocusAccept { .. }
-                    | Action::FocusDecline { .. }
-                    | Action::FocusCarry { .. }
+                    Action::FocusEditOpen
                     | Action::FocusEditClose
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
@@ -19169,9 +19247,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -20070,7 +20149,7 @@ mod tests {
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         let effects = m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.agent.level(page), Level::See);
-        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
+        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("Agent Permissions") && !text.contains("work"));
         assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
         let names: Vec<(&str, Level, Devtools, WebReach)> =
@@ -22507,6 +22586,7 @@ mod tests {
             root: root.into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.contains(&asked("swift-robin", &path)), "{effects:?}");
@@ -28137,6 +28217,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
             restore: false,
+            from: None,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and an empty workspace named for it, the worktree its default.
@@ -29613,15 +29694,20 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
-                    | Action::HostsRead
+                    | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29777,7 +29863,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
@@ -29816,6 +29905,12 @@ mod tests {
                     | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
+                    Action::ProfileRulesOpen { .. }
+                    | Action::ProfileRulesMove { .. }
+                    | Action::ProfileRulesStep { .. }
+                    | Action::ProfileRulesPick { .. }
+                    | Action::ProfileRulesSave
+                    | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -29837,22 +29932,7 @@ mod tests {
                         Some(crate::new_window::SHELLS_ALONE)
                     }
                     Action::TalkToggle => Some(rail::DRAWER_USERS),
-                    Action::DecisionsOpen
-                    | Action::DecisionsAsk { .. }
-                    | Action::DecisionsSkip { .. }
-                    | Action::DecisionsLater { .. }
-                    | Action::DecisionsClose
-                    | Action::SortStart
-                    | Action::SortSkip
-                    | Action::SortItem { .. }
-                    | Action::DecisionsSeen
-                    | Action::SortToggle { .. }
-                    | Action::SortPromote { .. }
-                    | Action::SortUndo => Some(decisions::USERS_ALONE),
-                    Action::FocusEditOpen { .. }
-                    | Action::FocusAccept { .. }
-                    | Action::FocusDecline { .. }
-                    | Action::FocusCarry { .. }
+                    Action::FocusEditOpen
                     | Action::FocusEditClose
                     | Action::FocusEditMove { .. }
                     | Action::FocusEditToggle { .. }
@@ -29877,9 +29957,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

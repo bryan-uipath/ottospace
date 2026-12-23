@@ -225,7 +225,7 @@ impl Workspace {
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let last = self.model.routine_last(&routine.name);
-                    let state = last.map(|run| run.state);
+                    let state = last.map(|run| run.shown());
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
@@ -490,7 +490,7 @@ impl Workspace {
         if run.group().is_none() {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
         }
-        match (run.state, run.verdict.as_ref().map(|v| v.level)) {
+        match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
             (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
@@ -764,7 +764,7 @@ fn tip(
 /// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
 /// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
 fn run_said(run: &ottospace_core::tasks::Task) -> String {
-    let state = match run.state {
+    let state = match run.shown() {
         State::Running => Some("running"),
         State::NeedsYou if run.verdict.is_none() => Some("needs you"),
         State::Done if run.verdict.is_none() => Some("done"),

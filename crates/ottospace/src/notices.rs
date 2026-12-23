@@ -6,15 +6,16 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{AnyElement, App, Bounds, ClickEvent, Context, Div, SharedString, Window, div, point, prelude::*, px, size};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::{Action, Origin};
+use ottospace_core::motion::Anim;
 use ottospace_core::notice::{self, Kind, Notice, Offer};
 
 use ottospace_mac::recovery::to_frame;
 
+use crate::motion::Ease;
 use crate::{Mark, STATUS_BAR, TOLD_FOR, Workspace, ax, calendar, float_panel, mark, on_screen, toast};
 
 /// A card's click handler.
@@ -23,9 +24,7 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The toast as it moves: in or gone, and how far it has got.
 pub(crate) struct Toast {
     open: bool,
-    /// Where it was when it last began to move, and when that was.
-    from: f32,
-    since: Instant,
+    going: Ease,
     /// How far in it is this frame: 0 gone, 1 at rest.
     shown: f32,
     /// Its cards and how many more. Kept while it goes: it still shows them.
@@ -68,8 +67,8 @@ impl Default for Toast {
     fn default() -> Self {
         let (at, in_panel, panel_at) = (Cell::new(None), ((Vec::new(), 0), None), Vec::new());
         let (last, hover) = ((Vec::new(), 0), None);
-        let (open, from, since, shown, frames) = (false, 0., Instant::now(), 0., 0);
-        Self { open, from, since, shown, last, frames, at, hover, in_panel, panel_at }
+        let (open, going, shown, frames) = (false, Ease::default(), 0., 0);
+        Self { open, going, shown, last, frames, at, hover, in_panel, panel_at }
     }
 }
 
@@ -226,17 +225,12 @@ impl Workspace {
         // A card that went is pointed at no more: no leave is told of it.
         toast.hover.take_if(|hover| !stack.0.iter().any(|card| same(card, hover)));
         if open != toast.open {
-            (toast.open, toast.from, toast.since) = (open, toast.shown, Instant::now());
+            toast.open = open;
+            toast.going.go(Anim::Toast, toast.shown, notice::OPEN_MS);
         }
-        let rest = if open { 1. } else { 0. };
-        if toast.shown != rest {
-            let calm = crate::dial::calm();
-            toast.shown = notice::shown_in(toast.from, open, toast.since.elapsed().as_secs_f32() * 1000., calm);
-        }
-        if toast.shown != rest {
-            toast.frames += 1;
-            window.request_animation_frame();
-        }
+        let (shown, moves) = toast.going.frame(if open { 1. } else { 0. }, window);
+        toast.shown = shown;
+        toast.frames += u64::from(moves);
         if open {
             toast.last = stack;
         } else if toast.shown == 0. {

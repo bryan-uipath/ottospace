@@ -1,5 +1,8 @@
 # Human attention: deciding, not hunting
 
+**2026-12-22:** the Decisions workspace (proposal 1) was built and removed: questions are answered in
+their conversations, ⌘J walks them ([decisions.md](decisions.md)).
+
 A design note, 2026-11-19, from a brainstorm with the owner. **Nothing here is built**; the owner
 has not picked among the proposals. The principles (`AGENTS.md` Principles, `README.md`, the site):
 
@@ -41,7 +44,7 @@ Checked against the code, 2026-11-19.
 | A task's deadline | **None.** Tasks have no due time (they keep when they started and finished, and a snooze's end) | `tasks.rs` |
 | Ask cards (`AskUserQuestion`): options, Other…, number keys 1–9 pick a row, ↵ answers, Esc declines | Built (Claude Code; Codex's async questions) | `ottospace-core/src/ask.rs` |
 | btw: a side question to the running agent in a column beside the conversation; "Use as my answer" fills the card's Other… | Built (Claude Code, not Codex) | `model/btw.rs`; agent-runners.md "Side questions" |
-| Done and Later; Done's seal, fold and land: a ghost of the drawer plays over a model that has already moved on, and Undo stops it at once | Built (#278) | `model/finish.rs`, `ottospace-core/src/seal.rs`; [done.md](../done.md) |
+| Done and Later; Done's seal: a ✓ and confetti play over a model that has already moved on, and Undo stops it at once | Built (#278) | `model/finish.rs`, `ottospace-core/src/seal.rs`; [done.md](../done.md) |
 | Calendar feed: busy/free/tentative per entry; focus blocks (a block with no call link whose title starts with the word `Focus` or `Deep Work`) green by default; the next meeting in the status bar | Built | `ottospace-core/src/calendar.rs`; [meeting-timeline.md](../meeting-timeline.md) |
 | Session readers: Claude Code and Codex session files, read-only; for listing, names, counts and times leave the crate, never content (exceptions: the title; the drawer's watch view, `Cursor::with_edits`, reads more) | Built | `ottospace-sessions`; [sessions.md](../sessions.md) |
 | Elsewhere: sessions of **listed repositories** no task has adopted; Track makes one a task; a Running task that follows its session moves to Needs you after `session_quiet_minutes` quiet (0: never) | Built | reference "Sessions" |

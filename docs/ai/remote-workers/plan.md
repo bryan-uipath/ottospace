@@ -58,7 +58,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 
 | Main → worker | Worker → main |
 |---|---|
-| `Start{job, runner, model, alias, mode, prompt, policy_rev}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
+| `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
 | `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
@@ -236,20 +236,32 @@ A provider makes machines; it never sees a job (the owner, 2026-12-22: SSH over 
 Two seams, kept apart:
 
 - **Machine provider:** `list`, `create`, `connect`, `delete`. It gives a machine and a byte stream to
-  it; our worker runs there, the wire unchanged. Built in, a fixed argv, as `gh` is; a plugin API
-  once there is a second. Each act is the user's.
+  it; our worker runs there, the wire unchanged. The user's settings name its commands (below). Each act is the user's.
 - **Remote runner:** a `Process` for a service that owns the agent's loop (Claude Managed Agents).
   Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
   approvals or stop, so at most a "send to cloud" that ends in a branch.
 
-**Janus** (UiPath's agent VMs), the first: `janus agents <a> ssh -R 127.0.0.1:<there>:127.0.0.1:7879`, so the
-worker dials its own loopback. `<there>` is a new random port each session: Janus's SSH server
-(Tailscale's) held a frozen session's port for the 58 s watched. `ottospace-worker join` pins the main
-and shares the user's repositories; `carry`, alive as long as the session, says the new port. SSH has authenticated both ends: the provider installs both pins over
+**A provider is settings, never code** (the owner, 2026-12-22): `workers.providers` in the user's `settings.json`
+names the commands that list its machines and open SSH to one, and which JSON fields to read
+(`docs/reference.md`). ottospace names none. Its key is kept with each worker it made. Nothing new is trusted: only
+the user writes that file, each command is an argv run by no shell, and a listing gives it one checked word, an id.
+`create` and `delete` are optional commands there too. What `create` prints is not read: the list is read again, and
+Connect is the user's next act. A machine deleted takes its worker here with it.
+
+**The agent runs on the machine, signed in there once** (the owner, 2026-12-22: once a machine is fine if guided, once a
+task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
+file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
+find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+Sign in to GitHub… is the same for that machine's `gh`, offered after Claude's: optional, as only private repositories need it.
+
+The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
+new random port each session: an SSH server held a frozen session's port for the 58 s watched.
+`ottospace-worker join` pins the main and shares the user's repositories; `carry`, alive as long as the session, says
+the new port. SSH has authenticated both ends: the provider installs both pins over
 it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
 there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
 
-Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener):
+Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener):
 
 | | |
 |---|---|
@@ -257,7 +269,25 @@ Measured on a Janus Linux VM (NixOS, 2026-12-22; an echo server for the listener
 | 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
 | Again after the SSH client is killed | 4.5 s, the same port |
 
-Open: a repository cloned and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+**What a job there gets of the user's** (raised by the owner, 2026-12-22):
+
+- **Saved agents:** the runner, model, effort and instructions go in `Start` (`effort`, `told`). `told` is added to the
+  runner's system prompt, not the task's words, and journalled: a `Resume` says it again. It adds no right: the policy
+  decides as before. A worker of `Hello.version` 1 would drop both unsaid: it is sent neither, and the chat says so;
+  a job already sent whole waits until the worker is updated.
+- **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
+  its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
+  `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+
+Proposed, not built:
+
+- **Skills of many files:** first those the repository commits; then those the user picks for a machine, their files
+  alone, copied over SSH. Never hooks, settings or MCP servers. To probe: whether the CLI can allow some skills.
+- **Ownership:** a machine is the Mac's that connected it: another may pair, not delete it or stop its tasks. A session
+  is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
+  Not shared with other people: it holds its user's sign-ins.
+
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
 for agents.
 
 ## 10. Where a routine runs (proposed)
@@ -279,7 +309,7 @@ for agents.
   machines it means now. A repository's own routine never picks a worker the user did not see there.
 - **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
 - **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
-  held by the worker) is what changes that, and a Janus VM is always on: the better first case than a Mac Mini.
+  held by the worker) is what changes that, and a cloud VM is always on: the better first case than a Mac Mini.
 
 ## Tests
 
@@ -313,7 +343,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
-6c. **Machine providers** (§9): Janus listed and connected (`workers/janus.rs`), then created and deleted.
+6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

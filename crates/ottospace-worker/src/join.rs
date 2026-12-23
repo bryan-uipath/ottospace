@@ -1,4 +1,4 @@
-//! `join` and `carry`: a main that made this machine (a Janus VM, plan §9) and reaches it over SSH as
+//! `join` and `carry`: a main that made this machine (a provider's VM, plan §9) and reaches it over SSH as
 //! its user. SSH proved both ends, so no code or digits: `join` writes the main's pin and prints this
 //! worker's key; `carry` says where that main listens for as long as its SSH session lasts. Each
 //! reads one JSON line on its stdin, never an argument.
@@ -17,7 +17,7 @@ use crate::home::{self, Home, Main};
 use crate::keys::Store;
 
 /// The most folders shared: a hello's (`MAX_ALIASES`).
-const MOST: usize = 64;
+pub(crate) const MOST: usize = 64;
 
 #[derive(Deserialize)]
 struct Join {
@@ -34,7 +34,7 @@ struct Carry {
     addr: SocketAddr,
 }
 
-fn line<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Result<T, String> {
+pub(crate) fn line<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Result<T, String> {
     let mut line = String::new();
     from.take(4096).read_line(&mut line).map_err(|e| e.to_string())?;
     serde_json::from_str(&line).map_err(|e| format!("not what a main sends: {e}"))
@@ -107,16 +107,27 @@ pub(crate) fn carry(home: &Home) -> Result<(), String> {
 
 /// This user's repositories added to the policy.
 fn share(home: &Home) -> Result<(), String> {
+    widen(home, std::env::home_dir().map(|dir| repositories(&dir)).unwrap_or_default()).map(drop)
+}
+
+/// One more, just cloned: what the user took out of the policy stays out.
+pub(crate) fn grant(home: &Home, path: String) -> Result<(), String> {
+    // Another change may come between its reading and its writing: again.
+    let more = || widen(home, vec![path.clone()]);
+    let policy = more().or_else(|_| more()).or_else(|_| more())?;
+    policy.folders.iter().any(|f| f.path == path).then_some(()).ok_or_else(|| "no room in its policy".into())
+}
+
+fn widen(home: &Home, found: Vec<String>) -> Result<Policy, String> {
     let mut policy = control::current(home)?;
-    let found = std::env::home_dir().map(|dir| repositories(&dir)).unwrap_or_default();
     let (before, rev) = (policy.folders.clone(), policy.rev);
     // One gone since: a policy naming it is refused, and its alias is free.
     policy.folders.retain(|f| Path::new(&f.path).is_dir());
     add(&mut policy, found.into_iter().filter(|p| home.may_grant(p)));
     if policy.folders != before {
-        control::replace(home, policy, Some(rev))?;
+        control::replace(home, policy.clone(), Some(rev))?;
     }
-    Ok(())
+    Ok(policy)
 }
 
 fn add(policy: &mut Policy, found: impl Iterator<Item = String>) {

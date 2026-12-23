@@ -820,7 +820,7 @@
     },
     {
       "name": "session_send",
-      "description": "Draft a message to another task's agent or session, same repository. The user sends, copies or declines it; do not wait.",
+      "description": "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: no other tool. Don't wait.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1093,7 +1093,7 @@
     },
     {
       "name": "settings_propose",
-      "description": "Propose a setting in Decisions. Only the user can apply it.",
+      "description": "Propose a setting. Only the user sets it, in this conversation.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1127,7 +1127,7 @@
         "properties": {
           "topic": {
             "type": "string",
-            "description": "rules, state, requests, recipes or settings"
+            "description": "rules, tools, recipes or settings"
           }
         },
         "required": [

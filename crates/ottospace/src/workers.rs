@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Host, Step};
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
 use ottospace_core::runner::RunnerId;
+use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
     self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
@@ -30,7 +31,7 @@ use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
-mod janus;
+mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
 
@@ -131,8 +132,8 @@ pub(crate) struct Link {
     /// The tasks running on workers.
     pub(crate) jobs: job::Jobs,
     renewed: Option<Instant>,
-    /// The user's `janus`: its agents, set up as workers, and their links' forwards.
-    pub(crate) janus: janus::Janus,
+    /// The providers' machines set up as workers, and their links' forwards.
+    pub(crate) hosts: hosts::Machines,
 }
 
 impl Default for Link {
@@ -162,7 +163,7 @@ impl Default for Link {
             nics: None,
             jobs: job::Jobs::default(),
             renewed: None,
-            janus: janus::Janus::default(),
+            hosts: hosts::Machines::default(),
         }
     }
 }
@@ -408,7 +409,8 @@ const JOBS: &str = "jobs.json";
 /// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
 /// write, so no task file sends a prompt to a worker.
 fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
-    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    // Room for hundreds, each told `MAX_TOLD` besides its prompt: one not read is lost at the next write.
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 64 << 20);
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
@@ -428,7 +430,7 @@ impl Workspace {
                 ids.into_iter().for_each(|id| drop(self.workers.close(id)));
                 (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
-            self.workers.janus.drop_forwards();
+            self.workers.hosts.drop_forwards();
             return;
         };
         if self.workers.book.is_none() {
@@ -462,7 +464,7 @@ impl Workspace {
             self.workers.nics = Some((Instant::now(), nics));
         }
         self.keep_listening();
-        self.tick_janus(shown, window, cx);
+        self.tick_hosts(window, cx);
         let news: Vec<In> = self.workers.rx.try_iter().collect();
         for news in news {
             match news {
@@ -477,7 +479,7 @@ impl Workspace {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
         }
         // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
-        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        let jobs: Vec<_> = self.model.tasks.all().filter_map(|t| Some((t.id, t.job.clone()?))).collect();
         if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
             self.workers.kept = jobs;
             self.workers.jobs.saved();
@@ -676,7 +678,7 @@ impl Workspace {
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
-                        let rev = hello.policy_rev;
+                        let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
                             os: os_of(&hello.os),
                             arch: hello.arch,
@@ -687,7 +689,7 @@ impl Workspace {
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
-                        self.workers.jobs.hello(worker, rev);
+                        self.workers.jobs.hello(worker, rev, version);
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -979,35 +981,41 @@ impl Workspace {
         }
     }
 
-    /// Janus's news, and a forward for each agent set up, while the port it leads to is open.
-    fn tick_janus(&mut self, shown: bool, window: &Window, cx: &mut Context<Self>) {
+    /// The providers' news, and a forward for each machine set up, while the port it leads to is open.
+    fn tick_hosts(&mut self, window: &Window, cx: &mut Context<Self>) {
         let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
-        let hosts: Vec<String> = paired.filter_map(|p| p.host.clone()).collect();
-        if shown || !hosts.is_empty() {
-            self.workers.janus.look();
-        }
+        let providers = &self.model.workers_reach.providers;
+        let with = |host: &HostId| Some((host.clone(), providers.get(&host.provider)?.clone()));
+        let wanted: Vec<_> = paired.filter_map(|p| p.host.as_ref().and_then(with)).collect();
         match &self.workers.keys {
             // This Mac's own port, never another program's.
             Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
                 let (port, main) = (self.model.workers_reach.port(), keys.public());
-                self.workers.janus.keep(&hosts, port, main);
+                self.workers.hosts.keep(&wanted, port, main);
             }
-            _ => self.workers.janus.drop_forwards(),
+            _ => self.workers.hosts.drop_forwards(),
         }
-        for news in self.workers.janus.news() {
+        for news in self.workers.hosts.news() {
             let action = match news {
-                janus::News::Listed(result) => Action::HostsSaid { result },
-                janus::News::At(host, stage) => Action::HostStepped { host, step: Step::At(stage) },
-                janus::News::Failed(host, why) => Action::HostStepped { host, step: Step::Failed { why } },
-                janus::News::Joined(joined) => {
-                    let host = joined.host.id.clone();
-                    // Given up meanwhile (the flag off): no pin is kept.
-                    if self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host) {
+                hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::Done(ask, result) => Action::HostDone { ask, result },
+                hosts::News::SetUp(host, ssh, news) => {
+                    // Given up meanwhile (the flag off, its settings changed): no pin is kept.
+                    let now = self.model.workers_reach.providers.get(&host.provider);
+                    if now.is_none_or(|p| p.ssh != ssh)
+                        || self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host)
+                    {
                         continue;
                     }
-                    let step = match self.host_joined(*joined) {
-                        Ok(worker) => Step::Joined { worker },
-                        Err(why) => Step::Failed { why },
+                    let step = match news {
+                        hosts::SetUp::At(stage) => Step::At(stage),
+                        hosts::SetUp::Failed(why) => Step::Failed { why },
+                        hosts::SetUp::Joined(joined) => match self.host_joined(*joined) {
+                            Ok(worker) => Step::Joined { worker },
+                            Err(why) => Step::Failed { why },
+                        },
                     };
                     Action::HostStepped { host, step }
                 }
@@ -1017,9 +1025,9 @@ impl Workspace {
         }
     }
 
-    /// An agent's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
-    /// again, the one it had. Another worker this agent was (made anew) goes.
-    fn host_joined(&mut self, joined: janus::Joined) -> Result<Worker, String> {
+    /// A machine's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
+    /// again, the one it had. Another worker this machine was (made anew) goes.
+    fn host_joined(&mut self, joined: hosts::Joined) -> Result<Worker, String> {
         let now = now_ms();
         let book = self.workers.book.as_mut().ok_or("the paired workers were not read")?;
         let old = book.find(&joined.key).filter(|p| !p.revoked).map(|p| p.name.clone());
@@ -1044,19 +1052,39 @@ impl Workspace {
     }
 
     /// `Effect::HostConnect`: this Mac's key first (a Keychain prompt now, when the user asked), then
-    /// the agent set up over SSH.
+    /// the machine set up over SSH.
     pub(crate) fn host_connect(&mut self, host: Host, window: &Window, cx: &mut Context<Self>) {
         let home = config::get().home.clone();
         let loaded = home.map_or(Err("no home folder".into()), |home| self.workers.load_keys(&home, true));
         let main = self.workers.keys.as_ref().map(Keypair::public);
-        match (loaded, main) {
-            (Ok(()), Some(main)) => self.workers.janus.connect(janus::Setup { host, main, name: this_mac() }),
-            (loaded, _) => {
+        let provider = self.model.workers_reach.providers.get(&host.id.provider).cloned();
+        match (loaded, main, provider) {
+            (Ok(()), Some(main), Some(provider)) => {
+                self.workers.hosts.connect(hosts::Setup { host, provider, main, name: this_mac() })
+            }
+            (loaded, ..) => {
                 let why = format!("This Mac's key: {}", loaded.err().unwrap_or_default());
                 let step = Step::Failed { why };
                 self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
             }
         }
+    }
+
+    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(
+        &self,
+        host: &HostId,
+        login: Login,
+        vars: &[(&str, String)],
+    ) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv =
+            provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1220,7 +1248,7 @@ impl Workspace {
             "networks": networks,
             "reachable": !self.workers.reach(&self.model.workers_reach).is_empty(),
             "pairing": pairing,
-            "janus": self.janus_state(),
+            "hosts": self.hosts_state(),
             "typed": self.workers.code.len(),
             "workers": workers,
         })
@@ -1228,31 +1256,41 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// The Janus agents in the state, a test run's alone: their names are the user's.
-    fn janus_state(&self) -> serde_json::Value {
-        if std::env::var_os("OTTOSPACE_E2E").is_none() || !self.workers.janus.there() {
+    /// The providers' machines in the state, a test run's alone: their names are the user's.
+    fn hosts_state(&self) -> serde_json::Value {
+        let providers = &self.model.workers_reach.providers;
+        if std::env::var_os("OTTOSPACE_E2E").is_none() || providers.is_empty() {
             return serde_json::Value::Null;
         }
         let h = &self.model.hosts;
-        let hosts: Option<Vec<_>> = h.list.as_ref().map(|list| {
-            let row = |a: &Host| {
-                let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-                serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker })
-            };
-            list.iter().map(row).collect()
-        });
+        let row = |a: &Host| {
+            let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
+            let signed = h.signed.get(&a.id).copied().unwrap_or_default();
+            let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
+        };
+        let provider = |(key, provider): (&String, &Provider)| {
+            let of = h.of.get(key).cloned().unwrap_or_default();
+            let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": h.making.contains(key),
+                    "unmade": h.unmade.get(key), "why": of.why })
+        };
         serde_json::json!({
-            "hosts": hosts,
-            "reading": h.reading,
-            "why": h.why,
-            "asked": h.asked,
+            "providers": providers.iter().map(provider).collect::<Vec<_>>(),
+            "asked": h.asked.as_ref().map(|ask| match ask {
+                Ask::Connect(_) => "connect",
+                Ask::Create(_) => "create",
+                Ask::Delete(_) => "delete",
+            }),
+            "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
+            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })
     }
 }
 
-/// Where a Janus agent's forward leads.
+/// Where a machine's forward leads.
 pub(crate) fn loopback(port: u16) -> SocketAddr {
     (std::net::Ipv4Addr::LOCALHOST, port).into()
 }

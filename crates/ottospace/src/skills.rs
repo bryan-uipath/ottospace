@@ -207,7 +207,7 @@ impl Workspace {
 }
 
 /// A name over rows in a well, and how many: a runner's over its skills in a scope's well.
-pub(crate) fn sub_heading(label: &'static str, count: usize) -> impl IntoElement {
+pub(crate) fn sub_heading(label: &str, count: usize) -> impl IntoElement + use<> {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()
         .flex()
@@ -215,7 +215,7 @@ pub(crate) fn sub_heading(label: &'static str, count: usize) -> impl IntoElement
         .gap_1()
         .px_2()
         .pt_1()
-        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label))
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()))
         .child(muted(format!("· {count}")))
 }
 
