@@ -4925,9 +4925,16 @@ fn check(m: &Model) -> Result<(), String> {
         m.glance,
         m.space()
     );
-    // One selection: the drawer is only ever on the selected space's conversation.
+    // One selection: the drawer is only ever on the selected space's conversation, or on one put away
+    // there while the user is in its pane, to resume it (`follow_space`, #1402).
+    let resumes = |task: &Subject| {
+        let away = task.task().is_some_and(|id| m.put_away(id) && m.task_space(id) == *m.space());
+        away && m.focused.is_some() && m.focused == m.talk_pane(task)
+    };
     ensure!(
-        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.space()).as_ref()),
+        m.talk.as_ref().is_none_or(|talk| {
+            Some(&talk.task) == m.space_subject(m.space()).as_ref() || (talk.open && resumes(&talk.task))
+        }),
         "the drawer is on {:?}, the selected space is {:?}",
         m.talk,
         m.space()
@@ -10876,6 +10883,32 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A task put away, its agent gone, the user back in its conversation's pane: the drawer stays on it,
+/// to resume it (#1402); the rule above did not know (seed 165, with a thread's bigger field).
+#[test]
+fn a_put_away_tasks_conversation_stays_while_the_user_is_in_its_pane() {
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    let running = vec![Running { pane: 2, program: Some("cargo".into()), background: false }];
+    replay(&[
+        add("a", 2).into(),
+        add("b", 1).into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentExited { task: Subject::Task(2) }.into(),
+        Action::TaskDoneAsked { id: 2, running }.into(),
+        Action::Focus { pane: 2 }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).
