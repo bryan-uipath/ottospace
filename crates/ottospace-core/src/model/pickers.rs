@@ -57,6 +57,8 @@ impl Model {
         let machine = self.box_machines() || self.compose_picked.machine.is_some();
         let shown = |mark: &char| match mark {
             '%' => machine,
+            // An agent's file is written in the agents folder: no repository to pick (`agent_draft`).
+            '>' => self.compose_agent.is_none(),
             '!' => !self.compose_efforts().is_empty(),
             '?' => self.compose_modes(),
             // A time only where it can be kept: this instance holds later.json.
@@ -88,7 +90,7 @@ impl Model {
 
     /// What the pickers show, while the box has them.
     pub fn compose_choices(&self) -> Option<Choices> {
-        if self.compose_pickers().len() < 3 {
+        if self.quick.is_some() {
             return None;
         }
         let draft = self.compose_draft()?;

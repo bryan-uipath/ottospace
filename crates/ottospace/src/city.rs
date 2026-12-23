@@ -21,7 +21,7 @@ use gpui::{
     point, prelude::*, px, rgb,
 };
 use ottospace_core::Action;
-use ottospace_core::activity::Station;
+use ottospace_core::activity::{FileAct, Station};
 use ottospace_core::atlas::{self, Atlas};
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_filter;
@@ -33,11 +33,12 @@ use ottospace_core::lod;
 use ottospace_core::model::Origin;
 use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
 use ottospace_core::motion::{Anim, Why};
-use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
+use ottospace_core::review::Status;
+use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
 use ottospace_core::settings::expand_home;
 use ottospace_core::stats::rank;
 use ottospace_core::tasks::{Group, TaskId};
-use ottospace_core::transcript::Mood;
+use ottospace_core::transcript::{Mood, Work};
 use ottospace_core::{status_bar, strata, theme};
 
 use crate::city_gpu::{Boxes, Gpu, Picture};
@@ -120,7 +121,7 @@ const ICON: f32 = 26.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
-const STATION: f32 = 12.;
+const STATION: f32 = 16.;
 /// How far a network call's waves rise over its icon, in points.
 const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
@@ -590,8 +591,10 @@ struct Key {
     calm: bool,
     /// Drawn straight to its place's live layer (`city_live_layer`), not read back as an image.
     live: bool,
-    /// Names drawn in the picture (`city_wall_names`): the window's scale, in hundredths.
-    walls: Option<u32>,
+    /// Names drawn in the picture (`city_wall_names`).
+    walls: bool,
+    /// The window's scale, in hundredths.
+    scale: u32,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
     /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
@@ -600,8 +603,10 @@ struct Key {
     /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
     changes: Changes,
     /// The places its agents are over (place ids) and their colours: each a beam from its roof
-    /// up to the icon, and its roof glowing, in the picture (depth tested), the first agent's.
+    /// up to the icon, and its roof glowing (a page: `worked`), in the picture (depth tested), the first agent's.
     perched: Vec<(String, u32)>,
+    /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
+    worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
 }
 
 /// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
@@ -684,8 +689,9 @@ impl Key {
             calm: false,
             synthwave: false,
             live: false,
-            walls: None,
+            walls: false,
             perched: Vec::new(),
+            worked: Vec::new(),
             ..self.clone()
         }
     }
@@ -951,12 +957,15 @@ struct Floating {
     mono: String,
     title: String,
     at: Option<String>,
+    /// What its call does to that file (`Agent::work`): the rows on its roof.
+    work: Option<Work>,
     /// A call of it runs: its building, or the icon at no file, pulses (`PULSE`).
     busy: bool,
     /// The sub-agents it runs: their icons under it or over their files (`SUBS` at most, then `+n`).
     subagents: usize,
-    /// The call it runs: its station's glyph at the icon's corner, its line (the sidebar's) under it.
+    /// The call it runs: its icon (by `act`, on files) at the agent's corner, its line (the sidebar's) under it.
     station: Option<ottospace_core::activity::Station>,
+    act: Option<FileAct>,
     line: Option<String>,
     /// A session followed by its file, caught up (`Agent::followed`).
     followed: bool,
@@ -983,7 +992,9 @@ impl Floating {
 struct FloatSub {
     key: String,
     at: Option<String>,
+    work: Option<Work>,
     station: Option<Station>,
+    act: Option<FileAct>,
 }
 
 /// An agent's icon as a paint drew it: its centre and glide (window points), its box, whether its cone shines on a building, its place in a fan (`k` of `n`).
@@ -997,7 +1008,7 @@ struct Icon {
     fan: (usize, usize),
     pulsing: bool,
     subagents: usize,
-    /// Its call's station (its glyph drawn at its corner where it fits), and where its call's
+    /// Its call's station (its icon drawn at its corner where it fits), and where its call's
     /// line was drawn (never its words).
     station: Option<ottospace_core::activity::Station>,
     caption: Option<Bounds<Pixels>>,
@@ -1012,6 +1023,10 @@ struct Icon {
     started: Vec<String>,
     /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
+    /// Its call's icon (`dial::tool`).
+    tool: Option<&'static str>,
+    /// The green and red rows of code on its roof; none with no rows there.
+    rows: Option<[usize; 2]>,
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1022,6 +1037,8 @@ struct SubIcon {
     rect: Bounds<Pixels>,
     cone: bool,
     station: Option<Station>,
+    tool: Option<&'static str>,
+    rows: Option<[usize; 2]>,
 }
 
 /// What an agent's running call draws round its icon (`agents`).
@@ -1489,9 +1506,14 @@ fn make(
         Some(i)
     };
     let perched = key.perched.iter().filter(|_| key.rise == 1000);
-    scene.perched = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
+    let perched: Vec<_> = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
+    let worked = key.worked.iter().filter(|_| key.rise == 1000);
+    let worked: Vec<_> = worked.filter_map(|(id, colour, rows)| Some((block(id)?, *colour, *rows))).collect();
+    scene.perched = perched;
+    scene.work_on(worked);
+    scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
-    scene.agent_room = 56. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
+    scene.agent_room = 56. * key.scale as f32 / (100. * h as f32);
     last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
@@ -1507,7 +1529,8 @@ fn make(
     };
     let view = [w as f32, h as f32];
     let mut signs = Vec::new();
-    if let Some(scale) = key.walls.map(|s| s as f32 / 100.) {
+    if key.walls {
+        let scale = key.scale as f32 / 100.;
         signs = city_walls::signs(&scene, |place| gpu.measure(&name(place)?), view, scale);
         if rising {
             picks.clear();
@@ -1529,7 +1552,11 @@ fn make(
             if !key.moving {
                 *picks = boards.iter().map(|s| s.place).collect();
             }
-            signs.extend(boards);
+            // No file's over its page of code: it is what to see there.
+            let paged = |i: usize| {
+                !matches!(scene.blocks[i].kind, Kind::Plate(_)) && scene.worked.iter().any(|(at, ..)| *at == i)
+            };
+            signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
     }
     let rgba = |hex: u32, a: f32| {
@@ -1598,7 +1625,7 @@ fn make(
     // What may be named: the top two folder tiers on their front wall, deeper folders and files
     // over their top (folders in capitals). None while the city rises or its camera moves, nor
     // when the picture names them (`city_wall_names`).
-    let unnamed = rising || key.moving || key.walls.is_some();
+    let unnamed = rising || key.moving || key.walls;
     let marks_at = Instant::now();
     let marks: Vec<Mark> = (scene.blocks.iter().enumerate())
         .filter(|(i, _)| !unnamed && scene.is_shown(*i))
@@ -1716,14 +1743,14 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs,
+                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
                     "context_level": i.context.map(|(_, level)| level),
                     "mood": i.mood,
                     "subs": i.subs.iter().map(|sub| serde_json::json!({
-                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()),
+                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()), "tool": sub.tool, "rows": sub.rows,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -2079,10 +2106,17 @@ impl Workspace {
                 let known = (agent.subs.iter()).map(|sub| FloatSub {
                     key: sub.id.to_string(),
                     at: placed(Some(&plan), &folder, sub.at, &[]),
+                    work: sub.work,
                     station: sub.station,
+                    act: sub.act,
                 });
-                let unknown =
-                    (agent.subs.len()..subagents).map(|n| FloatSub { key: format!("#{n}"), at: None, station: None });
+                let unknown = (agent.subs.len()..subagents).map(|n| FloatSub {
+                    key: format!("#{n}"),
+                    at: None,
+                    work: None,
+                    station: None,
+                    act: None,
+                });
                 let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
                     Who::Task(task) => {
@@ -2097,9 +2131,11 @@ impl Workspace {
                             mono,
                             title,
                             at,
+                            work: agent.work,
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2121,9 +2157,11 @@ impl Workspace {
                             mono,
                             title,
                             at,
+                            work: agent.work,
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2145,9 +2183,11 @@ impl Workspace {
                             mono: spec.glyph.to_string(),
                             title,
                             at,
+                            work: agent.work,
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2170,6 +2210,11 @@ impl Workspace {
                 perched.push((at, colour));
             }
         }
+        let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
+        let subs = (floating.iter())
+            .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
+        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
@@ -2186,7 +2231,19 @@ impl Workspace {
             let bits = bits(&view);
             let kept = |asked: &Key| {
                 let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(&plan) as usize, lit.clone());
-                let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
+                let (perched, worked) = (perched.clone(), worked.clone());
+                let want = Key {
+                    dir,
+                    plan,
+                    lit,
+                    perched,
+                    worked,
+                    view: bits,
+                    rise: 1000,
+                    moving,
+                    detail_at: 0,
+                    ..asked.clone()
+                };
                 drawn.pictures.contains_key(&want)
             };
             place.and_then(|place| drawn.picture(place)).is_some_and(|made| made.key.dir == dir)
@@ -2302,6 +2359,8 @@ impl Workspace {
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
+                // The roof its file's own parts are drawn on (`roof::paint`): no made-up rows under them.
+                let parted = place.roof.as_ref().filter(|_| !place.tiles.is_empty()).map(|roof| roof.path.as_str());
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2319,11 +2378,17 @@ impl Workspace {
                     calm: crate::dial::calm(),
                     live,
                     // None behind panes.
-                    walls: (!behind).then(|| (scale * 100.).round() as u32),
+                    walls: !behind,
+                    scale: (scale * 100.).round() as u32,
                     kinds: true,
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
+                    worked: worked
+                        .iter()
+                        .filter(|(at, ..)| Some(at.trim_end_matches('/')) != parted)
+                        .cloned()
+                        .collect(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -4294,13 +4359,28 @@ fn agents(
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
-    // A ring this wide on a box's top (its glowing slab's, if an agent is there), and its middle.
+    // A ring this wide on a box's top (its glowing slab's or page's, if it has one), and its middle.
     let on_roof = |i: usize, wide: f32| {
         let b = made.scene.blocks.get(i)?;
-        let slab = made.scene.perched.iter().any(|(at, _)| *at == i);
+        let slab = made.scene.perched.iter().any(|(at, _)| *at == i) || made.scene.page(i).is_some();
         let c = [b.top()[0], if slab { crate::city_gpu::roof_top(b) } else { b.max[1] }, b.top()[2]];
         Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
     };
+    // A roof's rows: how many are green and red, and each one's top in the window. None under
+    // its file's parts (`Key::worked`).
+    let rows_on = |i: usize| {
+        let rows = crate::city_gpu::row_blocks(&made.scene, i)?;
+        let count = |of| rows.iter().filter(|(_, is)| *is == of).count();
+        let counts = [Status::Added, Status::Removed].map(|of| count(Some(of)));
+        let top = |b: &Block| {
+            let ([x0, _, z0], [x1, y, z1]) = (b.min, b.max);
+            let [p, q, r, s] = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]].map(to_window);
+            Some([p?, q?, r?, s?])
+        };
+        let faces: Option<Vec<_>> = rows.iter().map(|(b, _)| top(b)).collect();
+        Some((counts, faces?))
+    };
+    let paged = |i: Option<usize>| i.is_some_and(|i| made.scene.page(i).is_some());
     // Every disc over every light: painted once all are placed.
     let mut discs: Vec<Box<dyn FnOnce(&mut Window, &mut gpui::App) + '_>> = Vec::new();
     // Each icon's line to write, and where its sub-agents' row ends.
@@ -4348,7 +4428,7 @@ fn agents(
         // Its light on its roof, amber when it needs the person.
         let lit = Hsla::from(rgb(agent.light()));
         if let Some((roof, pool)) = mark.over.and_then(|i| on_roof(i, POOL)) {
-            shine(window, shown, ICON / 2., roof, &pool, lit);
+            shine(window, shown, ICON / 2., (roof, &pool), lit, !paged(mark.over));
         }
         // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
         // icon at none).
@@ -4372,9 +4452,14 @@ fn agents(
             _ => None,
         };
         let ink = Hsla::from(rgb(theme::TEXT));
+        let rows = mark.over.filter(|_| agent.work.is_some()).and_then(&rows_on);
         match (effect, agent.mood) {
             (Some(_), _) => {}
             _ if agent.needs => {}
+            // Its file read, row by row; not over another's edit of it.
+            _ if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (agent.work, &rows) => {
+                motion.reads("", faces, ink)
+            }
             (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
             (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
             (_, Some(Mood::Sent)) => motion.sent(shown, ICON, colour, agent.sent_at.unwrap_or(0)),
@@ -4398,7 +4483,7 @@ fn agents(
         }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some());
         // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
-        // building (a small pool of its colour on it), else in a row under it; its station's glyph
+        // building (a small pool of its colour on it), else in a row under it; its call's icon
         // inside. One that moves glides as its agent does. Past `SUBS`, or unknown, `+n`.
         // Beside its building's beam end, past the icons fanned there and the sub-agents before
         // it, so none covers another. The row: those at no building, as many as its own width
@@ -4449,18 +4534,21 @@ fn agents(
             }
             let foot = block.and_then(|i| on_roof(i, SUB_POOL));
             if let Some((roof, pool)) = &foot {
-                shine(window, at, SUB_ICON / 2., *roof, pool, colour);
+                shine(window, at, SUB_ICON / 2., (*roof, pool), colour, !paged(*block));
             }
+            let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.act));
             discs.push(Box::new(move |window, cx| {
                 glass(window, small, 1.5, colour);
-                if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
-                    let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
-                    let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
-                    let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+                if let Some((station, tool)) = sub.station.zip(tool) {
+                    paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, hue(station));
                 }
             }));
-            let (key, cone) = (sub.key.clone(), foot.is_some());
-            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station });
+            let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
+            if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (sub.work, &rows) {
+                motion.reads(&sub.key, faces, ink);
+            }
+            let (key, cone, rows) = (sub.key.clone(), foot.is_some(), rows.map(|(counts, _)| counts));
+            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, tool, rows });
         }
         let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
         if more > 0 {
@@ -4471,19 +4559,17 @@ fn agents(
             );
             let _ = more.paint(at, px(14.), window, cx);
         }
-        // The call it runs: its station's glyph on the icon's corner, in its colour, as on the dial.
-        let glyph = agent.station.and_then(|station| Some((station, crate::dial::glyph(station)?)));
-        let dot = Bounds::centered_at(point(rect.right(), rect.top()), gpui::size(px(STATION), px(STATION)));
+        // The call it runs: its icon on the icon's corner, in its colour, as on the dial.
+        let dot = Bounds::centered_at(rect.top_right() + point(px(-2.), px(2.)), gpui::size(px(STATION), px(STATION)));
         // Inside the picture, as the icon is: else not drawn.
         let room = bounds.contains(&dot.origin) && bounds.contains(&dot.bottom_right());
-        if let Some((station, glyph)) = glyph.filter(|_| room) {
-            let hue = Hsla::from(rgb(theme::station(station)));
+        let tool = agent.station.filter(|_| room).and_then(|station| crate::dial::tool(station, agent.act));
+        if let Some((station, tool)) = agent.station.zip(tool) {
+            let hue = hue(station);
             discs.push(Box::new(move |window, cx| {
                 let disc = fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.));
                 window.paint_quad(disc.border_widths(px(1.)).border_color(hue));
-                let sign = shape(glyph, hue, STATION * 0.6, window);
-                let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
-                let _ = sign.paint(at, px(STATION * 0.8), window, cx);
+                paint_tool(window, cx, dot.center(), STATION * 0.72, tool, hue);
             }));
         }
         if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1) {
@@ -4508,6 +4594,8 @@ fn agents(
             subs,
             started: agent.subs.iter().map(|sub| sub.key.clone()).collect(),
             needs: agent.needs,
+            rows: rows.map(|(counts, _)| counts),
+            tool,
         });
     }
     discs.into_iter().for_each(|paint| paint(window, cx));
@@ -4590,11 +4678,22 @@ fn cone(from: Point<Pixels>, half: f32, at: Point<Pixels>, pool: &[[f32; 2]]) ->
     Some((path.build().ok()?, dx.atan2(-dy).to_degrees()))
 }
 
-/// The light a disc of radius `r` at `at` throws on a roof, and the ring round where it lands.
-fn shine(window: &mut Window, at: Point<Pixels>, r: f32, roof: Point<Pixels>, pool: &[[f32; 2]], colour: Hsla) {
+/// The light a disc of radius `r` at `at` throws on a roof, and the ring round where it lands (none
+/// on a page of code, `ringed` false: its edge is lit).
+fn shine(
+    window: &mut Window,
+    at: Point<Pixels>,
+    r: f32,
+    (roof, pool): (Point<Pixels>, &[[f32; 2]]),
+    colour: Hsla,
+    ringed: bool,
+) {
     if let Some((path, angle)) = cone(at, r * 0.55, roof, pool) {
         let stop = |alpha, at| gpui::linear_color_stop(colour.opacity(alpha), at);
         window.paint_path(path, gpui::linear_gradient(angle, stop(0.55, 0.), stop(0.04, 1.)));
+    }
+    if !ringed {
+        return;
     }
     let mut ring = PathBuilder::stroke(px(1.5));
     for (n, p) in pool.iter().enumerate() {
@@ -4603,6 +4702,12 @@ fn shine(window: &mut Window, at: Point<Pixels>, r: f32, roof: Point<Pixels>, po
     }
     ring.close();
     crate::dial::stroke(window, ring, colour.opacity(0.7));
+}
+
+/// `tool`'s icon, `side` wide round `at`.
+fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32, tool: &str, hue: Hsla) {
+    let bounds = Bounds::centered_at(at, gpui::size(px(side), px(side)));
+    let _ = window.paint_svg(bounds, crate::dial::tool_icon(tool), Default::default(), hue, cx);
 }
 
 /// An agent's disc: dark glass, its ring lit in `colour`.
@@ -4639,6 +4744,8 @@ fn flies_from(was: Option<&Glided>, agent: Option<Point<Pixels>>) -> Option<Glid
 /// The points round a radar's ring on a roof, and its radius on screen, in points.
 const RING_STEPS: usize = 48;
 const RING: f32 = ICON * 0.9;
+/// The least a roof's page of code is on screen, in points: past its light's pool.
+const ROWS_ROOM: f32 = 38.;
 /// How wide its light falls on a roof: an agent's, and a sub-agent's.
 const POOL: f32 = ICON * 0.6;
 /// A disc's dark glass, its top and its foot.
@@ -5034,11 +5141,13 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: None,
+            walls: false,
+            scale: 100,
             kinds: false,
             dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
+            worked: Vec::new(),
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -5146,11 +5255,13 @@ mod tests {
             calm: false,
             live: false,
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
-            walls: Some(200),
+            walls: true,
+            scale: 200,
             kinds: true,
             dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
+            worked: Vec::new(),
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -5338,11 +5449,13 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: Some(200),
+            walls: true,
+            scale: 200,
             kinds: true,
             dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
+            worked: Vec::new(),
         };
         assert!(key.grid());
         let (made, _) =
@@ -5380,11 +5493,13 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: None,
+            walls: false,
+            scale: 100,
             kinds: false,
             dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
+            worked: Vec::new(),
         };
         let mut last = Layouts::new();
         let mut detail = None;

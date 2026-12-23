@@ -439,6 +439,9 @@ class Instance:
                 "PS1": "$ ",
             }
         )
+        # A scenario's conversations are drawn as the user sees them, by Chromium: a bundle has it.
+        if scenario and ".app/Contents/MacOS/" in binary:
+            clean["OTTOSPACE_E2E_WEB"] = "1"
         clean.update({k: fill(str(v), self.root) for k, v in {**env, **extra}.items()})
         self.log = open(os.path.join(self.root, "app.log"), "w")
         self.started = started = time.perf_counter()
@@ -1048,9 +1051,22 @@ def build(tree, dest, target=None, args=()):
     return dest
 
 
-def build_ref(ref, scratch, args=(), side="before"):
-    """`cargo build` of commit `ref` in a temporary worktree under `scratch`, with its own target
-    folder there; returns the binary, `ottospace-<side>` (also used by scripts/bench)."""
+def bundle(tree, dest, target=None):
+    """`scripts/web-bundle` of `tree`: the app with Chromium, which draws conversations; copied to
+    `dest`.app, so later builds keep it. Returns its binary."""
+    say(f"building {tree} ...")
+    env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if target else {}))
+    out = subprocess.run([os.path.join(tree, "scripts", "web-bundle")], cwd=tree, stdout=subprocess.PIPE, text=True,
+                         env=env)
+    if out.returncode != 0:
+        raise Failed(f"scripts/web-bundle failed in {tree}")
+    subprocess.run(["cp", "-Rc", out.stdout.splitlines()[-1], dest + ".app"], check=True)
+    return os.path.join(dest + ".app", "Contents", "MacOS", "ottospace")
+
+
+def build_ref(ref, scratch, args=(), side="before", web=False):
+    """`cargo build` of commit `ref` (its `bundle` with `web`) in a temporary worktree under `scratch`,
+    with its own target folder there; returns the binary, `ottospace-<side>` (also used by scripts/bench)."""
     sha = subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", ref + "^{commit}"],
                          capture_output=True, text=True)
     if sha.returncode != 0:
@@ -1077,7 +1093,10 @@ def build_ref(ref, scratch, args=(), side="before"):
         os.makedirs(os.path.join(tree, "target"), exist_ok=True)
         os.symlink(os.path.realpath(cef), os.path.join(tree, "target", "cef"))
     try:
-        return build(tree, os.path.join(scratch, f"ottospace-{side}"), target, args)
+        dest = os.path.join(scratch, f"ottospace-{side}")
+        # A commit from before the bundle has its bare binary.
+        web = web and os.path.exists(os.path.join(tree, "scripts", "web-bundle"))
+        return bundle(tree, dest, target) if web else build(tree, dest, target, args)
     finally:
         subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", tree], check=False)
 
@@ -1086,8 +1105,8 @@ def compare(args, scratch):
     """Before and after of each scenario. Returns the scenarios that failed on this tree."""
     asked = my_flags(args.no_my_flags)
     flags_before, flags_after = build_flags(asked, args.compare), build_flags(asked)
-    before = args.bin_before or build_ref(args.compare, scratch)
-    after = args.bin_after or build(REPO, os.path.join(scratch, "ottospace-after"))
+    before = args.bin_before or build_ref(args.compare, scratch, web=True)
+    after = args.bin_after or bundle(REPO, os.path.join(scratch, "ottospace-after"))
     for side in ["before", "after", "compare"]:
         shutil.rmtree(os.path.join(args.out, side), ignore_errors=True)
     rows, failed = [], []
@@ -1130,7 +1149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenarios", nargs="*")
     parser.add_argument("--out", default=os.path.join(REPO, ".shots"))
-    parser.add_argument("--bin", help="the ottospace binary (default: cargo build this tree)")
+    parser.add_argument("--bin", help="the ottospace binary (default: this tree's scripts/web-bundle)")
     parser.add_argument("--record", action="store_true", help="also a GIF and an MP4 of each scenario (ffmpeg)")
     parser.add_argument("--fps", type=int, help=f"with --record: the MP4's frame rate (default {FPS}; 60 for motion)")
     parser.add_argument("--no-keys", action="store_true", help="with --record: no key captions")
@@ -1168,7 +1187,7 @@ def main():
                 say(f"shot: failed on this tree: {', '.join(failed)}")
             return 1 if failed else 0
         flags = build_flags(my_flags(args.no_my_flags))
-        binary = args.bin or build(REPO, os.path.join(scratch, "ottospace"))
+        binary = args.bin or bundle(REPO, os.path.join(scratch, "ottospace"))
         for scenario in args.scenarios:
             say(scenario)
             run_scenario(binary, scenario, args.out, args.record, flags, not args.no_keys)
