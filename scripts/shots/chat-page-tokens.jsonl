@@ -1,0 +1,13 @@
+# The working line while its token count grows each 400 ms (the web bundle): the light
+# goes on across its words. Record it: `--record`. The stand-in `claude` replays its fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"count the tokens >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"settle":1000}
+{"record":"start"}
+{"sleep_ms":5000}
+{"shot":"streaming"}

@@ -456,7 +456,8 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   task's agent (`to`: `{"task":7}`) or to a session as `session_search` names it
   (`{"runner":"claude","session":"<id>"}`; one a task has is that task's), of the same repository:
   `text` (up to 4000 characters), `why` (one line for the user, up to 280). It replies `pending` at
-  once and sends nothing: only the user sends or declines it, on its card (⌘J). An agent ottospace does
+  once and sends nothing: only the user sends or declines it, on its row in your conversation or its card (⌘J). Told in chat to
+  send it, say where its Send is: never send it by another tool (`SendMessage`), it would arrive twice. An agent ottospace does
   not run (in the user's terminal, or ended) is never written to: the user copies the message. Go on
   working; three may wait for the user, twelve with those queued. `session_drafts` lists your own drafts: `pending`, `declined`, `expired` (a day unanswered, or a
   task of the two ended), `queued` (sent; its agent works and reads it after), `delivered`,

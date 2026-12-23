@@ -539,6 +539,15 @@ impl Gen<'_> {
         HostId { provider: "lab".into(), id }
     }
 
+    fn host_ask(&mut self) -> crate::hosts::Ask {
+        use crate::hosts::Ask;
+        match self.rng.below(3) {
+            0 => Ask::Connect(self.host_id()),
+            1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            _ => Ask::Delete(self.host_id()),
+        }
+    }
+
     fn hosts(&mut self) -> Vec<crate::hosts::Host> {
         let host = |g: &mut Self, id: &str| crate::hosts::Host {
             id: HostId { provider: "lab".into(), id: id.into() },
@@ -604,6 +613,7 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
+                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -2031,8 +2041,11 @@ const MAKERS: &[Make] = &[
         by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
-    |g| Action::HostAsk { host: g.rng.coin().then(|| g.host_id()) },
-    |g| Action::HostConnect { host: g.host_id() },
+    |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
+    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
+    |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
@@ -2290,6 +2303,7 @@ const MAKERS: &[Make] = &[
             .collect(),
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
+        motion: Vec::new(),
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
@@ -2662,7 +2676,7 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
-                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#,
+                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
@@ -3830,6 +3844,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
+            | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
@@ -6626,6 +6641,8 @@ impl Run {
         let repos_before = matches!(action, Action::ReorderDrop).then(|| repo_set(m));
         // No answer applies to a card other than the one, at the revision, on show before it.
         let on_show_before = m.on_show();
+        // Or, for an agent's message, its row in its sender's conversation.
+        let row_before = matches!(action, Action::SessionSendDecide { draft, .. } if m.draft_row(draft).is_some());
         let sort_item = |m: &Model| match &action {
             Action::SortItem { id, .. } => m.filed.get(*id).cloned(),
             _ => None,
@@ -6703,7 +6720,7 @@ impl Run {
                 _ => None,
             };
             ensure!(
-                target.is_none() || target == on_show_before,
+                target.is_none() || target == on_show_before || row_before,
                 "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
             );
         }
@@ -7992,20 +8009,54 @@ impl Run {
                 Effect::HostsRead { provider, .. } => {
                     let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
                     let known = m.workers_reach.providers.contains_key(provider);
-                    let asked = matches!(action, Action::HostsRead { .. });
-                    ensure!(user && asked && reading && known, "{origin:?} listed {provider}'s hosts")
+                    // Asked for, or read again as the making or deletion the user asked for ends.
+                    let asked = user && matches!(action, Action::HostsRead { .. });
+                    let made = origin == Origin::System
+                        && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
+                    ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
+                }
+                Effect::HostSignIn { pane, host } => {
+                    let opened = effects.contains(&Effect::Opened(*pane));
+                    let asked = user && matches!(action, Action::HostSignIn { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostSignCheck { host, .. } => {
+                    ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
+                }
+                Effect::HostCreate { provider, .. } => {
+                    let making = m.hosts.making.contains(provider);
+                    ensure!(user && matches!(action, Action::HostDo { .. }) && making, "{origin:?} made a machine")
+                }
+                Effect::HostDelete { host, .. } => {
+                    let going = m.hosts.deleting.as_ref() == Some(host);
+                    let busy = m.host_worker(host).is_some_and(|w| {
+                        let job = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(crate::workers::Job::resumes);
+                        w.state(m.now) == crate::workers::State::Busy
+                            || w.lease_left(m.now).is_some_and(|ms| ms > 0)
+                            || (w.link == WorkerLink::Up && m.worker_tasks(w.id).iter().any(job))
+                    });
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && going && !busy,
+                        "{origin:?}'s {action:?} deleted {host:?}"
+                    )
                 }
                 Effect::HostConnect { host, .. } => {
                     let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
                     let fit = host.ready && host.os == Os::Linux;
                     ensure!(
-                        user && matches!(action, Action::HostConnect { .. }) && at && fit,
+                        user && matches!(action, Action::HostDo { .. }) && at && fit,
                         "{origin:?}'s {action:?} set up {host:?}"
                     )
                 }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
-                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                    // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
+                    let ended = matches!(
+                        action,
+                        Action::HostStepped { .. } | Action::HostDone { .. } | Action::HostsSaid { .. }
+                    );
+                    let ended = ended && origin == Origin::System;
+                    ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -9430,7 +9481,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    ensure!((count(&first), count(&last)) == (2, 2), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations.
+                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
@@ -9784,6 +9836,7 @@ const MODES: &[(Mode, Setup)] = &[
                 controls: vec![("top:fill".into(), [1300.0, 0.0, 28.0, 22.0])],
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
+                motion: Vec::new(),
             },
         ],
     ),
@@ -10002,6 +10055,7 @@ fn code(sent: &Envelope) -> String {
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("ask", "crate::hosts::Ask"),
         ("by", "crate::settings"),
         ("fields", "crate::settings"),
         ("os", "Os"),
@@ -10389,6 +10443,7 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
+        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()

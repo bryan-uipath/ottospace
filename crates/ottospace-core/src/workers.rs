@@ -302,7 +302,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. },
+            | Action::HostSignIn { .. }
+            | Action::HostDo { .. },
             Origin::User,
         ) => None,
         (
@@ -313,12 +314,15 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. },
+            | Action::HostSignIn { .. }
+            | Action::HostDo { .. },
             _,
         ) => Some(PAIRS_ALONE),
         (
             Action::MachinesPairing { .. }
             | Action::HostsSaid { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -328,6 +332,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (
             Action::MachinesPairing { .. }
             | Action::HostsSaid { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }

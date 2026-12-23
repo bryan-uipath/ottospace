@@ -1853,7 +1853,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
-| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; Command-J shows it, and only your Return sends it, or C copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
+| `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; its row in the sender's conversation has Send and Decline (Copy for an agent ottospace does not run), Command-J shows it too, and only you send it (design: docs/ai/session-send.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2135,7 +2135,9 @@ tells it, if connected).
   "fields": {"id": "id", "name": "name", "status": "status", "os": "os"},
   "ready": "running",
   "check": ["vms", "whoami"],
-  "ssh": ["vms", "ssh", "{id}", "{options}", "{command}"]
+  "ssh": ["vms", "ssh", "{id}", "{options}", "{command}"],
+  "create": ["vms", "create", "--size", "small", "--wait"],
+  "delete": ["vms", "delete", "{id}"]
 }}}
 ```
 
@@ -2147,6 +2149,8 @@ tells it, if connected).
 | `ready` | the status of a machine SSH reaches; default `running` |
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
+| `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
+| `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
@@ -2155,8 +2159,18 @@ Show machines lists them. A running Linux one has Connect…, then Connect: otto
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again… updates the worker and shares new repositories; not while a task
-runs there. Tasks there run as you, with the sign-ins the machine holds (`claude` signed in there first): the machine
-is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays. A worker keeps its
+runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
+is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
+
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
+says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
+installed cannot say: Set up again….
+
+With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
+`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+there, or may (its link lost, until its offline limit).
+Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.
 
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),

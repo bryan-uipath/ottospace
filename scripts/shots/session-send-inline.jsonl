@@ -1,0 +1,22 @@
+# An agent's message waits for the user in its sender's conversation: why, what Send does, Send and
+# Decline there (before: only "Waiting for you", answered in Decisions). Then sent by the click.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there.","why":"Your retry policy is about to retry 401; that causes this loop."}
+{"settle":800}
+{"shot":"waiting"}

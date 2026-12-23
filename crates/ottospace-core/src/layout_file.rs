@@ -410,9 +410,13 @@ impl Model {
         let known = |task: Option<TaskId>| task.filter(|id| self.tasks.get(*id).is_some());
         // A mark is named by its id for good, if no other mark has it.
         let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
+        // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
+        let signing = self.hosts.signing.as_ref().map(|(pane, _)| *pane);
         // An editor's screen is not history: the Settings pane keeps none.
-        let histories: Vec<(PaneId, History)> =
-            histories.into_iter().filter(|(pane, _)| Some(*pane) != self.settings_pane).collect();
+        let histories: Vec<(PaneId, History)> = histories
+            .into_iter()
+            .filter(|(pane, _)| Some(*pane) != self.settings_pane && Some(*pane) != signing)
+            .collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -472,6 +476,12 @@ impl Model {
         // Each tab's record, if the file would read it back.
         let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
             let mut record = self.tab_record(index, cwds, &histories)?;
+            if record.panes.iter().all(|pane| Some(pane.id) == signing) && !record.panes.is_empty() {
+                return None;
+            }
+            for pane in record.panes.iter_mut().filter(|pane| Some(pane.id) == signing) {
+                (pane.kind, pane.cwd) = (RecordKind::Empty, None);
+            }
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
             for pane in record.panes.iter_mut().filter(|pane| pane.unsound().is_some()) {
                 pane.cwd = None;

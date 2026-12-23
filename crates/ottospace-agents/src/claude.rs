@@ -20,8 +20,9 @@ use crate::{
 };
 
 /// Flags every session gets. Streams in and out, partial text, and permission prompts to us.
-/// `--verbose` is required for stream-json output in print mode.
-const FLAGS: [&str; 9] = [
+/// `--verbose` is required for stream-json output in print mode. `--replay-user-messages`: without
+/// it another session's message (`SendMessage`) starts a turn or joins one with no line that says so.
+const FLAGS: [&str; 10] = [
     "-p",
     "--input-format",
     "stream-json",
@@ -29,6 +30,7 @@ const FLAGS: [&str; 9] = [
     "stream-json",
     "--verbose",
     "--include-partial-messages",
+    "--replay-user-messages",
     "--permission-prompt-tool",
     "stdio",
 ];
@@ -348,6 +350,17 @@ impl Claude {
                 }
             }
             Some("user") => {
+                // A replayed message: the user's own is on show already, another session's is not.
+                // One with a `senderTaskId` is a sub-agent of this session handing back: its call says so.
+                let origin = &record["origin"];
+                if main
+                    && origin["kind"] == "peer"
+                    && origin["senderTaskId"].is_null()
+                    && let Some(body) = origin["body"].as_str()
+                {
+                    let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
+                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT) });
+                }
                 for block in record["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result"
                         && let Some(id) = opaque(&block["tool_use_id"])
@@ -836,7 +849,7 @@ mod tests {
         assert_eq!(
             args,
             format!(
-                "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
+                "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages \
                  --permission-prompt-tool stdio --model claude-opus-5-5 --session-id {UUID}"
             )
         );
@@ -1183,6 +1196,25 @@ mod tests {
         assert_eq!(claude.write(Input::Interrupt), Ok(vec![]));
         claude.write(send()).unwrap();
         assert_eq!(claude.read(output), Output { events: vec![Event::TurnStarted], replies: vec![] });
+    }
+
+    /// Another session's message, as `--replay-user-messages` gives it (2.1.355): its name and
+    /// words. The user's own, replayed, is on show already: nothing.
+    #[test]
+    fn a_peers_message_is_read_and_the_users_replay_is_not() {
+        let mut claude = Claude::new();
+        let own = json!({"type": "user", "isReplay": true, "message": {"content": [{"type": "text", "text": "hi"}]}});
+        assert_eq!(claude.read(&own.to_string()).events, []);
+        let peer = json!({"type": "user", "isReplay": true, "isSynthetic": true, "message": {"content": "wrapped"},
+            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
+        let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
+        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
+        let (mut own, mut inner) = (peer.clone(), peer);
+        own["origin"]["senderTaskId"] = json!("a3b");
+        inner["parent_tool_use_id"] = json!("toolu_9");
+        assert_eq!(claude.read(&own.to_string()).events, []);
+        assert_eq!(claude.read(&inner.to_string()).events, []);
     }
 
     /// Race 2 of #525: a message written after a turn that a steer went into, before another turn

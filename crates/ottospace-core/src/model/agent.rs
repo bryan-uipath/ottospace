@@ -640,8 +640,8 @@ impl Model {
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),
             // Its address is never in a transcript: it may carry a token.
-            Some(Kind::Web { .. }) => "a web page".to_string(),
-            _ => "an app".to_string(),
+            Some(Kind::Web { .. }) => agent_mode::WEB_PAGE.to_string(),
+            _ => agent_mode::NO_NAME.to_string(),
         };
         let failed = refused.is_some();
         let label = format!("{} {app}", what.verb());
