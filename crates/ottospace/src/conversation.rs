@@ -739,7 +739,8 @@ impl Workspace {
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
-        let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
+        let moved = self.model.work_of(task_id);
+        let kept = task.job.clone().filter(|j| moved.is_none() && j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
@@ -751,7 +752,11 @@ impl Workspace {
                 let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
                 left = told.left;
                 ottospace_core::workers::Job {
-                    id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    // A moved task's work is there under its job's id.
+                    id: match moved {
+                        Some(moved) => moved.job.clone(),
+                        None => crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    },
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
@@ -760,6 +765,8 @@ impl Workspace {
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
+                    work: moved.map(|m| m.work.clone()),
+                    branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
                 }
@@ -4135,6 +4142,7 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
             "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
         }
         Notice::Paused => "Paused.".into(),
+        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
         // Drawn as a row of its own (`uses_row`), never by these words.

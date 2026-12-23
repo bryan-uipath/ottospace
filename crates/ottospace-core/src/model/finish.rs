@@ -2324,7 +2324,7 @@ mod tests {
             m.update(Action::ToggleSection { section: crate::model::Section::Repos });
         }
         m.update(Action::RowMenu { row: crate::list::ListRow::Repo(WORKTREE.into()).into(), dots: None, keys: true });
-        assert_eq!(m.row_menu_why(0), Some(crate::repos::TASK_IN));
+        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::TASK_IN));
         let effects = m.update(Action::RowMenuChoose { index: None });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::TASK_IN.into() }], true));
         // A terminal is in it.
@@ -2357,7 +2357,7 @@ mod tests {
     #[test]
     fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
         let mut m = locked_menu(true);
-        assert_eq!(m.row_menu_why(0), Some(crate::repos::LOCKED));
+        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::LOCKED));
         let effects = m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
     }
