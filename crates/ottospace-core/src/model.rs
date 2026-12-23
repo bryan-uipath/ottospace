@@ -8952,8 +8952,9 @@ impl Model {
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // And who sees the comment being typed.
-        let own_mark =
-            own_mark || (renaming && matches!(action, Action::Thread { act: threads::ThreadAct::To(_), .. }));
+        let own_mark = own_mark
+            || (renaming
+                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
         }

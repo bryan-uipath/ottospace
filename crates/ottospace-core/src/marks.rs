@@ -230,6 +230,8 @@ pub enum MarkInput {
         reply: bool,
         /// Who will see it.
         to: crate::model::threads::Audience,
+        /// Its field is the bigger one (⌃G).
+        tall: bool,
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -1532,7 +1534,7 @@ impl Model {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
             }
-            Some(MarkInput::Comment { pane, comment, reply, to, text }) => {
+            Some(MarkInput::Comment { pane, comment, reply, to, text, .. }) => {
                 let (pane, comment, reply, to, words) = (*pane, *comment, *reply, *to, text.text().to_string());
                 self.comment_keep(pane, comment, reply, to, &words);
                 // A read while it was written: found again.

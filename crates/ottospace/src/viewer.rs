@@ -1882,6 +1882,8 @@ impl Workspace {
                 .child(crate::shown_mark(&self.marks, crate::Mark::ThreadFoot(n)))
         };
         let key = |key: &'static str| crate::ui::dialog::cap(key, false);
+        let [least, _] = comment_rows(&self.model);
+        let tall = |rows: usize| px(rows as f32 * LINE + 4.);
         let boxed =
             || div().w_full().px(px(BOX_SIDE - 1.)).py(px(1.)).rounded(px(4.)).border_1().bg(rgb(theme::BACKGROUND));
         let Some(typed) = foot.typed else {
@@ -1899,6 +1901,7 @@ impl Workspace {
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .min_h(tall(REPLY_ROWS))
                 .justify_between()
                 .border_color(rgb(theme::BORDER))
                 .text_color(rgb(theme::MUTED))
@@ -1929,6 +1932,7 @@ impl Workspace {
             Audience::Agent => "⌘↵ sends it once kept",
             Audience::Me => "never sent",
         };
+        let size = if typed.tall { "smaller" } else { "bigger" };
         let switch = if typed.shared { "" } else { "⇥ switches · " };
         div()
             .flex()
@@ -1937,6 +1941,7 @@ impl Workspace {
             .child(
                 boxed()
                     .flex()
+                    .min_h(tall(least))
                     .border_color(rgb(colour(typed.to)))
                     .text_color(rgb(theme::TEXT))
                     .child(self.render_field(words, cx)),
@@ -1948,7 +1953,7 @@ impl Workspace {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .children(each)
-                    .child(div().text_color(rgb(theme::MUTED)).child(format!("{switch}↵ keeps · {seen}"))),
+                    .child(div().text_color(rgb(theme::MUTED)).child(format!("{switch}↵ keeps · ⌃G {size} · {seen}"))),
             )
             .child(crate::shown_mark(&self.marks, crate::Mark::ThreadTyped))
     }
@@ -2600,11 +2605,12 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         }
         let foot = (typed.is_some() || focus == Some(id)).then(|| {
             let at = y + if parts.is_empty() { 0. } else { BETWEEN };
-            let field = typed
-                .and_then(|_| model.field_of("comment"))
-                .map(|field| rows(field.text(), room - BOX_SIDE * 2.).min(crate::field::ROWS));
+            let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
+                let [least, most] = comment_rows(model);
+                rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
+            });
             // The box, and under a field who sees it.
-            y = at + field.unwrap_or(1) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
+            y = at + field.unwrap_or(REPLY_ROWS) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
             Foot { y: at, typed }
         });
         // Whole rows, what is left over half above and half below.
@@ -2624,6 +2630,15 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         open(c.id, c.rows, &c.said, Label::of(c), colour(to))
     });
     threads.chain(new).collect()
+}
+
+/// The lines a thread's reply box is tall.
+const REPLY_ROWS: usize = 2;
+
+/// The least and most rows of the comment's field being typed in: ⌃G's is the bigger.
+pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
+    let tall = model.panes.iter().any(|pane| model.typed_comment(pane.id).is_some_and(|typed| typed.tall));
+    if tall { [10, 16] } else { [REPLY_ROWS, crate::field::ROWS] }
 }
 
 /// A thread's colour: who sees it.

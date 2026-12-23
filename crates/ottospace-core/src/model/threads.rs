@@ -45,6 +45,8 @@ pub enum ThreadAct {
     Close,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
+    /// The field being typed in bigger, or back.
+    Tall,
 }
 
 /// The comment being typed in a viewer, as its inset draws it.
@@ -58,12 +60,14 @@ pub struct Typed {
     pub shared: bool,
     /// A new comment or an answer, not the thread's last words written again.
     pub adds: bool,
+    /// In the bigger field.
+    pub tall: bool,
 }
 
 impl Model {
     /// What is typed in viewer `pane`: its field is in the inset of thread `id`.
     pub fn typed_comment(&self, pane: PaneId) -> Option<Typed> {
-        let Some(MarkInput::Comment { pane: on, comment, reply, to, .. }) = &self.mark_input else { return None };
+        let Some(MarkInput::Comment { pane: on, comment, reply, to, tall, .. }) = &self.mark_input else { return None };
         let rows = self.viewers.get(&pane).filter(|_| *on == pane)?.selected()?;
         let thread = comment.and_then(|id| self.diff_comments.iter().find(|c| c.id == id));
         Some(Typed {
@@ -72,6 +76,7 @@ impl Model {
             to: *to,
             shared: thread.is_some_and(DiffComment::shared),
             adds: *reply || comment.is_none(),
+            tall: *tall,
         })
     }
 
@@ -135,12 +140,21 @@ impl Model {
 
     /// `Action::Thread`: the user's act on thread `id` of viewer `pane`.
     pub(super) fn thread_act(&mut self, pane: PaneId, id: u32, act: ThreadAct, effects: &mut Vec<Effect>) {
+        let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
-        if let (ThreadAct::To(audience), Some(typed)) = (act, self.typed_comment(pane)) {
+        if let (ThreadAct::To(audience), Some(typed)) = (act, typed) {
             if let Some(MarkInput::Comment { to, .. }) =
                 self.mark_input.as_mut().filter(|_| typed.id == id && !typed.shared)
             {
                 *to = audience;
+            }
+            return;
+        }
+        if act == ThreadAct::Tall {
+            if let Some(MarkInput::Comment { tall, .. }) =
+                self.mark_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
+            {
+                *tall = !*tall;
             }
             return;
         }
@@ -164,9 +178,11 @@ impl Model {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     view.select = Some(rows);
                 }
-                let text = Field::new("", MAX_COMMENT);
-                self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply: true, to, text });
+                let text = Field::lines(MAX_COMMENT);
+                self.mark_input =
+                    Some(MarkInput::Comment { pane, comment: Some(id), reply: true, to, tall: false, text });
             }
+            ThreadAct::Tall => {}
             ThreadAct::Fold => self.diff_comments[at].folded ^= true,
             ThreadAct::Close => {
                 let gone = self.diff_comments.remove(at);
@@ -178,6 +194,21 @@ impl Model {
                     c.to = to;
                 }
             }
+        }
+    }
+
+    /// Thread `id`, just written in: in focus, so `r` answers it at once; the caret stays if it is on
+    /// its lines.
+    pub(super) fn thread_kept(&mut self, pane: PaneId, id: u32) {
+        let was = self.viewers.get(&pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
+        let on = self.viewer_on(pane).filter(|_| was.is_some());
+        self.thread_focus(pane, id);
+        let rows = self.focused_thread(pane).map(|c| c.rows);
+        if let (Some(head), Some(row), Some([a, b])) = (was, on, rows)
+            && (a..=b).contains(&row)
+            && let Some(view) = self.viewers.get_mut(&pane)
+        {
+            (view.caret, view.thread) = (Some(Caret::at(head)), Some((id, head)));
         }
     }
 
@@ -193,6 +224,7 @@ impl Model {
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
+                view.select = None;
                 if let Some(vim) = view.vim.as_mut() {
                     vim.mode = Mode::Normal;
                 }
@@ -269,6 +301,7 @@ mod tests {
             m.viewers.get_mut(&pane).map(|view| view.select = Some(*rows));
             keys(&mut m, "c");
             write(&mut m, "first");
+            keys(&mut m, "escape");
         }
         (m, pane)
     }
@@ -300,8 +333,12 @@ mod tests {
         write(&mut m, " more ");
         assert_eq!(m.diff_comments[0].said, ["first", "more"]);
         assert_eq!((m.mark_input.is_none(), m.diff_comments[0].rows), (true, [2, 4]));
+        // Kept, it is in focus: `r` answers it again. A move leaves it, extending nothing.
+        assert!(m.thread_takes(pane, "r"));
+        keys(&mut m, "3 j");
+        assert_eq!((m.focused_thread(pane).is_none(), m.viewers[&pane].select), (true, None));
         // `c` on it: its last words again; with none, those alone go.
-        keys(&mut m, "] n c");
+        keys(&mut m, "[ n c");
         assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("more"));
         m.update(Action::FieldEdit { edit: Edit::SelectAll });
         m.update(Action::FieldEdit { edit: Edit::Cut });
@@ -508,6 +545,20 @@ mod tests {
             let view = &m.viewers[&pane];
             assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
         }
+    }
+
+    #[test]
+    fn a_field_grows_and_back_and_keeps_its_line_breaks() {
+        let (mut m, pane) = diff(&[[2, 2]]);
+        keys(&mut m, "] n r");
+        let tall = |m: &Model| m.typed_comment(pane).map(|typed| typed.tall);
+        assert_eq!(tall(&m), Some(false));
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        assert_eq!(tall(&m), Some(true));
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        assert_eq!(tall(&m), Some(false));
+        write(&mut m, "one\ntwo");
+        assert_eq!(m.diff_comments[0].said[1], "one\ntwo");
     }
 
     #[test]

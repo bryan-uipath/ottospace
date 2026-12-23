@@ -385,7 +385,8 @@ impl Workspace {
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
-                    "talk" | "btw" | "comment" => ROWS,
+                    "talk" | "btw" => ROWS,
+                    "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" if self.model.bar_draft().is_none() => ROWS,
                     _ => 1,
                 },

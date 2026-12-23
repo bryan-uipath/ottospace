@@ -500,7 +500,7 @@ impl Model {
     }
 
     /// The gutter's + on viewer `pane`'s `line` (`editor`): a comment on the
-    /// caret's selected lines, if `line` is one of them, else on that line.
+    /// caret's selected lines, if `line` is one of them, else on that line; one there goes in focus.
     pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
         let selection = self.viewer_selection(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
@@ -514,6 +514,12 @@ impl Model {
         if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
             vim.mode = crate::vim_edit::Mode::Normal;
             view.caret = Some(Caret::at(caret.head));
+        }
+        // On a comment: it goes in focus, where `r` answers it; there already, it is written again.
+        if let Some(on) = self.selected_comment(pane).map(|c| c.id)
+            && self.focused_thread(pane).map(|c| c.id) != Some(on)
+        {
+            return self.thread_kept(pane, on);
         }
         effects.extend(self.comment_open(pane, true));
     }

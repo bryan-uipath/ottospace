@@ -293,6 +293,8 @@ mod tests {
         keys(&mut m, &["j", "V", "j", "g", "m"]);
         assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "Visual ends as it takes its lines");
         comment(&mut m, "why");
+        assert!(m.thread_takes(id, "r"), "kept, `r` answers it");
+        assert_eq!(m.viewer_buffer(id).map(|b| b.line_of(at(&m, id).1)), Some(2), "the caret where it was");
         keys(&mut m, &["G", "g", "m"]);
         comment(&mut m, "ok");
         let rows: Vec<_> = m.viewer_comments(id).iter().map(|c| (c.rows, c.said[0].clone())).collect();

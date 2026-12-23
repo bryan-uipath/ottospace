@@ -265,6 +265,11 @@ impl Model {
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => effects = self.comment_open(id, false),
+            // A thread in focus is left by a move, never extended from.
+            (_, Some(_)) if view.thread.is_some() => {
+                (view.select, view.thread) = (None, None);
+                return None;
+            }
             (_, Some([anchor, cursor])) => match view.pending.press(key) {
                 Press::Move { motion, count } => {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
@@ -301,7 +306,7 @@ impl Model {
             return effects;
         }
         let (comment, words) = old.map_or((None, ""), |c| (Some(c.id), c.said.last().map_or("", String::as_str)));
-        let (text, to) = (Field::new(words, MAX_COMMENT), old.map_or(Audience::Agent, |c| c.to));
+        let (text, to) = (Field::lines_of(words, MAX_COMMENT), old.map_or(Audience::Agent, |c| c.to));
         let on = old.filter(|_| line).map(|c| c.rows);
         if let Some(view) = self.viewers.get_mut(&id).filter(|_| on.is_some()) {
             view.select = on;
@@ -310,7 +315,7 @@ impl Model {
         if !self.mark_input_may_start() {
             return Vec::new();
         }
-        self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, text });
+        self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, tall: false, text });
         let typed = self.typed_comment(id).map(|typed| typed.id);
         if let Some(view) = self.viewers.get_mut(&id) {
             view.reveal = typed;
@@ -362,11 +367,8 @@ impl Model {
             if !c.shared() {
                 c.to = to;
             }
-            c.folded = false;
-            if let Some(view) = self.viewers.get_mut(&pane) {
-                (view.select, view.reveal) = (None, comment);
-            }
-            return;
+            let id = c.id;
+            return self.thread_kept(pane, id);
         }
         let (Some(rows), Some(path)) = (self.viewers.get(&pane).and_then(Viewer::selected), self.file_path(pane))
         else {
@@ -382,9 +384,6 @@ impl Model {
         let Some(space) = self.pane_space(pane).cloned() else { return };
         self.next_comment += 1;
         let id = comment.unwrap_or(self.next_comment);
-        if let Some(view) = self.viewers.get_mut(&pane) {
-            view.reveal = Some(id);
-        }
         let quoted = self.comment_quote.take().filter(|q| q.pane == pane && q.rows == rows);
         let (quote, lines) = quoted.map_or((Vec::new(), None), |q| (q.quote, q.lines));
         // The agent reads it by its place in the checkout.
@@ -407,6 +406,7 @@ impl Model {
             lines,
             outdated: false,
         });
+        self.thread_kept(pane, id);
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
@@ -698,7 +698,9 @@ mod tests {
         write(&mut m, "  rename this  ");
         let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
         assert_eq!((c.rows, c.said[0].as_str()), ([2, 5], "rename this"));
-        assert_eq!(m.viewers[&pane].select, None, "kept, the selection ends");
+        assert_eq!(m.focused_thread(pane).map(|c| c.rows), Some([2, 5]), "kept, in focus");
+        keys(&mut m, &["j"]);
+        assert_eq!(m.viewers[&pane].select, None, "a move ends it");
     }
 
     #[test]
@@ -719,6 +721,7 @@ mod tests {
             m.viewers.get_mut(&pane).map(|view| view.select = Some([at, at + 1]));
             keys(&mut m, &["c"]);
             write(&mut m, words);
+            keys(&mut m, &["escape"]);
         }
         keys(&mut m, &["]", "n"]);
         assert_eq!(m.viewers[&pane].select, Some([3, 4]));
@@ -878,6 +881,7 @@ mod tests {
         let lines = Some([rows[0] + 1, rows[1] + 1]);
         m.update(Action::DiffCommentQuote { pane, rows, quote, lines }.sent_by(Origin::System));
         write(m, words);
+        keys(m, &["escape"]);
     }
 
     #[test]
