@@ -26886,6 +26886,37 @@ fn same_goal_restores_follow() {
     caret_shows(&otto, "cmd-down again");
 }
 
+/// Scrolled past its caret (`editor`), a glow at the edge says which way it is, over its column;
+/// the caret stays, and the next key brings it back with no glow.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_caret_scrolled_out_of_sight_glows_at_its_edge() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-glow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("glow.rs");
+    std::fs::write(&file, numbered(600, false)).unwrap();
+    let (otto, lines) = editor_viewer("editor-glow", &file, 600, false);
+    let middle = [lines[0] + lines[2] / 2., lines[1] + lines[3] / 2.];
+    let glow = |otto: &Otto| otto.drawn()["viewers"]["2"]["caret_glow_rect"].clone();
+    let wheel = |dy: i32| {
+        otto.call(json!({"cmd": "mouse", "action": "wheel", "x": middle[0], "y": middle[1], "dx": 0, "dy": dy, "precise": true, "as": "user"}));
+        editor_rest(&otto);
+    };
+    for (key, away, edge) in [("cmd-up", -600, lines[1]), ("cmd-down", 600, lines[1] + lines[3])] {
+        let cursor = view(&otto.user_key(key), 2)["cursor"].clone();
+        let shown = caret_shows(&otto, key);
+        assert_eq!(shown["viewers"]["2"]["caret_glow_rect"], Value::Null, "{key}: the caret shows");
+        wheel(away);
+        let at = rect(&glow(&otto));
+        assert!((at[1] - edge).abs() <= 2., "{key}: {at:?} at {edge}");
+        let caret = rect(&shown["viewers"]["2"]["caret_rect"]);
+        assert!((at[0] + at[2] / 2. - caret[0] - caret[2] / 2.).abs() <= 1., "{key}: {at:?} over {caret:?}");
+        assert_eq!(view(&otto.drawn(), 2)["cursor"], cursor, "{key}: the caret stays");
+        otto.user_key("left");
+        assert_eq!(caret_shows(&otto, "back")["viewers"]["2"]["caret_glow_rect"], Value::Null, "{key}");
+    }
+}
+
 /// ⌘↓ and ⌘↑ in quick turns (`editor`): each reply has the latest place, the motion never
 /// queues, and the last lands whole.
 #[test]

@@ -413,9 +413,10 @@ impl Viewer {
     }
 
     /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
-    /// last line rests clear of the bottom edge (`editor`).
-    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32) -> Option<u32> {
-        let moved = self.follow(row);
+    /// last line rests clear of the bottom edge (`editor`). `clear`: as `follow`'s (a key's
+    /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow(row, clear);
         match self.most {
             Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
                 self.top = most;
@@ -430,13 +431,15 @@ impl Viewer {
         self.page.saturating_sub(FOOT_ROWS).max(1)
     }
 
-    /// The file's `row` put on show, the view moving as little as it can. `Some`: its new top.
-    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
+    /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
+    /// top and its bottom edge. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
         let (row, page) = (self.insets.shown(row), self.page.max(1));
-        let top = if row < self.top {
-            row
-        } else if row >= self.top.saturating_add(page) {
-            row.saturating_add(1) - page
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = if row < self.top.saturating_add(above) {
+            row.saturating_sub(above)
+        } else if row.saturating_add(below) >= self.top.saturating_add(page) {
+            row.saturating_add(1 + below) - page
         } else {
             self.top
         };

@@ -225,7 +225,7 @@ impl Model {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
                     view.select = Some([anchor, cursor]);
                     // The cursor stays on show.
-                    if let Some(top) = view.follow(cursor) {
+                    if let Some(top) = view.follow(cursor, [0, 0]) {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }

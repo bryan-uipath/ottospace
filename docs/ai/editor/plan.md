@@ -29,6 +29,8 @@ read and posted, with back-and-forth navigation.
   sends the agent's alone; a PR's are posted only by Submit review, which asks first.
 - **The owner, 2026-12-22:** to design once insets land: moving through a diff in the editor (next and
   previous change, before / after), its deleted lines perhaps drawn in insets.
+- **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
+  limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
 - **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.

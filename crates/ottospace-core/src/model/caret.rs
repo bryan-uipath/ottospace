@@ -27,6 +27,25 @@ impl Model {
         (!text.is_empty()).then_some((id, text))
     }
 
+    /// The comment foot shows in viewer `id`: a comment typed, or a selection or a comment where its
+    /// keys work (not rendered markdown).
+    pub fn comment_foot_shows(&self, id: PaneId) -> bool {
+        let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
+        let tray = !self.space_comments().is_empty() || self.space_discarded().is_some();
+        typing || self.viewer(id).is_some_and(|view| view.selectable() && (view.select.is_some() || tray))
+    }
+
+    /// A foot (a comment's, a conflict's) covers the last rows of viewer `id`.
+    pub fn viewer_foot(&self, id: PaneId) -> bool {
+        self.comment_foot_shows(id) || self.viewer(id).is_some_and(|view| view.conflict.is_some())
+    }
+
+    /// The rows a move of the caret keeps from viewer `id`'s top and bottom edges: not under a
+    /// fade, nor a foot.
+    pub(super) fn viewer_clear(&self, id: PaneId) -> [u32; 2] {
+        [1, if self.viewer_foot(id) { crate::viewer::FOOT_ROWS } else { 1 }]
+    }
+
     /// True if `key` is the caret's in `view`: an arrow's move, ⌘A, Esc over a selection.
     pub(super) fn caret_takes(view: &Viewer, key: &str) -> bool {
         view.caret.as_ref().is_some_and(|c| {
@@ -36,6 +55,7 @@ impl Model {
 
     /// The caret's key in viewer `id`, if it is one: moved, and the view follows it.
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
+        let clear = self.viewer_clear(id);
         let Some((view, doc)) = self.view_doc(id) else { return false };
         doc.after = None;
         let buffer = &doc.buffer;
@@ -53,7 +73,7 @@ impl Model {
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
         // The caret's line on show.
-        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
+        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
         true
@@ -185,9 +205,19 @@ mod tests {
         let (mut m, id) = opened(100);
         text(&mut m, id, &long);
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 80, page: 20 }.sent_by(Origin::System));
-        assert_eq!(keys(&mut m, &["down"; 19]), vec![], "line 19 is on show");
-        assert_eq!(keys(&mut m, &["down"]), vec![Effect::ViewerScroll { pane: id, top: 1 }]);
-        assert_eq!(keys(&mut m, &["cmd-down"]), vec![Effect::ViewerScroll { pane: id, top: 80 }]);
+        assert_eq!(keys(&mut m, &["down"; 18]), vec![], "line 18, a row in from the edge");
+        // One row a key from there, and back up.
+        let to = |top| Effect::ViewerScroll { pane: id, top };
+        assert_eq!(keys(&mut m, &["down"; 3]), vec![to(1), to(2), to(3)]);
+        assert_eq!(keys(&mut m, &["up"; 18]), vec![to(2)], "line 3, a row in from the top");
+        // With a comment's foot over the last rows, clear of it.
+        keys(&mut m, &["cmd-up"]);
+        m.update(Action::ViewerComment { pane: id, line: 0 });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!(keys(&mut m, &["down"; 16]), vec![], "line 16, over the foot's three rows");
+        assert_eq!(keys(&mut m, &["down"]), vec![to(1)]);
+        assert_eq!(keys(&mut m, &["cmd-down"]), vec![to(80)]);
         assert_eq!(keys(&mut m, &["cmd-shift-up"]), vec![Effect::ViewerScroll { pane: id, top: 0 }]);
         assert_eq!(at(&m, id), Some((long.len(), 0)));
         // Letters and digits are typed, not counts or moves.
