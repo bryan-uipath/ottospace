@@ -258,7 +258,7 @@ pub struct Card {
 }
 
 /// A GitHub owner's or repository's name: letters, digits, `-`, `_`, `.`; not `.` or `..`.
-fn plain(part: &str) -> bool {
+pub(crate) fn plain(part: &str) -> bool {
     !matches!(part, "" | "." | "..") && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 

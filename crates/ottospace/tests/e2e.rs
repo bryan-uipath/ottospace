@@ -27468,6 +27468,34 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
 }
 
+/// A comment is there again after a restart, on its lines where they are now, and is answered.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_comment_comes_back_after_a_restart_on_its_lines() {
+    let home = user_folder("comment-kept", &json!({"editor": {"vim": true}}).to_string());
+    let file = home.join("lib.rs");
+    let text: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, &text).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let (mut otto, _) = editor_viewer_with("comment-kept-1", &file, 60, &env);
+    otto.user_key("3 j g m w h y enter");
+    // No question: the layout's file keeps it.
+    otto.user_key("cmd-q");
+    exits(&mut otto);
+    std::fs::write(&file, format!("one more\n{text}")).unwrap();
+    let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
+    let otto = Otto::launch_with("comment-kept-2", &env);
+    let state = otto.wait_for("the comment on its line", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["diff_comments"][0]["rows"] == json!([4, 4])).then_some(state)
+    });
+    assert_eq!(state["state"]["diff_comments"][0]["outdated"], false);
+    let pane = state["state"]["panes"].as_array().unwrap().iter().find(|pane| pane["kind"]["type"] == "file").unwrap();
+    otto.user_click(at(otto.bounds(&[pane["id"].as_u64().unwrap()])[0], 0.5, 0.9));
+    let state = otto.user_key("g g ] n r n o w enter");
+    assert_eq!(state["state"]["diff_comments"][0]["said"], 2, "{}", state["state"]["diff_comments"]);
+}
+
 /// A comment sent to a task's agent goes with its number; the agent's `comment_reply`, by its pass
 /// alone, is an answer in its thread, its words never in the state.
 #[test]
