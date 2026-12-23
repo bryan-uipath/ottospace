@@ -175,11 +175,26 @@ pub struct Listed {
     pub frame: Frame,
 }
 
-/// The frontmost ordinary window (layer 0) holding `point`: ottospace's own `main` window too (its
+/// The highest layer comment mode picks from: floating panels (3) and system dialogs (8, macOS's
+/// Force Quit). Its overlay sits one above; the Dock, menus and notifications are higher.
+pub const TOP_LAYER: i64 = 8;
+
+/// The frontmost window up to `TOP_LAYER` holding `point`: ottospace's own `main` window too (its
 /// tree the shell's), never another of process `own`'s; no window behind one is picked unseen.
-/// Comment mode's overlay floats above layer 0. `None`: the desktop, or another of ottospace's.
-pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32, main: Option<u32>) -> Option<Listed> {
-    let front = windows.iter().find(|w| w.layer == 0 && w.frame.contains(point[0], point[1]));
+/// A raised window that fills one of `displays` is an app's clear overlay (a recorder's): looked
+/// through, as ottospace's own panels are. `None`: the desktop, or another of ottospace's.
+pub fn front_at(
+    windows: &[Listed],
+    point: [f64; 2],
+    own: i32,
+    main: Option<u32>,
+    displays: &[Frame],
+) -> Option<Listed> {
+    let fills = |f: &Frame| {
+        displays.iter().any(|d| f.x <= d.x && f.y <= d.y && f.x + f.w >= d.x + d.w && f.y + f.h >= d.y + d.h)
+    };
+    let raised = |w: &Listed| (1..=TOP_LAYER).contains(&w.layer) && w.pid != own && !fills(&w.frame);
+    let front = windows.iter().find(|w| (w.layer == 0 || raised(w)) && w.frame.contains(point[0], point[1]));
     front.filter(|w| w.pid != own || Some(w.id) == main).copied()
 }
 
@@ -365,12 +380,30 @@ mod tests {
             at(7, 99, 0, 400.),
             at(8, 50, 0, 400.),
         ];
-        assert_eq!(front_at(&windows, [60., 10.], 99, Some(5)).map(|w| w.id), Some(3));
-        assert_eq!(front_at(&windows, [120., 10.], 99, Some(5)).map(|w| w.id), Some(4));
-        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5)).map(|w| w.id), Some(5), "ottospace's own");
-        assert_eq!(front_at(&windows, [250., 10.], 99, None), None, "never the mail window behind ottospace's");
-        assert_eq!(front_at(&windows, [450., 10.], 99, Some(5)), None, "never the note behind its other window");
-        assert_eq!(front_at(&windows, [600., 10.], 99, Some(5)), None);
+        assert_eq!(front_at(&windows, [60., 10.], 99, Some(5), &[]).map(|w| w.id), Some(3));
+        assert_eq!(front_at(&windows, [120., 10.], 99, Some(5), &[]).map(|w| w.id), Some(4));
+        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5), &[]).map(|w| w.id), Some(5), "ottospace's own");
+        assert_eq!(front_at(&windows, [250., 10.], 99, None, &[]), None, "never the mail window behind ottospace's");
+        assert_eq!(front_at(&windows, [450., 10.], 99, Some(5), &[]), None, "never the note behind its other window");
+        assert_eq!(front_at(&windows, [600., 10.], 99, Some(5), &[]), None);
+    }
+
+    #[test]
+    fn a_dialog_or_panel_over_a_window_is_picked_but_no_clear_overlay_or_menu() {
+        let at = |id, pid, layer, frame| Listed { id, pid, layer, frame };
+        let small = Frame::new(0., 0., 100., 100.);
+        let screen = Frame::new(0., 0., 1920., 1080.);
+        // Notification Center's clear window (21), Force Quit (8), a recorder's overlay (3), a
+        // floating panel (3), the browser under them all.
+        let windows = [
+            at(1, 10, 21, screen),
+            at(2, 20, 8, small),
+            at(3, 30, 3, screen),
+            at(4, 40, 3, Frame::new(200., 0., 100., 100.)),
+            at(5, 50, 0, screen),
+        ];
+        let picked = |x| front_at(&windows, [x, 10.], 99, None, &[screen]).map(|w| w.id);
+        assert_eq!((picked(50.), picked(250.), picked(600.)), (Some(2), Some(4), Some(5)));
     }
 
     #[test]

@@ -153,6 +153,8 @@ impl Workspace {
         for at in 0..wanted {
             let want = self.comments.covers.get(at).copied();
             let slot: float_panel::Slot = |ws, at| &mut ws.comments.panels[at];
+            // Over a system dialog too, so its clicks come here.
+            self.comments.panels[at].level = Some(block::TOP_LAYER + 1);
             self.comments.panels[at].sync(want, redraw, at, Self::draw_comment_panel, slot, cx);
         }
     }
@@ -257,7 +259,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The frontmost ordinary window under `at` (ottospace's own main window too, never another
+    /// The frontmost window, dialog or panel under `at` (ottospace's own main window too, never another
     /// of its own), with its app, title and whether the window rules leave it alone. Another app's
     /// facts are read once while the pointer stays on it, off this thread: none meanwhile.
     fn window_under(&mut self, at: [f64; 2], window: &Window, cx: &mut Context<Self>) -> Option<ScreenWindow> {
@@ -277,7 +279,8 @@ impl Workspace {
             None if std::env::var_os("OTTOSPACE_E2E").is_some() => test.into_iter().collect(),
             None => screen::windows(),
         };
-        let found = block::front_at(&listed, at, own, main);
+        let displays: Vec<Frame> = self.model.displays().iter().map(|display| display.frame).collect();
+        let found = block::front_at(&listed, at, own, main, &displays);
         let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
         // Off it, its facts are read again on the way back: its title may have changed.
         if !self.comments.known.as_ref().is_some_and(same) {
