@@ -7124,6 +7124,38 @@ fn each_slide_plays_once_a_toggle() {
     assert_eq!(drawer, ["gave_up"]);
 }
 
+/// A pane opened or closed slides the edge once, each at its final size from the first frame; a resize,
+/// a swap or another tab slides nothing. Under Reduce Motion it is at once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_opened_or_closed_slides_its_edge_once() {
+    let otto = Otto::launch("pane-slide");
+    let ended = |o: &Otto, times: usize| {
+        o.wait_for("the edge at rest", |o| {
+            (o.motions("pane_slide").iter().filter(|phase| *phase == "end").count() == times).then_some(())
+        });
+    };
+    let wide = |reply: &Value| reply["terminals"]["1"]["cols"].as_u64();
+    let whole = wide(&otto.call(json!({"cmd": "split"})));
+    assert_eq!(otto.motions("pane_slide"), Vec::<String>::new(), "a tab's first pane has no edge to slide");
+    let half = wide(&otto.call(json!({"cmd": "split", "axis": "right"})));
+    assert!(half < whole, "wrapped at its new width at once: {half:?} of {whole:?}");
+    ended(&otto, 1);
+    otto.call(json!({"cmd": "split", "axis": "down"}));
+    ended(&otto, 2);
+    otto.user_key("cmd-t");
+    otto.user_key("cmd-1");
+    assert_eq!(otto.motions("pane_slide").len(), 4, "another tab slides nothing");
+    otto.call(json!({"cmd": "close", "pane": 1}));
+    ended(&otto, 3);
+    assert_eq!(otto.motions("pane_slide"), ["start", "end"].repeat(3));
+
+    let calm = Otto::launch_with("pane-slide-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
+    calm.call(json!({"cmd": "split"}));
+    calm.call(json!({"cmd": "split", "axis": "right"}));
+    calm.wait_for("no slide", |o| (o.motions("pane_slide") == ["gave_up"]).then_some(()));
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
