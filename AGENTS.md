@@ -547,7 +547,8 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
-  says so.
+  says so. `fails` stands for a Chromium that did not start: a conversation says so, and offers Relaunch
+  (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
   are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the runner cannot

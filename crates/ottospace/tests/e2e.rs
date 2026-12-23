@@ -19161,6 +19161,60 @@ fn kill_renderers(otto: &Otto) {
     Command::new("kill").arg("-9").args(&renderers).status().unwrap();
 }
 
+/// Chromium did not start (`OTTOSPACE_E2E_WEB=fails`): a conversation says so, never the native
+/// transcript; its composer stays, native. The user's Relaunch quits, a client's click does not.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (mut otto, root, record) = chat_replied("chromium-off", false, &fixtures, "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
+    assert_eq!(state(&otto)["counts"]["native_chats"], 0, "the native transcript drawn");
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("g o enter");
+    otto.wait_for("the message sent", |_| {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        stdin.contains("\"go\"").then_some(())
+    });
+    otto.click(at(relaunch, 0.5, 0.5), 1);
+    assert!(state(&otto)["state"]["confirm"].is_null(), "a client's click asks for no quit");
+    otto.user_click(at(otto.control("chromium-relaunch"), 0.5, 0.5));
+    if !state(&otto)["state"]["confirm"].is_null() {
+        otto.user_key("enter");
+    }
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(relaunches(&root), "the quit is a Relaunch");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Whether the quit in the event log of `root`'s home opens the app again.
+fn relaunches(root: &Path) -> bool {
+    let log = std::fs::read_to_string(root.join("home/log")).expect("the event log");
+    let mut lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    lines.find(|line| line["ev"] == "quit").expect("a quit")["relaunch"] == true
+}
+
+/// A Relaunch still asking (its agent is live) when a signal quits the app opens nothing again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_relaunch_not_agreed_to_is_forgotten() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (mut otto, root, _) = chat_replied("relaunch-dropped", false, &fixtures, "", &extra);
+    let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
+    otto.user_click(at(relaunch, 0.5, 0.5));
+    let asks = |o: &Otto| (!o.call(json!({"cmd": "state"}))["state"]["confirm"].is_null()).then_some(());
+    otto.wait_for("the question", asks);
+    unsafe { libc::kill(otto.child.id() as i32, libc::SIGTERM) };
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(!relaunches(&root), "a Relaunch not agreed to");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A crash of the drawer's page (its renderer killed) says "This page crashed" with the error and
 /// Reload; the user's Reload opens it again, and the log says why. A client's click reloads nothing.
 #[test]

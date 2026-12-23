@@ -1221,6 +1221,10 @@ struct Workspace {
     web: web::Pages,
     /// `quit_work` ran.
     quit_done: bool,
+    /// The quit question on show is a Relaunch's.
+    relaunch: bool,
+    /// The quit agreed to was a Relaunch: the app opens again (`opens_again`).
+    reopens: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -2280,6 +2284,8 @@ impl Workspace {
             saves: Vec::new(),
             web: web::Pages::default(),
             quit_done: false,
+            relaunch: false,
+            reopens: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
@@ -2678,7 +2684,7 @@ impl Workspace {
         }
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
-        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len() }));
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
@@ -2715,6 +2721,7 @@ impl Workspace {
         if !event_log::drain() {
             eprintln!("event log did not drain on quit");
         }
+        self.opens_again();
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
@@ -2803,11 +2810,15 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
+        let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let effects = self.model.update(action.sent_by(origin));
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
             self.unsaved_texts.agreed = loses;
+            self.reopens = self.relaunch && agrees;
         }
+        // The question gone, however it went: a later quit is no Relaunch.
+        self.relaunch &= self.model.confirm.as_ref().is_some_and(|confirm| confirm.quits());
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -12518,7 +12529,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.ask_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.ask_quit(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowKeys, window, cx| {
                 this.dispatch(Action::ToggleKeys, this.input, window, cx);
             }))

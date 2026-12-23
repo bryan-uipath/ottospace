@@ -2525,7 +2525,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | Event | Fields |
 |---|---|
 | `start` | `pid`, `version`, `commit`, `hosting`, `displays` (`count`, `sizes`) |
-| `quit` | `hosted`: windows given back |
+| `quit` | `hosted`: windows given back; `relaunch`: the app opens again after it |
 | `displays` | The displays changed (one plugged in or taken away): `count`, `sizes` in points |
 | `window_display` | The window is on another display: its number and size |
 | `window_state` | macOS says the window shows (`visible`, 1 or 0) or it has the keyboard (`key`, 1 or 0): written when either changes |
