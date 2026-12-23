@@ -34,6 +34,14 @@ pub enum Anim {
     DrawerWidth,
     /// Zoom-out, both ways.
     Zoom,
+    /// Done's ✓ and confetti.
+    Done,
+    /// The notices' toast, in and out.
+    Toast,
+    /// The new-task box leaving: into the drawer, into its task's pane, or faded where it was.
+    BoxGrow,
+    BoxFill,
+    BoxFade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

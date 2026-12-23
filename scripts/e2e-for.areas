@@ -66,7 +66,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-sessions/src/search\.rs$                                   session_search
 
 # By area. Paths are the shell's (crates/ottospace/src) and the core's (crates/ottospace-core/src).
-/src/motion\.rs$      bug_the_brief|a_city_rises_once|city_glides_into|each_slide_plays_once|overlay|sidebar|drawer|zoom
+/src/motion\.rs$      bug_the_brief|a_city_rises_once|city_glides_into|each_slide_plays_once|overlay|sidebar|drawer|zoom|seal|toast
 /src/(.*/)?(layout|layout_file|restore|workbook|motion|divider|reorder)(\.rs|/)      split|layout|resize|divider|swap|drop|dragged|drag_|header|workbook|restart|quitting|restored|tabs_keep|kept_between|dragged_along|row_dragged
 /src/(.*/)?(stacks|pane_tabs|talk_panes)(\.rs|/)                                               tab_keys|tab_strip|split|drop|focus_and_close|tabs_keep|tabs_in_panes
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
@@ -85,18 +85,17 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
 /src/curtain(\.rs$|/)|^crates/ottospace-mac/src/auth\.rs$                               the_curtain
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
-/src/(.*/)?decisions(\.rs|/)                                                 decisions
-/src/(.*/)?rank\.rs                                                          decisions
+/src/model/needs\.rs                                                          cmd_j|a_session_send|a_proposed_setting
 /src/(.*/)?setting_ask\.rs                                                   a_proposed_setting
 /src/(.*/)?drafts\.rs                                                        a_session_send
 /src/(.*/)?summary\.rs                                                       -
 /src/(.*/)?stats\.rs                                                         typing_is_timed|a_spin_turns
-/src/(.*/)?filed(\.rs|/)                                                     a_filed_decision|filed_decisions
-/src/(.*/)?(focus|week_focus)(\.rs|/)                                        week_focus
+/src/(.*/)?(focus|week_focus)(\.rs|/)                                        week_focus|weeks_focus
 /src/(.*/)?pass(\.rs|/)                                                      pass
 /src/(.*/)?(worktree|worktrees|warm_target|repos|prs)(\.rs|/)                     worktree|repo|pull_request
 /src/(.*/)?clone\.rs                                                          clone|repo
 /src/(.*/)?cookie_import\.rs                                                  -
+/src/(.*/)?profile_rules\.rs                                                  agent_permissions|web_profiles
 /src/(.*/)?(workers|machines)(\.rs|/)                                       machines
 /src/(.*/)?repo_dots(\.rs|/)                                                 checkouts_dot|repo
 /src/(.*/)?(home|spaces|space_history|go_back|zones|rail|drawer_rail|titlebar|slide)(\.rs|/)       rail|drawer|sidebar|collapse|home|workspace|space|window_buttons|focus_moves|secondary_bar|tab_strip

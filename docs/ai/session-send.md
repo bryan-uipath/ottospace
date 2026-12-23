@@ -22,8 +22,8 @@ with no draft and no key. ottospace cannot stop it, but draws it in the recipien
 
 ## Rules it answers to
 
-- **Human attention.** A draft waiting joins ⌘J's where-next list in the Decisions workspace, as
-  `task_decision`'s cards do: never a place of its own, never one ping each.
+- **Human attention.** A draft waiting makes its sender's task need the person, so ⌘J lands on its row
+  there, as on a `task_decision`'s card: never a place of its own, never one ping each.
 - **Out of the way.** Send moves nothing: no workspace switch, no drawer opened, no focus taken.
 - **One writer at a time** (`docs/ai/sessions-seamless.md`). ottospace never writes to a session
   it does not run, never queues a message for when another writer ends, and never resumes one as
@@ -55,7 +55,12 @@ Statuses: `pending` (waiting for the person), `declined`, `expired`, `queued` (a
 queue), `delivered` (written to B's agent), `failed` (approved, but its write failed or the person
 removed it from B's queue), `copied` (the person took it with C, to paste; owner, 2026-12-21).
 
-### 2. The card
+### 2. The row
+
+**Superseded in part (2026-12-22):** the Decisions pane is gone, so there is no card and no key of its
+own. The draft waits as a row docked over the composer of A's conversation, under the terminal in
+Terminal view (`chat_page::foot_rows`), with `why`, what Send does, and Send (or Copy) and Decline; it
+never scrolls away, and ⌘J goes there. The card as first designed:
 
 One item per target in ⌘J's where-next list (several drafts to B are one item, read in order). No
 task's state changes for it.
@@ -71,10 +76,8 @@ task's state changes for it.
 No Edit in v1: the person's edits would need their own place outside the fence, and filling B's
 composer would send A's words as the user's. Decline and ask A for another draft instead.
 
-**On its row too** (owner, 2026-12-22: "i tend to just answer the decisions inline"): while it
-waits, the call's row in A's conversation has `why`, what Send does, and Send (or Copy) and Decline
-(`chat_page::DraftAsks`). The core takes them only from the person, while A's conversation shows the
-row. The card is to go with the Decisions pane.
+The core takes Send, Copy and Decline only from the person, while A's conversation shows the row
+(owner, 2026-12-22: "i tend to just answer the decisions inline").
 
 ### 3. Delivery
 
@@ -85,8 +88,8 @@ Only to a conversation ottospace runs:
 | An ottospace task, its agent idle | Writes the message as B's next turn, fenced: `delivered` |
 | An ottospace task, its agent working | Joins B's queue (`Task::queued`): `queued`, then `delivered` when it is written |
 | An ottospace task, its queue held (the person stopped B) | Joins the queue and leaves it held: Send never lifts the person's hold |
-| An ottospace task, its queue full (`QUEUE_FULL`) | Nothing: the draft stays `pending`, the card says why |
-| Anything else: a session in the person's terminal, live or quiet, a task following one, an ended session | Not sent. The card offers Copy (the fenced message to the clipboard) |
+| An ottospace task, its queue full (`QUEUE_FULL`) | Nothing: the draft stays `pending`, the row says why |
+| Anything else: a session in the person's terminal, live or quiet, a task following one, an ended session | Not sent. The row offers Copy (the fenced message to the clipboard) |
 
 The draft's id rides with its queue entry, so a failed write (`AgentSendFailed`, which requeues and
 holds) or the person removing it keeps its status true. No resume of a session ottospace does not
@@ -110,7 +113,7 @@ inside. `&`, `<`, `>` escaped, as `summary::fence` does, so no tag in the text e
 ### 4. What the state and log keep
 
 The state has each draft's id, from, to, status and time: never `text` or `why` (other agents
-read the state). No socket request gives the words: a pending draft's are on its card alone, a
+read the state). No socket request gives the words: a pending draft's are on its row alone, a
 delivered message's in the two transcripts (§5). The event log
 records sends, declines and outcomes by id.
 
@@ -170,8 +173,8 @@ Not in this design: a standing "always send from A to B". It would be a separate
   queue leaves the draft pending; a failed write marks it `failed`.
 - Core: a task target that follows a terminal session is Copy only; a task in another repository
   is refused.
-- E2E: two native tasks with the fake `claude`; A's draft shows in ⌘J; the user's ↵ makes B's
-  next prompt carry the fence and moves no focus; N leaves B's transcript unchanged; a draft to a
+- E2E: two native tasks with the fake `claude`; ⌘J lands on A's draft's row; the user's Send makes B's
+  next prompt carry the fence; Decline leaves B's transcript unchanged; a draft to a
   terminal session offers Copy and never writes to its pty.
 
 ## Order of work

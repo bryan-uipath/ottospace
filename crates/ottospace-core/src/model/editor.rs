@@ -70,7 +70,7 @@ impl Model {
 
     /// The conversation still keeps a draft: its transcript is here, and its task is not dismissed.
     fn keeps_draft(&self, subject: &Subject) -> bool {
-        self.chat(subject).is_some() && subject.task().is_none_or(|id| self.tasks.live(id).is_some())
+        self.chat(subject).is_some() && subject.task().is_none_or(|id| self.tasks.there(id).is_some())
     }
 
     /// The drawer shows the editor in place of what it edits: the new-task box is open, or the

@@ -522,7 +522,7 @@ impl Model {
         self.agent.chosen.insert(pane, level.min(cap));
         self.mark_level(pane);
         if level > cap {
-            let text = format!("This page's profile lets agents {} at most: web_profiles in the settings", cap.label());
+            let text = format!("This page's profile lets agents {} at most: Agent Permissions… in its ⋯", cap.label());
             effects.push(Effect::Notice { text });
         }
     }
