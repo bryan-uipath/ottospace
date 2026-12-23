@@ -791,9 +791,7 @@ fn tip(
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
         Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
-        Armed::Changed => {
-            "changed since armed, see its diff: fires nothing; ◐ disarms, then ○ arms it as it is now"
-        }
+        Armed::Changed => "changed since armed, see its diff: fires nothing; ◐ disarms, then ○ arms it as it is now",
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });
     let armed = armed.map(String::from);
