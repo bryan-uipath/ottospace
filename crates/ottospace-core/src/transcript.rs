@@ -260,10 +260,12 @@ pub enum Event {
         images: Vec<Pasted>,
     },
     /// Another session's message, sent by the runner's own tool (Claude Code's `SendMessage`), not
-    /// ottospace's `session_send`: the name that session goes by, and its words.
+    /// ottospace's `session_send`: the name that session goes by, its words, and the runner's id
+    /// for the message, by which its sender is found.
     Peer {
         name: Text,
         text: Text,
+        msg: Option<String>,
     },
     /// A watched session's file is read again from its start: what was built from it goes.
     WatchFromStart,
@@ -590,6 +592,7 @@ pub enum Entry {
     Peer {
         name: Text,
         text: Text,
+        msg: Option<String>,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -632,7 +635,7 @@ impl Entry {
     fn bytes(&self) -> usize {
         match self {
             Entry::User { text, .. } | Entry::Assistant { text, .. } => text.len(),
-            Entry::Peer { name, text } => name.len() + text.len(),
+            Entry::Peer { name, text, .. } => name.len() + text.len(),
             Entry::Tool { detail, diff, gist, output, .. } => {
                 let more = gist.as_ref().map_or(0, Gist::bytes) + output.as_ref().map_or(0, Text::len);
                 detail.len() + 64 + diff.as_ref().map_or(0, Diff::bytes) + more
@@ -1989,7 +1992,7 @@ impl Transcript {
                 first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
-            Event::Peer { name, text } => self.aside(Entry::Peer { name, text }),
+            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -2836,7 +2839,7 @@ mod tests {
         t.items()
             .map(|item| match &item.entry {
                 Entry::User { text, .. } => format!("user:{}", text.text()),
-                Entry::Peer { name, text } => format!("peer:{}:{}", name.text(), text.text()),
+                Entry::Peer { name, text, .. } => format!("peer:{}:{}", name.text(), text.text()),
                 Entry::Assistant { text, streaming } => {
                     format!("{}:{}", if *streaming { "live" } else { "done" }, text.text())
                 }

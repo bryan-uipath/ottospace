@@ -581,7 +581,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: pasted(images) }
         }
-        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
+        Entry::Peer { name, text, msg } => Row::Message(peer_row(item, name, text, msg.is_some())),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1151,6 +1151,9 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MessageRow {
     pub id: u64,
+    pub born: u64,
+    /// A click on `who` opens that conversation (`Model::message_go`).
+    pub goes: bool,
     /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
     pub who: String,
     /// `#rrggbb`.
@@ -1177,10 +1180,10 @@ pub struct FootRow {
     pub asks: RowAsks,
 }
 
-/// A waiting draft's or setting's question: why, what its button does, and its buttons.
+/// A waiting draft's, setting's or move's question: why, what its button does, and its buttons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct RowAsks {
-    /// Its controls' kind: `draft`, `setting` (`chat-setting:<key>:<id>:<act>`).
+    /// Its controls' kind: `draft`, `setting`, `move` (`chat-setting:<key>:<id>:<act>`).
     pub of: &'static str,
     /// The draft, or the proposal's revision.
     pub id: u64,
@@ -1207,6 +1210,8 @@ pub enum RowAct {
     Decline,
     Set,
     Keep,
+    Move,
+    Stay,
 }
 
 impl Serialize for RowAct {
@@ -1228,12 +1233,14 @@ impl RowAct {
             RowAct::Decline => "decline",
             RowAct::Set => "set",
             RowAct::Keep => "keep",
+            RowAct::Move => "move",
+            RowAct::Stay => "stay",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1243,6 +1250,8 @@ impl RowAct {
             RowAct::Decline => "Decline",
             RowAct::Set => "Set it",
             RowAct::Keep => "Keep as it is",
+            RowAct::Move => "Move",
+            RowAct::Stay => "Stay here",
         }
     }
 
@@ -1255,6 +1264,8 @@ impl RowAct {
             RowAct::Send | RowAct::Copy | RowAct::Decline => Action::SessionSendDecide { draft: id, act: self },
             RowAct::Set => Action::SettingAccept { revision },
             RowAct::Keep => Action::SettingDecline { revision },
+            RowAct::Move => Action::MoveAnswer { revision, go: true },
+            RowAct::Stay => Action::MoveAnswer { revision, go: false },
         }
     }
 }
@@ -1270,7 +1281,7 @@ fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> S
     css(crate::theme::identity(colour))
 }
 
-/// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
+/// What `subject`'s agent waits on the user for, each message, setting and move, docked over the composer
 /// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
 /// (`Model::foot_drawn`).
 pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
@@ -1299,6 +1310,25 @@ pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec
             refuse: RowAct::Keep,
         },
     }));
+    rows.extend(m.move_ask(task).map(|(ask, to, fits)| FootRow {
+        who: format!("Proposes a move to {to}"),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: "This task goes on there: its commits, uncommitted changes and new files go with it.".into(),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "move",
+            id: ask.revision.into(),
+            why: clean(&ask.why),
+            advice: match &fits {
+                Ok(_) => "Move: the agent here saves a handoff and stops first. Nothing moves until then.".into(),
+                Err(why) => format!("It cannot move now: {why}."),
+            },
+            act: RowAct::Move,
+            ready: fits.is_ok(),
+            refuse: RowAct::Stay,
+        },
+    }));
     rows
 }
 
@@ -1307,8 +1337,7 @@ pub fn held_at_foot(m: &crate::model::Model, subject: &crate::talk::Subject, ite
     let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return false };
     let Entry::Tool { tool, state: Call::Done, output, .. } = &item.entry else { return false };
     if tool == crate::drafts::TOOL {
-        let draft = output.as_ref().and_then(|output| crate::drafts::reply_id(output.text()));
-        let draft = draft.and_then(|id| m.message_draft(id)).filter(|draft| draft.from == task);
+        let draft = output.as_ref().and_then(|output| drafted(m, subject, output));
         return draft.is_some_and(|draft| m.draft_asks(draft).is_some());
     }
     matches!(crate::model::call_rows::go(item), Some(crate::model::call_rows::Go::Setting { key, value })
@@ -1334,10 +1363,11 @@ pub fn from_session(name: &str) -> String {
 }
 
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
-fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
     let who = from_session(name.text());
     let colour = css(crate::theme::identity(None));
-    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+    let (id, born) = (item.id, item.born);
+    MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
 }
 
 /// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
@@ -1382,22 +1412,32 @@ pub fn pictures(item: &Item, captured: Option<&(u64, Vec<Picture>)>) -> Vec<Pict
 /// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
 pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
     use crate::drafts;
+    let (id, born, goes) = (item.id, item.born, m.message_go(subject, item).is_some());
     match &item.entry {
         Entry::User { text, .. } => {
             let read = drafts::received(text.text())?;
             let who = format!("From task {} “{}”", read.from, clean(&read.name));
             let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
-            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+            Some(MessageRow { id, born, goes, who, colour, reply, text: clean(&read.text), status: None })
         }
-        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
+        Entry::Peer { name, text, .. } => Some(peer_row(item, name, text, goes)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
-            let id = drafts::reply_id(output.text())?;
-            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let draft = drafted(m, subject, output)?;
             let (who, colour, reply, text) = draft_words(m, draft);
-            Some(MessageRow { id: item.id, who, colour, reply, text, status: Some(draft.status.said()) })
+            Some(MessageRow { id, born, goes, who, colour, reply, text, status: Some(draft.status.said()) })
         }
         _ => None,
     }
+}
+
+/// The draft of `subject`'s agent that its `session_send` call's reply names.
+pub(crate) fn drafted<'a>(
+    m: &'a crate::model::Model,
+    subject: &crate::talk::Subject,
+    reply: &transcript::Text,
+) -> Option<&'a crate::drafts::Draft> {
+    let id = crate::drafts::reply_id(reply.text())?;
+    m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -2347,7 +2387,7 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
-    /// A button of a waiting draft's or setting's row, as drawn (`MessageRow::asks`).
+    /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
     RowAsk {
         id: u64,
         act: RowAct,
@@ -2582,9 +2622,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
-    // A closed group's rows are in the view, not on show.
+    // A closed group's rows are in the view, not on show. A message that leads somewhere is one too.
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
+            Row::Message(message) if message.goes => vec![(message.id, message.born)],
             Row::Call(call) => vec![(call.id, call.born)],
             Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
             _ => Vec::new(),
@@ -2978,8 +3019,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-asks:") {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
-                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`.
-                let asks = ["draft", "setting"].into_iter();
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`.
+                let asks = ["draft", "setting", "move"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -4138,7 +4179,16 @@ mod tests {
         // An agent's message's own control, for its own row alone.
         let mut view = view;
         let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
-        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        view.rows.push(Row::Message(MessageRow {
+            id: 900,
+            born: 0,
+            goes: true,
+            who,
+            colour,
+            reply: None,
+            text,
+            status: None,
+        }));
         let of = |id: u64| {
             ask(
                 &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),
@@ -4147,6 +4197,13 @@ mod tests {
             )
         };
         assert!(of(900).is_ok() && of(ids[1]).is_err());
+        // Its heading's click, while it leads somewhere.
+        let click = json!({"t": "row", "id": 900, "key": "1", "rev": 1}).to_string();
+        assert_eq!(ask(&click, &view, "1"), Ok(Ask::Row(900)));
+        if let Some(Row::Message(message)) = view.rows.last_mut() {
+            message.goes = false;
+        }
+        assert!(ask(&click, &view, "1").is_err());
     }
 
     /// The page's press on a waiting row: only a button it draws, by kind and number; one that
@@ -4177,7 +4234,8 @@ mod tests {
         }
         let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
         assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
-        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep] {
+        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep, RowAct::Move, RowAct::Stay]
+        {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
     }

@@ -5,7 +5,7 @@
 use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
-use ottospace_core::row_menu::{Item, MenuOf, menu_key};
+use ottospace_core::row_menu::{Item, MenuOf, crumb_key, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
@@ -56,6 +56,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),
+        MenuOf::Crumb(pane, at) => Some(format!("crumb:{pane}:{at}")),
         MenuOf::Front(pane, field) => Some(format!("agent-front:{pane}:{}", field.key())),
         _ => None,
     }
@@ -105,7 +106,7 @@ impl Workspace {
     }
 
     /// Where a row's … was last painted.
-    fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
+    pub(super) fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
         // A link's: where it was right-clicked; it has no control of its own.
         if let (MenuOf::Link(..), Some(at)) = (row, self.row_menu_at) {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
@@ -223,7 +224,17 @@ impl Workspace {
             return false;
         }
         self.sync_row_menu(window, cx);
-        match self.model.row_menu().map(|_| menu_key(key)) {
+        let act = self.model.row_menu().map(|(menu, _)| match menu.row {
+            MenuOf::Crumb(pane, at) => crumb_key(pane, at, key),
+            _ => menu_key(key),
+        });
+        match act {
+            // Along the breadcrumbs: only to one drawn, with a list.
+            Some(Action::RowMenu { row, .. }) => {
+                if self.dots_at(&row).is_some() && !self.model.menu_items(&row).is_empty() {
+                    self.open_row_menu(row, true, window, cx);
+                }
+            }
             Some(Action::RowMenuChoose { index }) => self.row_menu_choose(index, window, cx),
             Some(action) => self.row_menu_act(action, window, cx),
             // Its … had moved: the key that found it so does nothing.
@@ -425,6 +436,10 @@ impl Workspace {
             MenuOf::Pane(id) => Some(id),
             _ => None,
         };
+        let crumb = match menu.row {
+            MenuOf::Crumb(id, at) => Some((id, at)),
+            _ => None,
+        };
         let title = match menu.row {
             MenuOf::Title(id) => Some(id),
             _ => None,
@@ -453,7 +468,7 @@ impl Workspace {
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
             "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
-            "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
+            "open_tab": open_tab, "explorer": explorer, "title": title, "crumb": crumb, "rail_tools": rail_tools,
             "space_tasks": space_tasks, "back": back, "apps": apps,
             "selected": menu.selected, "items": items
         })

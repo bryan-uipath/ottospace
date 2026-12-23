@@ -194,9 +194,10 @@ fn notices() -> Div {
     ];
     let lines = levels.map(|(level, glyph, name)| {
         let text = format!("A made-up {name} line");
+        let close = super::button(name, Button::Ghost(Face::Label("×".into())), State::Rest);
         div()
             .w(px(420.))
-            .child(super::notice_line(level, glyph, div().flex_1().child(text)).child("×"))
+            .child(super::notice_line(level, glyph, div().flex_1().child(text)).child(close))
             .into_any_element()
     });
     group("notice line", lines)

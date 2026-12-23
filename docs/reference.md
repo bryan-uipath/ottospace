@@ -21,7 +21,7 @@ terminals do not keep running. What is designed but not built: the
 | [File viewer](#file-viewer): a file in a pane (markdown drawn, code coloured and text with line numbers, typed into in place, pictures), reloaded when it changes, vim's keys by a setting | Works today |
 | Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
-| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), red, amber or blue by level (error, warning, information) | Works today |
+| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), their left edge and glyph red, amber or blue by level (error, warning, information) | Works today |
 | Control socket and `ottospace ctl` for agents and tests | Works today |
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
@@ -88,7 +88,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 
 | Key | Action |
 |---|---|
-| ⌘D | Split right, new terminal |
+| ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
 | ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
@@ -1157,7 +1157,7 @@ the way.
   ottospace pulses.
 - **At the start**, if you are in no call, or still in an earlier one (on from 10 minutes before,
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
-  window's bottom right (◷, indigo: `Meeting:` the title and how long ago it started, **Join** if the meeting
+  window's bottom right (◷, amber: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
   you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on
   (one that began less than 10 minutes before may be this meeting's: then for 10 minutes); and a system notification with the
@@ -1332,6 +1332,11 @@ again, it reloads.
 
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
 and **Reveal in Finder**; a picture's, **Open in browser** too.
+
+A file pane's header is its breadcrumbs: its folders, its name, then the module, type and function the caret's line is in
+(or the first line on show, the caret out of sight), `…` where more is inside. Click one to list what is beside it, or press `gs` in a
+diff or with vim's keys: `j` `k` in the list, `h` `l` along the path, ↵ goes there (folded lines open), Esc closes. In a diff each part says
+its `+n −m`; opened from a Review list, a folder lists its changed files. In a narrow pane the folders go first, then the outer parts.
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
@@ -1716,9 +1721,9 @@ live app window over the bottom-right pane is in front of ottospace's window: wh
 front, each card floats above it in a small panel of its own, which never takes the keyboard; a
 click between two cards goes to the app.
 
-- **Level**: red for an error, amber for a warning (a move that did nothing, a
-  global key not registered), blue for information, and amber on indigo for a meeting that started
-  (`meeting`: it outranks a warning, not an error). A glyph says the level too: `!` in a circle, `▲`,
+- **Level**: the card's left edge and glyph, its words plain: red for an error, amber for a warning
+  (a move that did nothing, a global key not registered) and for a meeting that started (`meeting`:
+  it outranks a warning, not an error), blue for information. The glyph says the level too: `!` in a circle, `▲`,
   `ⓘ`, `◷`. The state says a meeting's notice as `Meeting started`, never its title.
 - **Stacked**: at most three cards, the most pressing nearest the status bar, and of one level the
   newest; the others stack upward, then `+N more`. An error is not pushed up by information; when
@@ -1972,8 +1977,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 ⌘J (Tasks ▸ Next Task, the palette) opens the conversation of the next task that needs you, and again
 moves on to the one after. Those whose agent asks you something come first: a question card
 (`AskUserQuestion`, `task_decision`), a message to send (`session_send`), a setting to set
-(`settings_propose`). You answer there, in the conversation, with its context above: a card with 1–9
-and ↵, a message or a setting with its buttons at the conversation's foot. Then this week's focus
+(`settings_propose`), a move to a machine (`task_move`). You answer there, in the conversation, with its context above: a card with 1–9
+and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
 
@@ -2058,8 +2063,7 @@ bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
 (the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
-ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
-verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
+The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 folds its last runs under it (Runs and file, above). A run can be gone on
@@ -2104,7 +2108,7 @@ Markdown in a viewer (the same viewer next time); HTML in a page pane (`report �
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
-higher; `normal` on the key closes it. Only you open one (`$OTTO_LEDGER` is not set).
+higher; `normal` on the key closes it. Only you open one.
 The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;
@@ -2241,7 +2245,8 @@ and files you told git to assume unchanged go as committed. A repository inside 
 move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
 its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
 the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
-agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task.
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
+its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
@@ -2656,7 +2661,7 @@ changed since), and your click opens one beside the conversation.
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
 `filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it

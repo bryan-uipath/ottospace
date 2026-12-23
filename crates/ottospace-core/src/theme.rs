@@ -53,10 +53,6 @@ tokens! {
     OnHold = 0x52525c,
     Seal = 0x34c38f,
     OnlyMe = 0xe0b040,
-    NoticeError = 0x460809,
-    NoticeMeeting = 0x1e1a4d,
-    NoticeWarning = 0x461901,
-    NoticeInfo = 0x053345,
     Info = 0x00d3f2,
     MeetingAway = 0x7c86a2,
     IdentityRed = 0xf87171,
@@ -153,15 +149,14 @@ pub const CONTROL: f32 = 22.;
 pub const ICON_SM: f32 = 14.;
 pub const ICON: f32 = 20.;
 
-/// A notice's toast card by level, `(background, text)`: apollo-ui's future-dark semantic tokens
-/// `--color-{error,warning,info}-background` and `--color-{error,warning,info}-text`. A meeting:
-/// the band's meeting amber on indigo (Tailwind indigo-950), apart from a warning's brown.
-pub fn notice(level: crate::notice::Level) -> (Token, Token) {
+/// A notice's level: its toast card's left edge and glyph; the card and its words are neutral. A
+/// meeting's is a warning's amber, told apart by its glyph.
+pub fn notice(level: crate::notice::Level) -> Token {
     match level {
-        crate::notice::Level::Error => (Token::NoticeError, ERROR),
-        crate::notice::Level::Meeting => (Token::NoticeMeeting, MEETING),
-        crate::notice::Level::Warning => (Token::NoticeWarning, SNEAK),
-        crate::notice::Level::Info => (Token::NoticeInfo, Token::Info),
+        crate::notice::Level::Error => ERROR,
+        crate::notice::Level::Meeting => MEETING,
+        crate::notice::Level::Warning => SNEAK,
+        crate::notice::Level::Info => Token::Info,
     }
 }
 
