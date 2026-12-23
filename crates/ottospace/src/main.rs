@@ -3082,8 +3082,8 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
-                Effect::SaveProfileRule { profile, rule } => {
-                    if let Err(why) = config::save_profile_rule(profile, *rule) {
+                Effect::SaveProfileRule { profile, change } => {
+                    if let Err(why) = config::save_profile_rule(profile, *change) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }

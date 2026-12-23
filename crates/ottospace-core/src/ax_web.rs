@@ -289,7 +289,7 @@ enum Reach {
 }
 
 /// Refused at reach `public`.
-const NOT_INTERNET: &str = "not on the internet: this page's profile has reach public (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯)";
+const NOT_INTERNET: &str = "not on the internet: this page's profile has reach public (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯; web_go_loopback: false caps every profile there)";
 /// Refused at reach `local` (the default).
 const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯)";
 /// Refused at any reach.

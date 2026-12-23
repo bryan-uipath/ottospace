@@ -524,9 +524,9 @@ pub fn save_workers_interfaces(interfaces: &[String]) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_workers_interfaces(text, interfaces))
 }
 
-/// Sets web profile `name`'s rule in `web_profiles`, from the file as it is now.
-pub fn save_profile_rule(name: &str, rule: ottospace_core::profile_rules::Rule) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_profile_rule(text, name, rule))
+/// Makes `change` to web profile `name`'s rule in `web_profiles`, from the file as it is now.
+pub fn save_profile_rule(name: &str, change: ottospace_core::profile_rules::Change) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_profile_rule(text, name, change))
 }
 
 /// Sets `features.<name>` in `settings.json`, as `save_value` sets a key.

@@ -23007,7 +23007,7 @@ fn agent_permissions_writes_the_web_panes_profiles_rule() {
     assert_eq!(dialog(&otto), json!({"agents": "act", "devtools": "on", "reach": "public"}), "a client's ↵ saves none");
     otto.user_key("enter");
     assert!(dialog(&otto).is_null());
-    let rule = json!({"agents": "act", "devtools": "on", "reach": "public"});
+    let rule = json!({"devtools": "on", "reach": "public"});
     assert_eq!(written(), json!({"web_profiles": {"work": {"agents": "off"}, "default": rule}}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

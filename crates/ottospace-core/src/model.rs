@@ -5696,11 +5696,11 @@ pub enum Effect {
     },
     /// The import ended: drop Chrome's copy and every value kept.
     CookieImportEnd,
-    /// The user's Save in Agent Permissions…: web profile `profile`'s rule in `web_profiles`, the
-    /// rest of the file as it is. The model takes it once the file is read again.
+    /// The user's Save in Agent Permissions…: what they changed of web profile `profile`'s rule in
+    /// `web_profiles`, the rest of the file as it is. The model takes it once the file is read again.
     SaveProfileRule {
         profile: String,
-        rule: crate::profile_rules::Rule,
+        change: crate::profile_rules::Change,
     },
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
@@ -7593,8 +7593,9 @@ impl Model {
     }
 
     pub fn keyboard_terminal(&self) -> Option<PaneId> {
-        // The week's focus editor over it has the keys: ⌘V types into no terminal under it.
-        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.focus_edit.is_none())?;
+        // The week's focus editor or Agent Permissions… over it has the keys: ⌘V types into no terminal under it.
+        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let id = self.focused.filter(|_| self.mode() == Mode::Normal && !over)?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
 
@@ -8502,6 +8503,11 @@ impl Model {
         if self.bug.is_some() && !action.bugs() && !named_close && (for_panes || picker || action.takes_keyboard()) {
             return Some(crate::bug::OPEN);
         }
+        // Agent Permissions… too: no ⌘W, ⌘E or ⌘N acts behind it, or takes the ↵ meant for its Save.
+        let boxes = matches!(action, Action::OpenCompose { .. } | Action::QuickOpen { .. } | Action::RoutineNew);
+        if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
+            return Some(crate::profile_rules::OPEN);
+        }
         // The key reference covers the workspace, so pane actions wait behind it, and the
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
@@ -8535,7 +8541,7 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen) && held {
+        if matches!(action, Action::CloneOpen | Action::ProfileRulesOpen { .. }) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();

@@ -5,11 +5,17 @@ use crate::agent_mode::{Devtools, Level, WebReach};
 
 /// Why a client's request opens, changes or saves no profile's rule.
 pub const USERS_ALONE: &str = "only the user says what agents may do in a profile";
-/// Why it does not open while `web_profiles` cannot be read: a save would hide what is wrong.
-pub const UNREAD: &str = "web_profiles in the settings can't be read, so every profile is Off: fix it there first";
+/// Why it neither opens nor saves while the settings have a mistake: a file with one is not
+/// applied, so the rule shown may be old, and one saved would not hold.
+pub const UNREAD: &str = "settings.json has a mistake, so permissions saved now would not apply: fix it there first";
+/// Why what is behind it waits.
+pub const OPEN: &str = "Agent Permissions is open";
 
 /// A profile's `agents`, `devtools` and `reach`.
 pub type Rule = (Level, Devtools, WebReach);
+
+/// What the user changed of a rule: only that is written, so a newer edit of the file's rest stands.
+pub type Change = (Option<Level>, Option<Devtools>, Option<WebReach>);
 
 const DEVTOOLS: [Devtools; 3] = [Devtools::Off, Devtools::Local, Devtools::On];
 const REACHES: [WebReach; 3] = [WebReach::Public, WebReach::Local, WebReach::Network];
@@ -48,10 +54,22 @@ impl Row {
 pub struct Dialog {
     pub profile: String,
     pub rule: Rule,
+    /// The rule as it was when the dialog opened.
+    pub opened: Rule,
     pub row: Row,
 }
 
 impl Dialog {
+    /// What the picks change of the rule it opened with.
+    pub fn change(&self) -> Change {
+        let ((agents, devtools, reach), was) = (self.rule, self.opened);
+        (
+            (agents != was.0).then_some(agents),
+            (devtools != was.1).then_some(devtools),
+            (reach != was.2).then_some(reach),
+        )
+    }
+
     /// The option of `row` picked.
     pub fn picked(&self, row: Row) -> usize {
         let (agents, devtools, reach) = self.rule;

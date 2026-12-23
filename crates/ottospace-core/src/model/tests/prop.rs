@@ -8881,10 +8881,10 @@ impl Run {
                     );
                 }
                 // Only the user's Save widens what agents may do, and only to what the dialog showed.
-                Effect::SaveProfileRule { profile, rule } => {
-                    let shown = rules_before.as_ref().is_some_and(|d| (&d.profile, &d.rule) == (profile, rule));
+                Effect::SaveProfileRule { profile, change } => {
+                    let shown = rules_before.as_ref().is_some_and(|d| (&d.profile, &d.change()) == (profile, change));
                     let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
-                    ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {rule:?}");
+                    ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {change:?}");
                 }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });

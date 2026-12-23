@@ -1364,32 +1364,37 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
-/// `text` with web profile `name`'s rule in `web_profiles` set: its `about`, the other profiles and
-/// every other key as they were. Keys that name it twice (`Work`, `work`) become one.
+/// `text` with `change` made to web profile `name`'s rule in `web_profiles`: its other keys (`about`),
+/// the other profiles and every other key as they were. Of keys that name it twice (`Work`, `work`)
+/// the stricter holds, so each gets the change.
 pub fn with_profile_rule(
     text: &str,
     name: &str,
-    (agents, devtools, reach): crate::profile_rules::Rule,
+    (agents, devtools, reach): crate::profile_rules::Change,
 ) -> Result<String, String> {
     use crate::agent_mode::{ProfileRule, profile_key};
+    // Never what is there: a profile's name is not for a toast.
+    let wrong = || "`web_profiles` is not as it should be: { \"work\": { \"agents\": \"see\" } }".to_string();
     let mut rules = match object(text)?.remove("web_profiles") {
         None | Some(serde_json::Value::Null) => serde_json::Map::new(),
         Some(serde_json::Value::Object(rules)) => rules,
-        Some(_) => return Err("`web_profiles` is not an object: { \"work\": { \"agents\": \"see\" } }".into()),
+        Some(_) => return Err(wrong()),
     };
-    // One wrong rule turns every profile Off: said, never written beside.
-    for rule in rules.values() {
-        serde_json::from_value::<ProfileRule>(rule.clone()).map_err(|err| format!("`web_profiles`: {err}"))?;
+    if rules.values().any(|rule| serde_json::from_value::<ProfileRule>(rule.clone()).is_err()) {
+        return Err(wrong());
     }
-    let keys: Vec<String> = rules.keys().filter(|key| profile_key(key).as_deref() == Some(name)).cloned().collect();
-    // Every key that names it goes, its first `about` kept.
-    let gone: Vec<serde_json::Value> = keys.iter().filter_map(|key| rules.remove(key)).collect();
-    let about = gone.iter().filter_map(|rule| rule.get("about")).find(|about| !about.is_null()).cloned();
-    let mut rule = serde_json::json!({ "agents": agents, "devtools": devtools, "reach": reach });
-    if let Some(about) = about {
-        rule["about"] = about;
+    if !rules.keys().any(|key| profile_key(key).as_deref() == Some(name)) {
+        rules.insert(name.to_string(), serde_json::json!({}));
     }
-    rules.insert(keys.first().cloned().unwrap_or_else(|| name.to_string()), rule);
+    let named = rules.iter_mut().filter(|(key, _)| profile_key(key).as_deref() == Some(name));
+    for rule in named.filter_map(|(_, rule)| rule.as_object_mut()) {
+        let changed = [
+            ("agents", agents.map(|v| serde_json::json!(v))),
+            ("devtools", devtools.map(|v| serde_json::json!(v))),
+            ("reach", reach.map(|v| serde_json::json!(v))),
+        ];
+        rule.extend(changed.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))));
+    }
     with_value(text, "web_profiles", &serde_json::Value::Object(rules))
 }
 
