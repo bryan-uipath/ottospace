@@ -194,7 +194,7 @@ fn fake_worktree(root: &Path, repo: &str, name: &str, branch: &str) {
 
 /// Waits for the app's process to end.
 fn exits(otto: &mut Otto) {
-    // Chromium's shutdown is most of it (`exits_within` says why it is slow on a busy Mac).
+    // With Chromium, whose shutdown takes seconds on a busy Mac.
     exits_within(otto, Duration::from_secs(20));
 }
 

@@ -492,8 +492,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
    nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
-   Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
-   behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which
+   Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (long context scrolls in a box
+   of its own), its options as rows with their descriptions, and Other…, which
    takes your own words while the cursor is on it. The cursor starts on the agent's recommended
    option, if any: ↵ alone answers with it. ↑/↓ or j/k move, space picks (toggles in a
    pick-any question), 1 to 9 pick that row, a click picks, Esc declines ("The user declined to
