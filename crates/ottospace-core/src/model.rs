@@ -1635,11 +1635,6 @@ pub enum Action {
     WorkerPaired {
         worker: crate::workers::Worker,
     },
-    /// The user removed a worker: it leaves the list. Its unstarted tasks run here again; started
-    /// ones keep their machine.
-    WorkerRemove {
-        worker: crate::workers::WorkerId,
-    },
     /// What a worker says of itself, from that worker alone.
     WorkerSaid {
         worker: crate::workers::WorkerId,
@@ -2527,6 +2522,15 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
+    /// The box of row `row` of review list `pane`, clicked: its file done, or not.
+    ReviewDone {
+        pane: PaneId,
+        row: usize,
+    },
+    /// Row `row` of the Changes section marked done, or not: its box, or Space.
+    ChangesDone {
+        row: usize,
+    },
     /// Row `row` of the Changes section (`changes::Model::changes_files`), clicked: its diff beside.
     ChangesOpen {
         row: usize,
@@ -3095,6 +3099,18 @@ pub enum Action {
     /// The local day began at `day` (ms since 1970): what Done today counts from. The shell's.
     LocalDay {
         day: u64,
+    },
+    /// The disk is nearly full, or no longer (`call::LOW_DISK`): a call's members are told not to
+    /// build. The shell's.
+    DiskLow {
+        low: bool,
+    },
+    /// What git says of the worktree asked for at `asked` from a task's checkout (a call's member's),
+    /// before the made or failed one: the untracked files left out, and why it was refused. The shell's.
+    CallWorktree {
+        asked: String,
+        left: Vec<String>,
+        why: Option<String>,
     },
     /// What `git worktree remove` did with the worktree at `path`, a done task's own (`task`) or
     /// the user's Delete worktree… (none): removed (`kept` none), or kept and why ("Kept the
@@ -4465,7 +4481,6 @@ impl Action {
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -4509,6 +4524,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::OverlayDismiss
             | Action::TalkKeys { on: false }
@@ -4695,6 +4712,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
@@ -4790,7 +4809,6 @@ impl Action {
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -4959,6 +4977,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
             | Action::FocusEditClose
@@ -5318,6 +5338,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
@@ -5951,13 +5973,15 @@ pub enum Effect {
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
-    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. `force`: the user's yes to
-    /// discarding a done task's changes, `--force` only while the worktree is on this branch still.
+    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. A task's goes only while on its
+    /// `branch` still: commits made elsewhere may be on no other. `force`: the user's yes to
+    /// discarding a done task's changes.
     RemoveWorktree {
         task: Option<TaskId>,
         repo: String,
         path: String,
-        force: Option<String>,
+        branch: Option<String>,
+        force: bool,
     },
     /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
     /// worktree at `path`, of the repository at `repo`; then the list read again.
@@ -6465,6 +6489,7 @@ pub mod side_rail;
 mod space_history;
 pub mod spaces;
 pub mod stacks;
+pub mod start_picks;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -6516,6 +6541,7 @@ pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
 mod review;
+mod rounds;
 pub mod slots;
 pub mod threads;
 mod transcribe;
@@ -6786,6 +6812,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// The disk is nearly full (`DiskLow`).
+    #[serde(skip)]
+    pub(crate) low_disk: bool,
     /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
     #[serde(skip)]
     naming: Vec<TaskId>,
@@ -7208,6 +7237,9 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// The changed files the user ticked, in review lists and the Changes section.
+    #[serde(skip)]
+    pub done: std::collections::BTreeSet<crate::changes::Done>,
     /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
@@ -7460,6 +7492,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            low_disk: false,
             naming: Vec::new(),
             needs_asked: Vec::new(),
             needs_lines: Vec::new(),
@@ -7618,6 +7651,7 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
             local_asks: Vec::new(),
@@ -7847,6 +7881,8 @@ impl Model {
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
+            // A page opens by the user's act: no client's go brings a marked tab's back.
+            Action::MarkGo { mark, .. } if self.mark_opens_page(mark) => Some(crate::marks::PAGES_USERS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
@@ -7877,6 +7913,9 @@ impl Model {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd => Some(comment::USERS_ALONE),
+            // A tick is what the user has read.
+            Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
+            Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
@@ -8158,12 +8197,18 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_), .. } => {
-                Some(chat::USERS_ALONE)
-            }
+            // So is what a task's start uses (`MenuOf::Start`).
+            Action::RowMenu {
+                row:
+                    crate::row_menu::MenuOf::Model(_)
+                    | crate::row_menu::MenuOf::Effort(_)
+                    | crate::row_menu::MenuOf::Start(..),
+                ..
+            } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
-                    matches!(menu.row, crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_))
+                    use crate::row_menu::MenuOf;
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Start(..))
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -8438,6 +8483,9 @@ impl Model {
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+            Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                Some(rounds::SHELLS_ALONE)
+            }
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(repos::DELETE_USERS),
             Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
@@ -8983,6 +9031,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -9074,6 +9123,7 @@ impl Model {
             self.leave_visual(&mut effects);
         }
         self.keep_path_rows();
+        self.settle_asked();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.
@@ -9775,6 +9825,10 @@ impl Model {
                         .map(|m| m.task)
                         .collect();
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
+                    for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
+                    {
+                        self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                    }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -9837,6 +9891,7 @@ impl Model {
             }
             Action::Tick { now } => {
                 let kept = self.list_row();
+                self.call_tick(self.now, now);
                 self.now = now;
                 // A hide past its least time that a new ask ends: ended now, kept no more.
                 if !self.hidden.is_empty() {
@@ -10347,7 +10402,8 @@ impl Model {
                     self.capture_keep(id, effects);
                     match (at, worktree) {
                         (Some(at), new) => {
-                            if shares && new.is_none() {
+                            // Also with a new worktree: "this checkout" picked later is this one.
+                            if shares {
                                 self.share_place(id);
                             }
                             let fresh = new.map(worktrees::NewWorktree::fresh);
@@ -11502,6 +11558,8 @@ impl Model {
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
+            Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
@@ -11723,6 +11781,8 @@ impl Model {
                 self.talk_to(Subject::Task(id), false, effects)
             }
             Action::LocalDay { day } => self.local_day = day,
+            Action::DiskLow { low } => self.low_disk = low,
+            Action::CallWorktree { asked, left, why } => self.call_worktree(&asked, &left, why),
             action @ (Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
@@ -11908,6 +11968,9 @@ impl Model {
                 }
             }
             Action::TaskStop { id } => {
+                if let Some(task) = id.task() {
+                    self.call_stop(task, effects);
+                }
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
@@ -12098,7 +12161,6 @@ impl Model {
             }
             Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -12390,6 +12452,10 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // A call's: its mediator waits for the members, a member starts only while they work.
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.session.is_none()) && !self.call_lets(*id) => {
+                None
+            }
             // Its machine is being deleted: no task starts there.
             Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
@@ -12448,6 +12514,7 @@ impl Model {
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
+                        let body = joined(body, self.call_words(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -12667,6 +12734,10 @@ impl Model {
     /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
     fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
         for task in std::mem::take(&mut self.resume_left) {
+            // A call cut by the quit is paused: no agent of it goes on by itself.
+            if self.call_phase(self.tasks.host(task)) == Some(crate::call::Phase::Paused) {
+                continue;
+            }
             let subject = Subject::Task(task);
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
@@ -12862,6 +12933,11 @@ impl Model {
             Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
             _ => start,
         };
+        // A new worktree chosen for it: made first, its agent then.
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.chosen_worktree(*id, effects),
+            _ => start,
+        };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
         // Its own worktree gone: back first, then its session goes on there (`readded`).
@@ -12971,6 +13047,12 @@ impl Model {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
         };
+        // A call's: its members first, its own agent once they are through.
+        if let Some(id) = subject.task().filter(|_| runner.is_some())
+            && self.call_takes(id, effects)
+        {
+            return;
+        }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
         let added = match &start {
@@ -14594,6 +14676,7 @@ impl Model {
             || self.record_ends().is_some_and(|at| at <= now)
             || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
+            || self.call_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14645,6 +14728,7 @@ impl Model {
             local,
             page_use,
             self.resume_next(),
+            self.call_ends(),
         ]
         .into_iter()
         .flatten()
@@ -17751,6 +17835,8 @@ mod tests {
         Action::ReviewListed { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
+        Action::ReviewDone { .. },
+        Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
@@ -17797,6 +17883,8 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::LocalDay { .. },
+        Action::DiskLow { .. },
+        Action::CallWorktree { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
         Action::TalkKeys { .. },
@@ -17870,7 +17958,6 @@ mod tests {
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
-        Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
         Action::WorkerLost { .. },
         Action::TaskMachine { .. },
@@ -18451,6 +18538,8 @@ mod tests {
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
+            Action::ReviewDone { pane: 1, row: 0 },
+            Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
             Action::ChangesPr { number: None },
@@ -18516,6 +18605,8 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
+            Action::DiskLow { low: true },
+            Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
             Action::TalkToggle,
             Action::OverlayDismiss,
             Action::TalkFront { task: 1 },
@@ -18590,7 +18681,6 @@ mod tests {
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
-            Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
@@ -19390,10 +19480,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -19674,6 +19761,7 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                         Some(pr_comments::SHELLS_ALONE)
                     }
@@ -19709,6 +19797,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
@@ -22961,6 +23052,7 @@ mod tests {
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
         assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*second));
+        assert!(m.tasks.get(3).is_some_and(|task| task.fresh.is_some()), "its next Start makes the worktree");
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -28741,7 +28833,8 @@ mod tests {
             task: None,
             repo: "/code/app".into(),
             path: format!("/code/app-{n}"),
-            force: None,
+            branch: None,
+            force: false,
         };
         assert_eq!(m.update(Action::QuitConfirm), [remove("a"), remove("b")]);
         assert!(m.confirm.is_none());
@@ -29987,10 +30080,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -30271,6 +30361,7 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                         Some(pr_comments::SHELLS_ALONE)
                     }
@@ -30306,6 +30397,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)

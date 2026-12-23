@@ -310,7 +310,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    badge; on a tab of another task, or with nothing open, the task starts with no tab.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
-   never ran: its task is sent once) or Resume session (it has a session: gone on with, nothing
+   never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
+   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
@@ -340,7 +341,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
    needed you, it is under Later in Tasks, `when it needs you` (mid-turn too). **Snooze ▾** opens
    a menu of how long: Until it needs you (as above), 1 hour, 3 hours, or Tomorrow 09:00; a time
-   brings it back then alone, whatever it needs meanwhile (under Later: `back in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
+   brings it back then alone, whatever it needs meanwhile (under Later: `back in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed; your message or answer in Chat view ends the snooze (words typed in Terminal view do not). Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
@@ -1481,7 +1482,9 @@ says so.
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
-  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
+  tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
+  Opening a file ticks nothing, and one that changes again is no longer done. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
@@ -1497,7 +1500,7 @@ says so.
   colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
   its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
   a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
-  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  that list if there is one, else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
@@ -2162,7 +2165,7 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
+row shows its tasks not done; again hides them. ⋯ or a right click opens its menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2224,7 +2227,7 @@ command as it loads, what is over 24 KB in all, and images stay on this Mac, and
 older ottospace installed gets the model alone: update it first.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.
@@ -2261,11 +2264,11 @@ naming the file it was renamed from (a long path cut to fit, whole folders from 
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
-its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
+its diff from the last commit, markers and all. A row's box is yours to tick when you are done with it (a click on it or Space, again to clear it): it dims. Opening a file ticks nothing, and one saved or committed again is no longer done. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `checkout`, `pr`, the
-branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
+branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `done` and
 rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
 (`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the
 `pr_button` rect, never a path, a number or a branch's name. Design: [review/plan.md](ai/review/plan.md).
@@ -2348,8 +2351,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   the call runs, and after it while the agent still works and has run no other call. A shell
   command lights none. The call names only the last two parts of a path, so two files that share
   them are both lit.
-- Each agent at work in the checkout floats over its city as an icon: a task's badge (its letters
-  in its colour), or a session's runner glyph for a `claude` or `codex` you started in a terminal.
+- Each agent at work in the checkout floats over its city as a disc: a task's letters
+  ringed in its colour, or a session's runner glyph for a `claude` or `codex` you started in a terminal.
   It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and only while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
   it working in that checkout; elsewhere every task whose checkout it is. Everywhere, every
@@ -2357,7 +2360,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   runs in a terminal (`conversation_view: "terminal"`) shows by its session, read from
   its file (so `sessions` must be on and `session_dirs` must hold its config folder). The icon
   stands over the file the agent reads or edits now, a cone of its colour on it (in a chat, the
-  last file it read or edited until its next call); at a shell line, or when the file is unknown
+  last file it read or edited until its next call), amber while it needs you; at a shell line, or when the file is unknown
   or its name matches two buildings, hovering over the city's middle as high as a beam (above
   the hints if they cover it, else under). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
@@ -2369,7 +2372,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   sweeps a band of light across the folders it names (the whole city when it names none), and the
   files its result names stay lit a moment. Calls close together play as one; none under Reduce
   Motion. Codex's calls carry no result, so its searches light nothing after the sweep. The
-  sub-agents a chat's agent runs (its `Agent` calls not ended) are small squares under its icon,
+  sub-agents a chat's agent runs (its `Agent` calls not ended) are small discs of their own,
+  tied to it: each flies out of it to the file it is at, its own light on it, or waits under it at none;
   eight at most, then `+n`; a terminal session's are not shown yet.
   A `claude` or `codex` the user runs in one of ottospace's terminals, working in the checkout,
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,

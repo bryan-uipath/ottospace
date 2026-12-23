@@ -1,10 +1,11 @@
 //! The review list pane in the model (`Kind::Review { root }`): a checkout's
-//! change from its base, in reading order (`crate::review`), its keys, clicks and ticks. The
+//! change from its base, in reading order (`crate::review`), its keys, clicks and files done. The
 //! shell reads the change asked (`Model::changes_asked`) and opens each file's diff from the same base;
 //! never a path in the state.
 
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::changes::Area;
 use crate::layout::Axis;
 use crate::review::{Base, File, Listing, Pick, Review, bases};
 
@@ -29,7 +30,8 @@ impl Model {
     pub fn review_takes(&self, key: &str) -> bool {
         let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
         review.is_some_and(|review| {
-            matches!(key, "up" | "down" | "enter" | "j" | "k" | "]" | "[") || (key == "f" && review.bracket.is_some())
+            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[")
+                || (key == "f" && review.bracket.is_some())
         })
     }
 
@@ -85,7 +87,7 @@ impl Model {
     }
 
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
-    /// the generated files), `]f` `[f` open the next or previous file's.
+    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
         let Some(review) = self.reviews.get_mut(&id) else { return };
@@ -102,6 +104,11 @@ impl Model {
                     self.review_choose(id, pick, effects);
                 }
             }
+            (_, "space") => {
+                if let Some(pick) = review.selected.clone() {
+                    self.review_turn_done(id, &pick);
+                }
+            }
             _ => {}
         }
     }
@@ -116,6 +123,36 @@ impl Model {
         review.selected = Some(pick.clone());
         self.focus(pane, effects);
         self.review_choose(pane, pick, effects);
+    }
+
+    /// A click on the box of row `row` of review `pane`: its file done, or not; nothing opens.
+    pub(super) fn review_done(&mut self, pane: PaneId, row: usize) {
+        if !self.shown_panes().contains(&pane) {
+            return;
+        }
+        let Some(review) = self.reviews.get(&pane) else { return };
+        if let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) {
+            self.review_turn_done(pane, &pick);
+        }
+    }
+
+    fn review_turn_done(&mut self, pane: PaneId, pick: &Pick) {
+        let (Pick::File(path), Some(Kind::Review { root })) = (pick, self.pane(pane).map(|p| &p.kind)) else { return };
+        let file = self.reviews.get(&pane).and_then(|review| review.files().iter().find(|file| file.path == *path));
+        if let Some(file) = file {
+            self.turn_done((root.clone(), Area::Branch, path.clone(), file.seen.clone()));
+        }
+    }
+
+    /// The files of review `pane` the user marked done, each the same since: the Changes section's too.
+    pub fn review_files_done(&self, pane: PaneId) -> std::collections::BTreeSet<String> {
+        let (Some(review), Some(Kind::Review { root })) = (self.reviews.get(&pane), self.pane(pane).map(|p| &p.kind))
+        else {
+            return Default::default();
+        };
+        let tick = |file: &&File| (root.clone(), Area::Branch, file.path.clone(), file.seen.clone());
+        let files = review.files().iter().filter(|_| !self.done.is_empty());
+        files.filter(|file| self.done.contains(&tick(file))).map(|file| file.path.clone()).collect()
     }
 
     /// File `path` of review `pane`'s change, picked from elsewhere (its building in the city):
@@ -139,7 +176,7 @@ impl Model {
         self.review_choose(pane, pick, effects);
     }
 
-    /// A file: ticked, its diff from the list's base in the viewer beside (the same one for the
+    /// A file: its diff from the list's base in the viewer beside (the same one for the
     /// next file), which takes the keyboard. The generated files' row: they show, or fold.
     fn review_choose(&mut self, pane: PaneId, pick: Pick, effects: &mut Vec<Effect>) {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
@@ -154,7 +191,6 @@ impl Model {
         let Listing::Read { base, files, .. } = &review.change.listing else { return };
         let from = files.iter().find(|file| file.path == path).and_then(|file| file.from.clone());
         let base = Base { root: root.clone(), base: base.clone(), from, head: None };
-        review.read.insert(path.clone());
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
     }
@@ -235,14 +271,7 @@ impl Model {
             };
             if !std::sync::Arc::ptr_eq(&review.change, &change) {
                 review.change = change;
-                // Ticks only of files still in a change read (kept while it is read again, or its
-                // checkout off Repos a while); the cursor stays on its file, else the first.
-                if matches!(review.change.listing, Listing::Read { .. }) {
-                    let change = review.change.clone();
-                    let files: std::collections::HashSet<&str> =
-                        change.files().iter().map(|f| f.path.as_str()).collect();
-                    review.read.retain(|path| files.contains(path.as_str()));
-                }
+                // The cursor stays on its file, else the first.
                 if review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
@@ -264,7 +293,16 @@ mod tests {
     const ROOT: &str = "/code/app";
 
     fn file(path: &str, status: Status, added: u32) -> File {
-        File { path: path.into(), from: None, status, added, removed: 1, commits: 0, binary: false }
+        File {
+            path: path.into(),
+            from: None,
+            status,
+            added,
+            removed: 1,
+            commits: 0,
+            seen: String::new(),
+            binary: false,
+        }
     }
 
     /// A review list of a listed checkout, its change read from `main`.
@@ -310,10 +348,10 @@ mod tests {
         assert_eq!((said, home.panes.len()), (vec![Effect::Notice { text: NO_CHECKOUT.into() }], 0));
     }
 
-    /// ↓ skips the heading, ↵ ticks the file and opens its diff from the list's base beside,
+    /// ↓ skips the heading, ↵ opens the file's diff from the list's base beside,
     /// which takes the keyboard; `]f` there opens the next file's in the same viewer.
     #[test]
-    fn enter_ticks_a_file_and_opens_its_diff_from_the_base_and_f_steps_files() {
+    fn enter_opens_a_files_diff_from_the_base_and_f_steps_files() {
         let (mut m, id) = opened();
         m.update(Action::ReviewKey { key: "down".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
@@ -323,7 +361,6 @@ mod tests {
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
         assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
-        assert!(m.review(id).is_some_and(|r| r.read.contains("src/store.rs")));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
         m.update(Action::ViewerKey { key: "f".into() });
@@ -339,7 +376,7 @@ mod tests {
         m.update(Action::ViewerKey { key: "[".into() });
         m.update(Action::ViewerKey { key: "f".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
-        assert_eq!(m.review(id).map(|r| r.read.len()), Some(2));
+        assert_eq!(m.review_files_done(id).len(), 0, "opened is not done");
         // The list's cursor moved off the file on show: `]f` in the viewer goes on from the file shown.
         m.update(Action::Focus { pane: id });
         m.update(Action::ReviewKey { key: "up".into() });
@@ -461,21 +498,41 @@ mod tests {
         assert_eq!(m.review(id).map(|r| r.change.listing.clone()), Some(Listing::NoBase));
     }
 
-    /// Ticks stay while the checkout's change is away a while (off Repos and back) and while it
-    /// is read again; a new answer keeps only those of files still in it.
+    /// Space marks the file under the cursor done and clears it, a click on a box its row's: no
+    /// diff opens. A heading and the folded files' row have none.
     #[test]
-    fn ticks_outlive_a_read_again_and_follow_its_answer() {
+    fn space_or_a_box_marks_a_file_done_and_clears_it() {
         let (mut m, id) = opened();
-        m.update(Action::ReviewKey { key: "enter".into() });
-        m.update(Action::Focus { pane: id });
+        let done = |m: &Model| m.review_files_done(id).into_iter().collect::<Vec<_>>();
+        let space = Action::ReviewKey { key: "space".into() };
+        m.update(space.clone().sent_by(Origin::Socket));
+        m.update(Action::ReviewDone { pane: id, row: 0 }.sent_by(Origin::Socket));
+        assert!(done(&m).is_empty(), "a client's");
+        assert_eq!((m.update(space.clone()), done(&m)), (vec![], vec!["README.md".to_string()]));
+        m.update(space);
+        assert!(done(&m).is_empty());
+        for row in 0..5 {
+            m.update(Action::ReviewDone { pane: id, row });
+        }
+        assert_eq!(done(&m), ["README.md", "src/store.rs", "src/store_test.rs"]);
+        assert_eq!((selected(&m, id), m.focused), (Some(Pick::File("README.md".into())), Some(id)));
+        m.update(Action::ReviewDone { pane: id, row: 2 });
+        assert_eq!(done(&m), ["README.md", "src/store_test.rs"]);
+    }
+
+    /// Done outlives the checkout's change going a while (off Repos and back): read again, the files
+    /// as they were marked are.
+    #[test]
+    fn done_outlives_a_read_again_and_follows_its_answer() {
+        let (mut m, id) = opened();
+        m.update(Action::ReviewKey { key: "space".into() });
         m.update(Action::ReviewKey { key: "down".into() });
-        m.update(Action::ReviewKey { key: "enter".into() });
-        let ticks = |m: &Model| m.review(id).map(|r| r.read.len());
-        assert_eq!(ticks(&m), Some(2));
+        m.update(Action::ReviewKey { key: "space".into() });
+        let ticks = |m: &Model| m.review_files_done(id).len();
+        assert_eq!(ticks(&m), 2);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![] });
         m.update(Action::SetRepos { repos: vec![repo] });
-        assert_eq!(ticks(&m), Some(2), "kept while it is read again");
         let (asked, at) = m.changes_asked().first().map(|(_, b, n)| (b.to_vec(), *n)).unwrap_or_default();
         assert!(at > 1, "asked under a new number");
         let files = vec![file("README.md", Status::Modified, 2)];
@@ -488,7 +545,7 @@ mod tests {
             head: None,
         };
         m.update(read.sent_by(Origin::System));
-        assert_eq!(ticks(&m), Some(1), "README's alone");
+        assert_eq!(ticks(&m), 1, "README's alone");
     }
 
     #[test]

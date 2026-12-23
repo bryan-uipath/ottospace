@@ -295,8 +295,9 @@ impl Model {
                         // Written at once if it is idle: delivered then.
                         self.send_queued(to, effects);
                     }
-                    _ => {}
+                    _ => return,
                 }
+                self.end_snooze(&Subject::Task(draft.from));
             }
             _ => {}
         }
@@ -437,7 +438,12 @@ mod tests {
             }
         }
         assert_eq!(status(&m, 1), Some(Status::Pending));
+        // Answered: its sender's snooze ends, never the recipient's.
+        for id in [a, b] {
+            m.update(Action::RowSnooze { id, until: u64::MAX });
+        }
         let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, act: RowAct::Send }));
+        assert_eq!([a, b].map(|id| m.tasks.get(id).unwrap().snoozed_until()), [None, Some(u64::MAX)]);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, Subject::Task(b));
         assert!(sent[0].1.starts_with(&format!("The agent of task {a} sent you")), "{}", sent[0].1);

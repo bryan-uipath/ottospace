@@ -77,7 +77,7 @@ impl Marks<'_> {
 
     /// Busy, no call or mood to show: a ring round its icon (`side` wide) breathes.
     pub(super) fn busy(&mut self, at: Point<Pixels>, side: f32, colour: Hsla) {
-        let mark = self.mark("busy", at, rounded(side + 7., side + 7., side / 4. + 3.), BREATH);
+        let mark = self.mark("busy", at, ring(side / 2. + 3.5, 0., TAU), BREATH);
         (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 1.5)), 0.35);
         self.plays(vec![
             Track(Of::Opacity, vec![(0., 0.1), (0.5, 0.6), (1., 0.1)]),

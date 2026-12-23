@@ -512,6 +512,15 @@ pub struct Task {
     /// agent's `state`. `None`: none does.
     #[serde(skip)]
     pub call: Option<State>,
+    /// The call its line's tags make, its agent the mediator: who is in it, where it is, and what they
+    /// posted. The state has no word of it; its file has all (`file_json`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::call::seen",
+        deserialize_with = "crate::call::kept"
+    )]
+    pub board: Option<crate::call::Call>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -586,6 +595,10 @@ pub struct Task {
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bug_saved: bool,
+    /// Not started, and its start makes a new worktree first: the user's choice at its composer
+    /// (`Model::start_pick`). One filed for a time keeps it there (`Later::worktree`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<crate::later::Fresh>,
     /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatched: bool,
@@ -679,6 +692,9 @@ impl Task {
         }
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
+        }
+        if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
+            fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
         }
         value
     }
@@ -833,6 +849,30 @@ impl Task {
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
     pub fn snoozed_until(&self) -> Option<u64> {
         self.later.as_ref().filter(|later| later.then == Then::Back).and_then(Later::at)
+    }
+
+    /// The new worktree it starts in, if one was chosen: its time's, else its own.
+    pub(crate) fn new_worktree(&self) -> Option<&crate::later::Fresh> {
+        match &self.later {
+            Some(later) if later.then == crate::later::Then::Start => later.worktree.as_ref(),
+            _ => self.fresh.as_ref(),
+        }
+    }
+
+    pub(crate) fn set_new_worktree(&mut self, fresh: Option<crate::later::Fresh>) {
+        match &mut self.later {
+            Some(later) if later.then == crate::later::Then::Start => (later.worktree, self.fresh) = (fresh, None),
+            _ => self.fresh = fresh,
+        }
+    }
+
+    /// `later` in place of its time, which it returns. A new worktree chosen stays chosen: snoozed,
+    /// a timed task's moves onto the task; Undo gives it back to its time.
+    fn put_later(&mut self, later: Option<Later>) -> Option<Later> {
+        let fresh = self.new_worktree().cloned();
+        let before = std::mem::replace(&mut self.later, later);
+        self.set_new_worktree(fresh);
+        before
     }
 
     /// Its snooze ends. A time to start is no snooze: it stays.
@@ -1097,6 +1137,13 @@ impl Tasks {
             task.member_of = task.member_of.filter(|id| *id < task.id && hosts.contains(id));
         }
         (self.members, self.list) = tasks.into_iter().partition(|task| task.member_of.is_some());
+        self.members.iter_mut().for_each(|task| task.board = None);
+        for task in &mut self.list {
+            let (host, members) = (task.id, &self.members);
+            if let Some(call) = &mut task.board {
+                call.restored(|id| members.iter().any(|member| member.id == id && member.member_of == Some(host)));
+            }
+        }
         self.undo = None;
     }
 
@@ -1143,6 +1190,7 @@ impl Tasks {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1162,6 +1210,7 @@ impl Tasks {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
@@ -1169,6 +1218,25 @@ impl Tasks {
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// A member of `host`'s call: its title, words and place, no place on the list.
+    pub(crate) fn add_member(&mut self, host: &Task) -> TaskId {
+        let id = self.add(host.title.clone(), host.priority, State::Captured);
+        if let Some(task) = self.list.pop() {
+            self.members.push(Task {
+                member_of: Some(host.id),
+                repo: host.repo.clone(),
+                line: host.line.clone(),
+                body: host.body.clone(),
+                filed_by: host.filed_by,
+                images: host.images.clone(),
+                refs: host.refs.clone(),
+                created: host.created,
+                ..task
+            });
+        }
+        id
     }
 
     /// Filed from the box's routine line: its agent writes a routine's file.
@@ -1487,7 +1555,7 @@ impl Tasks {
     /// one before it. A time to start is replaced: snoozed, it starts nothing (Undo puts it back).
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() != Some(until)) {
-            self.undo = Some(Undo::Snooze { id, before: task.later.replace(Later::back_at(until)) });
+            self.undo = Some(Undo::Snooze { id, before: task.put_later(Some(Later::back_at(until))) });
         }
     }
 
@@ -1495,7 +1563,7 @@ impl Tasks {
     /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
-            task.later = Some(Later::back_at(until));
+            task.put_later(Some(Later::back_at(until)));
         }
     }
 
@@ -1533,7 +1601,9 @@ impl Tasks {
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
         let task = self.get_mut(id)?;
         match undo {
-            Undo::Snooze { before, .. } => task.later = before,
+            Undo::Snooze { before, .. } => {
+                task.put_later(before);
+            }
             Undo::Hold { before, .. } => task.state = before,
             Undo::Dismiss { .. } => task.dismissed = false,
         }
@@ -1834,6 +1904,7 @@ mod tests {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1853,6 +1924,7 @@ mod tests {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,

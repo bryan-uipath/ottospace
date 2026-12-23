@@ -1150,7 +1150,7 @@ impl Model {
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
-    /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
+    /// base, if it is in the change. Through a review list of the checkout on its tab (its
     /// viewer reused), else in the empty place the city is in.
     pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
@@ -2920,6 +2920,7 @@ src/main.rs:9:loop
             added: 3,
             removed: 1,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let files = vec![
@@ -2968,7 +2969,7 @@ src/main.rs:9:loop
     }
 
     /// The user's click on a changed building opens its diff from the base, in the empty place;
-    /// with a review list of the checkout on the tab, through it (ticked, its viewer). An unchanged
+    /// with a review list of the checkout on the tab, through it (its viewer). An unchanged
     /// or removed file, or a client's click, opens nothing.
     #[test]
     fn a_click_on_a_changed_building_opens_its_diff() {
@@ -3014,7 +3015,6 @@ src/main.rs:9:loop
         let list = m.reviews.keys().next().copied().unwrap_or_default();
         assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
         let review = m.review(list).cloned().unwrap_or_default();
-        assert!(review.read.contains("src/new.rs"));
         assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
         assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
         // A folded generated file: its rows open, so the list's cursor is on it.

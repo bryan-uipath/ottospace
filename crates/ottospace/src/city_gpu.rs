@@ -1235,7 +1235,7 @@ pub(crate) fn roof_top(b: &Block) -> f32 {
 
 /// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
 const ROOF: f32 = 0.12;
-const SHAFT: f32 = 0.16;
+const SHAFT: f32 = 0.05;
 
 /// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
 const MIN_INSET_PX: f32 = 6.;
@@ -1296,6 +1296,7 @@ pub(crate) mod tests {
             added: 25,
             removed: 0,
             commits: 1,
+            seen: String::new(),
             binary: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
