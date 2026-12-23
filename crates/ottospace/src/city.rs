@@ -2302,7 +2302,7 @@ impl Workspace {
                     room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
-                    synthwave: crate::config::live().city_synthwave,
+                    synthwave: crate::config::live().city_synthwave.unwrap_or(true),
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
