@@ -15,7 +15,8 @@ the `later` flag (retired 2026-12-20: stable):
 - 1c: a row's timed snooze is a Later too: `When::At` and `Then::Back` (back in view; nothing
   starts, no arm). A file's old `snoozed_until` loads as one (`Tasks::restore`). A snooze of a
   task filed to start replaces its start; Undo puts it back, its arm untouched. The header's
-  snooze keeps `Finishing::snoozed` until `When::NeedsYou`.
+  snooze keeps `Finishing::snoozed` until `When::NeedsYou`. The person's message or answer ends
+  either (`end_snooze`): a task they took up again is Running, not Later.
 
 Source (Bryan, 2026-12-11):
 

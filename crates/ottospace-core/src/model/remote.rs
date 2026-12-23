@@ -693,6 +693,7 @@ impl Model {
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let Some((_, answers)) = chat.transcript.reply_with(&answers, now) else { return };
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
+                self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
             Action::RemoteInput { pane, text } => {

@@ -1107,6 +1107,7 @@ impl Model {
         }
         chat.transcript.send(&text, now);
         effects.push(sent(subject, text, Vec::new()));
+        self.end_snooze(subject);
         self.chat_state(subject);
         true
     }
@@ -1136,6 +1137,7 @@ impl Model {
             effects.push(Effect::Notice { text: QUEUE_FULL.into() });
             return false;
         }
+        self.end_snooze(subject);
         let queued = self.queued(text, images);
         self.queue_mut(subject).map(|queue| queue.push(queued)).is_some()
     }
@@ -1219,6 +1221,7 @@ impl Model {
         device: bool,
         effects: &mut Vec<Effect>,
     ) {
+        self.end_snooze(&subject);
         let (now, stops, ending) = (self.now, self.send_now_stops(&subject), self.is_ending(&subject));
         let Some(chat) = self.chat_mut(&subject) else { return };
         chat.held = false;
@@ -1717,6 +1720,7 @@ impl Model {
                     }
                     return;
                 }
+                self.end_snooze(&subject);
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 (chat.queued, chat.draft) = (Some(text), Field::lines(MAX_DRAFT));
             }
@@ -1753,6 +1757,7 @@ impl Model {
                 } else if let Some(chat) = self.chat_mut(&subject) {
                     (chat.queued, chat.draft) = (Some(text), Field::lines(MAX_DRAFT));
                 }
+                self.end_snooze(&subject);
                 self.talk_to(subject, true, effects);
             }
             Action::TalkSend => {
@@ -1763,6 +1768,9 @@ impl Model {
                 // An empty composer: the queue the user's stop held goes on.
                 if text.trim().is_empty() {
                     chat.held = false;
+                    if !self.queue_of(&subject).is_empty() {
+                        self.end_snooze(&subject);
+                    }
                     return self.send_queued(&subject, effects);
                 }
                 // A turn runs, a card waits, or messages wait already: this one waits behind them
@@ -1786,6 +1794,7 @@ impl Model {
                 chat.draft = Field::lines(MAX_DRAFT);
                 let subject = chat.subject.clone();
                 effects.push(sent(&subject, text, images));
+                self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
             Action::TalkSendNow if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
@@ -1893,6 +1902,7 @@ impl Model {
                 (chat.deny, chat.note) = (false, Field::lines(MAX_DRAFT));
                 let subject = chat.subject.clone();
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
+                self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
             Action::TalkExpand { ticket } => {
@@ -2071,6 +2081,7 @@ impl Model {
                 return;
             }
         }
+        self.end_snooze(subject);
         self.chat_state(subject);
     }
 
