@@ -7161,13 +7161,14 @@ fn answers_in_a_row_glow_and_the_last_says_all_clear_once() {
     for title in ["fix login", "write docs"] {
         otto.call(json!({"cmd": "task_new", "line": format!("{title} >app")}));
     }
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
     for id in [1, 2] {
+        // The started one's conversation takes the list's place.
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(id);
-        otto.wait_for("its card", |o| o.control_opt("talk:chat-allow"));
+        otto.wait_for("its card", |o| (o.call(json!({"cmd": "state"}))["needs_you"] == id).then_some(()));
     }
-    assert_eq!(otto.call(json!({"cmd": "state"}))["needs_you"], 2);
+    otto.wait_for("the last one's card shown", |o| o.control_opt("talk:chat-allow"));
     otto.user_key("a");
     let first = otto.wait_for("the first mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
     assert_eq!(first, json!({"level": 1, "count": [1, 2]}));
