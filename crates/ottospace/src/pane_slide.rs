@@ -4,12 +4,13 @@
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Div, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window, div, point, prelude::*, px, relative, rgb, size,
+    LayoutId, Pixels, Window, div, point, prelude::*, px, relative, size,
 };
 use ottospace_core::layout::{Cover, Dir, Node, PANE_SLIDE_MS, Rect};
 use ottospace_core::motion::Anim;
 use ottospace_core::{Kind, PaneId};
 
+use crate::look::rgb;
 use crate::motion::Ease;
 use crate::{Workspace, theme};
 
