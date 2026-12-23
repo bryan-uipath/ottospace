@@ -136,23 +136,25 @@ fn hunk_header(line: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// Where `rows` of a file's whole diff are in `few`, the same diff without its changes of white
-/// space. `None`: an end is left out, or lines between no longer adjoin. A removed line is only ever
-/// itself; an added one may read as unchanged there.
+/// space. `None`: any of them is left out. A removed line is only ever itself; an added one may read
+/// as unchanged there.
 pub fn within(whole: &[Row], [first, last]: [u32; 2], few: &[Row]) -> Option<[u32; 2]> {
+    let same = |row: &Row, other: &Row| match (row, other) {
+        (Row::Line { sign, new, text, .. }, Row::Line { sign: to, new: now, text: said, .. }) => {
+            row == other || (*sign == Sign::Added && *to == Sign::Context && new == now && text == said)
+        }
+        _ => row == other,
+    };
     let at = |row: u32| {
         let row = whole.get(row as usize)?;
-        let same = |other: &Row| match (row, other) {
-            (Row::Line { sign, new, text, .. }, Row::Line { sign: to, new: now, text: said, .. }) => {
-                row == other || (*sign == Sign::Added && *to == Sign::Context && new == now && text == said)
-            }
-            _ => row == other,
-        };
-        few.iter().position(same).map(|at| at as u32)
+        few.iter().position(|other| same(row, other)).map(|at| at as u32)
     };
     let to = [at(first)?, at(last)?];
-    let folds = |rows: &[Row]| rows.iter().filter(|row| matches!(row, Row::Hunk { .. })).count();
     let (was, now) = (whole.get(first as usize..=last as usize)?, few.get(to[0] as usize..=to[1] as usize)?);
-    (folds(was) == folds(now)).then_some(to)
+    // A hunk's start inside may count its lines otherwise.
+    let kept =
+        |(row, other): (&Row, &Row)| same(row, other) || matches!((row, other), (Row::Hunk { .. }, Row::Hunk { .. }));
+    (was.len() == now.len() && was.iter().zip(now).all(kept)).then_some(to)
 }
 
 /// The hunk `]c` (`forward`) or `[c` goes to from row `top`: the next one below it, or the last

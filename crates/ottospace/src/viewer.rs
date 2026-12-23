@@ -5,7 +5,7 @@
 //! it read and where the view is. Never its text: the state has the path, kind, line and count.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -556,7 +556,9 @@ fn without_space(
 ) -> (Read, Option<Loaded>) {
     let fewer = match &less {
         (Read::NoChange, _) => true,
-        (_, Some(Loaded::Diff(few, _))) => patch.cut || few.added + few.removed < patch.added + patch.removed,
+        // Cut, both may count as many lines, but not the same.
+        (_, Some(Loaded::Diff(few, _))) if patch.cut => few.rows != patch.rows,
+        (_, Some(Loaded::Diff(few, _))) => few.added + few.removed < patch.added + patch.removed,
         _ => return (all, Some(Loaded::Spaced(patch, marks))),
     };
     if !fewer {
@@ -754,7 +756,11 @@ const FOR_A_COMMENT: &str = "white space shown for a comment";
 /// Where `quote`, written on lines `lines` of a diff, is in it now by those numbers: both ends, and every
 /// line quoted between. An added line may read as unchanged where white space is hidden, or was.
 fn quoted_at(quote: &[String], lines: [u32; 2], patch: &review::Patch, texts: &[String]) -> Option<[u32; 2]> {
-    let plain = |row: &str| row.strip_prefix('+').map_or_else(|| row.to_string(), |row| format!(" {row}"));
+    // As quoted: cut at a comment's length.
+    let plain = |row: &str| {
+        let row = ottospace_core::model::diff_comments::quoted(row);
+        row.strip_prefix('+').map_or_else(|| row.clone(), |row| format!(" {row}"))
+    };
     let at = |quoted: &String, line: u32| {
         let on = |(row, text): (&review::Row, &String)| match row {
             review::Row::Line { old, new, .. } => new.or(*old) == Some(line) && plain(text) == plain(quoted),
@@ -763,8 +769,11 @@ fn quoted_at(quote: &[String], lines: [u32; 2], patch: &review::Patch, texts: &[
         patch.rows.iter().zip(texts).position(on)
     };
     let (first, last) = (at(quote.first()?, lines[0])?, at(quote.last()?, lines[1])?);
-    let there: std::collections::HashSet<String> = texts.get(first..=last)?.iter().map(|row| plain(row)).collect();
-    quote.iter().all(|row| there.contains(&plain(row))).then_some([first as u32, last as u32])
+    // Each as often as quoted.
+    let mut there = HashMap::<String, usize>::new();
+    texts.get(first..=last)?.iter().for_each(|row| *there.entry(plain(row)).or_default() += 1);
+    let mut left = |row: &String| there.get_mut(&plain(row)).and_then(|n| Some(*n = n.checked_sub(1)?)).is_some();
+    quote.iter().all(&mut left).then_some([first as u32, last as u32])
 }
 
 /// Where comment `c` is in what was read, its rows `texts`. A pull request's by its line numbers, at
@@ -986,6 +995,8 @@ impl Workspace {
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
         let spaceless = self.model.whitespace_ignored();
+        // Their top line put back by an action below: laid out once it is taken.
+        let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
             // Code and text, not a diff: its text for the editor's caret.
             let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
@@ -1066,8 +1077,11 @@ impl Workspace {
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 // Read again by `gw`: the line that was at the top is there still.
-                let held = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                actions.extend(held.and_then(|(_, line)| held_at(&self.model, *id, &view.body, line)));
+                let line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
+                if let Some(action) = line.and_then(|(_, line)| held_at(&self.model, *id, &view.body, line)) {
+                    held.insert(*id);
+                    actions.push(action);
+                }
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -1116,14 +1130,27 @@ impl Workspace {
             _ => None,
         };
         for id in self.viewers.iter().filter_map(owed).collect::<Vec<_>>() {
+            held.insert(id);
             actions.extend(self.space_shown(id));
+        }
+        // Turned while a comment was typed there: read again now that none is.
+        let turned = |(id, view): (&PaneId, &FileView)| {
+            (view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none()).then_some(*id)
+        };
+        for id in self.viewers.iter().filter_map(turned).collect::<Vec<_>>() {
+            self.diff_again(id);
+            cx.notify();
         }
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let drawn = self.model.shown_panes();
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
-            if core.start_hunk.is_some() || view.reading.is_some() || matches!(view.body, Body::None) {
+            if core.start_hunk.is_some()
+                || view.reading.is_some()
+                || matches!(view.body, Body::None)
+                || held.contains(&id)
+            {
                 continue;
             }
             let handle = view.handle();
@@ -3905,6 +3932,9 @@ mod tests {
         };
         assert!(on("+    two", 2, &few) && on("     two", 2, &whole.1) && !on("+    two", 3, &few));
         assert!(on("-two", 2, &whole.1) && !on("-two", 2, &few), "a line left out");
+        let twice = ["-two".to_string(), "-two".into(), "+    two".into()];
+        let texts = diff_texts(&whole.1.rows);
+        assert_eq!(quoted_at(&twice, [2, 2], &whole.1, &texts), None, "quoted twice, there once");
         let (same, space) = read("space.rs");
         assert!(
             same == Read::NoChange

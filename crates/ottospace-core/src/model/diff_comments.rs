@@ -148,7 +148,7 @@ pub fn anchor_alone(quote: &[String], rows: &[String]) -> Option<[u32; 2]> {
 }
 
 /// A row as a comment quotes it: at most a comment's length.
-fn quoted(row: &str) -> String {
+pub fn quoted(row: &str) -> String {
     row.chars().take(MAX_COMMENT).collect()
 }
 
