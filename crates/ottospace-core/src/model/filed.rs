@@ -10,7 +10,7 @@ impl Model {
     /// Tasks there are and that are not done: an agent's own question may name one, and one that
     /// is no longer here expires its question.
     fn filing_live(&self) -> Vec<TaskId> {
-        self.tasks.list.iter().filter(|t| !t.dismissed && t.state != State::Done).map(|t| t.id).collect()
+        self.tasks.all().filter(|t| !t.dismissed && t.state != State::Done).map(|t| t.id).collect()
     }
 
     /// The listed repositories and their worktrees: a file given as evidence lies in one.
@@ -22,7 +22,7 @@ impl Model {
     /// Why `filing` would be refused now, or `None`. The socket's reply says it.
     pub fn filing_refusal(&self, filing: &Filing, now: u64) -> Option<String> {
         let (live, checkouts) = (self.filing_live(), self.checkouts());
-        let tasks: Vec<TaskId> = self.tasks.list.iter().map(|t| t.id).collect();
+        let tasks: Vec<TaskId> = self.tasks.all().map(|t| t.id).collect();
         self.filed.refusal(filing, &Ctx { now, live: &live, tasks: &tasks, checkouts: &checkouts })
     }
 
@@ -30,7 +30,7 @@ impl Model {
         let changed = match action {
             Action::DecisionFile { filing, now } => {
                 let (live, checkouts) = (self.filing_live(), self.checkouts());
-                let tasks: Vec<TaskId> = self.tasks.list.iter().map(|t| t.id).collect();
+                let tasks: Vec<TaskId> = self.tasks.all().map(|t| t.id).collect();
                 let ctx = Ctx { now, live: &live, tasks: &tasks, checkouts: &checkouts };
                 // Refused, it still counts against its source's hour: no probing for free.
                 if self.filed.refusal(&filing, &ctx).is_some() {

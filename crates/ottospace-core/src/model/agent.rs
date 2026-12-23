@@ -502,6 +502,9 @@ impl Model {
             }
             Action::AgentMenuClose => self.agent.menu = None,
             Action::AppUsed { task, pane, what, refused, at } => self.app_used(task, pane, what, refused, at),
+            Action::AppPictured { task, pane, at, id, kind } => {
+                self.app_pictured((task, pane, at), &id, &kind, effects)
+            }
             Action::PageUsed { task, pane, at } => self.page_used(task, pane, at, effects),
             _ => {}
         }
@@ -543,7 +546,32 @@ impl Model {
         let failed = refused.is_some();
         let label = format!("{} {app}", what.verb());
         if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
-            chat.transcript.app_used(Notice::AppUsed { what, app, pane, refused }, &label, failed, at);
+            chat.transcript.app_used(
+                Notice::AppUsed { what, app, pane, refused, at, picture: None },
+                &label,
+                failed,
+                at,
+            );
+        }
+    }
+
+    /// The picture of a look `app_used` recorded, its file kept by the shell: on that look's row,
+    /// for the user. No such row: its file goes.
+    fn app_pictured(
+        &mut self,
+        (task, pane, at): (TaskId, PaneId, u64),
+        id: &str,
+        kind: &str,
+        effects: &mut Vec<Effect>,
+    ) {
+        // The shell's own news, never the user's hand.
+        if self.by_user {
+            return;
+        }
+        let Some(image) = crate::tasks::Pasted::new(id, kind).filter(|image| !self.holds_image(image)) else { return };
+        let chat = self.chat_mut(&crate::talk::Subject::Task(task));
+        if !chat.is_some_and(|chat| chat.transcript.pictured(pane, at, image.clone())) {
+            effects.push(Effect::ImagesDrop { images: vec![image] });
         }
     }
 }

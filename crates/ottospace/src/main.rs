@@ -2888,7 +2888,7 @@ impl Workspace {
                         drop(self.dispatch(failed, Origin::System, window, cx));
                     }
                 }
-                Effect::ImagesDrop { images } => self.drop_images(images),
+                Effect::ImagesDrop { images } => self.drop_images(images, cx),
                 Effect::AgentAnswer { task, ticket, allow, message } => {
                     let answer = NativeInput::Answer { ticket: *ticket, allow: *allow, message: message.clone() };
                     drop(self.native_input(task, answer));
@@ -3598,7 +3598,7 @@ impl Workspace {
 
     /// The tasks as they are kept on disk.
     fn kept_tasks(&self) -> Vec<Task> {
-        self.model.tasks.list.clone()
+        self.model.tasks.all().cloned().collect()
     }
 
     /// Writes the tasks that changed since the last write, one file each. A task that could not

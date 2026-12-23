@@ -54,6 +54,7 @@ impl Model {
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
                 || (scrolls(key) && view.pending.takes(key))
@@ -79,7 +80,7 @@ impl Model {
         match view.bracket {
             Some(forward) => Some(if forward { "]" } else { "[" }.into()),
             None if view.delete => Some("d".into()),
-            None => view.pending.pending(),
+            None => view.vim.as_ref().and_then(crate::vim_edit::Vim::pending).or_else(|| view.pending.pending()),
         }
     }
 
@@ -381,6 +382,9 @@ impl Model {
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
+            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+                return;
+            }
             if let Some(edit) = crate::caret::edit_key(key) {
                 return self.viewer_edit_key(id, edit, effects);
             }
@@ -403,7 +407,7 @@ impl Model {
                 }
                 // The next or previous comment, selected.
                 (Some(forward), "n") => {
-                    effects.extend(self.comment_step(id, forward));
+                    effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
                 // The next hunk below the top, or the last above it, at the top.
@@ -489,7 +493,12 @@ impl Model {
                     // Only an inset's words show: the caret waits at the line over them.
                     let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {
-                        view.caret = Some(caret.paged(&doc.buffer, line));
+                        let paged = caret.paged(&doc.buffer, line);
+                        // Visual keeps its anchor: a page grows the selection.
+                        view.caret = Some(match view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) {
+                            true => crate::caret::Caret::span(caret.anchor, paged.head, paged.goal),
+                            false => paged,
+                        });
                     }
                     // Paged onto the last line: the room under it on show too.
                     if near.is_some()
@@ -651,9 +660,11 @@ impl Model {
             view.opener = view.opener.filter(|opener| panes.contains(opener));
             if keyboard != Some(*id) {
                 (view.pending, view.bracket, view.delete) = (vim::Keys::default(), None, false);
+                view.vim.as_mut().map(crate::vim_edit::Vim::clear);
             }
         }
         self.settle_carets();
+        self.settle_vim();
     }
 
     /// A restored viewer: its file, at its line, read again.

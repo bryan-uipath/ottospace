@@ -23538,6 +23538,15 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         // The click and the typing joined the last read's row (`transcript::uses`).
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(use_rows(&otto), read, "one row for a run of uses");
+        // A look's picture is on that row too, read and drawn.
+        let looked = otto.raw(&json!({"cmd": "app_look", "pane": page, "pass": pass}).to_string());
+        assert_eq!(looked["ok"], true, "{looked}");
+        otto.wait_for("the look's picture", |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array()?.clone();
+            entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
+        });
+        assert_eq!(use_rows(&otto), read, "the look joined it");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -27259,6 +27268,60 @@ fn tuned_springs_reach_the_glide() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(editor_frames(&otto) > at, "still moving 600 to 900 ms on");
     caret_shows(&otto, "landed");
+}
+
+/// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
+/// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
+/// client's letter moves nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_vim_keys_move_select_search_and_type() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-vim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    std::fs::write(&file, numbered(3000, true)).unwrap();
+    let settings = json!({"restore_layout": false, "editor": {"vim": true}});
+    std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    let (otto, _) = editor_viewer_with("editor-vim", &file, 3000, &[("OTTOSPACE_HOME", dir.to_str().unwrap())]);
+    let mode = |reply: &Value| view(reply, 2)["vim"]["mode"].clone();
+    let width = |o: &Otto| rect(&caret_shows(o, "at rest")["viewers"]["2"]["caret_rect"])[2];
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!((mode(&state), view(&state, 2)["cursor"].clone()), (json!("normal"), json!(0)));
+    assert!(width(&otto) > 4., "Normal: a block");
+    // A client's `j` is refused; the user's moves a line, `w` a word.
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "j"}).to_string())["ok"], false);
+    assert_eq!(view(&otto.call(json!({"cmd": "state"})), 2)["cursor"], 0);
+    assert_eq!(view(&otto.user_key("j w"), 2)["cursor"], 12, "`section_0000`'s start");
+    // `G`, `1500G`, `gg`: each lands in sight.
+    otto.user_key("G");
+    caret_shows(&otto, "G");
+    let reply = otto.user_key("1 5 0 0 G");
+    caret_shows(&otto, "1500G");
+    assert_eq!(
+        view(&reply, 2)["cursor"],
+        numbered(3000, true).find("fn section_1400() { let made_up = 1499;").unwrap()
+    );
+    otto.user_key("g g");
+    caret_shows(&otto, "gg");
+    // `A` types at the line's end behind a bar; Esc, a block again on its last character.
+    let reply = otto.user_key("A");
+    assert_eq!(mode(&reply), "insert");
+    assert!(width(&otto) < 3., "Insert: a bar");
+    otto.user_key("x");
+    let reply = otto.user_key("escape");
+    assert_eq!((mode(&reply), view(&reply, 2)["dirty"].clone()), (json!("normal"), json!(true)));
+    assert_eq!(view(&reply, 2)["cursor"], 8, "on the `x` typed");
+    // `v` then `e`: both ends' characters in the selection; ⌘C copies them.
+    let reply = otto.user_key("0 v e");
+    assert_eq!(mode(&reply), "visual");
+    assert_eq!(otto.user_key("cmd-c")["copied"], "//");
+    assert_eq!(mode(&otto.user_key("escape")), "normal");
+    // `/` typed, then ↵: the next match.
+    assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
+    let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
+    let reply = otto.user_key("enter");
+    assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
+    caret_shows(&otto, "a search's match");
 }
 
 /// The caret at a long line's end, then its pane narrowed by a split (`editor`): the view follows
