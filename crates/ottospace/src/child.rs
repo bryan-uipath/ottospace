@@ -19,10 +19,30 @@ pub fn run(command: Command, timeout: Duration, most: u64) -> Result<Said, Strin
 }
 
 /// `run`, killed as soon as `stop` says so (looked at while it waits).
-pub fn run_until(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+pub fn run_until(command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+    run_fed(command, None, timeout, most, stop)
+}
+
+/// `run` with `input` on its stdin: what must not be in an argv, which others may list.
+pub fn run_with(command: Command, input: String, timeout: Duration, most: u64) -> Result<Said, String> {
+    run_fed(command, Some(input), timeout, most, &|| false)
+}
+
+fn run_fed(
+    mut command: Command,
+    input: Option<String>,
+    timeout: Duration,
+    most: u64,
+    stop: &dyn Fn() -> bool,
+) -> Result<Said, String> {
     let name = command.get_program().to_string_lossy().rsplit('/').next().unwrap_or("program").to_string();
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|err| format!("{name}: {err}"))?;
+    // Its stdin ends with the input: written on a thread, as a full pipe would hold this up.
+    if let Some((mut stdin, input)) = child.stdin.take().zip(input) {
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, input.as_bytes()));
+    }
     // Read on threads: a full pipe would hold the program up while this waits.
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();

@@ -114,6 +114,7 @@ task_evidence {"kind":"snippet","summary":"the 429 path","text":"if status == 42
 task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
+comment_reply {"comment":12,"text":"Renamed; the test covers it."}
 ```
 
 - `task_brief`: `ask` is the user's own words (`title_generated` true: nobody typed the title). Each of
@@ -130,6 +131,8 @@ agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
   pair. With no arguments it lists yours: `stale` means the code changed since, so verify again.
   Attach before ending a turn that changed what the user sees, or with a question.
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
+- `comment_reply` answers a review comment the user sent you (`[comment 12]` in the message), in its
+  thread beside the code: what you did, or your question. Only the user closes one.
 - `agent_memory`: `key` up to 40 of `a-z 0-9 - _`, `note` one line of up to 500 characters.
 
 ### Other tasks, sessions, the user's day
@@ -179,6 +182,7 @@ web_click {"pane":4,"ref":12}
 web_type {"pane":4,"ref":13,"text":"made-up words"}
 web_key {"pane":4,"key":"enter"}
 web_scroll {"pane":4,"dy":600}
+web_steps {"pane":4,"steps":[{"do":"click","target":{"role":"button","name":"Run"}},{"do":"wait","target":{"role":"dialog"}}]}
 web_wait {"pane":4,"query":"Saved"}
 web_wait {"pane":4,"root":12,"gone":true,"timeout_ms":30000}
 web_wait {"pane":4,"quiet":true,"requests":"/api/"}
@@ -200,11 +204,14 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`
   says why. Ask the user to open it, or to widen the reach.
+- `web_steps` when you know the next steps: up to 20 in one call (`click`, `type`, `key`, `wait`, `read`,
+  `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
+  stops at the first that fails and says which and why: go on from there, never from the start.
 - `web_wait` instead of sleeping: until a node shows, is `gone`, or the page's requests go `quiet`
   (`requests`: only those whose address has it).
 - `web_console`: errors and warnings since the page loaded. `web_network`: the requests made while your
   task held the page; `web_go` loads it again if you missed the first load. Never headers or a
-  response's body. These, `web_open`, `web_wait` and `web_eval` need the `web_devtools` flag.
+  response's body. These, `web_open`, `web_steps`, `web_wait` and `web_eval` need the `web_devtools` flag.
 - `web_eval` (Develop: See and act, and the profile's `devtools` for that address) runs script once, at
   most 5 s, its result as JSON. An error may come after it ran: check the page before running again
   one that sends or changes something.

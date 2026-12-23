@@ -946,9 +946,9 @@ impl Pasted {
     }
 }
 
-/// Pasted images or drafts read back from a file: each one that is not as ottospace writes it (an
+/// Pasted images, drafts or comments read back from a file: each one that is not as ottospace writes it (an
 /// image's name, the state's copy of a draft) is left out, never the task or the message it is in.
-fn valid_each<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn valid_each<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned,

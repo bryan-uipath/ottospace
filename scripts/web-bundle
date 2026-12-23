@@ -35,7 +35,17 @@ if [ -z "${CEF_PATH:-}" ]; then
 fi
 got="$(cef_version "$CEF_PATH")"
 [ "$got" = "$want" ] || { echo "web-bundle: CEF_PATH $CEF_PATH is CEF ${got:-unknown}, not $want" >&2; exit 1; }
-export CEF_PATH
+# Cargo builds against one path, `target/cef` (.cargo/config.toml), whoever runs it: with another
+# CEF_PATH, a test build after this one would build CEF's wrapper again.
+cef="$(cd "$CEF_PATH" && pwd -P)"
+unset CEF_PATH
+mkdir -p target
+# Made again only when it changes: a new link's date alone would build CEF again. A folder there is a
+# CEF that cargo downloaded, run before this script.
+if [ "$cef" != "$(pwd -P)/target/cef" ] && [ "$(readlink target/cef)" != "$cef" ]; then
+  rm -rf target/cef
+  ln -s "$cef" target/cef
+fi
 
 profile=debug
 [ "${1:-}" = --release ] && profile=release
@@ -52,7 +62,18 @@ version="${version##*[#@]}"
 # Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
 target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
 app="$target/web/ottospace.app"
-rm -rf "$app"
+# A dev bundle newer than all it is made of stays: a test run in this checkout may be using it.
+stamp="$target/web/dev-of" made=1
+[ "$profile $cef" = "debug $(cat "$stamp" 2>/dev/null)" ] || made=0
+for from in "$target/debug/ottospace" "$target/debug/ottospace-web-helper" scripts/web-bundle scripts/bundle.sh \
+  Cargo.toml crates/ottospace/assets/ottospace.icns; do
+  [ $made = 1 ] && [ "$stamp" -nt "$from" ] || made=0
+done
+if [ $made = 1 ]; then
+  echo "$app"
+  exit
+fi
+rm -rf "$app" "$stamp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 
 # The main app's keys, as scripts/bundle.sh's: its icon, and the usage strings macOS needs before
@@ -91,7 +112,7 @@ if [ $profile = release ]; then
   cp "$target/x86_64-unknown-linux-musl/release/ottospace-worker" "$app/Contents/Resources/ottospace-worker-x86_64-linux"
 fi
 plist ottospace 0 >"$app/Contents/Info.plist"
-cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
+cp -R "$cef/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
 for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   helper="$app/Contents/Frameworks/ottospace Helper$kind.app"
   mkdir -p "$helper/Contents/MacOS"
@@ -103,4 +124,5 @@ done
 codesign --force --sign - "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+[ $profile = release ] || echo "$cef" >"$stamp"
 echo "$app"

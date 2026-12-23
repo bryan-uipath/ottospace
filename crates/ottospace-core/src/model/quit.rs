@@ -26,7 +26,7 @@ pub enum Kind {
     Editor,
     /// A workspace's review comments (`diff_comments`), not sent.
     Comments,
-    /// A file viewer's unsaved changes (`editor`).
+    /// A file viewer's unsaved changes.
     File,
 }
 
@@ -89,6 +89,7 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
+            && self.review.is_none()
     }
 }
 
@@ -181,15 +182,8 @@ impl Model {
                 row(Kind::Capture, place, None);
             }
         }
-        // A workspace's comments: one row, by its name.
-        let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
-        // The user's own too: nothing else keeps them.
-        let unsent = |c: &&super::diff_comments::DiffComment| c.waits() || c.to == super::threads::Audience::Me;
-        for comment in self.diff_comments.iter().filter(unsent) {
-            if !spaces.contains(&&comment.space) {
-                spaces.push(&comment.space);
-            }
-        }
+        // A workspace's comments the layout's file does not keep: one row, by its name.
+        let spaces = self.comments_lost();
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.row_named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),

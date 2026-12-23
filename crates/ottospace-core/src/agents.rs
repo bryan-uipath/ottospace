@@ -652,6 +652,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
                 // Its own memory, saved as it goes: never a prompt.
                 format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
+                // An answer to the user's own comment, in its thread: never a prompt.
+                format!(r#"{}="approve""#, key("tools.comment_reply.approval_mode")),
                 // Its row's Send is the user's word on it: not asked twice.
                 format!(r#"{}="approve""#, key("tools.session_send.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
@@ -919,8 +921,8 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
-/// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 30] = [
+/// `comment_reply` (an answer in the user's own comment) and `task_rename` (a task's name, as the user asked).
+pub const MCP_TOOLS: [&str; 31] = [
     "workspace",
     "windows",
     "displays",
@@ -929,6 +931,7 @@ pub const MCP_TOOLS: [&str; 30] = [
     "task_rename",
     "task_handoff",
     "agent_memory",
+    "comment_reply",
     "task_evidence",
     "app_read",
     "app_look",
@@ -955,7 +958,7 @@ pub const MCP_TOOLS: [&str; 30] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 15] = [
+pub const MCP_ACTS: [&str; 16] = [
     "city_focus",
     "app_press",
     "app_set",
@@ -964,6 +967,7 @@ pub const MCP_ACTS: [&str; 15] = [
     "web_key",
     "web_scroll",
     "web_go",
+    "web_steps",
     "web_open",
     "web_network",
     "web_eval",
@@ -1466,6 +1470,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.session_send.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,

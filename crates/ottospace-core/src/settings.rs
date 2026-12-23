@@ -90,8 +90,9 @@ pub struct Settings {
     /// Terminal font, font_size in points (6 to 72) and cell_width (round_up or round_down).
     #[serde(default)]
     pub terminal: Terminal,
-    /// The file editor's keys (`editor` flag): `{ "vim": true }` opens a file in vim's Normal mode
+    /// The file editor's keys: `{ "vim": true }` opens a file in vim's Normal mode
     /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
+    /// `"relative_numbers": true`: lines numbered from the caret's. Default: off.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -357,7 +358,7 @@ pub struct Developer {
     /// Sync the main window to display refresh. Disabling this can cause tearing.
     #[serde(default)]
     pub display_sync: Option<bool>,
-    /// The editor's motion (`editor`, `glide::Springs`): the caret's and view's stiffness, and the
+    /// The editor's motion (`glide::Springs`): the caret's and view's stiffness, and the
     /// trail's (radians a second, 5 to 200), their damping (0.3 to 1, 1 no bounce), the trail's
     /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies from the next move.
     #[serde(default)]
@@ -474,12 +475,15 @@ fn not_a_model(id: &str) -> String {
     format!("{id} is not a model name: letters, digits, `.`, `-` and `_`, at most {}", crate::agents::MAX_MODEL)
 }
 
-/// `editor`: the file editor's keys.
+/// `editor`: the file editor's keys and line numbers.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Editor {
     #[serde(default)]
     pub vim: bool,
+    /// Lines numbered from the caret's, which keeps its own number.
+    #[serde(default)]
+    pub relative_numbers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -2171,7 +2175,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

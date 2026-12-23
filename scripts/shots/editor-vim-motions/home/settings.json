@@ -1,4 +1,5 @@
 {
-  "features": { "editor": true },
-  "editor": { "vim": true }
+  "editor": {
+    "vim": true
+  }
 }
