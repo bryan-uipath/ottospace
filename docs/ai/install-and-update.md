@@ -11,7 +11,7 @@ release yet.
 | What is installed | `ottospace.app` (web panes: Chromium inside) in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. Since osi 9 the only build (#1062) |
 | Where `main` builds come from | A rolling prerelease, tag `main-latest`, replaced on every push to `main` that changes more than docs |
 | Where pull request builds come from | Workflow artifacts of `build-web.yml`, fetched with `gh` |
-| Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` (lite and web) |
+| Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` |
 | Default channel of the one-liner | `main`, until there is a tagged release |
 | State | `~/.ottospace/install/` |
 | Auto-update | None. `osi update` on demand, `osi update --check` to ask |
@@ -20,7 +20,7 @@ release yet.
 
 ottospace needs Accessibility and Screen Recording. macOS (TCC) grants them to a code identity.
 
-- **`.app`, ad hoc signed** (what `scripts/bundle.sh` makes): the identity is the hash of the
+- **`.app`, ad hoc signed** (what `scripts/web-bundle` makes): the identity is the hash of the
   code, so every build is a new program to macOS. After an update the old grant does not apply,
   and the stale entry often has to be removed in System Settings before the new one works.
   Installing `main` several times a day would mean granting both permissions several times a day.
@@ -60,21 +60,24 @@ credentials become CI secrets. Those must reach only the jobs that publish (`pub
 
 ## Where builds come from
 
-`scripts/package.sh` makes the same four files for every channel:
+`scripts/package.sh` makes the same files for every channel (`build.yml` made the lite build's until #1062):
 
 | File | What |
 |---|---|
-| `ottospace-aarch64-apple-darwin.tar.gz` | The binary, and `osi` |
-| `ottospace-aarch64-apple-darwin.app.zip` | `ottospace.app` |
-| `BUILD` | `version=`, `commit=`, `date=` (the commit's date, UTC) |
-| `SHA256SUMS` | Checksums of the three files above |
+| `ottospace-aarch64-apple-darwin-web.app.zip` | `ottospace.app`, Chromium inside |
+| `ottospace-aarch64-apple-darwin-web.dmg` | The same app, for a browser download |
+| `osi` | The installer an install updates itself with |
+| `BUILD-web` (an artifact's: `BUILD`) | `version=`, `commit=`, `date=` (the commit's date, UTC) |
+| `SHA256SUMS-web` (an artifact's: `SHA256SUMS`) | Checksums of the files above |
+
+The `-web` in the names stays: every osi since 5 asks for them.
 
 The names carry no version, so one URL pattern serves every channel, and
 `releases/latest/download/<name>` works for `stable` without a call to the API.
 
 ### main: a rolling prerelease
 
-`build.yml`, on a push to `main`: `build` makes the files, `publish-main` uploads them to the
+`build-web.yml`, on a push to `main`: `web` makes the files, `publish-main` uploads them to the
 release `main-latest`, creating it the first time. Release assets download with plain `curl`.
 
 - It is a prerelease, so it is never "latest": `osi install stable` does not see it.
@@ -94,8 +97,8 @@ release `main-latest`, creating it the first time. Release assets download with 
 
 ### Pull requests: workflow artifacts
 
-`build-web.yml`, on `pull_request`: the app's files as one artifact, `ottospace-aarch64-apple-darwin-web`,
-kept 5 days. `osi install pr <n>` asks `gh` for the pull request, finds the
+`build-web.yml`, on `pull_request`: the same files as one artifact, `ottospace-aarch64-apple-darwin-web`
+(the DMG in one of its own), kept 5 days. `osi install pr <n>` asks `gh` for the pull request, finds the
 `build-web.yml` run for its head commit, and downloads the artifact. A run that is queued or running
 is waited for (state, jobs and time on one line; `--no-wait` stops instead, an hour is the limit);
 a failed one is named with its link.
@@ -303,7 +306,6 @@ so one commit always gives one line.
 
 These cannot be checked until the workflows have run on GitHub:
 
-- `build.yml` at all, and `scripts/package.sh` end to end: no release build was made locally.
 - The checkout of a pull request's head commit, for a fork in particular. No fork pull request exists.
 - `publish-main`: it first runs after this is merged. Creating the release, moving the tag with
   the workflow token, replacing assets.
@@ -327,7 +329,7 @@ Not tested here, and stated from how macOS is known to behave:
 5. Add build provenance (`actions/attest-build-provenance`, checked with `gh attestation verify`)?
    It would tie a download to the workflow run that made it, at the price of needing `gh` for
    every install.
-6. Is 14 days right for pull request artifacts?
+6. Is 5 days right for pull request artifacts?
 7. `cargo install` puts another `ottospace` in `~/.cargo/bin`, which may come first on `PATH`.
    Should osi warn when `command -v ottospace` is not the one it installed?
 8. Build the restart notice in the app?

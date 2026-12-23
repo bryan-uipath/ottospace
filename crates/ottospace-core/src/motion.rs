@@ -32,6 +32,8 @@ pub enum Anim {
     DrawerSlide,
     /// The drawer pulled out wider, or back.
     DrawerWidth,
+    /// The side rail on another display, out from its edge or back.
+    SideRail,
     /// Zoom-out, both ways.
     Zoom,
     /// Done's ✓ and confetti.

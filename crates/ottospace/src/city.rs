@@ -4,6 +4,7 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod controls;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +30,7 @@ use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
-use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, Who};
+use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
 use ottospace_core::settings::expand_home;
@@ -312,7 +313,7 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
         let one = places.next()?.id.clone();
         places.next().is_none().then_some(one)
     });
-    at.or_else(|| near.iter().find_map(|path| plan.places.iter().find(|place| place.id == *path)).map(|p| p.id.clone()))
+    at.or_else(|| near.iter().find(|path| plan.index(path).is_some()).cloned())
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
@@ -1487,7 +1488,7 @@ fn make(
     // The agents' places, by the box drawn for each (a closed one stands for its files): their
     // beams and glowing roofs, standing (none while the city rises).
     let block = |id: &str| {
-        let place = plan.places.iter().position(|place| place.id == id)?;
+        let place = plan.index(id)?;
         let mut i = scene.blocks.iter().position(|block| block.place == Some(place))?;
         while !scene.is_shown(i) {
             i = tree.parent(i)?;
@@ -2413,73 +2414,9 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
-        let follow = self.model.dedicated_city(at).then(|| {
-            let label = if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-follow-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).left(px(8.)).child(
-                button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Follow, window, cx);
-                    }),
-                ),
-            )
-        });
-        let tour = follow.as_ref().map(|_| {
-            let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-tour-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div()
-                .absolute()
-                .top(px(8.))
-                .left(px(8.))
-                .flex()
-                .flex_col()
-                .items_start()
-                .child(button.child(self.controls.mark(format!("city:tour:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Tour, window, cx);
-                    }),
-                ))
-                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, (path, _))| {
-                    let first = trail.unwrap_or_default().iter().position(|(id, _)| id == path).unwrap_or(n);
-                    let name = path.rsplit('/').next().unwrap_or_default();
-                    div()
-                        .bg(rgb(0x111115))
-                        .px_1()
-                        .text_xs()
-                        .text_color(rgb(theme::identity(Some(first as u8))))
-                        .child(format!("{}  {}", n + 1, name))
-                }))
-        });
-        let reset = moved.then(|| {
-            let button = crate::ui::button(
-                SharedString::from(format!("city-reset-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label("Reset view".into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).right(px(8.)).child(
-                button.child(self.controls.mark(format!("city:reset:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let from = this.eased_view(at, this.model.city_view(at));
-                        this.city_ease_from(at, from);
-                        this.city_step(at, CameraStep::Reset, window, cx);
-                    }),
-                ),
-            )
-        });
+        let own = self.model.dedicated_city(at);
+        let tools = (own || moved).then(|| self.city_tools(at, &id, own, moved, cx));
+        let tour = if own { self.city_tour(at, &id, trail, cx) } else { None };
         div()
             .id(SharedString::from(format!("city-{floor:?}")))
             .size_full()
@@ -2496,8 +2433,7 @@ impl Workspace {
             )
             .child(backdrop)
             .children(tour)
-            .children(follow)
-            .children(reset)
+            .children(tools)
             .children(self.roof_controls(floor, at, cx))
             .into_any_element()
     }
@@ -2653,8 +2589,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let at = At::Pane(pane);
-        if !self.model.can_visit(at, caller) {
-            return Err("a visible city with Allow local tour is required");
+        if !self.model.may_guide(at, caller) {
+            return Err("a visible city pane is required");
         }
         let drawn = self.city_drawn.borrow();
         let made = drawn
@@ -2663,7 +2599,7 @@ impl Workspace {
             .and_then(|p| drawn.city_picture(p))
             .filter(|m| m.key.rise == 1000 && Some(m.key.dir.as_str()) == self.model.empty_folder(at))
             .ok_or("city is loading")?;
-        if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
+        if path.len() > TOUR_PATH || trail.len() > TOUR_TRAIL || trail.lines().count() > TOUR_STOPS {
             return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
         }
         let was = self.model.city_view(at);
@@ -2690,6 +2626,20 @@ impl Workspace {
         }
         drop(drawn);
         let from = self.eased_view(at, was);
+        // Not the agents' to guide yet: an offer on the city, which plays this once the user says Show.
+        if !self.model.can_visit(at, caller) {
+            let step = CameraStep::Ask { caller, path: path.into(), trail: trail.into() };
+            self.dispatch(Action::CityCamera { at, step }, Origin::Socket, window, cx);
+            cx.notify();
+            // Asked after: the dispatch tells the model the time, by which a "not now" ends.
+            return Err(match self.model.tour_asked(at) {
+                Some(asked) if (asked.caller, &*asked.path, &*asked.trail) == (caller, path, trail) => {
+                    "offered on the city: it plays when the user chooses Show. Do not ask again until they have"
+                }
+                Some(_) => "another offer waits on this city for the user's answer",
+                None => "the user said not now: stop",
+            });
+        }
         let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
         if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
             return Err(reason);
@@ -2713,15 +2663,17 @@ impl Workspace {
         if made.key.dir != root || made.key.rise != 1000 {
             return;
         }
-        // Only resolve the folder again when the directory, plan or pane size changed.
+        // Only resolve the folder again when the terminal, directory, plan or pane size changed.
         let mut hash = DefaultHasher::new();
-        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        (terminal, &cwd, made.key.plan, made.key.size).hash(&mut hash);
         let stamp = hash.finish();
         if last == Some(stamp) {
             return;
         }
         let was = self.model.city_view(at);
-        let view = made.scene.folder_view(&made.plan, folder, was);
+        // A folder the plan has not (ignored, or empty) frames the nearest one above that it has.
+        let above = Path::new(folder).ancestors().filter_map(Path::to_str);
+        let view = above.into_iter().find_map(|folder| made.scene.folder_view(&made.plan, folder, was));
         drop(drawn);
         let from = self.eased_view(at, was);
         self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
@@ -2732,10 +2684,9 @@ impl Workspace {
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
-        if matches!(
-            step,
-            CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
-        ) && self.city_easing(at)
+        // Not at a press (`Grab`): one that moves nothing leaves the ease, and a follow, as they are.
+        if matches!(step, CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. })
+            && self.city_easing(at)
         {
             let view = self.eased_view(at, self.model.city_view(at));
             *self.city_ease.borrow_mut() = None;
@@ -4011,7 +3962,7 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.places.iter().position(|place| place.id == id)?;
+    let at = made.plan.index(id)?;
     made.scene.blocks.iter().position(|block| block.place == Some(at))
 }
 

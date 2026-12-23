@@ -73,7 +73,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          { cargo clippy --workspace --features ottospace/web --all-targets --locked -- -D unused &&
+          { cargo clippy --workspace --all-targets --locked -- -D unused &&
             cargo clippy -p ottospace-mac --all-targets --locked -- -D unused -D unreachable_pub; } 2>&1 |
             tee "$RUNNER_TEMP/logs/clippy.log"
       # Every crate, the pure ones too: macOS paths and its case-insensitive file system. The
@@ -83,7 +83,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo test --workspace --features ottospace/web --exclude ottospace-worker-core --exclude ottospace-worker --locked 2>&1 |
+          cargo test --workspace --exclude ottospace-worker-core --exclude ottospace-worker --locked 2>&1 |
             tee "$RUNNER_TEMP/logs/unit.log"
       # The remote worker: worker-core, its unit tests, and its loopback tests against a small main
       # (pairing, a job with the fake CLI, reconnect, revocation, every descendant ended). macOS
@@ -105,7 +105,7 @@ jobs:
           SUBSET: ${{ inputs.subset }}
         run: |
           set -o pipefail
-          full() { cargo nextest run -p ottospace --features web --test e2e --run-ignored only --profile e2e --locked; }
+          full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked; }
           if [ "$SUBSET" = true ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).

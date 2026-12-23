@@ -854,7 +854,7 @@ impl Workspace {
     }
 
     /// The native box: its body lifted off what is under it.
-    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(crate) fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         ui::lifted(div())
             .id("new-task-centred")
             .relative()

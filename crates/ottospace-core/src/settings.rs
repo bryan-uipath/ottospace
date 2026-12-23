@@ -93,6 +93,7 @@ pub struct Settings {
     /// The file editor's keys: `{ "vim": true }` opens a file in vim's Normal mode
     /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
     /// `"relative_numbers": true`: lines numbered from the caret's. Default: off.
+    /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -484,6 +485,9 @@ pub struct Editor {
     /// Lines numbered from the caret's, which keeps its own number.
     #[serde(default)]
     pub relative_numbers: bool,
+    /// Diffs start without changes of white space only; `gw` in one turns it.
+    #[serde(default)]
+    pub ignore_whitespace: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -2175,7 +2179,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

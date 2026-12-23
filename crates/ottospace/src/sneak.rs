@@ -727,6 +727,10 @@ impl Workspace {
                 }
                 None
             }
+            ("chromium-relaunch", _) => {
+                self.relaunch(window, cx);
+                None
+            }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
