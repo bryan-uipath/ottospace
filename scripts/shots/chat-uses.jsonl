@@ -1,0 +1,13 @@
+{"env":{"FAKE_SAY_PASS":"1"}}
+# A task's uses of app panes in the native drawer: one row a pane, the robot and what it did.
+# A test run hosts no window: the uses are recorded, what they read is empty.
+{"cmd":"task_new","line":"plan the launch"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"app_fixture","name":"Calendar","user":true}
+{"ask":{"cmd":"app_read","pane":2,"pass":"{PASS}"}}
+{"ask":{"cmd":"app_look","pane":2,"pass":"{PASS}"}}
+{"settle":1000}
+{"shot":"uses"}

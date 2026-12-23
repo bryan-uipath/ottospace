@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Host, HostId, Step};
+use ottospace_core::hosts::{Ask, Host, HostId, Step};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -997,6 +997,8 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, signed) => Action::HostSigned { host, ask, signed },
+                hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
                     let now = self.model.workers_reach.providers.get(&host.provider);
@@ -1064,6 +1066,17 @@ impl Workspace {
                 self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
             }
         }
+    }
+
+    /// `Effect::HostSignIn`: the worker's `login claude` there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1244,16 +1257,23 @@ impl Workspace {
         let h = &self.model.hosts;
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker })
+            let signed = h.signed.get(&a.id).and_then(|s| s.yes);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();
             let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
-            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "why": of.why })
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": h.making.contains(key),
+                    "unmade": h.unmade.get(key), "why": of.why })
         };
         serde_json::json!({
             "providers": providers.iter().map(provider).collect::<Vec<_>>(),
-            "asked": h.asked,
+            "asked": h.asked.as_ref().map(|ask| match ask {
+                Ask::Connect(_) => "connect",
+                Ask::Create(_) => "create",
+                Ask::Delete(_) => "delete",
+            }),
+            "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })

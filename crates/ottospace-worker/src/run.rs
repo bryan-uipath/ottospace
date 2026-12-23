@@ -1462,6 +1462,14 @@ pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }
 }
 
+/// `signed-in claude`: whether a job started now finds a sign-in, as a job looks for it.
+pub(crate) fn signed_in(home: &Home, name: &str) -> Result<(), String> {
+    let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    let yes = signin::ready(home, r, home::now())?;
+    println!("signed-in:{}", if yes { "yes" } else { "no" });
+    Ok(())
+}
+
 /// A runner the worker can confine (`RunnerSpec::confined`): others are refused.
 pub(crate) fn runner(name: &str) -> Option<RunnerId> {
     RunnerId::ALL.into_iter().find(|r| r.spec().terminal.program == name && r.spec().confined.is_some())

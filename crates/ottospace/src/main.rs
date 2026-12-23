@@ -36,6 +36,7 @@ use ottospace_core::edit::{self, Edit};
 use ottospace_core::features::Feature;
 use ottospace_core::fill;
 use ottospace_core::hosted::{self as hosting, Click};
+use ottospace_core::hosts::Ask;
 use ottospace_core::key_use::{Binding, Line};
 use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
@@ -148,6 +149,7 @@ mod mcp;
 mod menus;
 mod model_files;
 mod models_read;
+mod motion;
 mod new_task;
 mod notices;
 mod overlays;
@@ -1532,12 +1534,10 @@ struct Workspace {
     city_drag: Option<city::CityDrag>,
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
-    /// A city's camera easing to the model's: its place, the view it eases from, since when, over how long.
-    city_ease: Cell<
-        Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant, std::time::Duration)>,
-    >,
+    /// A city's camera easing to the model's.
+    city_ease: RefCell<Option<city::Ease>>,
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
-    city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
+    city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
@@ -2451,7 +2451,7 @@ impl Workspace {
             city_painter: city::Painter::new(),
             city_drag: None,
             middle_held: false,
-            city_ease: Cell::new(None),
+            city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
@@ -2933,7 +2933,7 @@ impl Workspace {
                 // Starts at its first picture (`render_city`); under Reduce Motion it is in place at once.
                 Effect::CityGlide(pane) => {
                     if !dial::calm() {
-                        self.city_glide.borrow_mut().push((*pane, std::time::Instant::now()));
+                        self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
@@ -2961,6 +2961,11 @@ impl Workspace {
                         let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
                             let file = config::settings_file().map_err(std::io::Error::other);
                             file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
+                        } else if let Some(host) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostSignIn { pane, host } if pane == id => Some(host),
+                            _ => None,
+                        }) {
+                            self.sign_in_terminal(host, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
@@ -3165,6 +3170,10 @@ impl Workspace {
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
                 Effect::HostsRead { provider, by } => self.workers.hosts.list(provider.clone(), by.clone()),
+                Effect::HostCreate { provider, by } => {
+                    self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
+                }
+                Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
@@ -3310,7 +3319,15 @@ impl Workspace {
                     }
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
-                Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
+                Effect::HostSignCheck { host, ask } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.signed(host.clone(), *ask, provider.clone());
+                    }
+                }
+                Effect::History { .. }
+                | Effect::HostSignIn { .. }
+                | Effect::EditSettings { .. }
+                | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
                 // A built-in's file as it runs now: never over one already there.
@@ -12560,6 +12577,7 @@ impl Render for Workspace {
         let start = Instant::now();
         self.sidebar_build.set((None, 0));
         self.renders += 1;
+        self.city_glide_waits();
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
             let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;

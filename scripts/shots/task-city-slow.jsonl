@@ -1,0 +1,17 @@
+# A new task whose worktree takes 6 s to make (a slow hook): its city still glides into its pane.
+{"env":{"OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"write":"home/settings.json","text":"{\"conversation_view\": \"native\", \"restore_layout\": false}","first":true}
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"s l o w space t a s k space > a p p space","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":4500}
+{"record":"start"}
+{"until":"city.first_ms","timeout_ms":20000}
+{"sleep_ms":2000}
+{"record":"stop"}
+{"print":"counts.city_glides"}
+{"print":"spaces.0.worktree"}
+{"shot":"in"}
