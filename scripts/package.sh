@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Builds what a release or a CI build publishes, into <out dir> (default: dist):
-#   ottospace-<target>.tar.gz   the bare `ottospace` binary, and `osi` (an install updates osi with it)
-#   ottospace-<target>.app.zip  ottospace.app
-#   BUILD                       version, commit and commit date, one key=value per line
-#   SHA256SUMS                  checksums of the three files above
-# `--web` instead: ottospace-<target>-web.app.zip (`scripts/web-bundle --release`: web panes,
-# Chromium inside), the same app in ottospace-<target>-web.dmg (`scripts/dmg/build`), `osi`, BUILD
-# and SHA256SUMS.
+#   ottospace-<target>-web.app.zip  ottospace.app, Chromium inside (`scripts/web-bundle --release`)
+#   ottospace-<target>-web.dmg      the same app, for a browser download (`scripts/dmg/build`)
+#   osi                             an install updates osi with it
+#   BUILD                           version, commit and commit date, one key=value per line
+#   SHA256SUMS                      checksums of the four files above
 # `--app <ottospace.app>`: packs that app (`scripts/ci-sign`'s, signed) instead of bundling one; the
 # binary must be built already.
 # `scripts/osi` reads these names: change them in both places.
@@ -15,10 +13,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-web=0 out=dist app=""
+out=dist app=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --web) web=1 ;;
     --app) app="${2:?package: --app needs a path}"; shift ;;
     -*) echo "package: unknown option $1" >&2; exit 1 ;;
     *) out="$1" ;;
@@ -36,9 +33,7 @@ date="${OTTOSPACE_BUILD_DATE:-$(TZ=UTC git show -s --format=%cd --date=format-lo
 export OTTOSPACE_COMMIT="${commit:0:12}"
 export OTTOSPACE_BUILD_DATE="$date"
 
-if [ -n "$app" ]; then :
-elif [ $web = 1 ]; then app="$(scripts/web-bundle --release | tail -n 1)"
-else scripts/bundle.sh; fi
+[ -n "$app" ] || app="$(scripts/web-bundle --release | tail -n 1)"
 
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
@@ -53,22 +48,16 @@ case "$line" in
 esac
 
 mkdir -p "$out"
-name="ottospace-$target_triple"
-# One kind of package to a folder: the other kind's files would sit there unchecked.
-rm -f "$out/$name.tar.gz" "$out/$name.app.zip" "$out/$name-web.app.zip" "$out/$name-web.dmg" "$out/osi"
+name="ottospace-$target_triple-web"
+files=("$name.app.zip" "$name.dmg" osi)
 # ditto keeps the bundle layout and its signature intact.
-if [ $web = 1 ]; then
-  files=("$name-web.app.zip" "$name-web.dmg" osi)
-  ditto -c -k --keepParent "$app" "$out/$name-web.app.zip"
-  # For a browser download: drag to Applications. osi installs from the zip.
-  scripts/dmg/build "$app" "$out/$name-web.dmg"
-  # The zip has no room for osi: beside it, for an install to update osi with.
-  cp "$root/scripts/osi" "$out/osi"
-else
-  files=("$name.tar.gz" "$name.app.zip")
-  tar -czf "$out/$name.tar.gz" -C "$target/release" ottospace -C "$root/scripts" osi
-  ditto -c -k --keepParent "${app:-$target/release/bundle/ottospace.app}" "$out/$name.app.zip"
-fi
+rm -f "$out/$name.app.zip"
+ditto -c -k --keepParent "$app" "$out/$name.app.zip"
+# For a browser download: drag to Applications. osi installs from the zip.
+rm -f "$out/$name.dmg"
+scripts/dmg/build "$app" "$out/$name.dmg"
+# The zip has no room for osi: beside it, for an install to update osi with.
+cp "$root/scripts/osi" "$out/osi"
 printf 'version=%s\ncommit=%s\ndate=%s\ntarget=%s\n' "$version" "$commit" "$date" "$target_triple" > "$out/BUILD"
 (cd "$out" && shasum -a 256 "${files[@]}" BUILD > SHA256SUMS)
 

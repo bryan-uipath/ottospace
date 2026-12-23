@@ -38,26 +38,19 @@ and uses the permissions of the terminal you run it from.
 ## Build the app
 
 ```sh
-scripts/bundle.sh
-open target/release/bundle/ottospace.app
+brew install cmake ninja
+scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
+open target/web/ottospace.app
 ```
 
-This builds a release binary and wraps it as `ottospace.app` with the icon, so it has a Dock icon
-and its own identity.
+This wraps a dev build (`--release`: a release one) as `ottospace.app` with the icon and Chromium,
+so it has a Dock icon and its own identity.
 
 - Permissions attach to the app, not the terminal: macOS asks for Accessibility and Screen
   Recording for ottospace itself.
 - The signature is ad hoc, so each rebuild is a new identity to macOS and you may have to grant
   both again. A stable identity needs a signing certificate, which the script does not set up.
 - Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
-
-### With web panes
-
-```sh
-brew install cmake ninja
-scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
-open target/web/ottospace.app
-```
 
 `CEF_PATH` names another folder of CEF 158's binaries (an Intel Mac needs one: the download is
 Apple silicon's); one whose `include/cef_version.h` names no or another version is refused. Quit an
@@ -67,7 +60,7 @@ A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
 cannot load them, so `cargo run` has no browser. Chromium starts with the app
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
-`build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
+`build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
 `osi install main` installs it (`docs/install.md`).
@@ -335,9 +328,9 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
   tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
   opened (never one a person opened); a run by hand writes its body to the summary only.
-- `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
-  `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`
-  prerelease. `osi install pr <n>` adds the label.
+- `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests with the label
+  `pr-build-web`: packages a build. On `main` it also tests the installer and publishes the
+  `main-latest` prerelease. `osi install pr <n>` adds the label.
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
 - `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
@@ -420,14 +413,17 @@ Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's addres
 1. Bump `version` in the workspace `Cargo.toml` and merge it to `main`.
 2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
 
-The release workflow runs `scripts/package.sh` and attaches four files to a GitHub Release:
-`ottospace-aarch64-apple-darwin.tar.gz` (the command), `ottospace-aarch64-apple-darwin.app.zip`
-(the app), `BUILD` (version, commit, date) and `SHA256SUMS`. It fails if the tag does not match
-the crate version. `osi install stable` then installs it.
+The release workflow runs `scripts/package.sh` and attaches five files to a GitHub Release:
+`ottospace-aarch64-apple-darwin-web.app.zip` (the app), the same app in
+`ottospace-aarch64-apple-darwin-web.dmg`, `osi`, `BUILD-web` (version, commit, date) and
+`SHA256SUMS-web`. It fails if the tag does not match the crate version. `osi install stable` then
+installs it.
 
-Every push to `main` that changes more than docs publishes the same four files to the `main-latest` prerelease, whose tag
-moves to the new commit (`git fetch --tags` then reports a clobbered tag: use `--force`). Every
-pull request gets them as a workflow artifact, kept 14 days.
+Every push to `main` that changes more than docs publishes the same files to the `main-latest`
+prerelease, whose tag moves to the new commit (`git fetch --tags` then reports a clobbered tag: use
+`--force`). A pull request with the label `pr-build-web` gets them as a workflow artifact, kept 5 days.
+`main-latest`'s `.tar.gz`, `.app.zip` without `-web`, `BUILD` and `SHA256SUMS` are the last lite build:
+osi 8 and older update from them. Never delete them.
 
 ## The site
 
