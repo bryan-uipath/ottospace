@@ -21,13 +21,17 @@
   #prog { display:flex; gap:3px; padding:0 12px 8px; background:var(--raised); border-bottom:1px solid var(--border); }
   #prog i { height:4px; border-radius:2px; background:var(--sel); cursor:pointer; min-width:14px; transition:background .25s; }
   #prog i.done { background:var(--primary); } #prog i.at { box-shadow:0 0 0 1px var(--muted); }
-  .doc { height:640px; overflow:hidden auto; position:relative; padding-bottom:420px; }
+  .two { display:grid; grid-template-columns:220px minmax(0,1fr); height:600px; }
+  #list { border-right:1px solid var(--border); padding:6px; overflow:hidden auto; }
+  .it { display:flex; align-items:center; gap:8px; height:28px; padding:0 8px; border-radius:6px; cursor:pointer; white-space:nowrap; } .it .name { flex:1; overflow:hidden; text-overflow:ellipsis; }
+  .it.done .name { color:var(--dim); } .it.at { background:var(--sel); } .it small { font-size:11px; }
+  .doc { overflow:hidden auto; position:relative; } .doc.turn { animation:turn .16s ease-out; } @keyframes turn { from { opacity:0; transform:translateY(10px); } }
   .head { position:sticky; top:0; z-index:3; height:30px; padding:0 12px; display:flex; align-items:center; gap:10px; background:var(--bg); border-bottom:1px solid var(--border); cursor:pointer; white-space:nowrap; }
-  .head .name { overflow:hidden; text-overflow:ellipsis; } .head.done .name { color:var(--muted); } .head.cur { background:var(--sel); }
+  .head .name { overflow:hidden; text-overflow:ellipsis; } 
   .head .sp { flex:1; } .head small { color:var(--dim); font-size:11px; }
   .box { width:14px; height:14px; border:1px solid var(--border2); border-radius:4px; flex:none; font:10px/12px var(--ui); text-align:center; color:#000; }
   .box.on { background:var(--primary); border-color:var(--primary); } .box:hover { border-color:var(--text); }
-  .body { overflow:hidden; transition:height .22s cubic-bezier(.2,.9,.3,1); } .pad { padding:6px 0 14px; }
+  .pad { padding:6px 0 60px; }
   .brief { padding:10px 16px 16px 36px; max-width:720px; } .brief p { color:var(--text); margin:0 0 8px; } .brief li { color:var(--muted); } .brief ul { margin:0; padding-left:18px; }
   .ln { height:var(--row); display:flex; overflow:hidden; font:12.5px/20px var(--mono); white-space:pre; cursor:text; }
   .no { width:46px; padding-right:8px; margin-right:12px; border-right:1px solid #26262c; text-align:right; color:var(--dim); flex:none; }
@@ -44,29 +48,34 @@
   .inset textarea:focus { border-color:var(--primary); } .inset.to-pr textarea:focus { border-color:var(--pr); } .inset.to-note textarea:focus { border-color:var(--note); }
   .tour { border-left:2px solid var(--primary); padding-left:56px; } .tour h3 { font-size:13px; margin:0 0 2px; }
   .end { margin:18px 16px; padding:14px 16px; border:1px solid var(--border2); border-radius:8px; background:var(--raised); } .end p { margin:0 0 8px; }
+  /* The changes in this file, one each: filled once it was on show. */
+  .met { display:flex; align-items:center; gap:3px; } .met i { width:12px; height:6px; border-radius:2px; background:var(--sel); cursor:pointer; transition:background .25s; } .met i:hover { outline:1px solid var(--muted); }
+  .met i.on { background:var(--muted); } .met small { margin-left:5px; } .warn { color:var(--note); }
   .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
   .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
-  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } .hide { display:none; } }
-  @media (prefers-reduced-motion:reduce) { .body, #prog i { transition:none; } }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } .hide { display:none; } .two { grid-template-columns:minmax(0,1fr); } #list { display:none; } }
+  @media (prefers-reduced-motion:reduce) { #prog i { transition:none; } .doc.turn { animation:none; } }
 </style>
 </head>
 <body>
 <div class="page">
   <h1>Review mode</h1>
-  <p>Click the window, then press <kbd>space</kbd>. The whole change is one page: the brief, then each file. Made-up code.</p>
+  <p>Click the window, then press <kbd>space</kbd>. One page at a time: the brief, then each file; <kbd>space</kbd> says it is read and turns to the next. Made-up code.</p>
   <div class="cols">
     <div class="win" tabindex="0" id="win">
       <div class="bar"><b>Review</b><span class="hide">Wait less between retries</span><span class="sp"></span><span id="sum"></span></div>
       <div id="prog"></div>
-      <div class="doc" id="doc"></div>
+      <div class="two"><div id="list"></div><div class="doc" id="doc"></div></div>
       <div class="bar" style="border-top:1px solid var(--border)"><span id="foot"></span><span class="sp"></span><span id="drafts"></span></div>
     </div>
     <div class="side">
       <h2>1 · Read</h2>
       <table>
-        <tr><td><kbd>space</kbd></td><td>read: it folds away, on to the next one unread. On a folded one: not read after all</td></tr>
-        <tr><td><kbd>za</kbd></td><td>look inside a folded one again; it stays read</td></tr>
-        <tr><td><kbd>]f</kbd> <kbd>[f</kbd></td><td>next, previous file</td></tr>
+        <tr><td><kbd>space</kbd></td><td>read; turns to the next page not read yet</td></tr>
+        <tr><td><kbd>]f</kbd> <kbd>[f</kbd></td><td>turn a page without that; or click one in the list or the bar</td></tr>
+        <tr><td>the box</td><td>click it to clear it: not read after all</td></tr>
+        <tr><td><kbd>]c</kbd> <kbd>[c</kbd></td><td>next, previous change in the file</td></tr>
+        <tr><td>the meter</td><td>beside the file's name: one mark a change, filled once it was on show for a moment. <kbd>space</kbd> never waits for it; the foot says what you have not seen</td></tr>
         <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>by line</td></tr>
       </table>
       <h2>2 · Tour</h2>
@@ -99,6 +108,31 @@ const FILES = [
 +    pub fn wait(&self, tries: u32) -> Duration {
 +        let ms = 100 * 2u64.pow(tries.min(7));
 +        Duration::from_millis(ms.min(10_000))
+     }
+ 
+     pub fn fresh(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == 1).count()
+     }
+ 
+     pub fn tired(&self) -> usize {
+         self.seen.values().filter(|tries| **tries > 3).count()
+     }
+ 
+     pub fn spent(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == self.limit).count()
+     }
+ 
+     pub fn busy(&self) -> usize {
+         self.seen.values().filter(|tries| **tries > 0).count()
+     }
+ 
+     pub fn quiet(&self) -> usize {
+         self.seen.values().filter(|tries| **tries == 0).count()
+     }
+ 
++    /// A call that landed starts afresh.
+     pub fn forget(&mut self, key: &str) {
+         self.seen.remove(key);
      }
  }` },
 { name:'crates/relay/src/send.rs', text:` pub async fn send(call: Call, retry: &mut Retry) -> Reply {
@@ -142,10 +176,11 @@ const N = FILES.length + 1;   // 0 is the brief
 const $ = id => document.getElementById(id), esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const code = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
 FILES.forEach(f => { let b = 0, a = 0; f.rows = f.text.split('\n').map(t => { const s = t[0]; if (s !== '+') b++; if (s !== '-') a++; return { s, t:t.slice(1), n: s === '-' ? b : a }; });
+  // Its changes: each run of changed lines, and which were on show.
+  f.hunks = []; f.seen = new Set(); f.rows.forEach((r, n) => { if (r.s === ' ') return; const last = f.hunks.at(-1); last && last[1] === n - 1 ? last[1] = n : f.hunks.push([n, n]); });
   f.add = f.rows.filter(r => r.s === '+').length; f.del = f.rows.filter(r => r.s === '-').length; });
-let done = new Set(), peek = new Set(), at = { i:0, r:-1 }, threads = {}, typing = null, tour = -1, keys = '', asked = 0, posted = false;
-const shut = i => done.has(i) && !peek.has(i);
-const rows = i => i === 0 ? 0 : FILES[i-1].rows.length;
+let done = new Set(), at = { i:0, r:0 }, threads = {}, typing = null, tour = -1, keys = '', asked = 0, posted = false;
+const rows = i => FILES[i-1] ? FILES[i-1].rows.length : 0;
 const left = () => [...Array(N).keys()].filter(i => !done.has(i));
 
 function inset(i, r) {
@@ -153,63 +188,75 @@ function inset(i, r) {
   if (tour >= 0 && TOUR[tour].f === i && TOUR[tour].at - 1 === r)
     h += `<div class="inset tour"><div class="who"><b class="agent">Tour</b>${tour+1} of ${TOUR.length}<span class="sp"></span><kbd>c</kbd> ask <a data-t="1"><kbd>]t</kbd> ${tour+1 < TOUR.length ? 'next' : 'end'}</a></div><h3>${TOUR[tour].title}</h3>${code(TOUR[tour].say)}</div>`;
   const t = threads[i+':'+r];
-  if (t) h += `<div class="inset">` + t.map(m => `<div class="msg"><div class="who"><b class="${m.who === 'Agent' ? 'agent' : ''}">${m.who}</b>${m.who === 'You' ? `<span class="${m.to === 'agent' ? '' : m.to}">${m.to === 'pr' && posted ? 'posted on the pull request' : TO[m.to].said}</span>` : ''}</div>${code(m.text)}</div>`).join('') +
+  if (t) h += `<div class="inset" data-at="${r}">` + t.map(m => `<div class="msg"><div class="who"><b class="${m.who === 'Agent' ? 'agent' : ''}">${m.who}</b>${m.who === 'You' ? `<span class="${m.to === 'agent' ? '' : m.to}">${m.to === 'pr' && posted ? 'posted on the pull request' : TO[m.to].said}</span>` : ''}</div>${code(m.text)}</div>`).join('') +
     (t.wait ? '<div class="msg"><div class="who"><b class="agent">Agent</b>reading…</div></div>' : t.some(m => m.who === 'Agent' || m.to === 'note') && !t.some(m => m.to === 'pr') ? '<div class="who" style="margin:8px 0 0"><a data-p="1"><kbd>gp</kbd> write it up for the pull request</a></div>' : '') + '</div>';
   if (typing && typing.i === i && typing.r === r)
     h += `<div class="inset to-${typing.to}"><textarea id="ta" placeholder="${TO[typing.to].hint}">${esc(typing.text)}</textarea><div class="who" style="margin:4px 0 0"><b class="${typing.to}">${TO[typing.to].name}</b><a data-to="1"><kbd>⇥</kbd> ${TO[TO[typing.to].next].name.replace(', only you see it','').toLowerCase()}</a><span class="sp"></span><kbd>↵</kbd> ${TO[typing.to].send} <kbd>esc</kbd></div></div>`;
   return h;
 }
 function draw() {
+  const i = at.i, f = FILES[i-1], n = left().length;
+  const box = i => `<span class="box${done.has(i) ? ' on' : ''}" data-box="${i}">${done.has(i) ? '✓' : ''}</span>`;
+  const sums = f => `<small><span class="plus">+${f.add}</span> <span class="minus">−${f.del}</span></small>`;
+  const said = i => Object.keys(threads).filter(k => k.startsWith(i+':')).length;
   let h = '';
-  for (let i = 0; i < N; i++) {
-    const f = FILES[i-1], cur = at.i === i && at.r === -1 ? ' cur' : '';
-    const q = Object.keys(threads).filter(k => k.startsWith(i+':')).length;
-    h += `<section data-i="${i}"><div class="head${cur}${done.has(i) ? ' done' : ''}" data-i="${i}"><span class="box${done.has(i) ? ' on' : ''}" data-box="${i}">${done.has(i) ? '✓' : ''}</span><span class="name">${f ? f.name : 'The brief'}</span>${f ? `<small><span class="plus">+${f.add}</span> <span class="minus">−${f.del}</span></small>` : '<small>1 min</small>'}<span class="sp"></span>${q ? `<small>${q} comment${q > 1 ? 's' : ''}</small>` : ''}</div>`;
-    if (!shut(i)) h += '<div class="body"><div class="pad">' + (f ? f.rows.map((r, n) => `<div class="ln ${r.s === '+' ? 'a' : r.s === '-' ? 'd' : ''}${at.i === i && at.r === n ? ' cur' : ''}" data-i="${i}" data-r="${n}"><span class="no">${r.n}</span><span>${esc(r.t) || ' '}</span></div>` + inset(i, n)).join('')
-      : `<div class="brief"><p>A busy relay made calls wait minutes: each wait doubled with no ceiling. Waits now stop at ten seconds, and a call that landed is forgotten.</p><ul><li>Risk: the limit now counts the last try. Look at who sets one.</li><li>Tested: one new test, and a run against a relay kept busy for an hour.</li></ul></div>`) + '</div></div>';
-    h += '</section>';
-  }
-  const n = left().length;
-  if (!n) h += `<div class="end"><p style="color:var(--text)">All read.</p><p>${TOUR.length} changes are worth a second look.</p><a data-tour="1"><kbd>gt</kbd> Take the tour</a></div>`;
+  if (i === N) h = `<div class="end"><p style="color:var(--text)">All read.</p><p>${TOUR.length} changes are worth a second look.</p><a data-tour="1"><kbd>gt</kbd> Take the tour</a></div>`;
+  else h = `<div class="head">${box(i)}<span class="name">${f ? f.name : 'The brief'}</span>${f ? sums(f) + '<span class="met" id="met"></span>' : ''}<span class="sp"></span><small>${i+1} of ${N}</small></div><div class="pad">` + (f ? f.rows.map((r, n) => `<div class="ln ${r.s === '+' ? 'a' : r.s === '-' ? 'd' : ''}${at.r === n ? ' cur' : ''}" data-i="${i}" data-r="${n}"><span class="no">${r.n}</span><span>${esc(r.t) || ' '}</span></div>` + inset(i, n)).join('')
+    : `<div class="brief"><p>A busy relay made calls wait minutes: each wait doubled with no ceiling. Waits now stop at ten seconds, and a call that landed is forgotten.</p><ul><li>Risk: the limit now counts the last try. Look at who sets one.</li><li>Tested: one new test, and a run against a relay kept busy for an hour.</li></ul></div>`) + '</div>';
+  $('list').innerHTML = [...Array(N).keys()].map(i => `<div class="it${done.has(i) ? ' done' : ''}${at.i === i ? ' at' : ''}" data-go="${i}" title="${i ? FILES[i-1].name : ''}">${box(i)}<span class="name">${i ? FILES[i-1].name.split('/').slice(-2).join('/') : 'The brief'}</span>${said(i) ? `<small style="color:var(--muted)">${said(i)} ✎</small>` : ''}${i ? sums(FILES[i-1]) : ''}</div>`).join('');
   $('doc').innerHTML = h;
-  const size = i => i ? FILES[i-1].rows.length : 6;
-  $('prog').innerHTML = [...Array(N).keys()].map(i => `<i class="${done.has(i) ? 'done' : ''}${at.i === i ? ' at' : ''}" style="flex:${size(i)}" data-go="${i}" title="${i ? FILES[i-1].name : 'The brief'}"></i>`).join('');
   const lines = left().reduce((s, i) => s + (i ? FILES[i-1].add + FILES[i-1].del : 0), 0);
   $('sum').innerHTML = n ? `<b>${N-n} of ${N}</b> read · ${lines} changed lines left` : `<b>All read</b>`;
   const all = Object.values(threads).flat(), pr = all.filter(m => m.to === 'pr').length, ask = all.filter(m => m.to === 'agent').length, notes = all.filter(m => m.to === 'note').length;
   $('drafts').innerHTML = [ask && `${ask} asked`, notes && `<span class="note">${notes} note${notes > 1 ? 's' : ''}</span>`,
     pr && (posted ? `<span class="pr">${pr} posted</span>` : `<a class="pr" data-s="1"><kbd>S</kbd> Submit ${pr} to the pull request</a>`)].filter(Boolean).join(' · ');
-  $('foot').innerHTML = typing ? '' : tour >= 0 ? `Tour · stop ${tour+1} of ${TOUR.length} · <kbd>]t</kbd> next · <kbd>c</kbd> ask · <kbd>esc</kbd> end` : !n ? '<kbd>gt</kbd> take the tour · <kbd>za</kbd> look at this one again' : at.r < 0 && shut(at.i) ? '<kbd>space</kbd> not read after all · <kbd>za</kbd> look again' : '<kbd>space</kbd> read, on to the next · <kbd>c</kbd> ask about this line';
+  meter();
   if (typing) { const ta = $('ta'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
-// The line looked at in view, its file's header over it.
-function see(top) {
-  const d = $('doc'), el = at.r < 0 ? d.querySelector(`section[data-i="${at.i}"]`) : d.querySelector(`.ln[data-i="${at.i}"][data-r="${at.r}"]`);
-  if (!el) return;
-  const y = el.offsetTop, to = at.r < 0 ? y : y - 150;
-  if (top || y < d.scrollTop + 34 || y > d.scrollTop + d.clientHeight - 90) d.scrollTo({ top:Math.max(0, to), behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+// What of this file was on show: its marks, its part of the bar, the foot.
+function meter() {
+  const i = at.i, f = FILES[i-1], n = left().length, unseen = f && !done.has(i) ? f.hunks.length - f.seen.size : 0;
+  const size = i => i ? FILES[i-1].rows.length : 6;
+  const share = i => 100 * FILES[i-1].seen.size / FILES[i-1].hunks.length;
+  $('prog').innerHTML = [...Array(N).keys()].map(i => `<i class="${done.has(i) ? 'done' : ''}${at.i === i ? ' at' : ''}" style="flex:${size(i)};${done.has(i) || !i ? '' : `background:linear-gradient(90deg, #00b8db66 ${share(i)}%, var(--sel) 0)`}" data-go="${i}" title="${i ? FILES[i-1].name : 'The brief'}"></i>`).join('');
+  if (f && $('met')) $('met').innerHTML = f.hunks.map((h, k) => `<i class="${f.seen.has(k) ? 'on' : ''}" data-h="${k}" title="line ${f.rows[h[0]].n}"></i>`).join('') + `<small>${f.seen.size === f.hunks.length ? 'all changes seen' : `${f.seen.size} of ${f.hunks.length} changes seen`}</small>`;
+  $('foot').innerHTML = typing ? '' : tour >= 0 ? `Tour · stop ${tour+1} of ${TOUR.length} · <kbd>]t</kbd> next · <kbd>c</kbd> ask · <kbd>esc</kbd> end` : !n ? '<kbd>gt</kbd> take the tour' : `<kbd>space</kbd> ${done.has(i) ? 'on to the next' : n === 1 ? 'read, the last one' : 'read, next'}${i && unseen ? ` · <span class="warn">${unseen} change${unseen > 1 ? 's' : ''} not seen yet</span>` : ''}${i ? ' · <kbd>c</kbd> comment on this line' : ''}`;
 }
-function toggle(i) {
-  if (done.has(i)) { done.delete(i); peek.delete(i); at = { i, r:-1 }; draw(); see(); return; }
-  const body = $('doc').querySelector(`section[data-i="${i}"] .body`);
-  done.add(i); peek.delete(i);
-  const next = [...Array(N).keys()].map(k => (i + 1 + k) % N).find(k => !done.has(k));
-  const then = () => { at = { i: next ?? i, r: next ? 0 : -1 }; draw(); next === undefined ? $('doc').scrollTo({ top:0, behavior:'smooth' }) : see(true); };
-  if (!body || matchMedia('(prefers-reduced-motion:reduce)').matches) return then();
-  body.style.height = body.offsetHeight + 'px'; body.offsetHeight; body.style.height = 0; setTimeout(then, 210);
+// A change on show and still for a moment was seen; a scroll past it does not count.
+let still;
+function look() {
+  clearTimeout(still);
+  still = setTimeout(() => {
+    const f = FILES[at.i-1], d = $('doc'); if (!f) return;
+    const before = f.seen.size;
+    f.hunks.forEach(([a, b], k) => { const [x, y] = [a, b].map(n => d.querySelector(`.ln[data-r="${n}"]`)); if (x && x.offsetTop >= d.scrollTop + 30 && y.offsetTop + 20 <= d.scrollTop + d.clientHeight) f.seen.add(k); });
+    if (f.seen.size !== before) meter();
+  }, 450);
 }
-function move(d) {
-  const all = []; for (let i = 0; i < N; i++) { all.push([i,-1]); if (!shut(i)) for (let r = 0; r < rows(i); r++) all.push([i,r]); }
-  const n = all.findIndex(([i,r]) => i === at.i && r === at.r), to = all[Math.max(0, Math.min(all.length-1, n+d))];
-  at = { i:to[0], r:to[1] }; draw(); see();
+$('doc').addEventListener('scroll', look);
+function change(d) { const f = FILES[at.i-1]; if (!f) return; const h = d > 0 ? f.hunks.find(h => h[0] > at.r) : f.hunks.findLast(h => h[0] < at.r); if (h) { at.r = h[0]; draw(); see(); } }
+// The line looked at in view; a page turned to: from its top.
+function see(turned) {
+  const d = $('doc');
+  if (turned) { d.scrollTop = 0; d.classList.remove('turn'); d.offsetHeight; d.classList.add('turn'); }
+  const el = d.querySelector(`.ln[data-r="${at.r}"]`); if (!el) return;
+  const y = el.offsetTop; if (y < d.scrollTop + 34 || y > d.scrollTop + d.clientHeight - 110) d.scrollTo({ top:Math.max(0, y - 150), behavior:turned || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
 }
-function file(d) { const i = Math.max(0, Math.min(N-1, at.i + d)); at = { i, r:-1 }; draw(); see(true); }
+function turn(i, r) { at = { i, r:r || 0 }; draw(); see(true); look(); }
+function read() {
+  if (at.i === N) return;
+  done.add(at.i);
+  const next = [...Array(N).keys()].map(k => (at.i + 1 + k) % N).find(k => !done.has(k));
+  turn(next ?? N);
+}
+function clear(i) { done.has(i) ? done.delete(i) : done.add(i); draw(); }
+function move(d) { at.r = Math.max(0, Math.min(Math.max(0, rows(at.i) - 1), at.r + d)); draw(); see(); }
+function file(d) { turn(Math.max(0, Math.min(N-1, at.i + d))); }
 function stop(n) {
-  if (tour >= 0) peek.delete(TOUR[tour].f);
   if (n < 0 || n >= TOUR.length) { tour = -1; draw(); return; }
-  tour = n; const t = TOUR[n]; if (done.has(t.f)) peek.add(t.f); at = { i:t.f, r:t.at-1 }; draw(); see(true);
+  tour = n; turn(TOUR[n].f, TOUR[n].at - 1);
 }
-function ask(to, text) { if (at.r < 0) return; typing = { i:at.i, r:at.r, to:to || 'agent', text:text || '' }; draw(); }
+function ask(to, text) { if (!rows(at.i)) return; typing = { i:at.i, r:at.r, to:to || 'agent', text:text || '' }; draw(); }
 function send() {
   const text = $('ta').value.trim(), k = typing.i+':'+typing.r, to = typing.to; typing = null;
   if (text) { const t = threads[k] = threads[k] || []; t.push({ who:'You', to, text });
@@ -225,18 +272,18 @@ $('win').addEventListener('keydown', e => {
   }
   if (e.metaKey || e.ctrlKey || e.key === 'Shift') return;
   const k = keys + e.key; keys = '';
-  const on = { ' ':() => toggle(at.i), j:() => move(1), k:() => move(-1), ArrowDown:() => move(1), ArrowUp:() => move(-1), ']f':() => file(1), '[f':() => file(-1),
-    za:() => { if (done.has(at.i)) { peek.has(at.i) ? peek.delete(at.i) : peek.add(at.i); at.r = -1; draw(); see(); } }, gt:() => stop(0), ']t':() => stop(tour+1), '[t':() => tour > 0 && stop(tour-1),
+  const on = { ' ':read, j:() => move(1), k:() => move(-1), ArrowDown:() => move(1), ArrowUp:() => move(-1), ']c':() => change(1), '[c':() => change(-1), ']f':() => file(1), '[f':() => file(-1),
+    gt:() => stop(0), ']t':() => stop(tour+1), '[t':() => tour > 0 && stop(tour-1),
     Escape:() => stop(-1), c:() => ask(), gp:writeUp, S:() => { posted = true; draw(); } }[k];
   if (on) on(); else if (/^[\]\[zg]$/.test(e.key)) keys = e.key; else return;
   e.preventDefault();
 });
 $('win').addEventListener('click', e => {
-  const x = e.target.closest('[data-box],[data-go],[data-tour],[data-t],[data-p],[data-to],[data-s],[data-r],.head'); if (!x) return;
+  const x = e.target.closest('[data-box],[data-h],[data-go],[data-tour],[data-t],[data-p],[data-to],[data-s],[data-r]'); if (!x) return;
   const d = x.dataset;
-  if (d.box) toggle(+d.box); else if (d.go) { at = { i:+d.go, r:-1 }; draw(); see(true); } else if (d.tour) stop(0); else if (d.t) stop(tour+1); else if (d.p) { at = { i:+x.closest('section').dataset.i, r:at.r }; writeUp(); }
+  if (d.box) clear(+d.box); else if (d.h) { at.r = FILES[at.i-1].hunks[+d.h][0]; draw(); see(); } else if (d.go) turn(+d.go); else if (d.tour) stop(0); else if (d.t) stop(tour+1); else if (d.p) { at.r = +x.closest('.inset').dataset.at; writeUp(); }
   else if (d.to) { typing.text = $('ta').value; typing.to = TO[typing.to].next; draw(); } else if (d.s) { posted = true; draw(); }
-  else if (d.r) { at = { i:+d.i, r:+d.r }; draw(); } else { const i = +d.i; if (done.has(i)) peek.has(i) ? peek.delete(i) : peek.add(i); at = { i, r:-1 }; draw(); }
+  else if (d.r) { at = { i:+d.i, r:+d.r }; draw(); }
   if (!typing) $('win').focus({ preventScroll:true });
 });
 draw();
