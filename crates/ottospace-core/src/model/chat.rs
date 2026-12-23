@@ -3659,7 +3659,7 @@ pub(in crate::model) mod tests {
 
     #[test]
     fn on_a_card_enter_does_nothing_and_letters_answer() {
-        use super::{Key, key};
+        use super::{CardId, Key, key};
         use crate::keys::Mods;
         let (none, shift) = (Mods::default(), Mods { shift: true, ..Mods::default() });
         let cmd = Mods { cmd: true, ..Mods::default() };
@@ -3685,7 +3685,7 @@ pub(in crate::model) mod tests {
 
     #[test]
     fn a_question_card_has_its_own_keys() {
-        use super::{Key, ask_key};
+        use super::{CardId, Key, ask_key};
         use crate::ask::Act;
         use crate::keys::Mods;
         let (none, shift) = (Mods::default(), Mods { shift: true, ..Mods::default() });

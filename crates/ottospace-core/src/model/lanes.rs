@@ -136,7 +136,7 @@ impl Model {
     }
 
     /// The agent `name`'s colour: its persona's, a saved agent's own or the worker's.
-    fn agent_colour(&self, name: &str) -> Option<u8> {
+    fn colour_named(&self, name: &str) -> Option<u8> {
         let personas = self.personas();
         let own = personas.iter().find(|p| self.is_saved(name) && p.name.eq_ignore_ascii_case(name));
         let worker = || personas.iter().find(|p| p.kind == super::personas::Kind::Worker);
@@ -146,7 +146,7 @@ impl Model {
 
     /// As drawn; one with none, muted.
     fn agent_hex(&self, name: &str) -> String {
-        format!("#{:06x}", crate::theme::identity(self.agent_colour(name)))
+        format!("#{:06x}", crate::theme::identity(self.colour_named(name)))
     }
 
     fn mediator(&self, host: TaskId) -> String {
@@ -398,7 +398,7 @@ impl Model {
             key: m.name.clone(),
             tag: m.name.clone(),
             name: m.name.clone(),
-            colour: self.agent_colour(&m.name),
+            colour: self.colour_named(&m.name),
         };
         call.members.iter().map(tag).collect()
     }
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(m.chat(&ALICE).map(|chat| chat.transcript.cards.len()), Some(1));
         // A key is for the card it was read on.
         let key = m.shown_chat().map(|chat| chat.key("a", Default::default()));
-        assert_eq!(key, Some(crate::model::chat::Key::Act(allow(ALICE))));
+        assert_eq!(key, Some(crate::model::chat::Key::Act(allow(&m, ALICE))));
         // Nor one outside the call.
         assert_eq!(m.update(allow(&m, Subject::Task(9))), []);
     }
