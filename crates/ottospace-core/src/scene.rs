@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::atlas::Atlas;
+use crate::review::Status;
 use crate::transcript::Work;
 
 /// The plan is this much wider than deep, as the atlas cuts it.
@@ -146,7 +147,7 @@ pub struct Scene {
     pub agent_room: f32,
     /// The blocks whose files agents work on, each once with its agent's colour: rows of code on
     /// their roofs (`roof_rows`).
-    pub worked: Vec<(usize, u32, [RowOf; ROWS])>,
+    pub worked: Vec<Worked>,
     /// The least a worked roof's page is on screen, along each side, as a share of the picture's height.
     pub rows_room: f32,
 }
@@ -159,24 +160,22 @@ pub struct Row {
     pub of: RowOf,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RowOf {
-    Code,
-    Added,
-    Removed,
-}
+/// What a row stands for: lines added or removed; none, code.
+pub type RowOf = Option<Status>;
+/// A block worked on, its agent's colour and what its rows stand for.
+pub type Worked = (usize, u32, [RowOf; ROWS]);
 
 /// Rows on a roof, and each one's indent and length as shares of the roof (made up: a page of code).
 pub const ROWS: usize = 6;
 const PAGE: [(f32, f32); ROWS] = [(0., 0.7), (0.12, 0.8), (0.12, 0.55), (0.24, 0.6), (0.12, 0.7), (0., 0.4)];
 
-/// A page's side seen on edge is grown as if at least this share of the other's length.
+/// A page's side seen on edge is grown as if no shorter on screen than the other over this.
 const TURNED: f32 = 2.5;
 
 /// What each row stands for: a read, code alone; an edit, red then green rows, more for a larger
 /// one, shared as its lines are, each colour it has at least once, and a row of code left either side.
 pub fn row_kinds(work: Work) -> [RowOf; ROWS] {
-    let mut rows = [RowOf::Code; ROWS];
+    let mut rows = [None; ROWS];
     let Work::Edit { added, removed } = work else { return rows };
     let total = added + removed;
     if total == 0 {
@@ -186,8 +185,8 @@ pub fn row_kinds(work: Work) -> [RowOf; ROWS] {
     let n = (total.ilog2() as usize + 1).clamp(both, ROWS - 2);
     let red = (n * removed + total / 2) / total;
     let red = red.clamp(usize::from(removed > 0), n - usize::from(added > 0));
-    rows[1..1 + red].fill(RowOf::Removed);
-    rows[1 + red..1 + n].fill(RowOf::Added);
+    rows[1..1 + red].fill(Some(Status::Removed));
+    rows[1 + red..1 + n].fill(Some(Status::Added));
     rows
 }
 
@@ -939,16 +938,10 @@ impl Scene {
 
     /// Says what is worked on: each block once (a closed folder stands for its files), an edit's rows
     /// before a read's.
-    pub fn work_on(&mut self, all: impl IntoIterator<Item = (usize, u32, [RowOf; ROWS])>) {
-        let edits = |rows: &[RowOf; ROWS]| rows.iter().any(|row| *row != RowOf::Code);
-        self.worked.clear();
-        for new in all {
-            match self.worked.iter_mut().find(|(at, ..)| *at == new.0) {
-                Some(old) if edits(&new.2) && !edits(&old.2) => *old = new,
-                Some(_) => {}
-                None => self.worked.push(new),
-            }
-        }
+    pub fn work_on(&mut self, mut all: Vec<Worked>) {
+        all.sort_by_key(|(at, _, rows)| (*at, *rows == [None; ROWS]));
+        all.dedup_by_key(|(at, ..)| *at);
+        self.worked = all;
     }
 
     /// Box `i`'s top's sides on screen, along x then z, as shares of the picture's height.
@@ -1533,10 +1526,10 @@ mod tests {
         let of = |added, removed| {
             let rows = row_kinds(Work::Edit { added, removed });
             let count = |kind| rows.iter().filter(|row| **row == kind).count();
-            assert_eq!((rows[0], rows[ROWS - 1]), (RowOf::Code, RowOf::Code), "code either side");
-            (count(RowOf::Added), count(RowOf::Removed))
+            assert_eq!((rows[0], rows[ROWS - 1]), (None, None), "code either side");
+            (count(Some(Status::Added)), count(Some(Status::Removed)))
         };
-        assert_eq!(row_kinds(Work::Read { now: true }), [RowOf::Code; ROWS]);
+        assert_eq!(row_kinds(Work::Read { now: true }), [None; ROWS]);
         assert_eq!([of(0, 0), of(1, 0), of(0, 1), of(1, 1)], [(0, 0), (1, 0), (0, 1), (1, 1)]);
         assert_eq!([of(900, 0), of(0, 900), of(900, 1), of(1, 900)], [(4, 0), (0, 4), (3, 1), (1, 3)]);
     }
@@ -1547,7 +1540,7 @@ mod tests {
         let i = s.blocks.iter().position(|b| b.kind == Kind::Building).unwrap();
         assert_eq!(s.roof_rows(i), None, "not worked on");
         let (read, edit) = (row_kinds(Work::Read { now: true }), row_kinds(Work::Edit { added: 1, removed: 0 }));
-        s.work_on([(i, 1, read), (i, 2, edit), (i, 3, read)]);
+        s.work_on(vec![(i, 1, read), (i, 2, edit), (i, 3, read)]);
         assert_eq!(s.worked, vec![(i, 2, edit)], "each block once, an edit's rows first");
         let b = s.blocks[i];
         let rows = s.roof_rows(i).unwrap();

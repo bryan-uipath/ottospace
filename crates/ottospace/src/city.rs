@@ -33,6 +33,7 @@ use ottospace_core::lod;
 use ottospace_core::model::Origin;
 use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
 use ottospace_core::motion::{Anim, Why};
+use ottospace_core::review::Status;
 use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
 use ottospace_core::settings::expand_home;
 use ottospace_core::stats::rank;
@@ -590,9 +591,9 @@ struct Key {
     calm: bool,
     /// Drawn straight to its place's live layer (`city_live_layer`), not read back as an image.
     live: bool,
-    /// Names drawn in the picture (`city_wall_names`): the window's scale, in hundredths.
-    walls: Option<u32>,
-    /// The window's scale, in hundredths, names drawn or not.
+    /// Names drawn in the picture (`city_wall_names`).
+    walls: bool,
+    /// The window's scale, in hundredths.
     scale: u32,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
@@ -602,7 +603,7 @@ struct Key {
     /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
     changes: Changes,
     /// The places its agents are over (place ids) and their colours: each a beam from its roof
-    /// up to the icon, and its roof glowing, in the picture (depth tested), the first agent's.
+    /// up to the icon, and its roof glowing (a page: `worked`), in the picture (depth tested), the first agent's.
     perched: Vec<(String, u32)>,
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
@@ -688,7 +689,7 @@ impl Key {
             calm: false,
             synthwave: false,
             live: false,
-            walls: None,
+            walls: false,
             perched: Vec::new(),
             worked: Vec::new(),
             ..self.clone()
@@ -1523,7 +1524,8 @@ fn make(
     };
     let view = [w as f32, h as f32];
     let mut signs = Vec::new();
-    if let Some(scale) = key.walls.map(|s| s as f32 / 100.) {
+    if key.walls {
+        let scale = key.scale as f32 / 100.;
         signs = city_walls::signs(&scene, |place| gpu.measure(&name(place)?), view, scale);
         if rising {
             picks.clear();
@@ -1618,7 +1620,7 @@ fn make(
     // What may be named: the top two folder tiers on their front wall, deeper folders and files
     // over their top (folders in capitals). None while the city rises or its camera moves, nor
     // when the picture names them (`city_wall_names`).
-    let unnamed = rising || key.moving || key.walls.is_some();
+    let unnamed = rising || key.moving || key.walls;
     let marks_at = Instant::now();
     let marks: Vec<Mark> = (scene.blocks.iter().enumerate())
         .filter(|(i, _)| !unnamed && scene.is_shown(*i))
@@ -2198,7 +2200,7 @@ impl Workspace {
                 perched.push((at, colour));
             }
         }
-        let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.light(), a.work?)));
+        let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
         let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
@@ -2366,7 +2368,7 @@ impl Workspace {
                     calm: crate::dial::calm(),
                     live,
                     // None behind panes.
-                    walls: (!behind).then(|| (scale * 100.).round() as u32),
+                    walls: !behind,
                     scale: (scale * 100.).round() as u32,
                     kinds: true,
                     dots,
@@ -4347,7 +4349,7 @@ fn agents(
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
-    // A ring this wide on a box's top (its glowing slab's, if an agent is there), and its middle.
+    // A ring this wide on a box's top (its glowing slab's or page's, if it has one), and its middle.
     let on_roof = |i: usize, wide: f32| {
         let b = made.scene.blocks.get(i)?;
         let slab = made.scene.perched.iter().any(|(at, _)| *at == i) || made.scene.page(i).is_some();
@@ -4357,16 +4359,16 @@ fn agents(
     // A roof's rows: how many are green and red, and each one's top in the window. None under
     // its file's parts (`Key::worked`).
     let rows_on = |i: usize| {
-        let rows = crate::city_gpu::row_blocks(&made.scene, i);
+        let rows = crate::city_gpu::row_blocks(&made.scene, i)?;
         let count = |of| rows.iter().filter(|(_, is)| *is == of).count();
-        let counts = [count(RowOf::Added), count(RowOf::Removed)];
+        let counts = [Status::Added, Status::Removed].map(|of| count(Some(of)));
         let top = |b: &Block| {
             let ([x0, _, z0], [x1, y, z1]) = (b.min, b.max);
             let [p, q, r, s] = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]].map(to_window);
             Some([p?, q?, r?, s?])
         };
         let faces: Option<Vec<_>> = rows.iter().map(|(b, _)| top(b)).collect();
-        faces.filter(|f| !f.is_empty()).map(|faces| (counts, faces))
+        Some((counts, faces?))
     };
     let paged = |i: Option<usize>| i.is_some_and(|i| made.scene.page(i).is_some());
     // Every disc over every light: painted once all are placed.
@@ -4446,7 +4448,7 @@ fn agents(
             _ if agent.needs => {}
             // Its file read, row by row; not over another's edit of it.
             _ if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (agent.work, &rows) => {
-                motion.reads(&format!("{:?}", mark.over), faces, ink)
+                motion.reads("", faces, ink)
             }
             (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
             (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
@@ -4534,7 +4536,7 @@ fn agents(
             }));
             let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
             if let (Some(Work::Read { now: true }), Some(([0, 0], faces))) = (sub.work, &rows) {
-                motion.reads(&format!("{}{block:?}", sub.key), faces, ink);
+                motion.reads(&sub.key, faces, ink);
             }
             let (key, cone, rows) = (sub.key.clone(), foot.is_some(), rows.map(|(counts, _)| counts));
             subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, rows });
@@ -5125,7 +5127,7 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: None,
+            walls: false,
             scale: 100,
             kinds: false,
             dots: false,
@@ -5239,7 +5241,7 @@ mod tests {
             calm: false,
             live: false,
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
-            walls: Some(200),
+            walls: true,
             scale: 200,
             kinds: true,
             dots: false,
@@ -5433,7 +5435,7 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: Some(200),
+            walls: true,
             scale: 200,
             kinds: true,
             dots: false,
@@ -5477,7 +5479,7 @@ mod tests {
             detail_at: 0,
             calm: false,
             live: false,
-            walls: None,
+            walls: false,
             scale: 100,
             kinds: false,
             dots: false,
