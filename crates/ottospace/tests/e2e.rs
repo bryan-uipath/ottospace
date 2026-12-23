@@ -22782,6 +22782,11 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     let at = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
     at("side-rail:app-1");
     let [x, y, w, h] = at("side-rail:app-0");
+    // A client's click is not the user's.
+    let clients = click_with(&otto, [x + w / 2., y + h / 2.], &[], false);
+    assert_eq!(clients["ok"], true);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(otto.call(json!({"cmd": "windows"}))["windows"][1]["frame"]["x"], 10.0);
     click_with(&otto, [x + w / 2., y + h / 2.], &[], true);
     let frames = otto.wait_for("the editor moved", |o| {
         let listed = o.call(json!({"cmd": "windows"}));

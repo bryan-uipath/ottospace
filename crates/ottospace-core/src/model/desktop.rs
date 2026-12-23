@@ -128,9 +128,31 @@ struct Undone {
     placed: Vec<Move>,
 }
 
+/// An app as asked for: by a name or bundle id, and its bundle id where known.
+#[derive(Clone, Debug)]
+struct AppId {
+    named: String,
+    bundle: Option<String>,
+}
+
+impl AppId {
+    /// Its bundle id settles it: another app may have its name.
+    fn owns(&self, window: &Window) -> bool {
+        match &self.bundle {
+            Some(bundle) => window.app.eq_ignore_ascii_case(bundle),
+            None => names(window, &self.named),
+        }
+    }
+
+    fn same(&self, other: &AppId) -> bool {
+        let ids = |app: &AppId| [Some(app.named.to_lowercase()), app.bundle.as_ref().map(|b| b.to_lowercase())];
+        ids(self).iter().flatten().any(|id| ids(other).iter().flatten().any(|o| o == id))
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Pending {
-    app: String,
+    app: AppId,
     /// None: it fills the side rail's display, wherever that is by then.
     region: Option<Region>,
     /// The app's windows when it was asked for: a new one is not among them.
@@ -399,7 +421,7 @@ impl Model {
             Action::AppOpen { app, region } => {
                 // The user's own with a rect of no size: opened, placed nowhere.
                 if let Some(region) = region.filter(|region| sized(*region)) {
-                    self.place_new(&app, Some(region), by_user);
+                    self.place_new(AppId { named: app.clone(), bundle: None }, Some(region), by_user);
                 }
                 effects.push(Effect::OpenApp { app, front: by_user });
             }
@@ -415,33 +437,43 @@ impl Model {
         }
     }
 
-    /// `app`'s next new window goes to `region` (`Pending`).
-    fn place_new(&mut self, app: &str, region: Option<Region>, by_user: bool) {
-        let seen = self.desktop.windows.iter().filter(|w| names(w, app)).map(|w| w.id).collect();
-        self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(app));
-        self.desktop.pending.push(Pending { app: app.into(), region, seen, by_user, reads: 0 });
+    /// The next new window of `app` goes to `region` (`Pending`). The user's own wait is not an agent's
+    /// to replace.
+    fn place_new(&mut self, app: AppId, region: Option<Region>, by_user: bool) {
+        if !by_user && self.desktop.pending.iter().any(|p| p.by_user && p.app.same(&app)) {
+            return;
+        }
+        let seen = self.desktop.windows.iter().filter(|w| app.owns(w)).map(|w| w.id).collect();
+        self.desktop.pending.retain(|p| !p.app.same(&app));
+        self.desktop.pending.push(Pending { app, region, seen, by_user, reads: 0 });
     }
 
-    /// The front window on the desktop of `app`, or of the app with this bundle id: they are listed
-    /// front to back.
+    /// The front window on the desktop of `app` (`AppId`): they are listed front to back.
     pub(super) fn desktop_window(&self, app: &str, bundle: Option<&str>) -> Option<u32> {
-        let of = |w: &&Window| names(w, app) || bundle.is_some_and(|bundle| names(w, bundle));
-        self.desktop.windows.iter().find(of).map(|w| w.id)
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        self.desktop.windows.iter().find(|w| app.owns(w)).map(|w| w.id)
     }
 
     /// The user's click on `app` in the side rail: to the front, its front window filling the rail's
     /// display, or its first one once it opens.
     pub(super) fn app_to_rail(&mut self, app: String, bundle: Option<String>, effects: &mut Vec<Effect>) {
         let front = self.desktop_window(&app, bundle.as_deref());
-        let known = bundle.as_deref().unwrap_or(&app);
-        match (front, self.side_rail_fill()) {
-            (Some(id), Some(to)) => {
-                self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(known));
-                self.arrange(vec![(id, to)], true, effects);
-            }
-            _ => self.place_new(known, None, true),
+        let app = AppId { named: app, bundle };
+        effects.push(Effect::OpenApp { app: app.bundle.as_ref().unwrap_or(&app.named).clone(), front: true });
+        let (Some(id), Some(to)) = (front, self.side_rail_fill()) else { return self.place_new(app, None, true) };
+        self.desktop.pending.retain(|p| !p.app.same(&app));
+        // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
+        // goes back to where it was before that.
+        let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
+        let again =
+            |u: &mut Undone| there && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
+        let last = self.desktop.undo.pop_if(again);
+        let depth = self.desktop.undo.len();
+        self.arrange(vec![(id, to)], true, effects);
+        if let Some(last) = last {
+            self.desktop.undo.truncate(depth);
+            self.desktop.undo.push(last);
         }
-        effects.push(Effect::OpenApp { app, front: true });
     }
 
     /// The usable area of the display a window goes to: `display`, else the one under the
@@ -538,7 +570,7 @@ impl Model {
     /// with arrange off, nor the window the user went to.
     fn place_pending(&mut self, effects: &mut Vec<Effect>) {
         for mut pending in std::mem::take(&mut self.desktop.pending) {
-            let new = self.desktop.windows.iter().find(|w| names(w, &pending.app) && !pending.seen.contains(&w.id));
+            let new = self.desktop.windows.iter().find(|w| pending.app.owns(w) && !pending.seen.contains(&w.id));
             let Some((id, front)) = new.map(|w| (w.id, w.front)) else {
                 pending.reads += 1;
                 if pending.reads < PENDING_READS {

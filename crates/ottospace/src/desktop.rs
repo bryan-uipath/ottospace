@@ -198,7 +198,11 @@ impl Workspace {
     }
 
     /// Reads the desktop's windows here and now: which of an app's is in front, or whether it has any.
+    /// Not while one moves: its frame is midway.
     pub(crate) fn read_desktop_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.desktop.moving {
+            return;
+        }
         let Some(only) = movable(self.host_only) else { return };
         let (skip, titled) = self.desktop_skip_titled();
         let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));

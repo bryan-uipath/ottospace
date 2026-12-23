@@ -2784,6 +2784,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"rail_apps": ["Slack", "Notes"]}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
@@ -3132,7 +3133,10 @@ const MAKERS: &[Make] = &[
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
-            3 => Act::App { at: g.rng.below(3), bundle: None },
+            3 => {
+                let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
+                Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
+            }
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
     },

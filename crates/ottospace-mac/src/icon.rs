@@ -72,6 +72,13 @@ pub fn app_of_bundle(bundle: &str) -> Option<PathBuf> {
     PathBuf::from(url.path()?.to_string()).canonicalize().ok()
 }
 
+/// Where Launch Services says the app called `name` is, wherever that is: `Finder`.
+pub fn app_named(name: &str) -> Option<PathBuf> {
+    #[allow(deprecated)] // Its successor takes a bundle id only.
+    let path = NSWorkspace::sharedWorkspace().fullPathForApplication(&NSString::from_str(name))?;
+    PathBuf::from(path.to_string()).canonicalize().ok()
+}
+
 /// The bundle id of the app at `path`: `com.microsoft.VSCode`.
 pub fn bundle_id(path: &Path) -> Option<String> {
     let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?;
@@ -145,6 +152,7 @@ mod tests {
         let calculator = super::app_path("calculator").expect("Calculator is part of macOS");
         assert_eq!(calculator.file_name().and_then(|name| name.to_str()), Some("Calculator.app"));
         assert_eq!(super::bundle_id(&calculator).as_deref(), Some("com.apple.calculator"));
+        assert!(super::app_named("Finder").is_some_and(|path| path.ends_with("Finder.app")));
         assert!(super::png_of_app(&calculator, 48).is_some_and(|png| png.starts_with(b"\x89PNG")));
         assert_eq!((super::app_path("../Calculator"), super::app_path("No Such App 9")), (None, None));
         assert_eq!(super::bundle_of(-1), None);

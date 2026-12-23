@@ -96,8 +96,7 @@ impl Pinned {
     fn read(app: &str) -> Pinned {
         let path = apps::installed(app);
         let png = path.as_ref().and_then(|path| icon::png_of_app(path, 2 * APP_ICON as u8));
-        let icon = png.map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-        Pinned { app: app.into(), path, icon }
+        Pinned { app: app.into(), path, icon: png.map(crate::collect::png_image) }
     }
 
     /// `Slack`, also when named by its bundle id.
@@ -193,7 +192,7 @@ impl Workspace {
     /// as the settings change while it is.
     fn side_rail_apps_seen(&mut self, cx: &mut Context<Self>) {
         let out = self.model.side_rail().is_some_and(|rail| rail.out);
-        let came = out && !std::mem::replace(&mut self.side_rail.was_out, out);
+        let came = out && !self.side_rail.was_out;
         self.side_rail.was_out = out;
         let named = self.model.side_rail_apps();
         let other = !self.side_rail.apps.iter().map(|app| &app.app).eq(named);
@@ -207,14 +206,16 @@ impl Workspace {
     fn side_rail_press(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
         match press {
             Press::App(at) => {
+                // As drawn: the settings may name others by now.
+                let Some(app) = self.side_rail.apps.get(at) else { return };
+                let (named, bundle) = (app.app.clone(), app.path.as_ref().and_then(|path| icon::bundle_id(path)));
                 // Which of its windows is in front may be news since the last read.
                 self.read_desktop_now(window, cx);
-                let bundle = self.side_rail.apps.get(at).and_then(|app| icon::bundle_id(app.path.as_ref()?));
-                let held = self.model.side_rail_app_pane(at, bundle.as_deref()).is_some();
-                self.dispatch(Action::SideRail(Act::App { at, bundle }), Origin::User, window, cx);
+                let action = self.model.side_rail_app(named, bundle);
+                self.dispatch(action.clone(), Origin::User, window, cx);
                 // Its window is in a pane: ottospace is where it shows.
-                if held && !test_run() {
-                    cx.activate(true);
+                if matches!(action, Action::Focus { .. }) {
+                    self.side_rail_to_main(window, cx);
                 }
             }
             Press::Comment => {
@@ -657,8 +658,11 @@ impl Workspace {
             .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, _| {
-                this.side_rail.pressed.push(press);
-                ottospace_mac::wake::post();
+                // What it does is the user's alone: never a client's click (a test run's).
+                if this.input == Origin::User {
+                    this.side_rail.pressed.push(press);
+                    ottospace_mac::wake::post();
+                }
             }))
     }
 

@@ -46,10 +46,10 @@ pub enum Act {
     /// The open new-task box is drawn on the rail's display, where it was asked for, or back in ottospace's
     /// window. The user's.
     Box { beside: bool },
-    /// A pinned app's icon (its place in `side_rail_apps`): opened if it is not, brought to the front, its
-    /// front window filling the rail's display; in a pane, that pane is gone to. `bundle`: its id, as installed
-    /// (`Visual Studio Code` runs as `Code`). The user's.
-    App { at: usize, bundle: Option<String> },
+    /// A pinned app's icon: `app` as `rail_apps` names it, opened if it is not, brought to the front, its
+    /// front window filling the rail's display. `bundle`: its id, as installed (`Visual Studio Code` runs as
+    /// `Code`). The user's.
+    App { app: String, bundle: Option<String> },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -144,15 +144,21 @@ impl Model {
         &self.side_rail.apps
     }
 
-    /// The pane to go to for the app at `at`: one holds a window of it, and none is on the desktop.
-    pub fn side_rail_app_pane(&self, at: usize, bundle: Option<&str>) -> Option<super::PaneId> {
-        let app = self.side_rail.apps.get(at)?;
-        if self.desktop_window(app, bundle).is_some() {
-            return None;
+    /// What a click on a pinned app's icon does: its window is brought here, or, only panes holding
+    /// any, its pane is gone to.
+    pub fn side_rail_app(&self, app: String, bundle: Option<String>) -> Action {
+        let holds = |kind: &Kind| match (kind, &bundle) {
+            (Kind::App { bundle: Some(held), .. }, Some(bundle)) => held.eq_ignore_ascii_case(bundle),
+            (Kind::App { bundle, name, .. }, _) => {
+                name.eq_ignore_ascii_case(&app) || bundle.as_ref().is_some_and(|b| b.eq_ignore_ascii_case(&app))
+            }
+            _ => false,
+        };
+        let held = self.panes.iter().find(|pane| holds(&pane.kind)).map(|pane| pane.id);
+        match held.filter(|_| self.desktop_window(&app, bundle.as_deref()).is_none()) {
+            Some(pane) => Action::Focus { pane },
+            None => Action::SideRail(Act::App { app, bundle }),
         }
-        let same = |named: &str| named.eq_ignore_ascii_case(app) || bundle.is_some_and(|b| b == named);
-        let holds = |kind: &Kind| matches!(kind, Kind::App { name, bundle, .. } if same(name) || bundle.as_deref().is_some_and(same));
-        self.panes.iter().find(|pane| holds(&pane.kind)).map(|pane| pane.id)
     }
 
     /// Where an app fills the rail's display: beside the rail while that is pinned.
@@ -276,14 +282,9 @@ impl Model {
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
-            Act::App { at, bundle } => {
-                if self.side_rail().is_none() {
-                    return;
-                }
-                if let Some(pane) = self.side_rail_app_pane(at, bundle.as_deref()) {
-                    self.list = None;
-                    self.act(Action::Focus { pane }, effects);
-                } else if let Some(app) = self.side_rail.apps.get(at).cloned() {
+            Act::App { app, bundle } => {
+                // Unpinned since it was drawn: nothing.
+                if self.side_rail().is_some() && self.side_rail.apps.contains(&app) {
                     self.app_to_rail(app, bundle, effects);
                 }
             }
@@ -538,8 +539,8 @@ mod tests {
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System))
     }
 
-    fn app(at: usize) -> Act {
-        Act::App { at, bundle: None }
+    fn app(app: &str) -> Act {
+        Act::App { app: app.into(), bundle: None }
     }
 
     fn moved(effects: &[Effect]) -> Vec<(u32, Frame)> {
@@ -555,56 +556,95 @@ mod tests {
         assert_eq!(m.side_rail_apps(), ["Slack", "Zoom"]);
         windows(&mut m, vec![window(1, "Zoom"), window(2, "Slack"), window(3, "Slack")]);
         let open = Effect::OpenApp { app: "Slack".into(), front: true };
-        let effects = user(&mut m, app(0));
+        let effects = user(&mut m, app("Slack"));
         assert!(effects.contains(&open));
         assert_eq!(moved(&effects), [(2, Frame::new(-1920., 30., 1920., 1050.))]);
         // There already: only brought to the front. Placed once: moved by the user, it stays.
-        assert_eq!(user(&mut m, app(0)), [open.clone()]);
+        assert_eq!(user(&mut m, app("Slack")), [open.clone()]);
         assert_eq!(moved(&windows(&mut m, vec![window(2, "Slack")])), []);
         // A pinned rail (at the left here) keeps its room.
         user(&mut m, Act::Pin);
-        assert_eq!(moved(&user(&mut m, app(0))), [(2, Frame::new(-1868., 30., 1868., 1050.))]);
-        assert_eq!(user(&mut m, app(9)), []);
+        assert_eq!(moved(&user(&mut m, app("Slack"))), [(2, Frame::new(-1868., 30., 1868., 1050.))]);
+        assert_eq!(user(&mut m, app("Mail")), []);
     }
 
     #[test]
     fn an_app_is_known_by_its_bundle_id_and_one_in_a_pane_is_gone_to() {
         let (mut m, _) = two();
         m.side_rail.pin_apps(&["Visual Studio Code".into()]);
-        let act = Act::App { at: 0, bundle: Some("com.example.Code".into()) };
-        let kind = crate::model::Kind::App {
-            window: 5,
+        let id = || Some("com.example.Code".to_string());
+        let press = |m: &Model| m.side_rail_app("Visual Studio Code".into(), id());
+        let kind = |window, bundle: Option<String>| Kind::App {
+            window,
             title: String::new(),
-            bundle: Some("com.example.Code".into()),
-            name: "Code".into(),
+            bundle,
+            name: "Visual Studio Code".into(),
         };
+        // Another app of its name, in a pane and on the desktop, is not it.
         m.update(Action::NewTab.sent_by(Origin::User));
-        let split = |kind| Action::Split { axis: crate::layout::Axis::Right, kind }.sent_by(Origin::User);
-        m.update(split(Kind::Terminal));
-        let first = m.focused;
-        m.update(Action::Adopt { kind, beside: first, seen: None }.sent_by(Origin::User));
-        let held = m.pane_holding(5).unwrap();
-        m.update(Action::Focus { pane: first.unwrap() }.sent_by(Origin::User));
-        // Its only window is the pane's: that is not taken.
-        assert_eq!(m.side_rail_app_pane(0, Some("com.example.Code")), Some(held));
-        assert!(!user(&mut m, act.clone()).iter().any(|e| matches!(e, Effect::OpenApp { .. })));
-        assert_eq!(m.focused, Some(held));
-        // Another on the desktop comes first.
-        windows(&mut m, vec![window(6, "Code")]);
-        assert_eq!(moved(&user(&mut m, act)), [(6, Frame::new(-1920., 30., 1920., 1050.))]);
+        m.update(Action::Adopt { kind: kind(4, Some("com.other".into())), beside: None, seen: None });
+        let mut other = window(8, "Visual Studio Code");
+        other.app = "com.other".into();
+        windows(&mut m, vec![other.clone()]);
+        let act = Action::SideRail(Act::App { app: "Visual Studio Code".into(), bundle: id() });
+        assert_eq!(press(&m), act);
+        // Its only window is a pane's: that is not taken.
+        m.update(Action::Adopt { kind: kind(5, id()), beside: None, seen: None });
+        assert_eq!(press(&m), Action::Focus { pane: m.pane_holding(5).unwrap() });
+        // One on the desktop comes first.
+        windows(&mut m, vec![other, window(6, "Code")]);
+        assert_eq!(press(&m), act);
+        let effects = m.update(act.sent_by(Origin::User));
+        assert_eq!(moved(&effects), [(6, Frame::new(-1920., 30., 1920., 1050.))]);
+        assert!(effects.contains(&Effect::OpenApp { app: "com.example.Code".into(), front: true }));
+    }
+
+    #[test]
+    fn clicked_again_undo_still_puts_the_window_where_it_was() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Slack".into()]);
+        windows(&mut m, vec![window(2, "Slack")]);
+        user(&mut m, app("Slack"));
+        // It took a little less than asked, as a terminal does.
+        let mut less = window(2, "Slack");
+        less.frame = Frame::new(-1920., 30., 1913., 1041.);
+        for _ in 0..30 {
+            windows(&mut m, vec![less.clone()]);
+            user(&mut m, app("Slack"));
+        }
+        let undone = m.update(Action::LayoutUndo.sent_by(Origin::User));
+        assert_eq!(moved(&undone), [(2, Frame::new(100., 100., 600., 400.))]);
+    }
+
+    #[test]
+    fn the_users_click_outlasts_an_agents_open_of_the_same_app() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Slack".into()]);
+        let id = "com.example.Slack";
+        let agents = |app: &str| {
+            let region = Some(crate::model::desktop::Region::Left);
+            Action::AppOpen { app: app.into(), region }.sent_by(Origin::Socket)
+        };
+        // Named one way before the click and another after it.
+        m.update(agents("Slack"));
+        user(&mut m, Act::App { app: "Slack".into(), bundle: Some(id.into()) });
+        m.update(agents(id));
+        assert_eq!(moved(&windows(&mut m, vec![window(2, "Slack")])), [(2, Frame::new(-1920., 30., 1920., 1050.))]);
+        let undone = m.update(Action::LayoutUndo.sent_by(Origin::User));
+        assert_eq!(moved(&undone), [(2, Frame::new(100., 100., 600., 400.))]);
     }
 
     #[test]
     fn an_app_with_no_window_goes_there_once_it_has_one() {
         let (mut m, displays) = two();
         m.side_rail.pin_apps(&["Slack".into()]);
-        assert_eq!(user(&mut m, app(0)), [Effect::OpenApp { app: "Slack".into(), front: true }]);
+        assert_eq!(user(&mut m, app("Slack")), [Effect::OpenApp { app: "Slack".into(), front: true }]);
         assert_eq!(moved(&windows(&mut m, vec![window(1, "Zoom")])), []);
         let fills = Frame::new(-1920., 30., 1920., 1050.);
         assert_eq!(moved(&windows(&mut m, vec![window(1, "Zoom"), window(2, "Slack")])), [(2, fills)]);
         // The display unplugged: no rail. The pins outlive it.
         on(&mut m, &displays[1..], "b");
-        assert_eq!(user(&mut m, app(0)), []);
+        assert_eq!(user(&mut m, app("Slack")), []);
         assert_eq!(m.side_rail_apps(), ["Slack"]);
     }
 
