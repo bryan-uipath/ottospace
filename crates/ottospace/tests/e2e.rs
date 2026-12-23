@@ -19665,8 +19665,8 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() {
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
-    let file = support::temp(&format!("ottospace-e2e-page-file-{}.txt", std::process::id()));
-    std::fs::write(&file, "made-up\n").unwrap();
+    let file = support::temp(&format!("ottospace-e2e-page-file-{}.html", std::process::id()));
+    std::fs::write(&file, "<p>made-up</p>\n").unwrap();
     let file = file.canonicalize().unwrap();
     let block = json!({"type": "tool_use", "id": "toolu_a", "name": "Read", "input": {"file_path": file}});
     let read = json!({"type": "tool_result", "tool_use_id": "toolu_a", "content": "made-up", "is_error": false});
@@ -19761,7 +19761,7 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
     otto.user_key("escape");
     otto.wait_for("the turn stopped", |o| (!turn_on(o)).then_some(()));
 
-    // The call's file: the user's click opens it beside, its row stays shut.
+    // The call's file: the user's click opens it beside, HTML as its source, its row stays shut.
     let (id, path) = otto.wait_for("the call's file", |o| drawn_by_id(o, "chat-file:1:").into_iter().next());
     let files = |o: &Otto| {
         let panes = state(o)["state"]["panes"].as_array().cloned().unwrap_or_default();

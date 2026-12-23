@@ -1206,7 +1206,8 @@ impl Workspace {
     }
 
     /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
-    /// sneak label, the user's alone (`CallGo`).
+    /// sneak label, the user's alone (`CallGo`). HTML as its source: a page the agent only read (a download)
+    /// runs nothing.
     pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
         use ottospace_core::model::call_rows::{Go, Opened};
         // A worker's file is not this Mac's.
@@ -2490,23 +2491,26 @@ impl Workspace {
 
     /// Where row `id` leads, as the user's click. False: nowhere.
     pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
+        use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
         // One that leads nowhere now (its task dismissed) is an ordinary call.
         let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
-        let Some(go) = item.and_then(ottospace_core::model::call_rows::go) else { return false };
+        let Some(mut go) = item.and_then(go) else { return false };
+        if let Go::Pane(Opened::File { path, page }) = &mut go {
+            *page = self.draws_as_page(path);
+        }
         self.go_to(go, window, cx);
         true
     }
 
     /// `go`, as the user's click: its pane focused, else opened beside.
-    fn go_to(&mut self, mut go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
+    fn go_to(&mut self, go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
         use ottospace_core::model::call_rows::{Go, Opened};
         // No pane left on it: the file is read again.
-        if let Go::Pane(opened) = &mut go
+        if let Go::Pane(opened) = &go
             && self.model.opened_pane(opened).is_none()
-            && let Opened::File { path, page } = opened
+            && let Opened::File { path, .. } = opened
         {
-            *page = self.draws_as_page(path);
             // Gone since: said, not an empty viewer.
             if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
