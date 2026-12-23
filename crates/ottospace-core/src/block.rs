@@ -110,7 +110,7 @@ pub(crate) fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
     // (path, area) of the best found so far.
     fn walk(node: &Node, point: [f64; 2], path: &mut Vec<usize>, best: &mut Option<(Vec<usize>, f64)>) {
         match node.frame {
-            Some(f) if holds(&f, point) => {
+            Some(f) if f.contains(point[0], point[1]) => {
                 let area = f.w * f.h;
                 let better =
                     best.as_ref().is_none_or(|(p, a)| path.len() > p.len() || (path.len() == p.len() && area < *a));
@@ -127,7 +127,7 @@ pub(crate) fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
             path.pop();
         }
     }
-    root.frame.filter(|f| holds(f, point))?;
+    root.frame.filter(|f| f.contains(point[0], point[1]))?;
     let mut best = None;
     walk(root, point, &mut Vec::new(), &mut best);
     best.map(|(path, _)| path)
@@ -140,10 +140,6 @@ fn nodes<'a>(root: &'a Node, path: &[usize]) -> Option<Vec<&'a Node>> {
         chain.push(chain.last()?.children.get(i)?);
     }
     Some(chain)
-}
-
-fn holds(f: &Frame, [x, y]: [f64; 2]) -> bool {
-    x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h
 }
 
 /// It can be a block: big enough, and not a part or all of what shows.
@@ -183,7 +179,7 @@ pub struct Listed {
 /// tree the shell's), never another of process `own`'s; no window behind one is picked unseen.
 /// Comment mode's overlay floats above layer 0. `None`: the desktop, or another of ottospace's.
 pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32, main: Option<u32>) -> Option<Listed> {
-    let front = windows.iter().find(|w| w.layer == 0 && holds(&w.frame, point));
+    let front = windows.iter().find(|w| w.layer == 0 && w.frame.contains(point[0], point[1]));
     front.filter(|w| w.pid != own || Some(w.id) == main).copied()
 }
 

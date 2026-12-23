@@ -1,0 +1,21 @@
+# The shown conversation's usage limits in the status bar (`usage_limits`), read from the stand-in
+# `claude`: on pace; the week nearly out (another task, another account); a narrow window's figures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_FEATURES":"usage_limits","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":61,\"disk\":[412000000000,994000000000]}"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login loop >app"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"sleep_ms":2500}
+{"shot":"on-pace"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.transcript.live","is":true}
+{"sleep_ms":2500}
+{"shot":"nearly-out"}
+{"cmd":"window_width","width":480}
+{"settle":500}
+{"shot":"narrow"}

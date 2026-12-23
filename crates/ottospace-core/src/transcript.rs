@@ -213,6 +213,12 @@ pub enum Event {
     Limit {
         resets: Option<u64>,
     },
+    /// The account's usage windows, read again. Whole and empty: the agent, asked, cannot say.
+    Windows {
+        windows: Vec<crate::limits::Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -1014,6 +1020,8 @@ pub struct Transcript {
     pub session: Option<String>,
     /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
     pub limit_resets: Option<u64>,
+    /// How full its account's windows are, by its process's readings (`Event::Windows`).
+    pub limits: crate::limits::Limits,
     pub model: Option<String>,
     pub mode: Option<String>,
     pub context: Option<u64>,
@@ -1799,6 +1807,7 @@ impl Transcript {
             }
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
             Event::Limit { resets } => self.limit_resets = resets,
+            Event::Windows { windows, whole } => self.limits.read(windows, whole, at),
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));
