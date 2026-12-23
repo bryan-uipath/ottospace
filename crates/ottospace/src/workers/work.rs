@@ -1,190 +1,15 @@
-//! A task's work on its way to a worker (`docs/ai/remote-workers/plan.md` §11): the checkout as it is, as
-//! one commit over `HEAD`, and a pack of what the worker lacks. Read only to the user: their index, branch
-//! and files stay as they are. git blocks, so each runs on a thread.
+//! A task's work on its way to a worker (`docs/ai/remote-workers/plan.md` §11), stage by stage: offered,
+//! packed, sent a part at a time. Its git is `ottospace_moves::take`'s, each on a thread.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use ottospace_agents::Untrusted;
-use ottospace_core::repos::git_said;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{Moved, Work, WorkerId};
-use ottospace_link::msg::{JobId, MAX_OFFER, MAX_PACK, PART, ToMain, ToWorker};
-
-use crate::{child, evidence};
-
-/// Of the commits offered (`MAX_OFFER`), `HEAD`'s own line; the rest are the newest of its remotes' branches.
-const LINE: usize = 200;
-/// The most bytes of changed and new files, before they are packed.
-const MOST_BYTES: u64 = 512 * 1024 * 1024;
-const WITHIN: Duration = Duration::from_secs(120);
-const MOST_SAID: u64 = 16 * 1024 * 1024;
-
-/// A checkout as it is now.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Snapshot {
-    /// Everything that goes; `head` itself when nothing there is uncommitted.
-    pub(crate) commit: String,
-    pub(crate) head: String,
-    /// Files changed or new since `head`.
-    pub(crate) files: usize,
-    /// Commits the worker may have too, newest first.
-    pub(crate) offer: Vec<String>,
-}
-
-/// A folder of ours alone, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self, String> {
-        let name = crate::talk::new_uuid().ok_or("no random bytes for a folder's name")?;
-        let dir = std::env::temp_dir().join(format!("ottospace-move-{name}"));
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn said(command: Command) -> Result<String, String> {
-    let said = child::run(command, WITHIN, MOST_SAID)?;
-    if said.out.len() as u64 >= MOST_SAID {
-        return Err("it has too many files".into());
-    }
-    said.ok.then_some(said.out).ok_or_else(|| git_said(&said.err))
-}
-
-fn ask(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut git = child::git_read(dir);
-    git.args(args);
-    said(git)
-}
-
-/// `dir`'s checkout in one commit, made through an index of its own (`evidence::tree_with`).
-pub(crate) fn snapshot(dir: &Path) -> Result<Snapshot, String> {
-    child::git_head(dir).ok_or("its folder is not a git repository with a commit")?;
-    let top = PathBuf::from(ask(dir, &["rev-parse", "--show-toplevel"])?.trim_end_matches('\n'));
-    // Someone may commit there meanwhile: its commit's work is then not uncommitted. Read again.
-    for _ in 0..3 {
-        let head = child::git_head(&top).ok_or("git could not say its commit")?;
-        fits(&top)?;
-        let tree = evidence::tree_with(&top, "--all", WITHIN).ok_or("git could not read its changes")?;
-        // Asked after: a merge begun meanwhile too. The tree took a conflict's markers as its answer.
-        if !ask(&top, &["ls-files", "--unmerged"])?.is_empty() {
-            return Err("a merge there has conflicts: finish it first".into());
-        }
-        if child::git_head(&top).as_ref() != Some(&head) {
-            continue;
-        }
-        let was = ask(&top, &["rev-parse", &format!("{head}^{{tree}}")])?.trim().to_string();
-        let (commit, files) = match tree == was {
-            true => (head.clone(), 0),
-            false => {
-                let changed = ask(&top, &["diff-tree", "-r", "-z", "--no-renames", "--name-only", &was, &tree])?;
-                let mut git = child::git(&top);
-                git.args(["commit-tree", &tree, "-p", &head, "-m", "Work in progress"]);
-                // Never the user's name or address: it is no commit of theirs.
-                for who in ["AUTHOR", "COMMITTER"] {
-                    git.env(format!("GIT_{who}_NAME"), "ottospace");
-                    git.env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
-                }
-                (said(git)?.trim().to_string(), changed.split('\0').filter(|name| !name.is_empty()).count())
-            }
-        };
-        return Ok(Snapshot { commit, offer: offer(&top, &head)?, head, files });
-    }
-    Err("it is being committed to: try again".into())
-}
-
-/// Refused before git reads them: files too large to go, and a repository inside it that it does not track,
-/// whose files git would leave out.
-fn fits(top: &Path) -> Result<(), String> {
-    let names = ask(top, &["ls-files", "-z", "--modified", "--others", "--exclude-standard"])?;
-    let (mut all, mut most) = (0, (0, ""));
-    for name in names.split('\0').filter(|name| !name.is_empty()) {
-        // git lists only such a folder whole.
-        if name.ends_with('/') {
-            return Err(format!("{name} is a repository of its own, whose files would stay: ignore or move it first"));
-        }
-        let size = std::fs::symlink_metadata(top.join(name)).map_or(0, |m| m.len());
-        all += size;
-        most = most.max((size, name));
-    }
-    match all > MOST_BYTES {
-        true => Err(format!("its changed files are over 512 MB ({} is the largest)", most.1)),
-        false => Ok(()),
-    }
-}
-
-/// The commits the worker may have: its line's, then its remotes' branches'. One named twice does no harm.
-fn offer(top: &Path, head: &str) -> Result<Vec<String>, String> {
-    let line = ask(top, &["rev-list", "--first-parent", &format!("--max-count={LINE}"), head])?;
-    let count = format!("--count={}", MAX_OFFER - LINE);
-    let theirs = ask(
-        top,
-        &["for-each-ref", "--sort=-committerdate", &count, "--format=%(objecttype) %(objectname)", "refs/remotes"],
-    )?;
-    Ok(line.lines().chain(theirs.lines().filter_map(|l| l.strip_prefix("commit "))).map(String::from).collect())
-}
-
-/// What the worker lacks, packed, and how many of the user's commits that is. `has`: its answer to
-/// `offer`: untrusted, so only what was offered counts.
-pub(crate) fn pack(dir: &Path, work: &Snapshot, has: &[String]) -> Result<(Vec<u8>, usize), String> {
-    let has: Vec<&String> = work.offer.iter().filter(|commit| has.contains(commit)).collect();
-    if has.is_empty() {
-        return Err("the repository there has none of this one's recent commits: update it there first".into());
-    }
-    let mut git = child::git_read(dir);
-    git.args(["rev-list", "--count", &work.head, "--not"]).args(&has);
-    let commits = said(git)?.trim().parse().map_err(|_| "git counted no commits")?;
-    let scratch = Scratch::new()?;
-    let at = scratch.0.join("pack");
-    let (asked, wrote) = (scratch.0.join("asked"), |e: std::io::Error| format!("its pack: {e}"));
-    let not = has.iter().map(|commit| format!("^{commit}\n")).collect::<String>();
-    std::fs::write(&asked, format!("{}\n{not}", work.commit)).map_err(wrote)?;
-    let mut git = child::git_read(dir);
-    git.args(["pack-objects", "--revs", "--thin", "--delta-base-offset", "--stdout", "--quiet"]);
-    git.stdin(std::fs::File::open(&asked).map_err(wrote)?);
-    git.stdout(std::fs::File::create(&at).map_err(wrote)?).stderr(Stdio::null());
-    let mut child = git.spawn().map_err(|e| format!("git: {e}"))?;
-    let (start, size) = (Instant::now(), || std::fs::metadata(&at).map_or(0, |m| m.len()));
-    let ok = loop {
-        let late = start.elapsed() > WITHIN;
-        if late || size() > MAX_PACK {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(if late { "git took longer than 2 minutes".into() } else { too_large() });
-        }
-        match child.try_wait().map_err(|e| format!("git: {e}"))? {
-            Some(status) => break status.success(),
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
-    if !ok {
-        return Err("git could not pack it".into());
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(&at).map_err(wrote)?.take(MAX_PACK + 1).read_to_end(&mut bytes).map_err(wrote)?;
-    match bytes.len() as u64 > MAX_PACK {
-        true => Err(too_large()),
-        false => Ok((bytes, commits)),
-    }
-}
-
-fn too_large() -> String {
-    "its work is over 64 MB: push its branch, or update the repository there first".into()
-}
+use ottospace_link::msg::{JobId, ToMain, ToWorker};
+use ottospace_moves::take::{self, Snapshot, Whose};
 
 /// How long a worker may take to answer an offer or a part.
 const ANSWERS: Duration = Duration::from_secs(120);
@@ -248,7 +73,7 @@ impl Moves {
         let at = dir.clone();
         let stage = Stage::Git;
         self.going.push(Going { job: job.clone(), task, worker, dir, alias, name, policy_rev, stage, asked });
-        self.git(job, move || Step::Snapshot(snapshot(&at)));
+        self.git(job, move || Step::Snapshot(take::snapshot(&at, Whose::User)));
         None
     }
 
@@ -312,14 +137,14 @@ impl Moves {
             (ToMain::Has { commits, .. }, Stage::Offered(work)) => {
                 let (dir, has, job) = (g.dir.clone(), commits.clone(), g.job.clone());
                 self.git(job, move || {
-                    let made = pack(&dir, &work, &has);
+                    let made = take::pack(&dir, Whose::User, &work, &has);
                     Step::Pack(work, made)
                 });
                 (None, None)
             }
             (ToMain::Took { n: took, .. }, Stage::Parts { work, pack, commits, n }) if *took == n => {
                 g.asked = Instant::now();
-                if last(&pack, n) {
+                if take::part(&pack, n).1 {
                     let moved = Moved {
                         job: g.job.0.clone(),
                         work: Work { name: g.name.clone(), commit: work.commit, head: work.head },
@@ -353,114 +178,39 @@ impl Moves {
     }
 }
 
-fn last(pack: &[u8], n: u32) -> bool {
-    (n as usize + 1) * PART >= pack.len()
-}
-
 fn part(job: &JobId, pack: &[u8], n: u32) -> ToWorker {
-    let from = (n as usize * PART).min(pack.len());
-    let data = STANDARD.encode(&pack[from..(from + PART).min(pack.len())]);
-    ToWorker::Part { job: job.clone(), n, data, last: last(pack, n) }
+    let (data, last) = take::part(pack, n);
+    ToWorker::Part { job: job.clone(), n, data, last }
 }
 
 #[cfg(test)]
 mod tests {
+    use ottospace_link::msg::PART;
+
     use super::*;
 
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let mut git = child::git(dir);
-        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args);
-        said(git).unwrap().trim().to_string()
-    }
-
+    /// A repository with one commit, in a folder removed when dropped.
     fn repo() -> (Scratch, PathBuf) {
-        let scratch = Scratch::new().unwrap();
-        let app = scratch.0.join("app");
+        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let app = std::env::temp_dir().join(format!("ottospace-work-{}-{seq}", std::process::id()));
         std::fs::create_dir(&app).unwrap();
-        git(&app, &["init", "-q"]);
-        std::fs::write(app.join("a"), "a\n").unwrap();
-        std::fs::write(app.join(".gitignore"), ".env\n").unwrap();
-        git(&app, &["add", "-A"]);
-        git(&app, &["commit", "-q", "-m", "one"]);
+        let scratch = Scratch(app.clone());
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            assert!(crate::child::git(&app).args(who).args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         (scratch, app)
     }
 
-    /// The whole checkout goes, and the user's index, branch and files are as they were.
-    #[test]
-    fn a_snapshot_is_the_checkout_as_it_is_and_changes_nothing_of_it() {
-        let (_scratch, app) = repo();
-        let clean = snapshot(&app).unwrap();
-        assert_eq!((&clean.commit, clean.files), (&clean.head, 0));
-        std::fs::write(app.join("a"), "changed\n").unwrap();
-        std::fs::write(app.join("new"), "new\n").unwrap();
-        std::fs::write(app.join("staged"), "staged\n").unwrap();
-        std::fs::write(app.join(".env"), "made up\n").unwrap();
-        git(&app, &["add", "staged"]);
-        let before = (git(&app, &["status", "--porcelain"]), git(&app, &["log", "--all", "--format=%H"]));
-        let work = snapshot(&app).unwrap();
-        assert_eq!((&work.head, work.files), (&clean.head, 3));
-        assert_eq!(git(&app, &["ls-tree", "-r", "--name-only", &work.commit]), ".gitignore\na\nnew\nstaged");
-        assert_eq!(git(&app, &["show", &format!("{}:a", work.commit)]), "changed");
-        assert_eq!(
-            git(&app, &["show", "-s", "--format=%an %ae %P", &work.commit]).split(' ').next(),
-            Some("ottospace")
-        );
-        assert_eq!(before, (git(&app, &["status", "--porcelain"]), git(&app, &["log", "--all", "--format=%H"])));
-    }
+    struct Scratch(PathBuf);
 
-    /// Only what is past the worker's commits goes; a repository with none of them takes nothing.
-    #[test]
-    fn a_pack_holds_what_the_worker_lacks_and_lands_in_its_clone() {
-        let (scratch, app) = repo();
-        let there = scratch.0.join("there");
-        git(&scratch.0, &["clone", "-q", "app", "there"]);
-        std::fs::write(app.join("b"), "b\n").unwrap();
-        git(&app, &["add", "b"]);
-        git(&app, &["commit", "-q", "-m", "two"]);
-        std::fs::write(app.join("c"), "c\n").unwrap();
-        let work = snapshot(&app).unwrap();
-        assert_eq!(work.offer.len(), 2);
-        assert!(pack(&app, &work, &["0".repeat(40)]).is_err(), "never offered");
-        let has = vec![git(&there, &["rev-parse", "HEAD"])];
-        let (bytes, commits) = pack(&app, &work, &has).unwrap();
-        assert_eq!(commits, 1);
-        let at = scratch.0.join("sent");
-        std::fs::write(&at, bytes).unwrap();
-        let mut index = child::git(&there);
-        index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).stdin(std::fs::File::open(&at).unwrap());
-        assert!(index.output().unwrap().status.success());
-        assert_eq!(git(&there, &["show", &format!("{}:c", work.commit)]), "c");
-        // Nothing past it: still a pack git takes.
-        git(&app, &["clean", "-fdq"]);
-        let same = snapshot(&app).unwrap();
-        assert_eq!(pack(&app, &same, std::slice::from_ref(&same.head)).unwrap().1, 0);
-    }
-
-    #[test]
-    fn an_unfinished_merge_and_a_folder_with_no_commit_do_not_go() {
-        let (scratch, app) = repo();
-        git(&app, &["checkout", "-q", "-b", "other"]);
-        std::fs::write(app.join("a"), "theirs\n").unwrap();
-        git(&app, &["commit", "-qam", "theirs"]);
-        git(&app, &["checkout", "-q", "-"]);
-        std::fs::write(app.join("a"), "ours\n").unwrap();
-        git(&app, &["commit", "-qam", "ours"]);
-        let mut merge = child::git(&app);
-        merge.args(["merge", "-q", "other"]);
-        assert!(!merge.output().unwrap().status.success());
-        assert!(snapshot(&app).unwrap_err().contains("conflicts"));
-        // A repository inside it: git would take its commit alone.
-        git(&app, &["merge", "--abort"]);
-        let inner = app.join("inner");
-        std::fs::create_dir(&inner).unwrap();
-        git(&inner, &["init", "-q"]);
-        std::fs::write(inner.join("x"), "x\n").unwrap();
-        git(&inner, &["add", "x"]);
-        git(&inner, &["commit", "-q", "-m", "x"]);
-        assert!(snapshot(&app).unwrap_err().contains("inner/"));
-        let empty = scratch.0.join("empty");
-        std::fs::create_dir(&empty).unwrap();
-        assert!(snapshot(&empty).is_err());
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     /// A move until it sends something or ends: git's thread answers on its own time.

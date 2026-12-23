@@ -26,6 +26,8 @@ use ottospace_link::msg::{self, Hello, JobId, Rejection, Ticket, ToMain, ToWorke
 use ottospace_link::pairing::PinState;
 use ottospace_link::reconnect::{Dial, Welcomed};
 use ottospace_link::{Key, Keypair, Session};
+use ottospace_moves::disk::disk;
+use ottospace_moves::land::{self, Incoming};
 use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
 use ottospace_worker_core::jobs::{Bind, Job, Jobs, Spec, Start, State};
@@ -40,7 +42,7 @@ use crate::home::{self, Home};
 use crate::journal::Journal;
 use crate::keys::Store;
 use crate::load::{self, Load};
-use crate::moves::{self, Incoming, Move, Stage};
+use crate::moves::{Move, Stage};
 use crate::paths;
 use crate::signin;
 #[cfg(unix)]
@@ -63,7 +65,7 @@ const READ_ONLY: &str = "that folder is read only there";
 
 /// A landed worktree no job began in, taken away. On a thread: git may take a while.
 fn discard(path: String, dir: String) {
-    let _ = std::thread::Builder::new().spawn(move || moves::discard(Path::new(&path), &dir));
+    let _ = std::thread::Builder::new().spawn(move || land::discard(Path::new(&path), &dir));
 }
 
 /// The signal a stopped job is said to end by: none on Windows, which has no signals.
@@ -777,14 +779,14 @@ impl Worker<'_> {
         if !still_granted(&path) || !self.home.may_grant(&path) {
             return self.reject(main, job, no("that folder was moved or deleted there"));
         }
-        let pack = match Incoming::new(&self.home.pack(&main)) {
+        let pack = match Incoming::new(&self.home.pack(&main), crate::home::private()) {
             Ok(pack) => pack,
             Err(e) => return self.reject(main, job, no(&format!("no room for its work: {e}"))),
         };
         self.moved += 1;
         let (n, tx, at) = (self.moved, self.tx.clone(), path.clone());
         let asked = std::thread::Builder::new().spawn(move || {
-            let found = moves::has(Path::new(&at), &commits);
+            let found = land::has(Path::new(&at), &commits);
             let _ = tx.send(In::Has { main, n, found });
         });
         match asked {
@@ -814,7 +816,7 @@ impl Worker<'_> {
             false => self.start_in(main, job.clone(), *spec, Some((path.clone(), dir.clone()))),
         }
         match self.jobs.get(&main, &job) {
-            Some(_) => self.send(main, &ToMain::Landed { job, branch: crate::moves::branch_at(&dir) }),
+            Some(_) => self.send(main, &ToMain::Landed { job, branch: land::branch_at(&dir) }),
             None => discard(path, dir),
         }
     }
@@ -879,7 +881,7 @@ impl Worker<'_> {
                 };
                 let (tx, work, at) = (self.tx.clone(), work.clone(), path.clone());
                 let landing = std::thread::Builder::new().spawn(move || {
-                    let dir = moves::land(Path::new(&at), &work, pack);
+                    let dir = land::land(Path::new(&at), &work, pack);
                     let _ = tx.send(In::Landed { main, n, path: at, dir });
                 });
                 return match landing {
@@ -1704,7 +1706,7 @@ fn still_granted(path: &str) -> bool {
     #[cfg(windows)]
     let found = paths::folder(path);
     #[cfg(unix)]
-    let found = paths::real(Path::new(path));
+    let found = ottospace_moves::disk::real(Path::new(path));
     found.as_deref() == Some(path)
 }
 
@@ -1728,53 +1730,6 @@ fn shared_disk(policy: &Policy) -> (u64, u64) {
 /// The reading with the least free bytes; one not read (`(0, 0)`) is skipped.
 fn tightest(read: impl Iterator<Item = (u64, u64)>) -> Option<(u64, u64)> {
     read.filter(|(_, total)| *total > 0).min_by_key(|(free, _)| *free)
-}
-
-/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
-#[cfg(target_os = "macos")]
-pub(crate) fn disk(path: &Path) -> (u64, u64) {
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
-    // SAFETY: a zeroed struct `statfs` fills. Its counts are 64-bit; `statvfs`'s wrap at 16 TiB.
-    unsafe {
-        let mut s: libc::statfs = std::mem::zeroed();
-        if libc::statfs(path.as_ptr(), &mut s) != 0 {
-            return (0, 0);
-        }
-        let block = u64::from(s.f_bsize);
-        (s.f_bavail.saturating_mul(block), s.f_blocks.saturating_mul(block))
-    }
-}
-
-/// Free and total bytes of the volume `path` is on; `(0, 0)`: not read.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn disk(path: &Path) -> (u64, u64) {
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return (0, 0) };
-    // SAFETY: a zeroed struct `statvfs` fills.
-    unsafe {
-        let mut s: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(path.as_ptr(), &mut s) != 0 {
-            return (0, 0);
-        }
-        let block = s.f_frsize as u64;
-        (s.f_bavail as u64 * block, s.f_blocks as u64 * block)
-    }
-}
-
-/// Free (to this user) and total bytes of the volume `path` is on; `(0, 0)`: not read.
-#[cfg(windows)]
-pub(crate) fn disk(path: &Path) -> (u64, u64) {
-    let (mut free, mut total) = (0u64, 0u64);
-    let path = crate::win::wide(path);
-    // SAFETY: a NUL-terminated path and two u64s it fills.
-    let ok = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            path.as_ptr(),
-            &mut free,
-            &mut total,
-            std::ptr::null_mut(),
-        )
-    };
-    if ok == 0 { (0, 0) } else { (free, total) }
 }
 
 /// Windows: the Job Object ended the job's every process when it was killed (`between`), when
@@ -1848,7 +1803,7 @@ mod tests {
             crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-land-{}", std::process::id())));
         let app = scratch.0.join("app");
         std::fs::create_dir_all(&app).unwrap();
-        let app = paths::real(&app).unwrap();
+        let app = ottospace_moves::disk::real(&app).unwrap();
         let home = Home::at(scratch.0.clone());
         let journal = Journal::open(&home).unwrap();
         let mut w =

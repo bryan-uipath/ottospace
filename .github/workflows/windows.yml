@@ -43,7 +43,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Unit tests
-        run: cargo test -p ottospace-core -p ottospace-link -p ottospace-worker-core -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked --no-fail-fast
+        run: cargo test -p ottospace-core -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked --no-fail-fast
       # The worker: its unit tests and `tests/loopback.rs` (a job's tree ended by its Job Object on
       # Stop, lease expiry and a worker crash), and the window's.
       - name: Worker tests
