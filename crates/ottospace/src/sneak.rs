@@ -478,6 +478,7 @@ impl Workspace {
                             self.take_notice_offer(&card, offer, window, cx);
                         }
                     }
+                    _ if name == "more" => self.show_notices(false, window, cx),
                     _ => {}
                 }
                 None

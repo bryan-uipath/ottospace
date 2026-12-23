@@ -163,6 +163,7 @@ commands! {
     BringBack: "Bring All Windows Back", Developer;
     About: "About ottospace", App;
     DrawCurtain: "Draw the Curtain", App;
+    ShowNotices: "Past Notices", View;
     Hide: "Hide ottospace", App;
     Quit: "Quit ottospace", App;
 }
