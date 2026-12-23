@@ -18063,6 +18063,21 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
             }
         });
     }
+    // macOS holds this server's replies until this very build of the test is allowed the local network
+    // (Privacy & Security): no reply then ever reaches Chromium. That step is left out; never on CI.
+    let rebound = rebound.filter(|url| {
+        let addr = url["http://".len()..].split('/').next().unwrap_or_default();
+        let answered = std::net::TcpStream::connect(addr).is_ok_and(|mut stream| {
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            stream.write_all(b"GET / HTTP/1.1\r\n\r\n").is_ok()
+                && BufReader::new(&stream).read_line(&mut String::new()).is_ok_and(|n| n > 0)
+        });
+        assert!(answered || std::env::var_os("CI").is_none(), "this runner's own local network answers");
+        if !answered {
+            eprintln!("macOS holds the local network from this test: its rebinding step is left out");
+        }
+        answered
+    });
     let image = rebound.clone().unwrap_or_default();
     // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes
     // there; `/rebound`: a page loading from it.
