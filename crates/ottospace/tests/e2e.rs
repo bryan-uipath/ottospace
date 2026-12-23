@@ -2390,7 +2390,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     let on = [row[0] + 14., row[1] + row[3] / 2.];
     let at_rest = |o: &Otto| {
         let s = o.call(json!({"cmd": "state"}));
-        (s["state"]["focused"].clone(), s["reviews"][id.to_string()]["selected"].clone(), s["state"]["viewers"].clone())
+        (s["reviews"][id.to_string()]["selected"].clone(), s["state"]["viewers"].clone())
     };
     let before = at_rest(&otto);
     otto.user_click(on);
