@@ -284,6 +284,11 @@ pub enum ToMain {
         job: JobId,
         n: u32,
     },
+    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    Landed {
+        job: JobId,
+        branch: String,
+    },
     Rejected {
         job: JobId,
         reason: Rejection,

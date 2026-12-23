@@ -393,3 +393,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 ## Later
 
 - **Local approvals** (`AskLocal`): the robot asks on the worker.
+- **What a machine has** (the owner, 2026-12-23): beyond its OS, runners and folders, each worker says what it
+  has: tools (`docker`, `xcode`), and what is attached (an Android phone, a simulator). Its user allows each, as
+  a folder is; `Hello` carries the names, untrusted. A task or a routine's `machine:` may ask for one
+  (`machine: [has:android]`), the box refuses a machine without it, and a device takes one task at a time.

@@ -795,8 +795,9 @@ impl Worker<'_> {
             // Every check of a `Start` again: the policy may have changed meanwhile.
             false => self.start_in(main, job.clone(), *spec, Some((path.clone(), dir.clone()))),
         }
-        if self.jobs.get(&main, &job).is_none() {
-            discard(path, dir);
+        match self.jobs.get(&main, &job) {
+            Some(_) => self.send(main, &ToMain::Landed { job, branch: crate::moves::branch_at(&dir) }),
+            None => discard(path, dir),
         }
     }
 

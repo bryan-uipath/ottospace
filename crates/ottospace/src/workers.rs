@@ -34,6 +34,7 @@ use crate::{Workspace, config, now_ms};
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
+mod work;
 
 use keys::{Book, Paired};
 
@@ -131,6 +132,8 @@ pub(crate) struct Link {
     nics: Option<(Instant, Vec<Nic>)>,
     /// The tasks running on workers.
     pub(crate) jobs: job::Jobs,
+    /// Tasks' work on its way to them.
+    moves: work::Moves,
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
@@ -162,6 +165,7 @@ impl Default for Link {
             played: false,
             nics: None,
             jobs: job::Jobs::default(),
+            moves: work::Moves::new(),
             renewed: None,
             hosts: hosts::Machines::default(),
         }
@@ -474,6 +478,9 @@ impl Workspace {
             }
         }
         self.flush_jobs();
+        let (out, ended) = self.workers.moves.step();
+        out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
+        self.work_ended(ended, window, cx);
         // What each task keeps of its job: a `Start` written, answered, refused, ended.
         for (task, job) in self.workers.jobs.take_changes() {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
@@ -686,6 +693,7 @@ impl Workspace {
                             aliases: hello.aliases,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
+                            moves: hello.version >= ottospace_link::msg::MOVES,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -704,7 +712,7 @@ impl Workspace {
                     Ok(Some(msg)) => self.worker_message(worker, msg, window, cx),
                     Err(_) => {
                         self.workers.close(conn);
-                        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+                        self.worker_lost(worker, window, cx);
                     }
                 }
             }
@@ -735,6 +743,32 @@ impl Workspace {
         }
     }
 
+    /// A task's checkout to `worker` (`Effect::WorkSend`), under the policy it said last.
+    pub(crate) fn work_send(
+        &mut self,
+        (task, worker): (TaskId, WorkerId),
+        (alias, dir, name): (&str, &str, &str),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rev = self.model.workers.iter().find(|w| w.id == worker).map_or(0, |w| w.policy_rev);
+        let ended = self.workers.moves.start((task, worker, rev), alias, dir, name);
+        self.work_ended(ended.into_iter().collect(), window, cx);
+    }
+
+    fn work_ended(&mut self, ended: Vec<work::Ended>, window: &Window, cx: &mut Context<Self>) {
+        for (task, sent) in ended {
+            self.dispatch(Action::WorkSent { task, sent }, Origin::System, window, cx);
+        }
+    }
+
+    /// Its link dropped: a task's work on its way there is not gone on with.
+    fn worker_lost(&mut self, worker: WorkerId, window: &Window, cx: &mut Context<Self>) {
+        let ended = self.workers.moves.lost(worker);
+        self.work_ended(ended.into_iter().collect(), window, cx);
+        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+    }
+
     /// Sealed and sent to `worker`, if its link is up.
     fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
         let up = self
@@ -757,6 +791,9 @@ impl Workspace {
     /// A worker's message after its `Hello`: its load now. Jobs' messages come with sending tasks.
     fn worker_message(&mut self, worker: WorkerId, msg: ToMain, window: &Window, cx: &mut Context<Self>) {
         if !matches!(msg, ToMain::Vitals(_)) {
+            let (next, ended) = self.workers.moves.heard(worker, &msg);
+            self.send_to(worker, next.into_iter().collect());
+            self.work_ended(ended.into_iter().collect(), window, cx);
             let back = self.workers.jobs.heard(worker, msg);
             return self.send_to(worker, back);
         }
@@ -1128,7 +1165,7 @@ impl Workspace {
         let Some(gone) = self.workers.close(conn) else { return };
         match gone.state {
             State::Up { worker, .. } => {
-                self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+                self.worker_lost(worker, window, cx);
             }
             State::Pairing { .. } if self.workers.held == Some(conn) => {
                 self.workers.held = None;
@@ -1313,6 +1350,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        moves: false,
         host: p.host.clone(),
     }
 }

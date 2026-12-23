@@ -170,7 +170,7 @@ impl Jobs {
             policy_rev: rev,
             effort: record.effort.clone(),
             told: record.told.clone(),
-            work: None,
+            work: record.work.clone().map(|w| msg::Work { name: w.name, commit: w.commit, head: w.head }),
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -354,6 +354,7 @@ impl Jobs {
             M::Pending { job, .. } | M::Snapshot { job, .. } | M::Gap { job, .. } | M::Survivors { job, .. } => {
                 job.clone()
             }
+            M::Landed { job, .. } => job.clone(),
             M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
@@ -364,6 +365,13 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
+            // Drawn on its move's row.
+            M::Landed { branch, .. } => {
+                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                    j.record.branch = Some(branch);
+                    self.changes.push((j.task, Some(j.record.clone())));
+                }
+            }
             // Once it runs, a refusal is of an answer: the request stays the worker's to close.
             M::Rejected { .. } if j.answered => {
                 let text = "The worker refused that answer: the request it named has changed or is gone.";
@@ -566,15 +574,16 @@ fn reply_of(answer: Answer) -> msg::Reply {
 /// Where *Run here* is: what a conversation says when its worker cannot have the job.
 pub(crate) const RUN_HERE: &str = "Run here, under its worker in Machines, runs it on this Mac.";
 
-fn refused(reason: &Rejection) -> &'static str {
-    match reason {
+pub(super) fn refused(reason: &Rejection) -> String {
+    let said = match reason {
         Rejection::Alias => "its folder is not one it grants",
         Rejection::Runner => "that agent is not allowed or not installed there",
         Rejection::Conflict => "a job of that id is already there",
         Rejection::Stale => "its policy changed: try again",
         Rejection::Policy => "its policy does not allow it",
-        Rejection::Work { .. } => "its work cannot land there",
-    }
+        Rejection::Work { why } => return format!("its work cannot land there: {why}"),
+    };
+    said.into()
 }
 
 /// A note of ours on a job, in its conversation.
@@ -686,6 +695,8 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
+            branch: None,
             stage: state,
             stopped: false,
         }

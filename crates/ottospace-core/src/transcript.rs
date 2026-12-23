@@ -374,6 +374,12 @@ pub enum Notice {
     },
     /// Its task is not started yet: under its first message, drawn before it is sent (`Transcript::preview`).
     Paused,
+    /// Its task goes to another machine with its work (`Model::task_move`). `to`: its name, drawn only.
+    Move {
+        #[serde(skip)]
+        to: String,
+        stage: MoveStage,
+    },
     /// A message was sent in the terminal that runs the watched session.
     MessageElsewhere,
     /// A message of before, as its session's file has it (`Transcript::past`).
@@ -465,6 +471,47 @@ impl By {
             Some("permissionPromptTool") => return None,
             _ => By::Other,
         })
+    }
+}
+
+/// How far a task's move to another machine is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "at")]
+pub enum MoveStage {
+    /// Its agent saves a handoff first.
+    Asking,
+    Sending,
+    /// `commits`: those the machine lacked. `files`: changed, not committed. `branch`: there, once it says.
+    Moved {
+        commits: usize,
+        files: usize,
+        #[serde(skip)]
+        branch: Option<String>,
+    },
+    Failed {
+        #[serde(skip)]
+        why: String,
+    },
+}
+
+/// A move's row in words: `Moved to atlas · 2 commits, 3 uncommitted files · on branch ottospace/fix`.
+pub fn move_text(to: &str, stage: &MoveStage) -> String {
+    let some = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    match stage {
+        MoveStage::Asking => format!("Moving to {to}: the agent here saves a handoff first."),
+        MoveStage::Sending => format!("Moving to {to}: sending its work…"),
+        MoveStage::Failed { why } => format!("Not moved to {to}: {why}. It is still here: Resume goes on."),
+        MoveStage::Moved { commits, files, branch } => {
+            let went: Vec<String> =
+                [some(*commits, "commit"), some(*files, "uncommitted file")].into_iter().flatten().collect();
+            let went = if went.is_empty() { "nothing was changed here".into() } else { went.join(", ") };
+            let on = branch.as_ref().map_or(String::new(), |branch| format!(" · on branch {branch}"));
+            format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here")
+        }
     }
 }
 
@@ -1455,6 +1502,38 @@ impl Transcript {
             self.items.pop_back();
         }
         self.push(Entry::Notice(Notice::Resumed { here, ended }));
+    }
+
+    /// Its task's move, a row: the one that says it is being sent becomes how that went.
+    pub(crate) fn moving(&mut self, to: &str, stage: MoveStage) {
+        let entry = Entry::Notice(Notice::Move { to: to.to_string(), stage });
+        let sending = |item: &Item| matches!(item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Sending, .. }));
+        let Some(at) = self.items.iter().rposition(sending) else { return self.push(entry) };
+        self.put(at, entry);
+    }
+
+    /// The branch its work is on there: on its move's row.
+    pub(crate) fn moved_branch(&mut self, name: &str) {
+        let moved =
+            |item: &Item| matches!(&item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Moved { .. }, .. }));
+        let Some(at) = self.items.iter().rposition(moved) else { return };
+        let Entry::Notice(Notice::Move { to, stage: MoveStage::Moved { commits, files, branch } }) =
+            &self.items[at].entry
+        else {
+            return;
+        };
+        if branch.as_deref() != Some(name) {
+            let stage = MoveStage::Moved { commits: *commits, files: *files, branch: Some(name.to_string()) };
+            let entry = Entry::Notice(Notice::Move { to: to.clone(), stage });
+            self.put(at, entry);
+        }
+    }
+
+    fn put(&mut self, at: usize, entry: Entry) {
+        let rev = self.stamp();
+        let Some(item) = self.items.get_mut(at) else { return };
+        self.bytes = (self.bytes + entry.bytes()).saturating_sub(item.entry.bytes());
+        (item.rev, item.entry) = (rev, entry);
     }
 
     /// A use of an app pane by this conversation's task, as ottospace saw it: a row, and one use

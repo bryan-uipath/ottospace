@@ -194,14 +194,14 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves } => {
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        w.offline_limit = offline_limit;
+                        (w.offline_limit, w.moves) = (offline_limit, moves);
                         (w.link, w.vitals) = (Link::Up, None);
                     }
                     // A disk of no size is none said; never more free than its size.
@@ -229,10 +229,12 @@ impl Model {
                 effects.push(Effect::WorkerJobDrop(task));
                 match self.agent_runs(&Subject::Task(task)) {
                     true => self.runs_here.push(task),
-                    false => self.start_now(task, effects),
+                    false => self.start_back(task, effects),
                 }
             }
             Action::RunHere { .. } => {}
+            Action::TaskMove { task, to } => self.task_move(task, to, effects),
+            Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
@@ -339,7 +341,11 @@ impl Model {
     fn keep_job(&mut self, task: TaskId, job: Option<crate::workers::Job>) {
         let machine = self.tasks.get(task).and_then(|t| t.machine);
         if machine.is_some() && job.as_ref().is_none_or(|j| Some(j.worker) == machine) {
+            let branch = job.as_ref().and_then(|j| j.branch.clone());
             self.tasks.set_job(task, job);
+            if let (Some(branch), Some(chat)) = (branch, self.chat_mut(&Subject::Task(task))) {
+                chat.transcript.moved_branch(&branch);
+            }
         }
     }
 
@@ -753,6 +759,7 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            moves: true,
             host: None,
         }
     }
@@ -985,6 +992,8 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
+            branch: None,
             stage: state,
             stopped: false,
         })
@@ -1151,6 +1160,7 @@ mod tests {
             aliases: Vec::new(),
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
         };
         // Another worker's word for it is refused, whole.
         assert!(m.update(said(hello.clone()).sent_by(Origin::Worker(WorkerId(3)))).is_empty());
@@ -1843,6 +1853,7 @@ mod tests {
             aliases,
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
         };
         m.update(said(hello));
         assert_eq!((m.workers[0].vitals.clone(), m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));

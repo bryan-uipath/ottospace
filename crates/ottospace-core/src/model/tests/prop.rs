@@ -565,6 +565,8 @@ impl Gen<'_> {
             policy_rev: 1,
             effort: self.rng.coin().then(|| "high".into()),
             told: self.rng.coin().then(|| "Be brief.".into()),
+            work: None,
+            branch: None,
             stage,
             stopped: self.rng.coin(),
         }
@@ -581,7 +583,8 @@ impl Gen<'_> {
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit }
+            let moves = self.rng.coin();
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -658,8 +661,10 @@ impl Gen<'_> {
             vitals: None,
             offline_limit: 0,
             host: self.rng.coin().then(|| self.host_id()),
+            moves: false,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves } = self.said() {
+            worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
         }
@@ -2080,6 +2085,12 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSuggest { task: g.task(), machine: g.worker_id() },
     |g| Action::AskRouted { route: g.rng.below(3) as u64 },
     |g| Action::RunHere { task: g.task() },
+    |g| Action::TaskMove { task: g.task(), to: g.worker_id() },
+    |g| {
+        let work = crate::workers::Work { name: "fix".into(), commit: "a".repeat(40), head: "b".repeat(40) };
+        let moved = crate::workers::Moved { job: "j".into(), work, commits: g.rng.below(3), files: g.rng.below(3) };
+        Action::WorkSent { task: g.task(), sent: if g.rng.coin() { Ok(moved) } else { Err("gone".into()) } }
+    },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -7537,12 +7548,12 @@ impl Run {
         if let Some(before) = &worker_foreign {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
-        // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
+        // A started task is never re-routed, but by the user's Run here (to this Mac), or a move they began. Tasks read
         // again from their files are as their files say. One started here with the flag off is this Mac's.
         let off = !m.features.on(Feature::Workers);
         let started_here =
             |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
-        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
+        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. });
         for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
@@ -7550,7 +7561,13 @@ impl Run {
         // A task here goes to a worker only by the user's act, or the dispatcher's task the user
         // sent (`AskRouted`, the shell's); tasks read again are as their files say. A suggestion moves none.
         let routes = origin == Origin::User
-            || matches!(action, Action::AskRouted { .. } | Action::RestoreTasks { .. } | Action::WorkersRestore { .. });
+            || matches!(
+                action,
+                Action::AskRouted { .. }
+                    | Action::RestoreTasks { .. }
+                    | Action::WorkersRestore { .. }
+                    | Action::WorkSent { .. }
+            );
         if let Some(t) = m.tasks.list.iter().find(|t| here.contains(&t.id) && t.machine.is_some()).filter(|_| !routes) {
             return Err(format!("{origin:?}'s {action:?} moved task {} to a worker", t.id));
         }
@@ -8034,6 +8051,14 @@ impl Run {
                     );
                     let ended = ended && origin == Origin::System;
                     ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
+                // A task's work goes only from here, once no agent writes to it.
+                Effect::WorkSend { task, .. } => {
+                    let here = m.tasks.get(*task).is_some_and(|t| t.machine.is_none());
+                    ensure!(
+                        here && !m.agents.contains(&Subject::Task(*task)),
+                        "{origin:?}'s {action:?} sent task {task}'s work with its agent at it"
+                    );
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -10322,6 +10347,10 @@ fn code(sent: &Envelope) -> String {
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
+            }
+            // `Moved` alone is another type here.
+            _ if matches!(token.as_str(), "Moved" | "Work") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::workers::{token}")
             }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",

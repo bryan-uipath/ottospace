@@ -264,6 +264,11 @@ pub(crate) fn land(folder: &Path, work: &Work, pack: File) -> Result<String, Str
     made.inspect_err(|_| discard(folder, &rel)).map(|_| rel)
 }
 
+/// The branch of the worktree at `rel`, as `land` made it.
+pub(crate) fn branch_at(rel: &str) -> String {
+    branch(rel.rsplit('/').next().unwrap_or(rel))
+}
+
 fn branch(name: &str) -> String {
     format!("ottospace/{name}")
 }
