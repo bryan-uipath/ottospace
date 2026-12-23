@@ -555,7 +555,7 @@ tab that holds nothing is closed); `task_undo` brings them back to its space.
   abc"): find the id in `task_list` by its `name` or `title`.
 - `task_snooze`, `task_hold` and `task_dismiss` are the user's moves; send them only when asked.
   A snoozed or dismissed task leaves the inbox; a snoozed one is under the Tasks section's
-  `later` heading. A snoozed task returns when its time is up;
+  `later` heading. A snoozed task returns when its time is up, or when the user writes to it in Chat view;
   a dismissed task does not. Either returns when it moves under `needs_you`. `task_hold` sets
   the state to `parked`; a `done` or `cleaned` task cannot be held. `task_undo` takes back the
   last of the three, one step, unless the task's state was reported since. A request for a task

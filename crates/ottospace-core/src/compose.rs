@@ -342,7 +342,10 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
             task.repo.is_some()
                 && !task.title.split_whitespace().any(|word| word.strip_prefix('>').is_some_and(|w| same(w, name)))
         }
-        '@' => task.agent.as_deref().is_some_and(|agent| same(agent, crate::agents::split(name).0)),
+        // A saved agent's own name may hold an `@`: `ana@high`.
+        '@' => {
+            (task.agent.as_deref()).is_some_and(|agent| same(agent, name) || same(agent, crate::agents::split(name).0))
+        }
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),
         _ => false,
