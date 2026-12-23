@@ -26652,6 +26652,116 @@ fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]
     (otto, lines)
 }
 
+/// A comment opens an inset under its line (`Viewer::insets`): the lines under it show lower, a
+/// click there takes the line drawn there, one in the inset moves nothing; deleted, it closes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    // Each line 8 bytes, its break too.
+    let lines: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, lines).unwrap();
+    let (otto, [x, y, w, _]) = editor_viewer("insets", &file, 60, true);
+    let line = |reply: &Value| view(reply, 2)["cursor"].as_u64().map(|at| at / 8);
+    let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
+    let row = |n: f64| [x + w / 2., y + (n + 0.5) * 18.];
+    otto.user_click(row(1.));
+    assert_eq!(line(&otto.drawn()), Some(1));
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y - S E C R E T enter");
+    let reply = otto.wait_for("the inset", |o| {
+        let drawn = o.drawn();
+        view(&drawn, 2)["insets"].is_array().then_some(drawn)
+    });
+    assert_eq!(view(&reply, 2)["insets"], json!([{"id": 1, "after": 1, "rows": 2}]));
+    assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
+    // Rows 2 and 3 are the inset; row 5 is line 3.
+    otto.user_click(row(5.));
+    let reply = otto.drawn();
+    assert_eq!(line(&reply), Some(3));
+    let caret = rect(&reply["viewers"]["2"]["caret_rect"]);
+    assert!((caret[1] - (y + 5. * 18.)).abs() < 1., "the caret at {caret:?}, its row from {}", y + 90.);
+    otto.user_click(row(2.));
+    assert_eq!(line(&otto.drawn()), Some(3), "a click in the inset");
+    // Over it by a key: line 1 is row 1.
+    let reply = otto.user_key("up up");
+    assert_eq!(line(&reply), Some(1));
+    // Its words taken out, it closes.
+    otto.user_click(plus(&otto));
+    otto.user_key("cmd-a backspace enter");
+    otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+}
+
+/// A comment under a line since deleted (no edit moves one yet) opens no inset, and the view still
+/// tells where it is; the line back, so is the inset.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-end-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let (otto, _) = editor_viewer("insets-end", &file, 60, true);
+    otto.user_key("cmd-down up");
+    let plus = otto.wait_for("the last line's +", |o| {
+        let plus = o.drawn()["viewers"]["2"]["plus_rect"].clone();
+        plus.is_array().then_some(plus)
+    });
+    otto.user_click(centre(&plus));
+    otto.user_key("e n d enter");
+    let inset = |o: &Otto| view(&o.drawn(), 2)["insets"].is_array();
+    otto.wait_for("the inset", |o| inset(o).then_some(()));
+    editor_rest(&otto);
+    let most = |o: &Otto| view(&o.drawn(), 2)["most"].as_u64().unwrap_or(0);
+    let before = most(&otto);
+    // It is under the 60th line: two over it gone, 58 are left.
+    otto.user_key("up up up shift-down shift-down backspace");
+    otto.wait_for("no inset past the end", |o| (!inset(o)).then_some(()));
+    // The view tells how far it goes only once it agrees with the model.
+    otto.wait_for("two lines and its two rows fewer", |o| (most(o) + 4 == before).then_some(()));
+    otto.user_key("cmd-up down enter enter enter");
+    otto.wait_for("the inset back", |o| inset(o).then_some(()));
+    otto.wait_for("a line more to scroll", |o| (most(o) == before + 1).then_some(()));
+}
+
+/// An inset opens and closes on a spring: frames while it moves, none at rest, the caret under it
+/// landing on its line's row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_inset_eases_open_and_shut_then_rests() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-ease-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let (otto, [x, y, w, _]) = editor_viewer("insets-ease", &file, 60, false);
+    let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
+    let caret = |o: &Otto| rect(&caret_shows(o, "the caret")["viewers"]["2"]["caret_rect"])[1];
+    otto.user_click([x + w / 2., y + 1.5 * 18.]);
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y");
+    let start = editor_rest(&otto);
+    otto.user_key("enter");
+    otto.wait_for("the inset", |o| view(&o.drawn(), 2)["insets"].is_array().then_some(()));
+    let opened = editor_rest(&otto);
+    assert!(opened - start >= 5, "opened in {} frames", opened - start);
+    // Line 2 is under it, two rows lower.
+    otto.user_key("down");
+    let under = caret(&otto);
+    assert!((under - (y + 4. * 18.)).abs() < 1., "under the inset at {under}");
+    otto.user_key("up");
+    otto.user_click(plus(&otto));
+    let start = editor_rest(&otto);
+    otto.user_key("cmd-a backspace enter");
+    otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+    let closed = editor_rest(&otto);
+    assert!(closed - start >= 5, "closed in {} frames", closed - start);
+    otto.user_key("down");
+    let back = caret(&otto);
+    assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
+}
+
 fn editor_frames(o: &Otto) -> u64 {
     o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0)
 }

@@ -212,7 +212,7 @@ impl Model {
         match (key, view.select) {
             ("V", Some(_)) => view.select = None,
             ("V", None) => {
-                let at = view.top.min(last);
+                let at = view.insets.row(view.top).min(last);
                 (view.select, view.pending) = (Some([at, at]), vim::Keys::default());
             }
             ("escape", Some(_)) => (view.select, view.pending) = (None, vim::Keys::default()),
@@ -303,6 +303,9 @@ impl Model {
         let Some(space) = self.pane_space(pane).cloned() else { return };
         self.next_comment += 1;
         let id = comment.unwrap_or(self.next_comment);
+        if let Some(view) = self.viewers.get_mut(&pane) {
+            view.reveal = Some(id);
+        }
         let quoted = self.comment_quote.take().filter(|q| q.pane == pane && q.rows == rows);
         let (quote, lines) = quoted.map_or((Vec::new(), None), |q| (q.quote, q.lines));
         // The agent reads it by its place in the checkout.
@@ -329,7 +332,7 @@ impl Model {
     /// selected and on show.
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        let from = view.selected().map(|[first, _]| (first, true)).unwrap_or((view.top, false));
+        let from = view.selected().map(|[first, _]| (first, true)).unwrap_or((view.insets.row(view.top), false));
         let rows = view.rows();
         // One past the file's end since a read: not stepped to (part 2 anchors it again).
         let comments: Vec<_> =
@@ -338,12 +341,16 @@ impl Model {
             true => comments.iter().find(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
             false => comments.iter().rev().find(|c| c.rows[0] < from.0),
         };
-        let Some(rows) = to.map(|c| c.rows) else { return Vec::new() };
+        let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
         let Some(view) = self.viewers.get_mut(&id) else { return Vec::new() };
         view.select = Some(rows);
-        let page = view.page.max(1);
-        if rows[0] < view.top || rows[1] >= view.top.saturating_add(page) {
-            view.top = view.most.map_or(rows[0], |most| rows[0].min(most));
+        // Its words too, clear of the foot; with no room for its lines and them, from its last line.
+        let [first, line] = rows.map(|row| view.insets.shown(row));
+        let last = view.insets.span(comment).map_or(line, |[_, last]| last);
+        let clear = view.clear();
+        if first < view.top || last >= view.top.saturating_add(clear) {
+            let to = if line - first + 1 < clear { first } else { line };
+            view.top = view.most.map_or(to, |most| to.min(most));
             return vec![Effect::ViewerScroll { pane: id, top: view.top }];
         }
         Vec::new()
@@ -635,6 +642,95 @@ mod tests {
         m.update(Action::ComposeEnter);
         assert!(m.space().task().is_some(), "the workspace is the task's: {:?}", m.space());
         assert_eq!(m.viewer_comments(pane).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["kept"]);
+    }
+
+    /// An inset of `rows` rows under each of `after`, as the shell measures comments there.
+    fn open_insets(m: &mut Model, pane: u32, after: &[u32], rows: u32) {
+        let inset = |(id, after): (u32, &u32)| crate::insets::Inset { id, after: *after, rows };
+        let insets = (1..).zip(after).map(inset).collect();
+        m.update(Action::ViewerInsets { pane, insets }.sent_by(Origin::System));
+    }
+
+    /// Insets take rows on show, never lines: `V` picks the line at the top, moves count lines, and
+    /// the line at the top stays there when one opens over it.
+    #[test]
+    fn insets_move_the_view_and_never_the_lines_picked() {
+        let (mut m, pane) = diff();
+        open_insets(&mut m, pane, &[2], 3);
+        assert_eq!(m.viewers[&pane].most, Some(33), "its rows scroll too");
+        // Row 4 on show is in the inset: the line it opens under.
+        keys(&mut m, &["4", "j", "V"]);
+        assert_eq!(m.viewers[&pane].select, Some([2, 2]));
+        // Line 12 shows at row 15: the view follows by the inset's rows too.
+        let moved = m.update(Action::ViewerKey { key: "G".into() });
+        assert_eq!(moved, [Effect::ViewerScroll { pane, top: 33 }]);
+        keys(&mut m, &["escape", "g", "g"]);
+        keys(&mut m, &["1", "0", "j"]);
+        open_insets(&mut m, pane, &[2, 4], 3);
+        assert_eq!(m.viewers[&pane].top, 13, "line 7 still at the top");
+        open_insets(&mut m, pane, &[], 0);
+        assert_eq!((m.viewers[&pane].top, m.viewers[&pane].most), (7, Some(30)));
+    }
+
+    /// A line named by a count, a file opened at one, and what a restart keeps: the file's lines.
+    #[test]
+    fn a_line_asked_for_is_the_files_whatever_opens_over_it() {
+        let (mut m, pane) = diff();
+        open_insets(&mut m, pane, &[2], 3);
+        keys(&mut m, &["9", "G"]);
+        assert_eq!(m.viewers[&pane].top, 11, "line 9 at the top");
+        // Two lines over the marked one an inset opens, taller than the view.
+        open_insets(&mut m, pane, &[13], 25);
+        let view = m.viewers.get_mut(&pane).unwrap();
+        view.mark(crate::viewer::Lines::new(15, 15));
+        let at = view.insets.shown(14);
+        assert!(view.top <= at && at < view.top + view.page, "row {at}, top {}", view.top);
+    }
+
+    /// Kept on the last line on show, its words come into view once laid out, once.
+    #[test]
+    fn a_comment_kept_shows_its_words() {
+        let (mut m, pane) = diff();
+        let page = m.viewers[&pane].page;
+        comment(&mut m, pane, [page - 1, page - 1], "low");
+        let id = m.viewer_comments(pane)[0].id;
+        let insets = vec![crate::insets::Inset { id, after: page - 1, rows: 3 }];
+        m.update(Action::ViewerInsets { pane, insets }.sent_by(Origin::System));
+        let laid = Action::ViewerScrolled { pane, top: 0, most: 33, page };
+        let asked = m.update(laid.clone().sent_by(Origin::System));
+        let top = 3 + crate::viewer::FOOT_ROWS;
+        assert_eq!(asked, [Effect::ViewerScroll { pane, top }]);
+        assert_eq!(m.update(laid.sent_by(Origin::System)), [], "the user's scroll back stays");
+    }
+
+    #[test]
+    fn bracket_n_shows_the_words_of_a_comment_on_the_last_line_on_show() {
+        let (mut m, pane) = diff();
+        let line = m.viewers[&pane].page - 1;
+        comment(&mut m, pane, [line, line], "low");
+        let id = m.viewer_comments(pane)[0].id;
+        let insets = vec![crate::insets::Inset { id, after: line, rows: 3 }];
+        m.update(Action::ViewerInsets { pane, insets }.sent_by(Origin::System));
+        let asked = ["]", "n"].map(|key| m.update(Action::ViewerKey { key: key.into() }));
+        assert_eq!(asked[1], [Effect::ViewerScroll { pane, top: line }]);
+    }
+
+    #[test]
+    fn bracket_n_scrolls_to_where_a_comment_shows() {
+        let (mut m, pane) = diff();
+        comment(&mut m, pane, [1, 1], "first");
+        comment(&mut m, pane, [20, 21], "second");
+        open_insets(&mut m, pane, &[1, 21], 2);
+        let asked = ["]", "n"].map(|key| m.update(Action::ViewerKey { key: key.into() }));
+        assert_eq!((asked[1].len(), m.viewers[&pane].select), (0, Some([1, 1])));
+        keys(&mut m, &["]"]);
+        let asked = m.update(Action::ViewerKey { key: "n".into() });
+        assert_eq!(asked, [Effect::ViewerScroll { pane, top: 22 }]);
+        assert_eq!(m.viewers[&pane].select, Some([20, 21]));
+        assert_eq!(
+            m.refusal(&Action::ViewerInsets { pane, insets: vec![] }, Origin::Socket),
+            Some(super::super::viewer::SHELLS_ALONE)
+        );
     }
 
     /// A quote of `rows` as the shell sends it, then the comment written there.
