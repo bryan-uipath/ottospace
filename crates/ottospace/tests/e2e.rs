@@ -21090,7 +21090,7 @@ fn a_tasks_first_message_shows_what_it_was_filed_with() {
         ),
         r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
     ];
-    let (_root, _record, env) = native_setup("captured-shown", &[("turn1.jsonl", lines.join("\n"))], &WEB);
+    let (root, _record, env) = native_setup("captured-shown", &[("turn1.jsonl", lines.join("\n"))], &WEB);
     let otto = launch_env("captured-shown", &env);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "type", "pane": 1, "text": "echo marker-$((40+2))\r"}));
