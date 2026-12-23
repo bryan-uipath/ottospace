@@ -179,5 +179,6 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-mac/src/(context_menu|quit)\.rs$                           web_pane
 ^crates/ottospace-mac/src/(speech|mic|app_audio|status_item)\.rs$            transcript|hears|lost_stream|speaks|heard|dictat
 ^crates/ottospace-mac/src/usage\.rs$                                         status_bar
+^crates/ottospace-core/src/load\.rs$                                             status_bar|machine
 ^crates/ottospace-mac/src/oslog\.rs$                                         log_says
 ^crates/ottospace-mac/src/live_layer\.rs$                                    city|typing_is_timed
