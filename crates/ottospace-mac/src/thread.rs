@@ -44,6 +44,7 @@ const STATE64: c_int = 6;
 const WORDS: usize = 34;
 const FP: usize = 29;
 const LR: usize = 30;
+const SP: usize = 31;
 const PC: usize = 32;
 /// An address without a pointer signature's bits.
 const ADDRESS: u64 = 0x0000_7fff_ffff_ffff;
@@ -88,11 +89,14 @@ impl Watched {
 
     /// Its stack's code addresses, innermost first, from another thread. It is suspended for
     /// microseconds, and nothing here may allocate or lock meanwhile: it may hold that lock.
-    /// Empty if refused, or not on arm64.
-    pub fn stack(&self) -> Vec<u64> {
+    /// `held`, asked while it is suspended (so an atomic's read alone): false, nothing is read.
+    /// Empty then, if refused, on the calling thread itself, or not on arm64.
+    pub fn stack(&self, held: impl Fn() -> bool) -> Vec<u64> {
         let (mut frames, mut len) = ([0; DEPTH], 0);
-        if cfg!(target_arch = "aarch64") && unsafe { thread_suspend(self.port) } == 0 {
-            len = unsafe { self.walk(&mut frames) };
+        // Suspended by itself, it would never resume.
+        let own = unsafe { pthread_mach_thread_np(pthread_self()) } == self.port;
+        if cfg!(target_arch = "aarch64") && !own && unsafe { thread_suspend(self.port) } == 0 {
+            len = if held() { unsafe { self.walk(&mut frames) } } else { 0 };
             unsafe { thread_resume(self.port) };
         }
         frames[..len].to_vec()
@@ -105,9 +109,11 @@ impl Watched {
             return 0;
         }
         // A leaf (`memcmp`) keeps no frame: its caller is only in `lr`, stale in any other function.
-        (frames[0], frames[1]) = (state[PC] & ADDRESS, state[LR] & ADDRESS);
+        // `pc` is the instruction itself, the rest the one after a call: `function_at` takes one off.
+        (frames[0], frames[1]) = ((state[PC] & ADDRESS) + 1, state[LR] & ADDRESS);
+        let low = self.low.max(state[SP] & ADDRESS);
         let (mut len, mut fp) = (2, state[FP] & ADDRESS);
-        while len < DEPTH && fp >= self.low && fp + 16 <= self.high && fp % 8 == 0 {
+        while len < DEPTH && fp >= low && fp + 16 <= self.high && fp % 8 == 0 {
             let frame = fp as *const u64;
             let (next, back) = unsafe { (frame.read() & ADDRESS, frame.add(1).read() & ADDRESS) };
             if back == 0 {
@@ -162,9 +168,11 @@ mod tests {
             held_here(&until);
         });
         let watched = told.recv().unwrap();
-        let holds = || watched.stack().into_iter().map(function_at).any(|name| name.contains("held_here"));
+        let holds = || watched.stack(|| true).into_iter().map(function_at).any(|name| name.contains("held_here"));
         // It may not have got there yet.
         assert!((0..200).any(|_| holds() || { std::thread::sleep(std::time::Duration::from_millis(10)); false }));
+        assert!(watched.stack(|| false).is_empty());
+        assert!(Watched::this().stack(|| true).is_empty(), "never its own");
         release.send(()).unwrap();
         held.join().unwrap();
     }
