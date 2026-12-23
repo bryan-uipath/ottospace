@@ -1159,7 +1159,13 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
+            self.open_file(path.clone(), Axis::Right, pane, false, lines, false, effects);
+            // Gone to, not marked: the user knows what they chose.
+            let shown =
+                self.focused.filter(|id| self.pane(*id).is_some_and(|p| p.kind == crate::model::Kind::File { path }));
+            if let Some(view) = shown.and_then(|id| self.viewers.get_mut(&id)) {
+                view.marked = None;
+            }
         }
     }
 
@@ -2347,7 +2353,8 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
-        assert_eq!(m.viewer(m.focused.unwrap()).unwrap().marked, crate::viewer::Lines::new(5, 8));
+        let view = m.viewer(m.focused.unwrap()).unwrap();
+        assert_eq!((view.top, view.marked), (1, None), "at line 5, nothing marked");
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.

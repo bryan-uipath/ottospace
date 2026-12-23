@@ -1,57 +1,132 @@
-//! UI colours as `0xRRGGBB`: the apollo-ui future-dark scheme, plus one accent per key mode.
+//! UI colours by name (`Token`) and their values (`Theme`): the apollo-ui future-dark scheme, plus one
+//! accent per key mode.
 
 use crate::activity::{Level, Pulse, Station};
 use crate::model::Mode;
 use crate::tasks::Group;
 
-pub const BACKGROUND: u32 = 0x09090b;
+/// Lists every token once, with its value in the dark theme.
+macro_rules! tokens {
+    ($($name:ident = $dark:literal,)*) => {
+        /// A colour by what it is for: the core names it, a `Theme` gives it its value.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+        pub enum Token { #[default] $($name,)* }
+
+        const COUNT: usize = [$(Token::$name),*].len();
+
+        impl Theme {
+            /// ottospace's own colours.
+            pub const DARK: Theme = Theme { ink: [$($dark),*] };
+        }
+    };
+}
+
+tokens! {
+    Background = 0x09090b,
+    Raised = 0x18181b,
+    Well = 0x101013,
+    Selected = 0x27272a,
+    Border = 0x27272a,
+    BorderStrong = 0x3f3f46,
+    ScrollThumbHover = 0x52525b,
+    ScrollThumbHeld = 0x71717a,
+    Text = 0xfafafa,
+    Muted = 0x9f9fa9,
+    CodePunctuation = 0xd4d4d8,
+    Primary = 0x00b8db,
+    Sleeping = 0x155e75,
+    App = 0xff8904,
+    Pick = 0x00d492,
+    Armed = 0x7bf1a8,
+    Visual = 0xa684ff,
+    Compose = 0x9ae600,
+    List = 0xfb64b6,
+    Confirm = 0xff6467,
+    Mark = 0x51a2ff,
+    Command = 0xed6aff,
+    Inspect = 0x8ec5ff,
+    Error = 0xff8484,
+    Recording = 0xff6467,
+    Selection = 0x155e75,
+    Sneak = 0xffb900,
+    Captured = 0x71717a,
+    OnHold = 0x52525c,
+    Seal = 0x34c38f,
+    OnlyMe = 0xe0b040,
+    Info = 0x00d3f2,
+    MeetingAway = 0x7c86a2,
+    IdentityRed = 0xf87171,
+    IdentityIndigo = 0x818cf8,
+    IdentityOrange = 0xfb923c,
+    IdentityPink = 0xf472b6,
+    IdentityLime = 0xbef264,
+    IdentityPurple = 0xc084fc,
+    IdentityTan = 0xd6a77a,
+    IdentityTeal = 0x5eead4,
+}
+
+/// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Theme {
+    ink: [u32; COUNT],
+}
+
+impl Theme {
+    pub const fn hex(&self, token: Token) -> u32 {
+        self.ink[token as usize]
+    }
+}
+
+pub const BACKGROUND: Token = Token::Background;
 /// Bars, pane headers, the secondary bar.
-pub const RAISED: u32 = 0x18181b;
+pub const RAISED: Token = Token::Raised;
 /// An open sidebar group's well: halfway from `RAISED` (the sidebar) to `BACKGROUND`, a subtle dip.
-pub const WELL: u32 = 0x101013;
+pub const WELL: Token = Token::Well;
 /// Selected rows and hovered controls.
-pub const SELECTED: u32 = 0x27272a;
-pub const BORDER: u32 = 0x27272a;
-pub const BORDER_STRONG: u32 = 0x3f3f46;
+pub const SELECTED: Token = Token::Selected;
+pub const BORDER: Token = Token::Border;
+pub const BORDER_STRONG: Token = Token::BorderStrong;
 /// A scrollbar's thumb: at rest, under the pointer, held. The track is clear.
-pub const SCROLL_THUMB: u32 = BORDER_STRONG;
-pub const SCROLL_THUMB_HOVER: u32 = 0x52525b;
-pub const SCROLL_THUMB_HELD: u32 = 0x71717a;
-pub const TEXT: u32 = 0xfafafa;
-pub const MUTED: u32 = 0x9f9fa9;
+pub const SCROLL_THUMB: Token = BORDER_STRONG;
+pub const SCROLL_THUMB_HOVER: Token = Token::ScrollThumbHover;
+pub const SCROLL_THUMB_HELD: Token = Token::ScrollThumbHeld;
+pub const TEXT: Token = Token::Text;
+pub const MUTED: Token = Token::Muted;
 /// Code's brackets and separators: a step under `TEXT`, above `MUTED` comments.
-pub const CODE_PUNCTUATION: u32 = 0xd4d4d8;
-pub const PRIMARY: u32 = 0x00b8db;
-pub const APP: u32 = 0xff8904;
-pub const PICK: u32 = 0x00d492;
+pub const CODE_PUNCTUATION: Token = Token::CodePunctuation;
+pub const PRIMARY: Token = Token::Primary;
+/// `PRIMARY` dimmed: an agent asleep until its own wake.
+pub const SLEEPING: Token = Token::Sleeping;
+pub const APP: Token = Token::App;
+pub const PICK: Token = Token::Pick;
 /// A routine armed to fire by itself: a light green beside running's cyan, apart from done's.
-pub const ARMED: u32 = 0x7bf1a8;
-pub const VISUAL: u32 = 0xa684ff;
+pub const ARMED: Token = Token::Armed;
+pub const VISUAL: Token = Token::Visual;
 /// A merged pull request's mark: GitHub's violet.
-pub const MERGED: u32 = VISUAL;
+pub const MERGED: Token = VISUAL;
 /// The new-task box is open.
-pub const COMPOSE: u32 = 0x9ae600;
+pub const COMPOSE: Token = Token::Compose;
 /// List mode: the secondary bar has the keyboard.
-pub const LIST: u32 = 0xfb64b6;
+pub const LIST: Token = Token::List;
 /// The quit question is up.
-pub const CONFIRM: u32 = 0xff6467;
+pub const CONFIRM: Token = Token::Confirm;
 /// A mark has the keyboard.
-pub const MARK: u32 = 0x51a2ff;
+pub const MARK: Token = Token::Mark;
 /// The command palette is open.
-pub const COMMAND: u32 = 0xed6aff;
+pub const COMMAND: Token = Token::Command;
 /// The accessibility inspector's filter has the keyboard.
-pub const INSPECT: u32 = 0x8ec5ff;
-pub const ERROR: u32 = 0xff8484;
+pub const INSPECT: Token = Token::Inspect;
+pub const ERROR: Token = Token::Error;
 /// A transcript is on: its dot and time.
-pub const RECORDING: u32 = 0xff6467;
+pub const RECORDING: Token = Token::Recording;
 /// Agent mode at See: the app's primary. At See and act: the needs-you amber. The pane's header
 /// line takes the level's colour.
-pub const AGENT_SEE: u32 = PRIMARY;
-pub const AGENT_ACT: u32 = SNEAK;
+pub const AGENT_SEE: Token = PRIMARY;
+pub const AGENT_ACT: Token = SNEAK;
 /// Selected terminal text: a muted cyan, dark enough for light text on it.
-pub const SELECTION: u32 = 0x155e75;
+pub const SELECTION: Token = Token::Selection;
 /// Sneak labels: a solid amber pill with dark text, readable over any app.
-pub const SNEAK: u32 = 0xffb900;
+pub const SNEAK: Token = Token::Sneak;
 
 /// Spacing in points: GPUI's steps (`p_0p5` … `p_3`) at its 16-point rem. The shell's
 /// components (`ui`) take these, not GPUI's names.
@@ -74,31 +149,31 @@ pub const CONTROL: f32 = 22.;
 pub const ICON_SM: f32 = 14.;
 pub const ICON: f32 = 20.;
 
-/// A notice's toast card by level, `(background, text)`: apollo-ui's future-dark semantic tokens
-/// `--color-{error,warning,info}-background` and `--color-{error,warning,info}-text`. A meeting:
-/// the band's meeting amber on indigo (Tailwind indigo-950), apart from a warning's brown.
-pub fn notice(level: crate::notice::Level) -> (u32, u32) {
+/// A notice's level: its toast card's left edge and glyph; the card and its words are neutral. A
+/// meeting's is a warning's amber, told apart by its glyph.
+pub fn notice(level: crate::notice::Level) -> Token {
     match level {
-        crate::notice::Level::Error => (0x460809, ERROR),
-        crate::notice::Level::Meeting => (0x1e1a4d, MEETING),
-        crate::notice::Level::Warning => (0x461901, SNEAK),
-        crate::notice::Level::Info => (0x053345, 0x00d3f2),
+        crate::notice::Level::Error => ERROR,
+        crate::notice::Level::Meeting => MEETING,
+        crate::notice::Level::Warning => SNEAK,
+        crate::notice::Level::Info => Token::Info,
     }
 }
 
 /// A task's colour by its inbox heading: its node on the home screen.
-pub fn task(group: Group) -> u32 {
+pub fn task(group: Group) -> Token {
     match group {
         Group::NeedsYou => SNEAK,
         Group::Running => PRIMARY,
-        Group::Captured => 0x71717a,
-        Group::OnHold => 0x52525c,
+        Group::Sleeping => SLEEPING,
+        Group::Captured => Token::Captured,
+        Group::OnHold => Token::OnHold,
         Group::Done => PICK,
     }
 }
 
 /// A dial's centre, as a task of that state: idle as captured, ended as on hold.
-pub fn pulse(pulse: Pulse) -> u32 {
+pub fn pulse(pulse: Pulse) -> Token {
     match pulse {
         Pulse::Running => task(Group::Running),
         Pulse::NeedsYou => task(Group::NeedsYou),
@@ -109,7 +184,7 @@ pub fn pulse(pulse: Pulse) -> u32 {
 }
 
 /// A dial's context ring: muted, then amber, then red.
-pub fn level(level: Level) -> u32 {
+pub fn level(level: Level) -> Token {
     match level {
         Level::Calm => MUTED,
         Level::Amber => SNEAK,
@@ -118,7 +193,7 @@ pub fn level(level: Level) -> u32 {
 }
 
 /// A core's dot: grey while idle, green at work, amber busy, red pegged.
-pub fn heat(heat: crate::load::Heat) -> u32 {
+pub fn heat(heat: crate::load::Heat) -> Token {
     match heat {
         crate::load::Heat::Idle => BORDER_STRONG,
         crate::load::Heat::Working => PICK,
@@ -128,7 +203,7 @@ pub fn heat(heat: crate::load::Heat) -> u32 {
 }
 
 /// A dial's stations, each its own hue from the tokens above; the ones that are not tools grey.
-pub fn station(station: Station) -> u32 {
+pub fn station(station: Station) -> Token {
     match station {
         Station::You => TEXT,
         Station::Model => VISUAL,
@@ -146,9 +221,18 @@ pub fn station(station: Station) -> u32 {
 
 /// Tasks' identity colours (`Task::colour`): their badges and the underline of their tabs. Hues
 /// apart from each other and from the state colours above.
-pub const IDENTITY: [u32; crate::tasks::COLOURS as usize] =
+pub const IDENTITY: [Token; crate::tasks::COLOURS as usize] =
     // Neighbours in the order given are far apart: the first tasks look the most different.
-    [0xf87171, 0x818cf8, 0xfb923c, 0xf472b6, 0xbef264, 0xc084fc, 0xd6a77a, 0x5eead4];
+    [
+        Token::IdentityRed,
+        Token::IdentityIndigo,
+        Token::IdentityOrange,
+        Token::IdentityPink,
+        Token::IdentityLime,
+        Token::IdentityPurple,
+        Token::IdentityTan,
+        Token::IdentityTeal,
+    ];
 
 /// The names of `IDENTITY`'s colours, in its order: what `calendar_colors` may name.
 pub const IDENTITY_NAMES: [&str; crate::tasks::COLOURS as usize] =
@@ -160,21 +244,21 @@ pub fn identity_named(name: &str) -> Option<u8> {
 }
 
 /// A meeting with a call link, on the band and in the Calendar section.
-pub const MEETING: u32 = SNEAK;
+pub const MEETING: Token = SNEAK;
 /// A meeting with no call link: time held, drawn under the calls.
-pub const MEETING_BLOCK: u32 = MUTED;
+pub const MEETING_BLOCK: Token = MUTED;
 /// A focus block (`calendar::focus`): green, apart from a call's amber and a block's grey.
-pub const MEETING_FOCUS: u32 = PICK;
+pub const MEETING_FOCUS: Token = PICK;
 /// Out of office.
-pub const MEETING_AWAY: u32 = 0x7c86a2;
+pub const MEETING_AWAY: Token = Token::MeetingAway;
 
 /// A task's identity colour; with none, the muted grey.
-pub fn identity(colour: Option<u8>) -> u32 {
+pub fn identity(colour: Option<u8>) -> Token {
     colour.and_then(|at| IDENTITY.get(usize::from(at))).copied().unwrap_or(MUTED)
 }
 
 /// The one colour that changes with the mode. It marks the status pill and the focused pane.
-pub fn accent(mode: Mode) -> u32 {
+pub fn accent(mode: Mode) -> Token {
     match mode {
         Mode::Normal => PRIMARY,
         Mode::App => APP,
@@ -200,7 +284,7 @@ pub const FOCUS_LINE: f32 = 2.0;
 
 /// The colour of that line: the mode's accent on the focused pane; none while the keyboard is in
 /// the bar or the drawer (list mode, a conversation, the new-task box, the inspector).
-pub fn focus_line(focused: bool, mode: Mode) -> Option<u32> {
+pub fn focus_line(focused: bool, mode: Mode) -> Option<Token> {
     match mode {
         _ if !focused => None,
         Mode::List | Mode::Talk | Mode::Compose | Mode::Inspect => None,
@@ -225,15 +309,20 @@ mod tests {
 
     #[test]
     fn identity_colours_are_apart_from_each_other_and_from_the_state_colours() {
-        let states = [Group::NeedsYou, Group::Running, Group::Captured, Group::OnHold, Group::Done].map(task);
-        for (at, colour) in IDENTITY.iter().enumerate() {
-            assert!(!IDENTITY[..at].contains(colour) && !states.contains(colour), "{colour:06x}");
+        // By value: two names are always apart.
+        let hex = |token| Theme::DARK.hex(token);
+        let states = [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::OnHold, Group::Done];
+        let states = states.map(task).map(hex);
+        for (at, colour) in IDENTITY.map(hex).iter().enumerate() {
+            assert!(!IDENTITY[..at].iter().any(|t| hex(*t) == *colour) && !states.contains(colour), "{colour:06x}");
         }
         assert_eq!((identity(Some(1)), identity(Some(200)), identity(None)), (IDENTITY[1], MUTED, MUTED));
     }
 
     #[test]
     fn each_mode_has_its_own_accent() {
+        // By value, as above.
+        let accent = |mode| Theme::DARK.hex(accent(mode));
         assert_ne!(accent(Mode::Normal), accent(Mode::App));
         assert_ne!(accent(Mode::Normal), accent(Mode::Pick));
         assert_ne!(accent(Mode::App), accent(Mode::Pick));

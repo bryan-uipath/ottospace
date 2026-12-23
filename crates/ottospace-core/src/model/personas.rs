@@ -526,8 +526,9 @@ mod tests {
         let file = |m: &mut Model, name: Option<&str>, line: &str| {
             m.update(draft(name));
             assert_eq!(m.compose_plan().and_then(|plan| plan.dir), Some("/a".into()));
-            // No repository to pick: its file goes in that folder.
-            assert!(m.compose_choices().is_some() && !m.compose_pickers().contains(&'>'));
+            // No repository to pick, its file goes in that folder: only which workspace.
+            assert!(m.compose_choices().is_some());
+            assert!(m.picker_rows('>').iter().all(|row| row.kind == crate::model::pickers::PLACE));
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(line.into()) });
             let effects = m.update(Action::ComposeSubmit { open: true });
             let task = m.tasks.list.last().cloned().expect("filed");

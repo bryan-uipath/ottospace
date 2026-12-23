@@ -5,11 +5,12 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, IntoElement, KeyDownEvent, MouseButton, Window, div, px, rgb};
+use gpui::{Context, Div, IntoElement, KeyDownEvent, MouseButton, Window, div, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::inspect::{self, Row};
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::*;
 
 thread_local! {

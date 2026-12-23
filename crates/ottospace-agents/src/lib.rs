@@ -340,6 +340,17 @@ pub enum Event {
         status: ottospace_core::transcript::Status,
         summary: Untrusted,
     },
+    /// The agent will be woken at `at` (ms since 1970), in place of any wake of the same `slot`
+    /// (`"wakeup"`, or a schedule's id). `reason`: its words.
+    Wakes {
+        slot: String,
+        at: u64,
+        reason: Untrusted,
+    },
+    /// That wake was cancelled, or fired. `None`: a schedule fired, which one not said.
+    WakeOver {
+        slot: Option<String>,
+    },
     /// The CLI's own notification: its text.
     Note {
         text: Untrusted,

@@ -3,7 +3,7 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
-use gpui::{AnyElement, App, Context, MouseButton, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, App, Context, MouseButton, Window, div, prelude::*, px, svg};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::overlay::SLIDE_MS;
 use ottospace_core::model::side_rail::{Act, SLIVER, Shown, Side, WIDTH};
@@ -12,6 +12,7 @@ use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::{input, wheel};
 
 use crate::ask_panel::test_run;
+use crate::look::rgb;
 use crate::motion::Slide;
 use crate::{Workspace, float_panel, fly, loop_ms, ns_view};
 

@@ -50,6 +50,8 @@ pub enum State {
 pub enum Group {
     NeedsYou,
     Running,
+    /// Nothing runs: its agent wakes itself at a known time (`Task::asleep`).
+    Sleeping,
     Captured,
     OnHold,
     Done,
@@ -60,6 +62,7 @@ impl Group {
         match self {
             Group::NeedsYou => "Needs you",
             Group::Running => "Running",
+            Group::Sleeping => "Sleeping",
             Group::Captured => "Captured",
             Group::OnHold => "On hold",
             Group::Done => "Done",
@@ -99,6 +102,7 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
+    Sleeping,
     /// What waits: captured, on hold, or snoozed by the user (back under Needs you at its time,
     /// or at its agent's next news).
     Later,
@@ -115,6 +119,7 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
+            Heading::Sleeping => Group::Sleeping.title(),
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -129,6 +134,7 @@ impl From<Group> for Heading {
         match group {
             Group::NeedsYou => Heading::NeedsYou,
             Group::Running => Heading::Running,
+            Group::Sleeping => Heading::Sleeping,
             Group::Captured | Group::OnHold => Heading::Later,
             Group::Done => Heading::Done,
         }
@@ -209,10 +215,11 @@ pub enum Pending {
 }
 
 /// The one fact a row shows at its right, by its group: how long it has run (since its agent
-/// first started), waited (since filed) or been done. Needs you: none, its dot says it.
+/// first started), waited (since filed) or been done, or when it wakes. Needs you: none, its dot says it.
 pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     let since = match group {
         Group::NeedsYou => None,
+        Group::Sleeping => return task.asleep.map(|at| wakes(at, now)),
         Group::Running => task.started_at,
         Group::Captured | Group::OnHold => task.created,
         Group::Done => task.finished_at,
@@ -224,6 +231,11 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
 pub(crate) fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
+/// When an agent asleep until `at` wakes: `wakes in 12m`, then `waking`.
+pub fn wakes(at: u64, now: u64) -> String {
+    if at <= now { "waking".into() } else { format!("wakes {}", back(at, now)) }
 }
 
 /// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
@@ -271,7 +283,7 @@ pub fn by_project<'a>(
     }
     let state = |group: Group| Heading::from(group);
     for (_, tasks) in &mut groups {
-        tasks.sort_by_key(|(group, task)| (state(*group), task.priority, task.id));
+        tasks.sort_by_key(|(group, task)| (state(*group), task.wakes_in(*group), task.priority, task.id));
     }
     // Lowercased once: `Web` takes the place of a repository `web`.
     let repos: Vec<String> = repos.iter().map(|r| r.to_lowercase()).collect();
@@ -290,6 +302,7 @@ pub fn by_project<'a>(
 pub struct Segments {
     pub needs_you: usize,
     pub running: usize,
+    pub sleeping: usize,
     pub later: usize,
     pub done: usize,
 }
@@ -301,6 +314,7 @@ impl Segments {
             match Heading::from(*group) {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
+                Heading::Sleeping => s.sleeping += 1,
                 Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
                 Heading::Later | Heading::Sessions => s.later += 1,
             }
@@ -309,16 +323,18 @@ impl Segments {
     }
 
     /// Each segment's share of the bar, by task count, in order. All 0 with no tasks.
-    pub fn shares(&self) -> [f32; 4] {
-        let counts = [self.needs_you, self.running, self.later, self.done];
+    pub fn shares(&self) -> [f32; 5] {
+        let counts = [self.needs_you, self.running, self.sleeping, self.later, self.done];
         let total: usize = counts.iter().sum();
         counts.map(|n| if total == 0 { 0. } else { n as f32 / total as f32 })
     }
 
-    /// The bar's tooltip: `1 needs you · 2 running · 0 later · 3 done`.
+    /// The bar's tooltip: `1 needs you · 2 running · 0 later · 3 done`, with `1 sleeping` while one does.
     pub fn tip(&self) -> String {
         let need = if self.needs_you == 1 { "needs" } else { "need" };
-        format!("{} {need} you · {} running · {} later · {} done", self.needs_you, self.running, self.later, self.done)
+        let sleeping = if self.sleeping > 0 { format!(" · {} sleeping", self.sleeping) } else { String::new() };
+        let Segments { needs_you, running, later, done, .. } = self;
+        format!("{needs_you} {need} you · {running} running{sleeping} · {later} later · {done} done")
     }
 }
 
@@ -515,6 +531,10 @@ pub struct Task {
     /// agent's `state`. `None`: none does.
     #[serde(skip)]
     pub call: Option<State>,
+    /// When its agent, asleep, wakes itself (ms since 1970), as of the last step
+    /// (`Model::settle_asleep`): its row is under Sleeping, not Running.
+    #[serde(skip)]
+    pub asleep: Option<u64>,
     /// The call its line's tags make, its agent the mediator: who is in it, where it is, and what they
     /// posted. The state has no word of it; its file has all (`file_json`).
     #[serde(
@@ -707,7 +727,14 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, call: None, ..self.clone() }
+        Task {
+            refs: self.refs.iter().map(kept).collect(),
+            job: None,
+            asks: false,
+            call: None,
+            asleep: None,
+            ..self.clone()
+        }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -846,7 +873,17 @@ impl Task {
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
         let group = self.shown().group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
-        Some(if self.asks && self.undone() { Group::NeedsYou } else { group })
+        let asleep = group == Group::Running && self.asleep.is_some() && self.call.is_none();
+        Some(match group {
+            _ if self.asks && self.undone() => Group::NeedsYou,
+            _ if asleep => Group::Sleeping,
+            group => group,
+        })
+    }
+
+    /// Under Sleeping, when it wakes: soonest first there. None under any other group.
+    fn wakes_in(&self, group: Group) -> Option<u64> {
+        self.asleep.filter(|_| group == Group::Sleeping)
     }
 
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
@@ -1080,11 +1117,11 @@ impl Tasks {
         self.get(id).and_then(|task| task.member_of).unwrap_or(id)
     }
 
-    /// The inbox: listed tasks by group, then most urgent first, then oldest first.
+    /// The inbox: listed tasks by group, then most urgent first (asleep: soonest to wake), then oldest first.
     pub fn inbox(&self) -> Vec<(Group, &Task)> {
         let mut rows: Vec<(Group, &Task)> = self.list.iter().filter_map(|t| Some((t.group()?, t))).collect();
         // Ids rise with age, so the id is the "oldest first" tie-break.
-        rows.sort_by_key(|(group, task)| (*group, task.priority, task.id));
+        rows.sort_by_key(|(group, task)| (*group, task.wakes_in(*group), task.priority, task.id));
         rows
     }
 
@@ -1194,6 +1231,7 @@ impl Tasks {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
             board: None,
             images: Vec::new(),
             created: None,
@@ -1916,6 +1954,7 @@ mod tests {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
             board: None,
             images: Vec::new(),
             created: None,

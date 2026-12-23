@@ -768,7 +768,9 @@ impl Worker<'_> {
         if !folder.write {
             return self.reject(main, job, no(READ_ONLY));
         }
-        if commits.len() > moves::MOST || !commits.iter().all(|id| ottospace_core::review::commit_id(id)) {
+        if commits.len() > ottospace_link::msg::MAX_OFFER
+            || !commits.iter().all(|id| ottospace_core::review::commit_id(id))
+        {
             return self.reject(main, job, no("not a list of commits"));
         }
         let path = folder.path.clone();
@@ -811,8 +813,9 @@ impl Worker<'_> {
             // Every check of a `Start` again: the policy may have changed meanwhile.
             false => self.start_in(main, job.clone(), *spec, Some((path.clone(), dir.clone()))),
         }
-        if self.jobs.get(&main, &job).is_none() {
-            discard(path, dir);
+        match self.jobs.get(&main, &job) {
+            Some(_) => self.send(main, &ToMain::Landed { job, branch: crate::moves::branch_at(&dir) }),
+            None => discard(path, dir),
         }
     }
 

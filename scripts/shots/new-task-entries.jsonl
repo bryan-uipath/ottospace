@@ -1,6 +1,7 @@
 # Each way into a new task, what each offers side by side. From a made-up repository's workspace: ⌘N, the
 # comment, the capture key, the quick note, a new routine, a new agent; ⌘N where there is no
 # repository. (The bug report: `bug-report`.)
+{"env": {"OTTOSPACE_E2E_WEB": "1"}}
 {"commit": "repos/app"}
 {"cmd": "section", "section": "repos"}
 {"until": "repos_bar.0"}
@@ -11,7 +12,7 @@
 {"settle": 500}
 {"cmd": "key", "keys": "cmd-n", "as": "user"}
 {"cmd": "key", "keys": "f i x space t h e space z o o m", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "new-task"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd":"comment_fixture","windows":[{"id":4242,"frame":{"x":100,"y":100,"w":800,"h":600},"app":"Made-up Mail","title":"Inbox","tree":{"role":"AXWindow","frame":{"x":100,"y":100,"w":800,"h":600},"children":[{"role":"AXList","frame":{"x":100,"y":140,"w":800,"h":400},"children":[{"role":"AXGroup","frame":{"x":100,"y":140,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message one","frame":{"x":110,"y":150,"w":300,"h":20}}]},{"role":"AXGroup","frame":{"x":100,"y":200,"w":800,"h":60},"children":[{"role":"AXStaticText","value":"made-up message two","frame":{"x":110,"y":210,"w":300,"h":20}}]}]}]}}]}
@@ -21,7 +22,7 @@
 {"cmd": "comment_input", "input": {"click": "left"}}
 {"until": "mode", "is": "compose"}
 {"cmd": "key", "keys": "r e p l y space t o space t h i s", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "comment"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "escape", "as": "user"}
@@ -31,13 +32,13 @@
 {"cmd": "key", "keys": "enter", "as": "user"}
 {"settle": 500}
 {"cmd": "key", "keys": "w h y space d i d space t h i s space f a i l", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "capture"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "cmd-shift-n", "as": "user"}
 {"cmd": "key", "keys": "a s k space a b o u t space t h e space e x p o r t", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "quick-note"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"section": "routines"}
@@ -45,7 +46,7 @@
 {"click": "routines-empty:add"}
 {"settle": 300}
 {"cmd": "key", "keys": "w e e k d a y s space 9 a m space c h e c k space c i", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "routine"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"section": "agents"}
@@ -53,7 +54,7 @@
 {"click": "bar:add"}
 {"settle": 300}
 {"cmd": "key", "keys": "r e v i e w s space p u l l space r e q u e s t s space i n space d e p t h", "as": "user"}
-{"settle": 500}
+{"sleep_ms": 2500}
 {"shot": "agent"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd":"open_space","space":{"kind":"home"}}
@@ -61,5 +62,5 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"p l a n space t h e space w e e k","as":"user"}
-{"settle":500}
+{"sleep_ms": 2500}
 {"shot":"no-repository"}
