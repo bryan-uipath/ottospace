@@ -14169,7 +14169,7 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
 /// test run weighs is its own terminals' processes, never the Mac's load.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
+fn the_loads_hover_names_the_terminals_whose_processes_use_the_most() {
     let usage = r#"{"cpu":23,"memory":91}"#;
     let otto = Otto::launch_with("usage-tasks", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
     otto.call(json!({"cmd": "split"}));
@@ -14184,6 +14184,15 @@ fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
     // Ended, it is named no more.
     otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
     otto.wait_for("the terminal no longer named", |o| heaviest(o).as_array()?.is_empty().then_some(()));
+    // One that spins is named under CPU, by its share of the Mac's: eight of it, so a loaded Mac
+    // still gives it 2%.
+    let busiest = |o: &Otto| o.drawn()["status_bar"]["usage"]["busiest"].clone();
+    otto.call(json!({"cmd": "type", "text": "perl -e 'fork; fork; fork; 1 while 1'\r"}));
+    otto.wait_for("the busy terminal named", |o| {
+        busiest(o).as_array()?.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with("% · perl ×8"))).then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
+    otto.wait_for("no terminal busy", |o| busiest(o).as_array()?.is_empty().then_some(()));
 }
 
 #[test]

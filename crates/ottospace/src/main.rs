@@ -1538,6 +1538,7 @@ struct Workspace {
     status_usage: ottospace_core::status_bar::Usage,
     /// The spaces whose processes weigh the most, as last sampled: the Mem hover's.
     status_heavy: Vec<ottospace_core::status_bar::Heavy>,
+    /// The spaces using the most CPU: the CPU hover's.
     status_busy: Vec<ottospace_core::status_bar::Heavy>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
