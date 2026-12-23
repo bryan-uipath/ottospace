@@ -894,6 +894,8 @@ mod tests {
         assert_eq!(moved(&windows(&mut m, vec![])), []);
         assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), [(2, to)]);
         assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), [(2, to)]);
+        // Once: a second time is the user's own.
+        assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), []);
         // A dialog of it is left alone; later, so is the window: the user's to move.
         let mut there = sized(2, 900., 600.);
         there.frame = to;
@@ -905,6 +907,21 @@ mod tests {
         }
         assert!(!m.desktop().waits());
         assert_eq!(moved(&windows(&mut m, vec![sized(4, 1200., 900.)])), []);
+    }
+
+    #[test]
+    fn undo_puts_a_started_app_back_where_it_came_up_and_follows_it_no_more() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Zoom".into()]);
+        user(&mut m, app("Zoom"));
+        let up = window(1, "Zoom");
+        for _ in 0..2 {
+            assert_eq!(moved(&windows(&mut m, vec![up.clone()])).len(), 1);
+        }
+        let undone = m.update(Action::LayoutUndo.sent_by(Origin::User));
+        assert_eq!(moved(&undone), [(1, up.frame)]);
+        assert!(!m.desktop().waits());
+        assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::User)), []);
     }
 
     #[test]

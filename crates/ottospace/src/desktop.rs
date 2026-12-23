@@ -115,10 +115,10 @@ impl Workspace {
             for m in &moves {
                 if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame, by_user) {
                     // A splash gone meanwhile refused nothing.
-                    refused |= ottospace_mac::on_screen::windows().iter().any(|w| w.id == m.window);
+                    refused |= why != ottospace_mac::on_screen::Refused::Gone;
                     crate::event_log::event(
                         "window_move_failed",
-                        serde_json::json!({ "window": m.window, "why": why }),
+                        serde_json::json!({ "window": m.window, "why": why.to_string() }),
                     );
                 }
             }
