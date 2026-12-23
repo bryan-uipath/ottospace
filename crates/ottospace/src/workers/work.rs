@@ -188,29 +188,16 @@ mod tests {
     use ottospace_link::msg::PART;
 
     use super::*;
+    use crate::scratch::Scratch;
 
-    /// A repository with one commit, in a folder removed when dropped.
-    fn repo() -> (Scratch, PathBuf) {
-        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let app = std::env::temp_dir().join(format!("ottospace-work-{}-{seq}", std::process::id()));
-        std::fs::create_dir(&app).unwrap();
-        let scratch = Scratch(app.clone());
-        let git = |args: &[&str]| {
+    /// A repository with one commit.
+    fn repo(name: &str) -> Scratch {
+        let app = Scratch::dir(&format!("ottospace-work-{name}-{}", std::process::id()));
+        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "one"]] {
             let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
             assert!(crate::child::git(&app).args(who).args(args).output().unwrap().status.success());
-        };
-        git(&["init", "-q"]);
-        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
-        (scratch, app)
-    }
-
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
+        app
     }
 
     /// A move until it sends something or ends: git's thread answers on its own time.
@@ -228,7 +215,7 @@ mod tests {
     /// Offered, packed past what the worker has, sent a part at a time; another worker's words are not its.
     #[test]
     fn work_goes_a_part_at_a_time_and_ends_once() {
-        let (_scratch, app) = repo();
+        let app = repo("parts");
         // Past one part, and not to be packed smaller.
         let mut noise = vec![0u8; PART + PART / 2];
         let mut x = 1u64;
@@ -263,7 +250,7 @@ mod tests {
     #[test]
     fn a_refusal_and_a_lost_link_say_why() {
         use ottospace_link::msg::Rejection;
-        let (_scratch, app) = repo();
+        let app = repo("refused");
         let mut moves = Moves::new();
         moves.start((7, WorkerId(1), 3), "app", app.to_str().unwrap(), "Fix it");
         let (out, _) = next(&mut moves);

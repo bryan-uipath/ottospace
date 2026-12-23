@@ -9,11 +9,15 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use ottospace_core::clone::GIT_PLACES;
+use ottospace_core::review::commit_id;
 use ottospace_link::msg::{MAX_OFFER, MAX_PACK, PART};
 
 use crate::Scratch;
-use crate::git::{WITHIN, end, filters, git, run, run_for};
+use crate::git::{end, filters, git, run};
 
+/// The longest one git command may run: the user waits on it.
+const WITHIN: Duration = Duration::from_secs(120);
 /// Of the commits offered (`MAX_OFFER`), `HEAD`'s own line; the rest are the newest of its remotes' branches.
 const LINE: usize = 200;
 /// The most bytes of changed and new files, before they are packed.
@@ -40,43 +44,58 @@ pub struct Snapshot {
     pub offer: Vec<String>,
 }
 
-/// git in one checkout, as `Whose` lets it run.
+/// git in one checkout, as `Whose` lets it run, each at most `within`.
 struct Git<'a> {
     dir: &'a Path,
     whose: Whose,
     off: Vec<String>,
+    within: Duration,
 }
 
 impl<'a> Git<'a> {
-    fn of(dir: &'a Path, whose: Whose) -> Result<Self, String> {
-        let off = if whose == Whose::Job { filters(dir)? } else { Vec::new() };
-        Ok(Self { dir, whose, off })
+    fn of(dir: &'a Path, whose: Whose, within: Duration) -> Result<Self, String> {
+        let off = if whose == Whose::Job { filters(dir, within)? } else { Vec::new() };
+        Ok(Self { dir, whose, off, within })
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = git(self.dir, &self.off);
-        if self.whose == Whose::User {
-            // A partial clone of theirs may fetch what it lacks.
-            command.env_remove("GIT_NO_LAZY_FETCH");
-        }
+        let mut command = match self.whose {
+            Whose::Job => git(self.dir, &self.off),
+            // As their own `git add` would run, what its environment sets too: only no hook or monitor.
+            Whose::User => {
+                let mut command = Command::new("git");
+                command.arg("-C").arg(self.dir).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+                command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+                for name in GIT_PLACES {
+                    command.env_remove(name);
+                }
+                command
+            }
+        };
         command.env("GIT_OPTIONAL_LOCKS", "0").args(args);
         command
     }
 
     fn ask(&self, args: &[&str]) -> Result<String, String> {
-        run(self.command(args), Stdio::null(), None)
+        run(self.command(args), None, self.within)
     }
 
     /// The commit it is at.
     fn head(&self) -> Option<String> {
-        hex(&self.ask(&["rev-parse", "--verify", "HEAD"]).ok()?)
+        let within = self.within.min(Duration::from_secs(5));
+        object(&run(self.command(&["rev-parse", "--verify", "HEAD"]), None, within).ok()?)
+    }
+
+    /// The folder git named: its line's end alone is not the name's.
+    fn folder(&self, what: &[&str]) -> Result<PathBuf, String> {
+        let said = self.ask(&[&["rev-parse", "--path-format=absolute"], what].concat())?;
+        Ok(PathBuf::from(said.strip_suffix('\n').unwrap_or(&said)))
     }
 }
 
-/// An object's whole name: 40 or 64 hex digits.
-fn hex(said: &str) -> Option<String> {
-    let name = said.trim();
-    (matches!(name.len(), 40 | 64) && name.bytes().all(|b| b.is_ascii_hexdigit())).then(|| name.to_string())
+/// An object's whole name, as git said it.
+fn object(said: &str) -> Option<String> {
+    Some(said.trim()).filter(|name| commit_id(name)).map(str::to_string)
 }
 
 /// The tree of the checkout's files as they are, by `git add <add>`: `--update` its tracked ones (`git
@@ -87,7 +106,7 @@ fn hex(said: &str) -> Option<String> {
 pub fn tree(checkout: &Path, whose: Whose, add: &str, within: Duration) -> Option<String> {
     /// Past any real index (a million files is ~100 MB).
     const MAX_INDEX: u64 = 512 << 20;
-    let git = Git::of(checkout, whose).ok()?;
+    let git = Git::of(checkout, whose, within).ok()?;
     let ask = |args: &[&str], index: Option<&Path>| {
         // No warning a file (line endings); one whole index, in our folder.
         let mut command = git.command(&["-c", "core.safecrlf=false", "-c", "core.splitIndex=false"]);
@@ -95,34 +114,38 @@ pub fn tree(checkout: &Path, whose: Whose, add: &str, within: Duration) -> Optio
         if let Some(index) = index {
             command.env("GIT_INDEX_FILE", index);
         }
-        run_for(command, Stdio::null(), None, within).ok()
+        run(command, None, within).ok()
     };
     git.head()?;
-    let index = ask(&["rev-parse", "--path-format=absolute", "--git-path", "index"], None)?;
-    let index = Path::new(index.trim_end_matches(['\n', '\r']));
+    let index = git.folder(&["--git-path", "index"]).ok()?;
     let scratch = Scratch::new("tree").ok()?;
     let copy = scratch.0.join("index");
     // A regular file of a sane size (a repository's own index could be a link to anything).
-    let meta = std::fs::symlink_metadata(index).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
-    let mut from = File::open(index).ok()?.take(meta.len());
+    let meta = std::fs::symlink_metadata(&index).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
+    let mut from = File::open(&index).ok()?.take(meta.len());
     let mut to = File::create(&copy).ok()?;
     std::io::copy(&mut from, &mut to).ok()?;
     // The index's own time: git rechecks entries as new as it (a same-size edit in the tick of a
     // commit); a copy timed now would hide that edit.
     to.set_modified(meta.modified().ok()?).ok()?;
+    // git replaces it: an older one on Windows cannot while it is open.
+    drop(to);
     ask(&["add", add], Some(&copy))?;
-    hex(&ask(&["write-tree"], Some(&copy))?)
+    object(&ask(&["write-tree"], Some(&copy))?)
 }
 
 /// `dir`'s checkout in one commit, made through an index of its own (`tree`).
 pub fn snapshot(dir: &Path, whose: Whose) -> Result<Snapshot, String> {
-    let git = Git::of(dir, whose)?;
+    let git = Git::of(dir, whose, WITHIN)?;
     git.head().ok_or("its folder is not a git repository with a commit")?;
-    let top = PathBuf::from(git.ask(&["rev-parse", "--show-toplevel"])?.trim_end_matches(['\n', '\r']));
+    let top = git.folder(&["--show-toplevel"])?;
     let git = Git { dir: &top, ..git };
     // Someone may commit there meanwhile: its commit's work is then not uncommitted. Read again.
     for _ in 0..3 {
         let head = git.head().ok_or("git could not say its commit")?;
+        if whose == Whose::Job {
+            no_submodules(&git)?;
+        }
         fits(&git)?;
         let tree = self::tree(&top, whose, "--all", WITHIN).ok_or("git could not read its changes")?;
         // Asked after: a merge begun meanwhile too. The tree took a conflict's markers as its answer.
@@ -144,7 +167,7 @@ pub fn snapshot(dir: &Path, whose: Whose) -> Result<Snapshot, String> {
                     made.env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
                 }
                 (
-                    run(made, Stdio::null(), None)?.trim().to_string(),
+                    run(made, None, WITHIN)?.trim().to_string(),
                     changed.split('\0').filter(|name| !name.is_empty()).count(),
                 )
             }
@@ -152,6 +175,16 @@ pub fn snapshot(dir: &Path, whose: Whose) -> Result<Snapshot, String> {
         return Ok(Snapshot { commit, offer: offer(&git, &head)?, head, files });
     }
     Err("it is being committed to: try again".into())
+}
+
+/// `git add` runs git in a submodule checked out there, whose own config may name a filter.
+fn no_submodules(git: &Git) -> Result<(), String> {
+    let all = git.ask(&["ls-files", "-z", "--stage"])?;
+    let mut links = all.split('\0').filter_map(|line| line.strip_prefix("160000 ")?.split_once('\t'));
+    match links.find(|(_, name)| git.dir.join(name).join(".git").symlink_metadata().is_ok()) {
+        Some((_, name)) => Err(format!("{name} is a submodule checked out there: its files would stay")),
+        None => Ok(()),
+    }
 }
 
 /// Refused before git reads them: files too large to go, and a repository inside it that it does not track,
@@ -175,7 +208,7 @@ fn fits(git: &Git) -> Result<(), String> {
     }
 }
 
-/// The commits the worker may have: its line's, then its remotes' branches'. One named twice does no harm.
+/// The commits the other side may have: its line's, then its remotes' branches'. One named twice does no harm.
 fn offer(git: &Git, head: &str) -> Result<Vec<String>, String> {
     let line = git.ask(&["rev-list", "--first-parent", &format!("--max-count={LINE}"), head])?;
     let count = format!("--count={}", MAX_OFFER - LINE);
@@ -189,17 +222,17 @@ fn offer(git: &Git, head: &str) -> Result<Vec<String>, String> {
     Ok(line.lines().chain(theirs.lines().filter_map(|l| l.strip_prefix("commit "))).map(String::from).collect())
 }
 
-/// What the worker lacks, packed, and how many of the user's commits that is. `has`: its answer to
+/// What the other side lacks, packed, and how many of its commits that is. `has`: its answer to
 /// `offer`: untrusted, so only what was offered counts.
 pub fn pack(dir: &Path, whose: Whose, work: &Snapshot, has: &[String]) -> Result<(Vec<u8>, usize), String> {
     let has: Vec<&String> = work.offer.iter().filter(|commit| has.contains(commit)).collect();
     if has.is_empty() {
         return Err("the repository there has none of this one's recent commits: update it there first".into());
     }
-    let git = Git::of(dir, whose)?;
+    let git = Git::of(dir, whose, WITHIN)?;
     let mut count = git.command(&["rev-list", "--count", &work.head, "--not"]);
     count.args(&has);
-    let commits = run(count, Stdio::null(), None)?.trim().parse().map_err(|_| "git counted no commits")?;
+    let commits = run(count, None, WITHIN)?.trim().parse().map_err(|_| "git counted no commits")?;
     let scratch = Scratch::new("pack")?;
     let at = scratch.0.join("pack");
     let (asked, wrote) = (scratch.0.join("asked"), |e: std::io::Error| format!("its pack: {e}"));
@@ -216,7 +249,7 @@ pub fn pack(dir: &Path, whose: Whose, work: &Snapshot, has: &[String]) -> Result
         let late = start.elapsed() > WITHIN;
         if late || size() > MAX_PACK {
             end(&mut child);
-            return Err(if late { "git took longer than 5 minutes".into() } else { too_large() });
+            return Err(if late { "git took longer than 2 minutes".into() } else { too_large() });
         }
         match child.try_wait().map_err(|e| format!("git: {e}"))? {
             Some(status) => break status.success(),
@@ -252,7 +285,7 @@ mod tests {
     fn git(dir: &Path, args: &[&str]) -> String {
         let mut git = super::git(dir, &[]);
         git.args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args);
-        run(git, Stdio::null(), None).unwrap().trim().to_string()
+        run(git, None, WITHIN).unwrap().trim().to_string()
     }
 
     fn repo() -> (Scratch, PathBuf) {
@@ -279,6 +312,12 @@ mod tests {
             let work = snapshot(&app, whose).unwrap();
             assert_eq!(git(&app, &["show", &format!("{}:b.txt", work.commit)]), stored, "{whose:?}");
         }
+        // A submodule's own config may name one: git would run in it.
+        git(&app, &["init", "-q", "sub"]);
+        git(&app.join("sub"), &["commit", "-q", "--allow-empty", "-m", "sub"]);
+        git(&app, &["add", "sub"]);
+        assert!(snapshot(&app, Whose::Job).unwrap_err().contains("submodule"));
+        assert!(snapshot(&app, Whose::User).is_ok());
     }
 
     /// The whole checkout goes, and the user's index, branch and files are as they were.

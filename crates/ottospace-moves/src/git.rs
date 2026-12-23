@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use ottospace_core::clone::GIT_PLACES;
 use ottospace_core::repos::git_said;
 
-/// The longest one git command may run: a large checkout is written by one.
+/// The longest one git command that lands work may run: a large checkout is written by one.
 pub(crate) const WITHIN: Duration = Duration::from_secs(300);
 /// The most of git's output read: a size a line of a million files.
 const MOST_SAID: u64 = 16 * 1024 * 1024;
@@ -40,38 +40,32 @@ pub(crate) fn git(dir: &Path, filters: &[String]) -> Command {
     for (n, (key, value)) in settings.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{n}"), key).env(format!("GIT_CONFIG_VALUE_{n}"), value);
     }
-    command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1");
+    command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").stdin(Stdio::null());
     command
 }
 
 /// The filter drivers the config names, `filter.<name>.<key>` each.
-pub(crate) fn filters(dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn filters(dir: &Path, within: Duration) -> Result<Vec<String>, String> {
     let mut command = git(dir, &[]);
     command.args(["config", "-z", "--name-only", "--list"]);
-    let all = run(command, Stdio::null(), None)?;
+    let all = run(command, None, within)?;
+    // Read as text: one not in UTF-8 would be turned off under another name.
+    if all.contains(char::REPLACEMENT_CHARACTER) {
+        return Err("its git config is not all text".into());
+    }
     let names = all.split('\0').filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0.to_string()));
     Ok(names.collect::<std::collections::BTreeSet<_>>().into_iter().collect())
 }
 
-/// `command`'s output, its stdin `input`; `Err`: the end of what it said, failed or late.
-pub(crate) fn run(command: Command, input: Stdio, text: Option<String>) -> Result<String, String> {
-    run_for(command, input, text, WITHIN)
-}
-
-pub(crate) fn run_for(
-    mut command: Command,
-    input: Stdio,
-    text: Option<String>,
-    within: Duration,
-) -> Result<String, String> {
+/// `command`'s output, `text` its stdin (none: as set). `Err`: the end of what it said, failed, late or past the
+/// most read.
+pub(crate) fn run(mut command: Command, text: Option<String>, within: Duration) -> Result<String, String> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command
-        .stdin(if text.is_some() { Stdio::piped() } else { input })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git: {e}"))?;
+    if text.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("git: {e}"))?;
     if let (Some(text), Some(mut stdin)) = (text, child.stdin.take()) {
         std::thread::spawn(move || drop(stdin.write_all(text.as_bytes())));
     }
@@ -79,7 +73,7 @@ pub(crate) fn run_for(
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut out = Vec::new();
-            // Past the most, the pipe closes: git ends, failed.
+            // Past the most, the pipe closes: git ends, failed or not.
             let _ = pipe.map(|pipe| pipe.take(MOST_SAID).read_to_end(&mut out));
             tx.send(String::from_utf8_lossy(&out).into_owned())
         });
@@ -100,7 +94,8 @@ pub(crate) fn run_for(
     };
     let last = Duration::from_secs(2);
     if status.success() {
-        return Ok(out.recv_timeout(last).unwrap_or_default());
+        let out = out.recv_timeout(last).unwrap_or_default();
+        return if out.len() as u64 >= MOST_SAID { Err("it has too many files".into()) } else { Ok(out) };
     }
     Err(git_said(&err.recv_timeout(last).unwrap_or_default()))
 }
@@ -112,7 +107,7 @@ pub(crate) fn ask(dir: &Path, args: &[&str]) -> Result<String, String> {
 pub(crate) fn ask_past(dir: &Path, filters: &[String], args: &[&str]) -> Result<String, String> {
     let mut command = git(dir, filters);
     command.args(args);
-    run(command, Stdio::null(), None).map(|out| out.trim().to_string())
+    run(command, None, WITHIN).map(|out| out.trim().to_string())
 }
 
 /// `child`, a group of its own, and all it started.

@@ -4,7 +4,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -14,7 +13,7 @@ use ottospace_core::review::commit_id;
 use ottospace_link::msg::{MAX_PACK, Work};
 
 use crate::disk::{disk, real};
-use crate::git::{ask, ask_past, filters, git, run};
+use crate::git::{WITHIN, ask, ask_past, filters, git, run};
 
 /// Where moved tasks work, inside their shared folder: its policy's file check holds as it is.
 const PLACE: &str = ".ottospace/worktrees";
@@ -32,10 +31,13 @@ pub struct Incoming {
 }
 
 impl Incoming {
-    /// `at`: a new file, made with `private` (0600), unlinked at once where the system lets it be.
-    pub fn new(at: &Path, mut private: OpenOptions) -> std::io::Result<Self> {
+    /// `at`: a new file (0600), unlinked at once where the system lets it be.
+    pub fn new(at: &Path) -> std::io::Result<Self> {
         let _ = std::fs::remove_file(at);
-        let file = private.read(true).write(true).create_new(true).open(at)?;
+        let mut new = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+        let file = new.read(true).write(true).create_new(true).open(at)?;
         #[cfg(unix)]
         std::fs::remove_file(at)?;
         Ok(Self { file, next: 0, size: 0, whole: false })
@@ -91,7 +93,7 @@ pub fn has(folder: &Path, commits: &[String]) -> Result<Vec<String>, String> {
     whole(folder)?;
     let mut command = git(folder, &[]);
     command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
-    let out = run(command, Stdio::null(), Some(commits.join("\n") + "\n"))?;
+    let out = run(command, Some(commits.join("\n") + "\n"), WITHIN)?;
     let found: Vec<String> = out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect();
     match found.is_empty() {
         true => Err("the repository there has none of this one's recent commits: update it there first".into()),
@@ -119,10 +121,11 @@ pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
         return Err("not a commit".into());
     }
     whole(folder)?;
-    let filters = filters(folder)?;
+    let filters = filters(folder, WITHIN)?;
     let mut index = git(folder, &[]);
     index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
-    run(index, Stdio::from(pack), None).map_err(|why| format!("its work did not arrive whole: {why}"))?;
+    index.stdin(pack);
+    run(index, None, WITHIN).map_err(|why| format!("its work did not arrive whole: {why}"))?;
     // Every object it needs is here, not only those the pack held.
     for commit in [&work.commit, &work.head] {
         ask(folder, &["rev-list", "--objects", "--quiet", commit, "--not", "--all"])
@@ -212,7 +215,7 @@ mod tests {
     }
 
     fn sent(dir: &Path, bytes: &[u8]) -> File {
-        let mut incoming = Incoming::new(&dir.join("p"), OpenOptions::new()).unwrap();
+        let mut incoming = Incoming::new(&dir.join("p")).unwrap();
         assert!(incoming.part(0, &STANDARD.encode(bytes), true));
         incoming.pack().unwrap()
     }
@@ -220,7 +223,7 @@ mod tests {
     #[test]
     fn parts_come_in_order_and_end_with_the_last() {
         let (dir, _) = scratch("parts");
-        let new = || Incoming::new(&dir.0.join("p"), OpenOptions::new()).unwrap();
+        let new = || Incoming::new(&dir.0.join("p")).unwrap();
         let mut incoming = new();
         assert!(!incoming.part(1, "YQ==", false), "out of turn");
         assert!(!incoming.part(0, "not base64!", false));
@@ -254,7 +257,7 @@ mod tests {
     /// A pack of nothing more: the commit is here.
     fn empty(dir: &Path, app: &Path) -> File {
         let mut command = git(app, &[]);
-        command.args(["pack-objects", "--stdout", "-q"]).stdin(Stdio::null());
+        command.args(["pack-objects", "--stdout", "-q"]);
         sent(dir, &command.output().unwrap().stdout)
     }
 

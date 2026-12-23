@@ -779,7 +779,7 @@ impl Worker<'_> {
         if !still_granted(&path) || !self.home.may_grant(&path) {
             return self.reject(main, job, no("that folder was moved or deleted there"));
         }
-        let pack = match Incoming::new(&self.home.pack(&main), crate::home::private()) {
+        let pack = match Incoming::new(&self.home.pack(&main)) {
             Ok(pack) => pack,
             Err(e) => return self.reject(main, job, no(&format!("no room for its work: {e}"))),
         };
