@@ -2345,8 +2345,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   the call runs, and after it while the agent still works and has run no other call. A shell
   command lights none. The call names only the last two parts of a path, so two files that share
   them are both lit.
-- Each agent at work in the checkout floats over its city as an icon: a task's badge (its letters
-  in its colour), or a session's runner glyph for a `claude` or `codex` you started in a terminal.
+- Each agent at work in the checkout floats over its city as a disc: a task's letters
+  ringed in its colour, or a session's runner glyph for a `claude` or `codex` you started in a terminal.
   It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and only while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
   it working in that checkout; elsewhere every task whose checkout it is. Everywhere, every
@@ -2354,7 +2354,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   runs in a terminal (`conversation_view: "terminal"`) shows by its session, read from
   its file (so `sessions` must be on and `session_dirs` must hold its config folder). The icon
   stands over the file the agent reads or edits now, a cone of its colour on it (in a chat, the
-  last file it read or edited until its next call); at a shell line, or when the file is unknown
+  last file it read or edited until its next call), amber while it needs you; at a shell line, or when the file is unknown
   or its name matches two buildings, hovering over the city's middle as high as a beam (above
   the hints if they cover it, else under). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
@@ -2366,7 +2366,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   sweeps a band of light across the folders it names (the whole city when it names none), and the
   files its result names stay lit a moment. Calls close together play as one; none under Reduce
   Motion. Codex's calls carry no result, so its searches light nothing after the sweep. The
-  sub-agents a chat's agent runs (its `Agent` calls not ended) are small squares under its icon,
+  sub-agents a chat's agent runs (its `Agent` calls not ended) are small discs of their own,
+  tied to it: each flies out of it to the file it is at, its own light on it, or waits under it at none;
   eight at most, then `+n`; a terminal session's are not shown yet.
   A `claude` or `codex` the user runs in one of ottospace's terminals, working in the checkout,
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,

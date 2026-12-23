@@ -116,7 +116,7 @@ const UNCOVER: Duration = Duration::from_millis(100);
 const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
 /// moving to another file glides over this long.
-const ICON: f32 = 22.;
+const ICON: f32 = 26.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
@@ -128,7 +128,7 @@ const FAN_GAP: f32 = 4.;
 const GLIDE: Duration = Duration::from_millis(280);
 /// The most sub-agents drawn for an agent, each a small icon this wide, this far apart in a row.
 const SUBS: usize = 8;
-const SUB_ICON: f32 = 14.;
+const SUB_ICON: f32 = 16.;
 const SUB_GAP: f32 = 4.;
 /// Room kept between a name and the empty tab's hints, in points.
 const CLEAR: f32 = 12.;
@@ -3750,6 +3750,8 @@ fn paint(
         pin_labels = placed.into_iter().map(|(_, line, r)| (line.clone(), r)).collect();
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
+    let lit_by_sub: HashSet<usize> =
+        floating.iter().flat_map(|a| &a.subs).filter_map(|sub| block_of(made, sub.at.as_deref()?)).collect();
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
         // A lit file's, or a closed folder's standing for one (not one glowing for a change).
@@ -3758,8 +3760,8 @@ fn paint(
             (_, Some(colour)) if !ottospace_core::review::change_colour(colour) => colour,
             _ => continue,
         };
-        // An agent's place: its beam is in the picture (`city_gpu::perches`).
-        if made.scene.perched.iter().any(|(at, _)| *at == i) {
+        // An agent's place (its beam is in the picture, `city_gpu::perches`) or a sub-agent's: a disc's light is there.
+        if made.scene.perched.iter().any(|(at, _)| *at == i) || lit_by_sub.contains(&i) {
             continue;
         }
         let Some((foot, end)) = beam_of(i) else { continue };
@@ -4263,6 +4265,11 @@ fn agents(
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
+    // A ring this wide on a building's glowing slab's top, not under it, and its middle.
+    let on_roof = |b: &scene::Block, wide: f32| {
+        let c = [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
+        Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
+    };
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for (agent, mark) in floating.iter().zip(&marks) {
@@ -4303,15 +4310,16 @@ fn agents(
         // Its beam and glowing roof are in the picture (`city_gpu::perches`).
         let mut motion =
             motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
+        // Its light on its roof, amber when it needs the person.
+        let lit = if agent.needs { Hsla::from(rgb(theme::task(Group::NeedsYou))) } else { colour };
+        if let Some((roof, pool)) = block.and_then(|b| on_roof(b, POOL)) {
+            shine(window, shown, ICON / 2., roof, &pool, lit);
+        }
         // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
         // icon at none).
         if agent.needs {
-            // On its glowing slab's top, not under it.
-            let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
-            let roof = block.map(|b| (top(b), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
-            let on_roof = roof.and_then(|(c, side)| Some((to_window(c)?, roof_ring(c, side, &to_window)?)));
-            let (at, ring) = on_roof.unwrap_or_else(|| (shown, motions::round(RING)));
-            motion.radar(at, ring, Hsla::from(rgb(theme::task(Group::NeedsYou))));
+            let (at, ring) = block.and_then(|b| on_roof(b, RING)).unwrap_or_else(|| (shown, motions::round(RING)));
+            motion.radar(at, ring, lit);
         }
         // Else its call's, in its station's colour as on the dial; else what it does between calls; else
         // that it is busy.
@@ -4347,10 +4355,8 @@ fn agents(
             let arc = crate::dial::arc(2., shown, ICON / 2. + 4., 0., used.clamp(0., 1.) * std::f32::consts::TAU);
             crate::dial::stroke(window, arc, hue);
         }
-        // The task's badge, as drawn on its row: its letters in a square bordered in its colour.
-        window.paint_quad(
-            fill(rect, rgb(theme::SELECTED)).corner_radii(px(ICON / 4.)).border_widths(px(2.)).border_color(colour),
-        );
+        // The task's letters on a disc ringed in its colour.
+        glass(window, rect, 2., lit);
         let mono = shape(&agent.mono, Hsla::from(rgb(theme::TEXT)), (ICON * 0.4).max(9.), window);
         let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(7.)), px(14.), window, cx);
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some());
@@ -4390,22 +4396,26 @@ fn agents(
                 continue;
             }
             let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
-            let mut glided = glide(was.map(|s| &s.glided), spot, to, now, calm);
+            let from = flies_from(was.map(|s| &s.glided), before.map(|_| shown));
+            let mut glided = glide(from.as_ref(), spot, to, now, calm);
             glided.shown = within(glided.shown, bounds, size);
             let at = glided.shown;
             gliding |= at != to;
             let small = Bounds::centered_at(at, size);
-            let mut tie = PathBuilder::stroke(px(1.));
-            tie.move_to(point(shown.x, rect.bottom()));
-            tie.line_to(at);
-            crate::dial::stroke(window, tie, colour.opacity(0.45));
-            let foot = block.and_then(|i| made.scene.blocks.get(i)).and_then(|b| to_window(b.top()));
-            if let Some(foot) = foot {
-                crate::dial::disc(window, foot, 3., colour.opacity(0.6));
+            // From rim to rim.
+            let way = at - shown;
+            let far = way.magnitude() as f32;
+            if far > (ICON + SUB_ICON) / 2. {
+                let mut tie = PathBuilder::stroke(px(1.));
+                tie.move_to(shown + way * (ICON / 2. / far));
+                tie.line_to(at - way * (SUB_ICON / 2. / far));
+                crate::dial::stroke(window, tie, colour.opacity(0.55));
             }
-            window.paint_quad(
-                fill(small, rgb(theme::SELECTED)).corner_radii(px(3.)).border_widths(px(1.5)).border_color(colour),
-            );
+            let foot = block.and_then(|i| on_roof(made.scene.blocks.get(i)?, SUB_POOL));
+            if let Some((roof, pool)) = &foot {
+                shine(window, at, SUB_ICON / 2., *roof, pool, colour);
+            }
+            glass(window, small, 1.5, colour);
             if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
                 let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
                 let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
@@ -4477,13 +4487,18 @@ fn agents(
     (icons, gliding)
 }
 
-/// A radar's ring on a roof (its middle and widest side): a circle on its plane seen through the
+/// A ring on a roof (its middle and widest side), `wide` points in radius: a circle on its plane seen through the
 /// camera, round its middle in the window, as wide on screen whatever the building's size. Over the
 /// picture, not hidden by a building in front.
-fn roof_ring(c: [f32; 3], side: f32, to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>) -> Option<Vec<[f32; 2]>> {
+fn roof_ring(
+    c: [f32; 3],
+    side: f32,
+    wide: f32,
+    to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>,
+) -> Option<Vec<[f32; 2]>> {
     let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
     let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
-    let r = side * RING / per_side;
+    let r = side * wide / per_side;
     let at = |k: usize| {
         let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
         let p = to_window([c[0] + r * a.cos(), c[1], c[2] + r * a.sin()])? - o;
@@ -4492,9 +4507,79 @@ fn roof_ring(c: [f32; 3], side: f32, to_window: &dyn Fn([f32; 3]) -> Option<Poin
     (0..RING_STEPS).map(at).collect()
 }
 
+/// A disc's cone of light: from `half` each side of `from`, under it, down round `pool`, the ring it
+/// lights on a roof (`at`'s offsets). Brightest at the disc. None with no room to fall.
+fn cone(from: Point<Pixels>, half: f32, at: Point<Pixels>, pool: &[[f32; 2]]) -> Option<gpui::Path<Pixels>> {
+    let place = |p: &[f32; 2]| at + point(px(p[0]), px(p[1]));
+    let far = |sign: f32| pool.iter().max_by(|a, b| (a[0] * sign).total_cmp(&(b[0] * sign))).map(place);
+    let (left, right) = (far(-1.)?, far(1.)?);
+    if left.y.min(right.y) - from.y < px(6.) {
+        return None;
+    }
+    let mut path = PathBuilder::fill();
+    path.move_to(from - point(px(half), px(0.)));
+    path.line_to(left);
+    // The near side of the ring, left to right.
+    let mut near: Vec<Point<Pixels>> = pool.iter().map(place).filter(|p| p.y >= left.y.min(right.y)).collect();
+    near.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+    near.into_iter().for_each(|p| path.line_to(p));
+    path.line_to(right);
+    path.line_to(from + point(px(half), px(0.)));
+    path.close();
+    path.build().ok()
+}
+
+/// The light a disc of radius `r` at `at` throws on a roof, and the ring round where it lands.
+fn shine(window: &mut Window, at: Point<Pixels>, r: f32, roof: Point<Pixels>, pool: &[[f32; 2]], colour: Hsla) {
+    if let Some(path) = cone(at, r * 0.55, roof, pool) {
+        let stop = |alpha, at| gpui::linear_color_stop(colour.opacity(alpha), at);
+        window.paint_path(path, gpui::linear_gradient(180., stop(0.55, 0.), stop(0.04, 1.)));
+    }
+    let mut ring = PathBuilder::stroke(px(1.5));
+    for (n, p) in pool.iter().enumerate() {
+        let to = roof + point(px(p[0]), px(p[1]));
+        if n == 0 { ring.move_to(to) } else { ring.line_to(to) }
+    }
+    ring.close();
+    crate::dial::stroke(window, ring, colour.opacity(0.7));
+}
+
+/// An agent's disc: dark glass, its ring lit in `colour`.
+fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
+    let halo = rect.dilate(px(line * 1.5));
+    window.paint_quad(
+        gpui::outline(halo, colour.opacity(0.22), gpui::BorderStyle::Solid)
+            .corner_radii(halo.size.width / 2.)
+            .border_widths(px(line * 1.5)),
+    );
+    let stop = |colour, at| gpui::linear_color_stop(rgb(colour), at);
+    window.paint_quad(
+        fill(rect, gpui::linear_gradient(180., stop(0x1b1838, 0.), stop(0x07060f, 1.)))
+            .corner_radii(rect.size.width / 2.)
+            .border_widths(px(line))
+            .border_color(colour),
+    );
+}
+
+/// Where a sub-agent's glide begins: where it was, else out of its agent (at `agent`), if that was
+/// here before it. Opening a city flies none out.
+fn flies_from(was: Option<&Glided>, agent: Option<Point<Pixels>>) -> Option<Glided> {
+    let out = |shown| Glided {
+        spot: Spot { on: None, place: (usize::MAX, 0, 0) },
+        off: point(px(0.), px(0.)),
+        since: Instant::now(),
+        over: Duration::ZERO,
+        shown,
+    };
+    was.cloned().or_else(|| agent.map(out))
+}
+
 /// The points round a radar's ring on a roof, and its radius on screen, in points.
 const RING_STEPS: usize = 48;
 const RING: f32 = ICON * 0.9;
+/// How wide its light falls on a roof: an agent's, and a sub-agent's.
+const POOL: f32 = ICON * 0.6;
+const SUB_POOL: f32 = SUB_ICON * 0.5;
 
 /// Where the end of a beam from `foot` to `end` is drawn (window points), and its label's box (`label`: its
 /// size) beside the dot, right of it or else left: the beam lowered (to three quarters, a half, a
@@ -4691,6 +4776,30 @@ mod tests {
 
     /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
     /// when the move changes the icon's place at its box. Another box starts one.
+    /// A sub-agent just started flies out of its agent; one there when the city opens stands at its place.
+    #[test]
+    fn a_new_sub_agent_flies_out_of_its_agent() {
+        let (agent, to) = (point(px(10.), px(10.)), point(px(90.), px(50.)));
+        let spot = || Spot { on: Some("a.rs".into()), place: (0, 0, 0) };
+        let now = Instant::now();
+        let out = glide(flies_from(None, Some(agent)).as_ref(), spot(), to, now, false);
+        assert_eq!(out.shown, agent);
+        assert_eq!(glide(Some(&out), spot(), to, now + GLIDE, false).shown, to);
+        assert_eq!(glide(flies_from(None, None).as_ref(), spot(), to, now, false).shown, to);
+        assert_eq!(glide(flies_from(None, Some(agent)).as_ref(), spot(), to, now, true).shown, to, "Reduce Motion");
+        // Where it was wins over its agent.
+        assert_eq!(flies_from(Some(&out), Some(to)).unwrap().shown, agent);
+    }
+
+    /// No cone where a disc has no room over its roof.
+    #[test]
+    fn a_cone_needs_room_to_fall() {
+        let pool = motions::round(12.);
+        let (disc, roof) = (point(px(50.), px(10.)), point(px(50.), px(90.)));
+        assert!(cone(disc, 7., roof, &pool).is_some());
+        assert!(cone(disc, 7., disc + point(px(0.), px(4.)), &pool).is_none());
+    }
+
     #[test]
     fn a_moving_camera_never_starts_an_icons_glide_again() {
         let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));
