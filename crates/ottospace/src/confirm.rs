@@ -105,7 +105,7 @@ impl Workspace {
             let title = match self.model.pane(pane).map(|pane| &pane.kind) {
                 Some(Kind::App { title, .. }) if !title.is_empty() => title.clone(),
                 Some(Kind::App { name, .. }) => format!("this {name} window"),
-                // A file viewer's unsaved text (`editor`).
+                // A file viewer's unsaved text.
                 Some(Kind::File { path }) => crate::viewer::name_and_dir(path).0,
                 _ => "this window".into(),
             };

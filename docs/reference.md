@@ -18,7 +18,7 @@ terminals do not keep running. What is designed but not built: the
 | Capability | State |
 |---|---|
 | Split panes mixing terminals and real app windows | Works today |
-| [File viewer](#file-viewer): a file read only in a pane (markdown drawn, code coloured and text with line numbers, pictures), reloaded when it changes, vim moves with counts, ⌃G edits it beside | Works today |
+| [File viewer](#file-viewer): a file in a pane (markdown drawn, code coloured and text with line numbers, typed into in place, pictures), reloaded when it changes, vim's keys by a setting | Works today |
 | Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
 | [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), red, amber or blue by level (error, warning, information) | Works today |
@@ -389,7 +389,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    their windows, the one playing now first and marked "sound now"; your pick hears that app,
    in a pane or not) and **Earlier today**, the day's finished transcripts in `transcripts_dir` of a
    minute or more with a line heard (app, start, length), each a click from read-only in the drawer
-   (‹ Earlier today goes back), its file under the header a click from a viewer (⌃G there edits it). The top
+   (‹ Earlier today goes back), its file under the header a click from a viewer (typed into there). The top
    row shows the workspace's badges stacked, the most urgent first; a done task's shows only in Tasks'
    Done, so a workspace whose tasks are all done shows its name (`Workspace` if it had none). A task dismissed (or one you
    mark done) leaves the rail and the most urgent remaining is in front; the last one gone, a
@@ -1301,7 +1301,7 @@ puts its line aside: the box stays, blurred, with that line, and a click or ⌘N
 
 ## File viewer
 
-A file, read only, in a pane: markdown drawn by the conversation's renderer (headings by level,
+A file in a pane: markdown drawn by the conversation's renderer (headings by level,
 code blocks coloured by their language (by its grammar, as a code file) with Copy, task boxes, tables aligned as written and
 scrolled across when wide, quotes and `> [!NOTE]` callouts, footnotes at the foot, bare addresses
 as links, `#heading` links that scroll to it, pictures beside the file; raw HTML as the text it
@@ -1438,7 +1438,7 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
-- **Diff comments** in a diff or a file's viewer (not markdown drawn):
+- **Diff comments** in a diff (in a file typed into: the gutter's bubble, or `gm` with vim's keys):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field under its rows (↵ keeps it, no words deletes it; on a comment,
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
@@ -1915,7 +1915,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
   the worker's is a saved default's, else the box): comments on its lines and ⌘↵
-  open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
+  open the box for its change, the comments its line; or type in it. Deleting a built-in's file restores it.
   A bar over the file (top right) picks its runner, model and effort, each `default` or one its runner
   takes: a pick sets its frontmatter's `runner:`, `model:` and `effort:` and keeps the rest; another
   runner drops a model or level it lacks. The change is in the text, unsaved

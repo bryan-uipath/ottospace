@@ -1,4 +1,4 @@
-//! Vim's keys in an editable viewer (`editor` flag, the `editor.vim` setting): its modes, a count
+//! Vim's keys in an editable viewer (the `editor.vim` setting): its modes, a count
 //! or `g` typed before a motion, `/` and `?` typed, and where each motion lands in a `Buffer`.
 //! Pure: a key in, a `Command` out; the model moves the caret. `vim.rs` stays the read-only
 //! viewer's. Design: `docs/ai/editor/plan.md`.

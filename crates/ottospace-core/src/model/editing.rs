@@ -1,4 +1,4 @@
-//! Editing a file viewer's text (`editor`, insert mode): typing and the input method, editing
+//! Editing a file viewer's text (insert mode): typing and the input method, editing
 //! keys, paste, cut, undo, ⌘S and what the disk says back. Only the user edits or saves; the
 //! shell writes (`Effect::SaveFile`) and says how it went (`ViewerSaved`). A clean text follows
 //! the disk; an unsaved one never reloads or overwrites: its foot asks. Design:
@@ -41,7 +41,7 @@ pub(super) enum Run {
     Change,
 }
 
-/// A file's text and what editing it keeps, shared by every viewer pane on the file (`editor`):
+/// A file's text and what editing it keeps, shared by every viewer pane on the file:
 /// one history, one dirty dot, one save. Each pane keeps its own caret. Never in the state.
 #[derive(Clone, Debug)]
 pub(crate) struct Doc {
@@ -140,7 +140,7 @@ impl Model {
         self.doc(pane).is_some_and(|doc| doc.buffer.dirty())
     }
 
-    /// The focused viewer, if its text can be edited (`editor`).
+    /// The focused viewer, if its text can be edited.
     pub fn keyboard_editor(&self) -> Option<PaneId> {
         self.keyboard_viewer().filter(|id| self.viewers.get(id).is_some_and(|view| view.caret.is_some()))
     }
@@ -630,7 +630,7 @@ impl Model {
         true
     }
 
-    /// The gutter's + on viewer `pane`'s `line` (`editor`): a comment on the
+    /// The gutter's + on viewer `pane`'s `line`: a comment on the
     /// caret's selected lines, if `line` is one of them, else on that line; one there goes in focus.
     pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
         let selection = self.viewer_selection(pane);
@@ -963,7 +963,7 @@ mod tests {
     }
 
     #[test]
-    fn unsaved_text_outlives_a_tab_close_a_clients_close_and_the_flag_turned_off() {
+    fn unsaved_text_outlives_a_tab_close_and_a_clients_close() {
         let (mut m, id) = opened("a\n");
         typed(&mut m, "b", 0);
         // A second tab, then the user's close of the first: kept, focused, said.

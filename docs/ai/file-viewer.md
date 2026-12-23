@@ -1,6 +1,6 @@
 # File viewer
 
-A pane that shows a file, read only. Owner-approved plan: A the viewer, B a markdown fixture
+A pane that shows a file; code and text are typed into in place. Owner-approved plan: A the viewer, B a markdown fixture
 (built); C a markdown pass (built); D an explorer, E comments (later).
 
 ## Built (A, B)

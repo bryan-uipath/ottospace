@@ -1,4 +1,4 @@
-//! The editor's caret in a file viewer (`editor`): keys, the pointer, ⌘A and ⌘C's text; the
+//! The editor's caret in a file viewer: keys, the pointer, ⌘A and ⌘C's text; the
 //! view follows the caret a key moves. Its text and its changes: `editing.rs`. Design:
 //! `docs/ai/editor/plan.md`.
 
@@ -10,6 +10,11 @@ use crate::viewer::{Read, Shows, Viewer};
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
 pub(super) fn takes_caret(view: &Viewer) -> bool {
     !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
+}
+
+/// A view typed into in place: one that takes the caret, or is being read to.
+pub(super) fn typed_in_place(view: &Viewer) -> bool {
+    takes_caret(view) || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
 }
 
 impl Model {
@@ -130,7 +135,7 @@ impl Model {
     }
 
     /// After every step: a caret only for a view that takes one; a file's
-    /// text only while a caret is in it, or unsaved while a view of it takes one. Each pane on a
+    /// text only while a caret is in it. Each pane on a
     /// file shows its dirty dot and its conflict.
     pub(super) fn settle_carets(&mut self) {
         let buffers = &self.buffers;
@@ -142,10 +147,8 @@ impl Model {
             }
         }
         let viewers = &self.viewers;
-        self.buffers.retain(|file, doc| {
-            let keeps = |view: &Viewer| view.caret.is_some() || (doc.unsaved() && takes_caret(view));
-            viewers.values().any(|view| view.file.as_ref() == Some(file) && keeps(view))
-        });
+        self.buffers
+            .retain(|file, _| viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some()));
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
             if doc.is_none() {

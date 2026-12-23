@@ -1,6 +1,6 @@
 //! The bar over an agent's file (`docs/ai/agents.md`): its runner, model and effort, each a menu
-//! whose pick rewrites the file's frontmatter. With the `editor` flag the change goes into its
-//! text, unsaved, undone by ⌘Z; else the shell writes the file. Only the user picks.
+//! whose pick rewrites the file's frontmatter. The change goes into its
+//! text, unsaved, undone by ⌘Z; the shell writes a file not typed into. Only the user picks.
 
 use super::{Effect, Kind, Model, PaneId};
 use crate::front::{self, Field};

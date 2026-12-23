@@ -78,7 +78,7 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
-/// The editor's caret and editing keys in a viewer (`editor`).
+/// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
     "left",
     "up",
@@ -165,7 +165,7 @@ const VIM_KEYS: &[&str] = &[
     "backspace",
     "ctrl-w",
 ];
-/// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
+/// A viewer's text: empty, lines with a missing last break, `\r\n`, clusters.
 const VIEWER_TEXTS: &[&str] =
     &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny", "{é} (\"\u{301}x\") \"\"\n  }"];
 const CONTROLS: &[&str] = &[
@@ -1255,7 +1255,11 @@ impl Gen<'_> {
 
     fn record(&mut self, id: u32) -> PaneRecord {
         let kind = match self.rng.below(5) {
-            4 => RecordKind::File { path: self.file_path(), top: self.rng.pick(&[0, 12, u32::MAX]) },
+            4 => RecordKind::File {
+                path: self.file_path(),
+                source: self.rng.pick(&[true, false]),
+                top: self.rng.pick(&[0, 12, u32::MAX]),
+            },
             0 => RecordKind::Empty,
             1 | 2 => RecordKind::Terminal,
             _ => RecordKind::App {
@@ -6639,7 +6643,7 @@ impl Run {
             Action::SettingAccept { revision } | Action::SettingDecline { revision } => m.setting_row_on_show(revision),
             _ => false,
         };
-        // The keyboard viewer's caret and top before a key (`editor`).
+        // The keyboard viewer's caret and top before a key.
         let caret_place = |m: &Model| {
             let id = m.keyboard_viewer()?;
             let view = m.viewer(id)?;

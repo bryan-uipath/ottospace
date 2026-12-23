@@ -7362,7 +7362,7 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
 }
 
 /// The bar over an agent's file (✎ in Agents) picks its runner, model and effort, each the user's
-/// click on a chip and an item: written into its frontmatter, the rest kept; its Agents row follows.
+/// click on a chip and an item: put in its frontmatter, unsaved, the rest kept; saved, its Agents row follows.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
@@ -7415,6 +7415,9 @@ fn the_bar_over_an_agents_file_picks_its_runner_model_and_effort() {
     };
     let written = |o: &Otto, has: &str| {
         let has = has.to_string();
+        assert!(!std::fs::read_to_string(&bob).unwrap().contains(&has), "written before a save");
+        assert_eq!(view(&o.drawn(), pane)["dirty"], true);
+        o.user_key("cmd-s");
         o.wait_for("the file written", |_| std::fs::read_to_string(&bob).ok().filter(|text| text.contains(&has)))
     };
     pick("runner", Some("codex"));
@@ -7511,7 +7514,9 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
     });
     let state = viewer_read(&otto, pane, line_count(&bob));
     assert_eq!(view(&state, pane)["shows"], "code");
-    otto.user_key("shift-v c t e r s e r enter");
+    // The bubble in the gutter: a comment on the caret's line.
+    otto.user_click(centre(&otto.drawn()["viewers"][pane.to_string()]["plus_rect"]));
+    otto.user_key("t e r s e r enter");
     let reply = otto.user_key("cmd-enter");
     assert_eq!(reply["compose_agent"], "bob");
     assert!(reply["state"]["compose"].as_str().is_some_and(|line| line.contains("terser")), "{reply}");
@@ -26808,35 +26813,53 @@ fn line_count(path: &Path) -> u64 {
     std::fs::read_to_string(path).unwrap().lines().count() as u64
 }
 
-/// Diff comments: in a file's viewer `V` selects a line and moves extend it, `c` writes a comment
+/// Diff comments: in a diff `V` selects a line and moves extend it, `c` writes a comment
 /// there (drawn, its words never in the state), `]n` and `[n` select each again, `dc` deletes one.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
+fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let dir = support::temp(&format!("ottospace-e2e-diff-comments-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, "made up\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let path = file.to_str().unwrap();
-    let otto = Otto::launch("diff-comments");
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": path}));
-    viewer_read(&otto, 2, 80);
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-comments", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-comments", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let pane = otto.wait_for("the diff read", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let views = s["state"]["viewers"].as_object()?.clone();
+        let (id, v) = views.iter().next()?;
+        (v["read"]["status"] == "diff" && v["most"].is_u64()).then(|| id.parse::<u64>().unwrap())
+    });
     let reply = otto.user_key("2 j shift-v 3 j");
-    assert_eq!(view(&reply, 2)["select"], json!([2, 5]));
+    assert_eq!(view(&reply, pane)["select"], json!([2, 5]));
     let reply = otto.user_key("c");
     assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
     let reply = otto.user_key("r e n a m e - S E C R E T enter");
     assert_eq!(reply["state"]["mark_input"], Value::Null);
     let kept = json!([{
-        "id": 1, "diff": false, "rows": [2, 5], "said": 1, "sent": 0, "to": "agent", "folded": false, "outdated": false,
+        "id": 1, "diff": true, "rows": [2, 5], "said": 1, "sent": 0, "to": "agent", "folded": false, "outdated": false,
     }]);
     assert_eq!(reply["state"]["diff_comments"], kept);
-    assert_eq!(view(&reply, 2)["select"], json!([2, 5]), "kept, it is in focus");
-    assert_eq!(view(&otto.user_key("j"), 2)["select"], Value::Null, "a move leaves it");
+    assert_eq!(view(&reply, pane)["select"], json!([2, 5]), "kept, it is in focus");
+    assert_eq!(view(&otto.user_key("j"), pane)["select"], Value::Null, "a move leaves it");
     // A second, further down; `[n` and `]n` select each.
-    let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
+    let at = |keys: &str| view(&otto.user_key(keys), pane)["select"].clone();
     let second = at("4 0 j shift-v");
     assert!(second[0].as_u64() > Some(5), "{second}");
     otto.user_key("c o k enter");
@@ -26850,7 +26873,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies
 /// (the user's alone), a double click a word, a drag across lines; read again shorter, it stays
-/// within. Off, no caret. Never the file's text in the state.
+/// within. Never the file's text in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
@@ -26917,13 +26940,6 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
     otto.wait_for("the caret within the shorter file", |o| {
         (view(&o.call(json!({"cmd": "state"})), 2)["selection"] == json!([0, 5])).then_some(())
     });
-    drop(otto);
-    // Off: no caret, and arrows scroll as before.
-    let otto = Otto::launch("viewer-caret-off");
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": path}));
-    let state = viewer_read(&otto, 2, 1);
-    assert_eq!((&view(&state, 2)["cursor"], &state["viewers"]["2"]["caret_rect"]), (&Value::Null, &Value::Null));
 }
 
 /// The editor: letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
@@ -28172,12 +28188,13 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=40).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let otto = Otto::launch("comment-tray");
+    let home = user_folder("comment-tray", &json!({"editor": {"vim": true}}).to_string());
+    let otto = Otto::launch_with("comment-tray", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 40);
-    otto.user_key("2 j shift-v j c f i r s t - S E C R E T enter");
-    otto.user_key("1 0 j shift-v c s e c o n d enter");
+    otto.user_key("2 j shift-v j g m f i r s t - S E C R E T enter");
+    otto.user_key("escape 1 0 j g m s e c o n d enter");
     let tray = |reply: &Value| reply["viewers"]["2"]["tray"].clone();
     let comments = |reply: &Value| reply["state"]["diff_comments"].as_array().map_or(0, Vec::len);
     let reply = otto.drawn();
