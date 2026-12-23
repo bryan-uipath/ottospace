@@ -8,10 +8,12 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::vim_repeat::Typed;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Choice, Conflict, EditKey, Input, Saved, Stamp};
 use crate::viewer::{Read, Viewer};
+use crate::vim_change::Changes;
 
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
@@ -236,17 +238,25 @@ impl Model {
                     Some([a, b]) => a.min(len)..b.min(len),
                     None => caret.marked.clone().unwrap_or_else(|| caret.selection()),
                 };
+                if !mark {
+                    self.vim_typed_over(id, &over, &text);
+                }
                 // A line break typed is a step of its own, as ↵ is.
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 self.change(id, over, &text, run, mark, effects);
             }
             Input::Unmark => {
+                let kept = caret.marked.and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
+                if let Some(text) = kept.filter(|text| !text.is_empty()) {
+                    self.vim_typed(id, Typed::Text(text));
+                }
                 if let Some(view) = self.viewers.get_mut(&id).and_then(|v| v.caret.as_mut()) {
                     view.marked = None;
                 }
             }
             Input::Paste { text } => {
                 let text = caret::pasted(&doc.buffer, &text);
+                self.vim_typed(id, Typed::Text(text.clone()));
                 self.change(id, selection, &text, Run::Alone, false, effects);
             }
         }
@@ -255,6 +265,9 @@ impl Model {
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
     pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
         let selection = self.viewer_selection(id).unwrap_or_default();
+        if matches!(key, EditKey::Delete { .. } | EditKey::Newline | EditKey::Tab) {
+            self.vim_typed(id, Typed::Key(key));
+        }
         let Some((view, doc)) = self.view_doc(id) else { return };
         let Some(caret) = view.caret.clone() else { return };
         match key {
@@ -302,6 +315,24 @@ impl Model {
         self.change(id, over, text, Run::Alone, false, effects);
     }
 
+    /// `changes` in viewer `id`'s text, one undo step; none if it would be too large to open.
+    pub(super) fn viewer_changes(&mut self, id: PaneId, changes: Changes, effects: &mut Vec<Effect>) {
+        let Some((_, doc)) = self.view_doc(id) else { return };
+        let (new, old) = changes.sizes();
+        if changes.edits.is_empty() || doc.buffer.text().len() - old + new > crate::viewer::MAX_BYTES as usize {
+            return;
+        }
+        // Few: each apart, so a comment on their lines stays.
+        let changes = if changes.edits.len() > 100 { changes.merged(&doc.buffer) } else { changes };
+        doc.buffer.seal();
+        for (over, text) in changes.edits.into_iter().rev() {
+            doc.buffer.replace(over, &text);
+        }
+        doc.buffer.seal();
+        (doc.run, doc.after) = (Run::Alone, None);
+        self.caret_after(id, Caret::at(changes.caret), effects);
+    }
+
     /// `over` replaced by `text` in viewer `id`, joining the open undo step if `run` goes on
     /// from it; the caret after it (`mark`: what landed is the input method's, marked).
     pub(super) fn change(
@@ -335,10 +366,17 @@ impl Model {
         self.caret_after(id, now, effects);
     }
 
-    /// Viewer `id`'s `c` that took nothing out: what is typed next is one step all the same.
+    /// Insert began in viewer `id` with nothing changed: what is typed until Esc is one step.
     pub(super) fn change_starts(&mut self, id: PaneId) {
+        if let Some((_, doc)) = self.view_doc(id) {
+            doc.buffer.seal();
+        }
+        self.change_goes_on(id);
+    }
+
+    /// The step open in viewer `id` goes on from where its caret is now.
+    pub(super) fn change_goes_on(&mut self, id: PaneId) {
         let Some((view, doc)) = self.view_doc(id) else { return };
-        doc.buffer.seal();
         (doc.run, doc.after) = (Run::Change, view.caret.as_ref().map(|c| c.head));
     }
 

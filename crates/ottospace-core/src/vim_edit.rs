@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
+use crate::vim_change::Small;
 use crate::vim_object::Object;
 use crate::vim_op::{Op, Over};
 
@@ -128,6 +129,15 @@ pub enum Command {
         before: bool,
         count: Option<u32>,
     },
+    /// `r` and its character, `~`, `J`.
+    Small {
+        small: Small,
+        count: Option<u32>,
+    },
+    /// `.`: the last change again.
+    Repeat {
+        count: Option<u32>,
+    },
     /// `u`, ⌃R.
     Undo {
         redo: bool,
@@ -154,6 +164,26 @@ pub enum Command {
     Unbound,
 }
 
+impl Command {
+    /// It changes the text, so `.` does it again.
+    pub fn changes(&self) -> bool {
+        match self {
+            Command::Operate { op, .. } => *op != Op::Yank,
+            Command::Insert(_) | Command::Put { .. } | Command::Small { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// `3.`: three in place of the count it had.
+    pub fn recount(&mut self, to: Option<u32>) {
+        if let (Command::Operate { count, .. } | Command::Put { count, .. } | Command::Small { count, .. }, Some(_)) =
+            (self, to)
+        {
+            *count = to;
+        }
+    }
+}
+
 /// A viewer's vim keys (`editor.vim`): its mode, what is typed of a command, the last search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Vim {
@@ -168,7 +198,7 @@ pub struct Vim {
     bracket: Option<bool>,
     /// `z` typed: `a`, `M` or `R` folds.
     z: bool,
-    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to.
+    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to (`r`: that it puts).
     find: Option<char>,
     /// The last of those and its character, for `;` and `,`.
     found: Option<(char, char)>,
@@ -240,7 +270,12 @@ impl Vim {
 
     /// `key` as an operator, or one with its motion in it (`x`, `D`); `p`, `u`.
     fn operates(&mut self, key: &str) -> Option<Command> {
+        if key == "r" {
+            self.find = Some('r');
+            return Some(Command::Pending);
+        }
         let count = self.count;
+        let small = |small| Command::Small { small, count };
         let motion = |op, motion| Command::Operate { op, over: Over::Motion(motion), count };
         let command = if self.mode.visual() {
             let selection = |op, lines| Command::Operate { op, over: Over::Selection { lines }, count };
@@ -251,6 +286,10 @@ impl Vim {
                 "C" | "S" | "R" => selection(Op::Change, true),
                 "y" => selection(Op::Yank, false),
                 "Y" => selection(Op::Yank, true),
+                ">" => selection(Op::Right, true),
+                "<" => selection(Op::Left, true),
+                "~" => small(Small::Toggle),
+                "J" => small(Small::Join),
                 "o" => Command::OtherEnd,
                 "p" | "P" => Command::Put { before: key == "P", count },
                 _ => return None,
@@ -265,6 +304,9 @@ impl Vim {
                 "S" => Command::Operate { op: Op::Change, over: Over::Lines, count },
                 "Y" => Command::Operate { op: Op::Yank, over: Over::Lines, count },
                 "p" | "P" => Command::Put { before: key == "P", count },
+                "~" => small(Small::Toggle),
+                "J" => small(Small::Join),
+                "." => Command::Repeat { count },
                 "u" => Command::Undo { redo: false, count },
                 "ctrl-r" => Command::Undo { redo: true, count },
                 _ => {
@@ -318,9 +360,13 @@ impl Vim {
                 ("escape", ..) => return Command::Cleared,
                 ("space", ..) => ' ',
                 ("tab", ..) => '\t',
+                ("enter", ..) if by == 'r' => '\n',
                 (_, Some(to), None) => to,
                 _ => return Command::Unbound,
             };
+            if by == 'r' {
+                return Command::Small { small: Small::Replace(to), count };
+            }
             self.found = Some((by, to));
             return Command::Move { motion: find_by(by, to, false), count };
         }
