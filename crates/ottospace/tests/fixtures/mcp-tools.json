@@ -1253,6 +1253,31 @@
       }
     },
     {
+      "name": "task_move",
+      "description": "Propose that your task goes on on another machine, with its work. Only the user moves it, in this conversation. Then end your turn.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "description": "a worker's name from `machines`"
+          },
+          "why": {
+            "type": "string",
+            "description": "one line, the user sees it"
+          }
+        },
+        "required": [
+          "machine",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "guide",
       "description": "Read a section of the ottospace guide.",
       "inputSchema": {

@@ -180,12 +180,15 @@ impl World {
         let path = format!("{}:/usr/bin:/bin", fakes.display());
         #[cfg(unix)]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
-        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
+        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role; git's folder, for a move.
         #[cfg(windows)]
         {
             let _ = fakes;
             let root = std::env::var("SystemRoot").unwrap();
-            let path = format!(r"{};{root}\System32", self.dir.0.join("bin").display());
+            let paths = std::env::var_os("PATH").unwrap_or_default();
+            let git = std::env::split_paths(&paths).find(|d| d.join("git.exe").is_file());
+            let git = git.map(|d| format!("{};", d.display())).unwrap_or_default();
+            let path = format!(r"{};{git}{root}\System32", self.dir.0.join("bin").display());
             c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
             c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
         }
@@ -1214,6 +1217,8 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
 fn a_moved_tasks_work_lands_in_its_own_worktree() {
     let mut w = World::new("move");
     git(&w.work, &["init", "-q", "-b", "main"]);
+    // The worker's git reads no user config: Windows' system one would check out CRLF, which ours sees changed.
+    git(&w.work, &["config", "core.autocrlf", "false"]);
     std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
     git(&w.work, &["add", "a.txt"]);
     git(&w.work, &["commit", "-q", "-m", "base"]);
@@ -1275,6 +1280,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     }
     conn.send(&start(Some(work.clone())));
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    conn.until(|m| matches!(m, ToMain::Landed { branch, .. } if branch == "ottospace/fix-the-thing"), 10);
 
     let made = w.work.join(".ottospace/worktrees/fix-the-thing");
     assert_eq!(git(&made, &["rev-parse", "HEAD"]), head, "its changes are not committed there");

@@ -159,6 +159,7 @@ calendar {"day":"tomorrow"}
 calendar {"day":"2026-11-16","days":5}
 settings {}
 settings_propose {"key":"opacity","value":0.8,"why":"the city shows behind your terminals"}
+task_move {"machine":"atlas","why":"the full test run needs its cores"}
 guide {"topic":"settings"}
 ```
 
@@ -175,6 +176,10 @@ guide {"topic":"settings"}
 - `calendar`: use it to plan around meetings, and before you interrupt (`in_call`). Times are free
   only up to `known_until`, when that is not null. `configured` false: no feed is set.
 - `settings_propose` takes only a key in `settings`' `proposable`.
+- `task_move` proposes that your task goes on on a worker of `machines`, with its commits, uncommitted
+  changes and new files (ignored files stay). Only when the user asks, or the work needs that machine.
+  The user answers a card in your conversation; you cannot move it. Then end your turn: on Move you are
+  asked for a `task_handoff`, and an agent there goes on from it.
 
 ### Apps and web pages
 

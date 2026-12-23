@@ -114,6 +114,7 @@ impl Model {
         // Its task over, a proposal has no conversation to be answered in.
         let tasks = &self.tasks;
         self.setting_asks.pending.retain(|p| tasks.open(p.task));
+        self.settle_move_asks();
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;

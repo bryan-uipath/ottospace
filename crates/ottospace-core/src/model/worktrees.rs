@@ -323,6 +323,10 @@ impl Model {
             return None;
         }
         let draft = self.compose_draft()?;
+        // A worker's task runs in the worker's folder.
+        if self.tagged_machine(&draft).is_some() {
+            return None;
+        }
         // The quick note's too: its ⌘↵ starts it.
         let starts =
             self.compose_plan().is_some_and(|plan| plan.starts || self.quick.is_some() && self.launches(&plan.agent));

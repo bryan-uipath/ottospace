@@ -42,6 +42,8 @@ pub struct Patch {
     pub cut: bool,
     /// The file is removed.
     pub gone: bool,
+    /// Its file's parts by its rows, as it is and as it was: the shell's to find (`outline`).
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
 }
@@ -904,7 +906,9 @@ index 1111111..2222222 100644
         };
         let caps =
             [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
-        let others: Vec<u32> = caps.into_iter().chain(crate::theme::IDENTITY).chain([crate::theme::SNEAK]).collect();
+        let hex = |token| crate::theme::Theme::DARK.hex(token);
+        let others: Vec<u32> =
+            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::SNEAK)]).collect();
         for ours in [ADDED, MODIFIED, REMOVED] {
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }

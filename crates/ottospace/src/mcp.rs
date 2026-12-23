@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 49] = [
+const TOOLS: [Tool; 50] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -403,6 +403,15 @@ const TOOLS: [Tool; 49] = [
         ],
     },
     Tool {
+        name: "task_move",
+        about: "Propose that your task goes on on another machine, with its work. Only the user moves it, in this conversation. Then end your turn.",
+        cmd: Some("task_move"),
+        args: &[
+            ("machine", "string", "a worker's name from `machines`", true),
+            ("why", "string", "one line, the user sees it", true),
+        ],
+    },
+    Tool {
         name: "guide",
         about: "Read a section of the ottospace guide.",
         cmd: None,
@@ -527,7 +536,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()

@@ -16,7 +16,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, SharedString, StrikethroughStyle, StyledText,
-    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
+    UnderlineStyle, Window, div, img, prelude::*, px,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
@@ -34,6 +34,7 @@ use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
+use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
@@ -141,7 +142,7 @@ fn message_card(
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -739,7 +740,8 @@ impl Workspace {
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
-        let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
+        let moved = self.model.work_of(task_id);
+        let kept = task.job.clone().filter(|j| moved.is_none() && j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
@@ -751,7 +753,11 @@ impl Workspace {
                 let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
                 left = told.left;
                 ottospace_core::workers::Job {
-                    id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    // A moved task's work is there under its job's id.
+                    id: match moved {
+                        Some(moved) => moved.job.clone(),
+                        None => crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    },
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
@@ -760,6 +766,8 @@ impl Workspace {
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
+                    work: moved.map(|m| m.work.clone()),
+                    branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
                 }
@@ -1163,6 +1171,10 @@ impl Workspace {
         if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
             return cx.stop_propagation();
         }
+        // Text selected in the transcript: Esc clears it, before it stops a turn.
+        if self.chat_page_key(key, mods) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
@@ -1199,6 +1211,26 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
+    /// sneak label, the user's alone (`CallGo`). HTML as its source: a page the agent only read (a download)
+    /// runs nothing.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // A worker's file is not this Mac's.
+        if self.model.on_worker(subject) {
+            return;
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        if let Some(path) = path {
+            self.go_to(Go::Pane(Opened::File { path, page: false }), window, cx);
+        }
     }
 
     /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
@@ -1422,7 +1454,7 @@ impl Workspace {
         let rows = off.unwrap_or_else(|| div().flex_1().into_any_element());
         let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
         let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
-        let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+        let working = self.chat_working(subject, chat, cx).map(IntoElement::into_any_element);
         self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx)
     }
 
@@ -1965,8 +1997,9 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
-    /// The turn over, a background task running: what it waits on, still.
-    fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
+    /// The turn over, a background task running: what it waits on, still. Asleep: when it wakes and
+    /// why, and Wake now.
+    fn chat_working(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let (now, still) = (crate::now_ms(), self.working_still(subject));
         let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
             (Some(turn), _) => (
@@ -1974,8 +2007,27 @@ impl Workspace {
                 working::clock(turn.since, now, turn.tokens),
             ),
             (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
-            (None, None) => return None,
+            (None, None) => {
+                let wake = chat.sleeping()?;
+                let why = if wake.reason.is_empty() { String::new() } else { format!(" · {}", wake.reason) };
+                (format!("Sleeping · {}{why}", ottospace_core::tasks::wakes(wake.at, now)), String::new())
+            }
         };
+        let asleep = chat.sleeping().is_some();
+        let group = if asleep { ottospace_core::tasks::Group::Sleeping } else { ottospace_core::tasks::Group::Running };
+        let wake = asleep.then(|| {
+            div()
+                .id("offer-wake")
+                .relative()
+                .cursor_pointer()
+                .text_color(rgb(theme::PRIMARY))
+                .hover(|s| s.underline())
+                .child("Wake now")
+                .child(self.controls.mark("talk:offer-wake"))
+                .on_click(
+                    cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkWake, this.input, window, cx))),
+                )
+        });
         let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
@@ -1989,9 +2041,10 @@ impl Workspace {
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
                 .text_color(rgb(theme::MUTED))
-                .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
+                .child(crate::home::dot(theme::task(group)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
                 .child(div().flex_1().child(clock))
+                .children(wake)
                 .children(next),
         )
     }
@@ -2004,8 +2057,8 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        // Waiting on a background task, `chat_working` has this row's place.
-        let taken = t.turn.is_some() || chat.waiting().is_some();
+        // Waiting on a background task, or asleep, `chat_working` has this row's place.
+        let taken = t.turn.is_some() || chat.waiting().is_some() || chat.sleeping().is_some();
         if !self.model.briefing().briefs || taken || t.items().next().is_none() {
             return None;
         }
@@ -2221,7 +2274,7 @@ impl Workspace {
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>, gone: bool| {
+        let face = |n: u32, caption: &str, glyph: Option<(String, theme::Token)>, gone: bool| {
             let picture = match glyph {
                 Some((glyph, color)) => div()
                     .h(px(56.))
@@ -2472,22 +2525,29 @@ impl Workspace {
         // One that leads nowhere now (its task dismissed) is an ordinary call.
         let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
         let Some(mut go) = item.and_then(go) else { return false };
-        // No pane left on it: the file is read again.
-        if let Go::Pane(opened) = &mut go
-            && self.model.opened_pane(opened).is_none()
-            && let Opened::File { path, page } = opened
-        {
+        if let Go::Pane(Opened::File { path, page }) = &mut go {
             *page = self.draws_as_page(path);
+        }
+        self.go_to(go, window, cx);
+        true
+    }
+
+    /// `go`, as the user's click: its pane focused, else opened beside.
+    fn go_to(&mut self, go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // No pane left on it: the file is read again.
+        if let Go::Pane(opened) = &go
+            && self.model.opened_pane(opened).is_none()
+            && let Opened::File { path, .. } = opened
+        {
             // Gone since: said, not an empty viewer.
             if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
-                cx.notify();
-                return true;
+                return cx.notify();
             }
         }
         self.dispatch(Action::CallGo { go }, self.input, window, cx);
         cx.notify();
-        true
     }
 
     /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it
@@ -3613,6 +3673,8 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
+        Said::Wakes { slot, at, reason } => Event::Wakes { slot, at, reason: text(&reason) },
+        Said::WakeOver { slot } => Event::WakeOver { slot },
         Said::Note { text: t } => Event::Note { text: text(&t) },
         Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
@@ -4078,6 +4140,8 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
+        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
+        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
         Notice::Allowed { tool, label, .. } => {
             format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
         }
@@ -4110,6 +4174,7 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
             "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
         }
         Notice::Paused => "Paused.".into(),
+        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
         // Drawn as a row of its own (`uses_row`), never by these words.
