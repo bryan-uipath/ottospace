@@ -1613,6 +1613,15 @@ pub enum Action {
     HostSignIn {
         host: crate::hosts::HostId,
     },
+    /// The user's Clone…: the clone dialog, for that machine.
+    HostClone {
+        host: crate::hosts::HostId,
+    },
+    /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
+    HostCloned {
+        host: crate::hosts::HostId,
+        result: Result<(), String>,
+    },
     /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
@@ -4388,9 +4397,11 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4714,8 +4725,10 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
             | Action::HostDo { .. }
             | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5451,6 +5464,11 @@ pub enum Effect {
     HostSignIn {
         pane: PaneId,
         host: crate::hosts::HostId,
+    },
+    /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
+    HostClone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
     },
     /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
     HostSignCheck {
@@ -8490,7 +8508,7 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen) && held {
+        if matches!(action, Action::CloneOpen | Action::HostClone { .. }) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -11790,9 +11808,11 @@ impl Model {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
             | Action::HostDo { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -11987,6 +12007,8 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
+            self.hosts.cloning = was.cloning;
+            self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -17455,9 +17477,11 @@ mod tests {
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
+        Action::HostClone { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
         Action::HostSigned { .. },
+        Action::HostCloned { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -18160,6 +18184,8 @@ mod tests {
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone() },
+            Action::HostClone { host: host.clone() },
+            Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostSigned { host: host.clone(), ask: 1, signed: Some(true) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
@@ -18954,6 +18980,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -18963,6 +18990,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29662,6 +29690,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
                     | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
@@ -29671,6 +29700,7 @@ mod tests {
                     | Action::HostsSaid { .. }
                     | Action::HostDone { .. }
                     | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
