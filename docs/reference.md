@@ -340,7 +340,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    next thing that needs you: its turn ends, it asks a question, or it exits. Meanwhile, if it
    needed you, it is under Later in Tasks, `when it needs you` (mid-turn too). **Snooze ▾** opens
    a menu of how long: Until it needs you (as above), 1 hour, 3 hours, or Tomorrow 09:00; a time
-   brings it back then alone, whatever it needs meanwhile (under Later: `back in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed. Hover ✓ Done for what it will do with the task's worktree:
+   brings it back then alone, whatever it needs meanwhile (under Later: `back in 3h`). ↵ or a click on its row in Tasks opens it, still snoozed; your message or answer in Chat view ends the snooze (words typed in Terminal view do not). Hover ✓ Done for what it will do with the task's worktree:
    "Removes worktree fix-login, unless it has changes", "Keeps worktree fix-login: a terminal is
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
