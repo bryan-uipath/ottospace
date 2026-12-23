@@ -96,7 +96,7 @@ fn signed_in(r: RunnerId, var: &str, dir: &Path) -> bool {
 
 /// Its exit and output, if both come within `PROBE`; else killed. Read on a thread: a process it
 /// left holding the pipe never blocks the worker past the deadline.
-fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
+pub(crate) fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let deadline = Instant::now() + PROBE;
     let mut stdout = child.stdout.take()?;
