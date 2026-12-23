@@ -335,7 +335,7 @@ pane of its own workspace. With no pass: beside the focused pane.
 else the first pane there showing a file or page. Several summaries opened this way share one
 pane, one tab each. With nothing to join, or the flag off, it splits as without.
 
-An `.html` or `.htm` file opened with no `line`, in a build that draws web pages, is a web pane
+An `.html` or `.htm` file opened with no `line`, while Chromium runs, is a web pane
 instead, on its `file:///` address (its full path), right of `beside`, the keyboard left where it
 was; one open already reloads, so open it again after a change. Show the user an HTML page this
 way, never in a browser. Its pane's `kind` is `{"type":"web"}`. Elsewhere it is its source in a
@@ -1264,8 +1264,9 @@ line, oldest first. Each has `ms` (since the app started) and `ev`: `action` (`n
 
 ### City tours
 
-When asked for a tour, use `city_focus` on a visible city pane from `workspace` after the
-user enables Allow local tour there. Send a checkout-relative `path`, empty for an overview.
+When asked for a tour, use `city_focus` on a visible city pane from `workspace`. The first
+is refused and offered on the city; it plays when the user chooses Show. Tell them so and wait: do
+not repeat it. Send a checkout-relative `path`, empty for an overview.
 For a call stack, supply up to 8 relative file paths in `trail`, separated by newlines.
 Each request replaces the prior trail and returns only success or an error. Stop on refusal.
 

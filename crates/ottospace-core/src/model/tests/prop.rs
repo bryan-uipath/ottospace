@@ -2339,8 +2339,14 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(11) {
+        let step = match g.rng.below(13) {
             9 => CameraStep::Tour,
+            10 => CameraStep::Ask {
+                caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
+                path: g.name(&["src", ""]),
+                trail: String::new(),
+            },
+            11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
             1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
@@ -2783,7 +2789,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
-                r#"{"editor": {"vim": true, "relative_numbers": true}}"#,
+                r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -3122,6 +3128,18 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| {
+        use crate::model::side_rail::Act;
+        let (x, y) =
+            (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
+        let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
+        Action::SideRail(match g.rng.below(6) {
+            0 => Act::Pin,
+            1 => Act::Drop { x, y, window },
+            2 => Act::Box { beside: g.rng.coin() },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+        })
+    },
     |g| g.desktop_windows(),
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
@@ -3575,6 +3593,8 @@ const MAKERS: &[Make] = &[
             Act::Copy,
             Act::Open { n: 0, browser: true },
             Act::Open { n: 3, browser: false },
+            Act::Proof(1),
+            Act::Proof(2),
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
@@ -4453,6 +4473,11 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The side rail is never on ottospace's display, and pinned it is out.
+    if let Some(rail) = m.side_rail() {
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+    }
     check_run_folds(m)?;
     check_recordings(m)?;
     let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
@@ -8339,6 +8364,9 @@ impl Run {
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
+                Effect::DiffAgain { pane } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
                     ensure!(file && m.viewer(*pane).is_some(), "{action:?} reads a file into pane {pane}, no viewer");
@@ -8429,6 +8457,12 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // ottospace moves only at the user's drop of the side rail.
+                Effect::MoveMain { .. } => ensure!(
+                    origin == Origin::User
+                        && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
+                    "{origin:?}'s {action:?} moved ottospace"
+                ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
@@ -8914,14 +8948,14 @@ impl Run {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
-                // A task with evidence is checked; a piece opens on the user's click: on its shelf, or its row's.
+                // A task with evidence is checked; a piece opens on the user's click: on its brief, or its row's.
                 Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {
-                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::on_brief(&p, *n));
                     let row = matches!(action, Action::EvidenceOpen { .. }) && m.evidence.of(*task).any(|p| p.n == *n);
-                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
+                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its brief");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
@@ -10043,6 +10077,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),

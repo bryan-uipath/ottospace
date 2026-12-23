@@ -16,7 +16,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-worker-core` | A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): its policy and `Policy::decide` (origins `Local`, `Main(key)`; every policy change from a main refused), the job table its journal replays, leases, pending approvals, its control socket's messages (`control`: what its window asks and is shown). `ottospace-worker` runs on it | std, serde, `ottospace-link` (pure: its `Key`, `JobId`, `Ticket`), `ottospace-core` (pure: `paths::inside`, shared with Codex's reader). No I/O, clock or randomness of its own: the time is passed in |
 | `ottospace-worker` | The remote worker (bin, macOS, Windows and Linux): pairs at its own console, dials paired mains with `IK` (it opens no port), journals and runs their jobs through `ottospace-agents`' `Driver` under a guard (`guard.rs`; Windows: the driver's Job Object), ends a job's every process it can find (`tree.rs`; on Linux the guard is the job's subreaper), a control socket in its home for `status`, `stop`, `forget`, `policy` (Windows: a named pipe, `pipe.rs`; `client.rs`, shared with the window); `join` and `carry` (`join.rs`), a main's over SSH as its user: the pin with no code, the user's repositories shared, the forward's port; `clone` (`clone.rs`), a repository its user named there, by that machine's `gh` or `git` (a fixed argv, no hook), then shared; `start-at-login` (a LaunchAgent in `~/Library/LaunchAgents`; Linux: a systemd user unit; Windows: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value; a test run's in its home); the screen's lock (`screen.rs`, `CGSessionCopyCurrentDictionary`; Windows `screen_windows.rs`; Linux: always locked, `screen_linux.rs`). Its rules are `ottospace-worker-core`'s | std (TCP to the mains it paired with, a Unix socket in its 0700 home), serde, serde_json, libc, core-foundation (the lock), security-framework (its key in the Keychain; files only in a test run: `OTTOSPACE_E2E` and its own `OTTOSPACE_HOME`); on Linux its key sealed by `systemd-creds --user` (spawned, a fixed argv, the key by pipes; systemd 256 or later); on Windows windows-sys (its key sealed by DPAPI, user scope; its home `%LOCALAPPDATA%\ottospace\worker` under a protected DACL; the pipe, this user only, no remote clients), the link, worker-core, `ottospace-agents`, `ottospace-core`. Spawns the runner CLIs, each with a config folder of its own: signed in there on its own (`login`), else given the user's stored access token alone in a file there (`signin.rs`; read on macOS through a fixed `/usr/bin/security` argv, on Windows and Linux from `.credentials.json` in the user's Claude folder; a test run only `OTTOSPACE_SIGN_IN`'s made-up store), never in a job's environment; no listener, no other network |
 | `ottospace-worker-window` | The remote worker's window on its own screen (bin, macOS and Windows; elsewhere it says so and exits): pairing (the code, the six digits, Allow or Reject, what it allows), the policy editor (the local user is the only one who changes policy; the pairing screen's box for the main approving commands), start at login (a box, checked on first run), jobs with Stop and Stop all, Remove a main, the lock. Holds nothing: it asks the running worker over its control socket (the worker's `client.rs`, compiled in) | gpui (the workspace's fork), worker-core (its `control` and `policy` types), `ottospace-link` (the code's `WINDOW_MS`), serde_json. Spawns `ottospace-worker pair`, `run`, `policy` and `start-at-login`; no network, no files beyond the worker's control socket, `worker.log`, the last Mac address (`worker-window-last-mac`) and a policy file it hands `policy` and removes |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, and the review threads of one whose diff is open (`pr_threads`), through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, posting the review they wrote on a pull request's diff and resolving or reopening a thread of it (`pr_post`; `review_post.rs`), through the user's `gh`, a fixed argv, the request on stdin, never an agent's or a client's act; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, started only by the user (the `workers` flag), listing a machine provider's machines, making or deleting one, and setting one up as a worker, through the commands the user's own settings name (`workers.providers`), then keeping that worker's SSH forward up (`workers/hosts.rs`), each an argv run by no shell; and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, and the review threads of one whose diff is open (`pr_threads`), through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, posting the review they wrote on a pull request's diff and resolving or reopening a thread of it (`pr_post`; `review_post.rs`), through the user's `gh`, a fixed argv, the request on stdin, never an agent's or a client's act; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`); and, started only by the user (the `workers` flag), listing a machine provider's machines, making or deleting one, and setting one up as a worker, through the commands the user's own settings name (`workers.providers`), then keeping that worker's SSH forward up (`workers/hosts.rs`), each an argv run by no shell; and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
 
@@ -44,7 +44,9 @@ Goals, which the rules below serve:
 - **A command center for your agents.** You are the captain: ottospace makes it easy to see what
   the agents are doing and to digest the decisions that are yours.
 - **Flow and joy.** The loop is now delegate, wait, decide, verify: ottospace gives quick wins,
-  shows progress, and makes the right things satisfying to do.
+  shows progress, and makes the right things satisfying to do. Small wins keep the person in flow,
+  almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
+  delight now and then in how the app looks and moves.
 
 Design rules for every feature. Each change answers to all four.
 
@@ -90,6 +92,9 @@ Design rules for every feature. Each change answers to all four.
 - A reward marks an outcome (a decision made, a stack landed, main green), never activity.
 - It plays over a model that has already moved on; under Reduce Motion it is at once.
 - Nothing celebrates by itself: no animation, sound or badge arrives uninvited.
+- No points, badges or daily streaks: they reward being busy.
+
+Design note, hits and delights apart, how to add one and which are next: `docs/ai/small-wins/plan.md`.
 
 ### Wherever the conversation happens (wording proposed)
 
@@ -111,7 +116,7 @@ Design note: `docs/ai/attention/plan.md`.
 
 ## Tests
 
-- **Inner loop:** `cargo test`. Core unit tests. Fast, no window.
+- **Inner loop:** `cargo test`. Core unit tests. Fast, no window. In a new checkout run `scripts/web-bundle --cef` first: the shell links CEF.
 - **Property tests**, part of `cargo test`: seeded random sequences, with what must hold after every
   step. The model's (`crates/ottospace-core/src/model/tests/prop.rs`) sends every `Action` from every
   `Origin`; `layout.rs`, `compose.rs` and `edit.rs` have their own. A new `Action` needs a maker in
@@ -276,6 +281,12 @@ Design note: `docs/ai/attention/plan.md`.
     eye is (`lids`, left and right, 0 to 1). The first peek comes 1.5 s after it is drawn. Null outside a
     test run and once lifted. `counts.curtain_frames` counts the frames its fades, peeks and wink
     asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`).
+  - `side_rail` (`"at"` with `"now"`, or `"drop"`): the pointer at a global point at `now` ms, or the side
+    rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
+    panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
+    `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
+    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `frame`) is null outside a
+    test run and with no rail. Outside a test run only the user's own hand calls or moves it.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
     state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.
@@ -544,7 +555,8 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
-  says so.
+  says so. `fails` stands for a Chromium that did not start: a conversation says so, and offers Relaunch
+  (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
   are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the runner cannot
@@ -598,7 +610,7 @@ Design note: `docs/ai/attention/plan.md`.
   clippy and unit tests, `cargo e2e`, `cargo e2e-apps`. Those run in
   `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
   that asks.
-- `macos.yml`, one build, `--features web`: the app the e2e tests run (`.github/actions/web-bundle`), clippy `-D unused` over the workspace and `-D unreachable_pub` on
+- `macos.yml`, one build: the app the e2e tests run (`.github/actions/web-bundle`), clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
   its unit tests and `tests/loopback.rs`; Linux's run in `check`), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
   up to three tries, a test that passes on a retry is listed as flaky), then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
@@ -761,7 +773,7 @@ Design note: `docs/ai/attention/plan.md`.
   first.
 - **Dependabot's pull requests** are the lander's too, with no evidence or smoke run, each on one
   head: once its checks are green and what Linux CI does not build is built (a GitHub Action:
-  nothing more; a crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked` and
+  nothing more; a crate the shell or `ottospace-mac` uses: `scripts/web-bundle --cef`, `cargo build -p ottospace --locked` and
   `cargo test -p ottospace --bins` on it merged with `main`; `cef`: only with `scripts/web-bundle`'s
   archive name and SHA-1 moved to that CEF version, Dependabot's alone waits for a person), it runs
   xreview on it (review only). Only an xreview that completes with no confirmed finding and no
@@ -837,7 +849,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 
 ## App bundle
 
-- `scripts/web-bundle` builds the app, a dev build with web panes (`--features web`): Chromium's framework
+- `scripts/web-bundle` builds the app, a dev build: Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`; the script links it at `target/cef`, the one path
   cargo builds against (`.cargo/config.toml`). `--release` builds what

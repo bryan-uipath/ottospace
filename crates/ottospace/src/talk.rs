@@ -486,6 +486,10 @@ impl Workspace {
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
             }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())
@@ -1459,7 +1463,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {
