@@ -1439,7 +1439,7 @@ says so.
   box they are its draft, and in `compose` as any box text is.
   With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and
   `PR #n`: the diff from its base to its pushed head, read with `gh` while it is open and every minute after. One
-  resolved starts folded; one outdated is not shown. They are read only: `]n`, `za` and a click work, `r` does not;
+  resolved starts folded; one outdated, or on a whole file, is not shown. They are read only: `]n`, `za` and a click work, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.

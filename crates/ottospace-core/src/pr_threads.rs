@@ -198,9 +198,11 @@ pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
         rows.iter().position(on).map(|at| at as u32)
     };
     let [first, last] = thread.lines?;
-    let (first, last) = (row(first)?, row(last)?);
+    let last = row(last)?;
+    // GitHub's start may be stale, even past the end (seen: 584 to 512): then its last line alone.
+    let first = row(first).filter(|first| *first <= last).unwrap_or(last);
     let same = |quote: &String| matches!(&rows[last as usize], Row::Line { text, .. } if text == quote);
-    (first <= last && thread.quote.as_ref().is_some_and(same)).then_some([first, last])
+    thread.quote.as_ref().is_some_and(same).then_some([first, last])
 }
 
 #[cfg(test)]
@@ -260,6 +262,9 @@ mod tests {
         assert_eq!(at("2", "null", "LEFT", false), Some([row("two"); 2]));
         assert_eq!(at("2", "null", "RIGHT", false), Some([row("2"); 2]));
         assert_eq!(at("3", "2", "RIGHT", false), Some([row("2"), row("2b")]));
+        // A start past its end, or not in the diff: the last line alone.
+        assert_eq!(at("2", "4", "RIGHT", false), Some([row("2"); 2]));
+        assert_eq!(at("2", "90", "RIGHT", false), Some([row("2"); 2]));
         // The line has other text now: not where it was written.
         let mut other = page(&node("2", "null", "RIGHT", false), false).threads.remove(0);
         other.quote = Some("else".into());
