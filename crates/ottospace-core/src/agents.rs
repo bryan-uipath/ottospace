@@ -993,15 +993,23 @@ pub fn filed_by(by: crate::tasks::TaskId, body: Option<&str>) -> String {
     }
 }
 
+/// `text` on one line, nothing in it ending a code span: controls and backticks become spaces.
+pub(crate) fn plain(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect()
+}
+
+/// `text` with its lines and tabs, and no other control character.
+pub(crate) fn lines(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
 /// The agent's first prompt: `Task: `, the task's title and, if it has a brief, the path of the
 /// brief's file and `READ_BRIEF`, and the skills its `$skill` tags asked for (the line read them
 /// out of the title: unasked here, they would be lost). Nothing else: what ottospace tells it goes
 /// elsewhere (`guidance`). `brief`: a path the shell made. Control characters become spaces. The
 /// fixed start keeps a title such as `/logout fails` from being read as a command of the runner's own.
 pub fn prompt(title: &str, body: Option<&str>, brief: Option<&str>, skills: &[String]) -> String {
-    let plain = |text: &str| text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect::<String>();
     // After the fixed start the body keeps its lines, tabs and backticks: only other controls go.
-    let lines = |text: &str| text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>();
     let mut asked = format!("Task: {}", plain(title));
     if let Some(body) = body {
         asked += &format!("\n\n{}", lines(body));

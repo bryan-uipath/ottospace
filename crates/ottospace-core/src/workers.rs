@@ -67,29 +67,31 @@ impl Job {
     }
 }
 
-/// The most a worker's agent is told: one argument there, and all of a Windows command line is
-/// 32,767 characters.
+/// The most a worker's agent is told (`told_len`): one argument there, and all of a Windows command
+/// line is 32,767 characters.
 pub const MAX_TOLD: usize = 24 * 1024;
+
+/// `text`'s bytes as an argument on Windows: a quote and a backslash may each take two.
+pub fn told_len(text: &str) -> usize {
+    text.len() + text.bytes().filter(|b| matches!(b, b'"' | b'\\')).count()
+}
 
 /// What a worker's agent is told besides its task (`tell`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Told {
     pub text: Option<String>,
-    /// The skills in it, by name.
-    pub skills: Vec<String>,
     /// What stays on this Mac, and why: a line each.
     pub left: Vec<String>,
 }
 
 /// A saved agent's `instructions`, then each skill asked for that is one page (its words, else why it
-/// is not), whole, while they fit: a worker's runner loads no skill itself.
+/// is not), whole, while they fit: a worker's runner loads no skill itself, so its prompt names none.
 pub fn tell(instructions: Option<&str>, skills: Vec<(String, Result<String, String>)>) -> Told {
-    let plain = |text: &str| text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>();
     let mut told = Told::default();
     let mut text = String::new();
     let mut add = |more: String| {
         let gap = if text.is_empty() { "" } else { "\n\n" };
-        let fits = text.len() + gap.len() + more.len() <= MAX_TOLD;
+        let fits = told_len(&text) + gap.len() + told_len(&more) <= MAX_TOLD;
         if fits {
             text += gap;
             text += &more;
@@ -97,24 +99,22 @@ pub fn tell(instructions: Option<&str>, skills: Vec<(String, Result<String, Stri
         fits
     };
     const LONG: &str = "too long to send";
-    if let Some(own) = instructions.map(plain).filter(|own| !own.trim().is_empty())
+    if let Some(own) = instructions.map(crate::agents::lines).filter(|own| !own.trim().is_empty())
         && !add(own)
     {
         told.left.push(format!("its agent's instructions ({LONG})"));
     }
     for (name, page) in skills {
-        let why = match page {
-            Ok(page) => {
-                let said = format!("The skill `{name}`, in full (it is not installed here):\n\n{}", plain(&page));
-                if add(said) {
-                    told.skills.push(name);
-                    continue;
-                }
-                LONG.to_string()
-            }
-            Err(why) => why,
-        };
-        told.left.push(format!("the skill {name} ({why})"));
+        let name = crate::agents::plain(&name);
+        let said = page.map(|page| {
+            let page = crate::agents::lines(&page);
+            format!("Use the skill `{name}` for this task. It is not installed here; in full:\n\n{page}")
+        });
+        match said.map(&mut add) {
+            Ok(true) => {}
+            Ok(false) => told.left.push(format!("the skill {name} ({LONG})")),
+            Err(why) => told.left.push(format!("the skill {name} ({why})")),
+        }
     }
     told.text = Some(text).filter(|text| !text.is_empty());
     told
@@ -631,12 +631,14 @@ mod tests {
         ];
         let told = tell(Some("Be brief."), skills);
         let text = told.text.expect("told");
-        assert!(text.starts_with("Be brief.\n\nThe skill `tidy`, in full"), "{text}");
+        assert!(text.starts_with("Be brief.\n\nUse the skill `tidy` for this task."), "{text}");
         assert!(text.contains("Tidy up.\n") && text.ends_with("B."), "a control character ends no argument: {text}");
-        assert_eq!(told.skills, ["tidy", "b"]);
         assert_eq!(told.left, ["the skill big (no)", "the skill long (too long to send)"]);
         let own = tell(Some(&"y".repeat(MAX_TOLD + 1)), vec![page("b", Ok("B."))]);
-        assert_eq!((own.skills.len(), own.left), (1, vec!["its agent's instructions (too long to send)".to_string()]));
+        assert_eq!(own.left, ["its agent's instructions (too long to send)"]);
+        assert!(own.text.is_some_and(|text| text.starts_with("Use the skill `b`")));
+        // Quoted on Windows, each of these takes two.
+        assert_eq!(tell(Some(&"\"".repeat(MAX_TOLD / 2 + 1)), Vec::new()).text, None);
     }
 
     #[test]

@@ -273,7 +273,8 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
 
 - **Saved agents:** the runner, model, effort and instructions go in `Start` (`effort`, `told`). `told` is added to the
   runner's system prompt, not the task's words, and journalled: a `Resume` says it again. It adds no right: the policy
-  decides as before. A worker of `Hello.version` 1 would drop both unsaid: it is sent neither, and the chat says so.
+  decides as before. A worker of `Hello.version` 1 would drop both unsaid: it is sent neither, and the chat says so;
+  a job already sent whole waits until the worker is updated.
 - **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
   its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
   `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.

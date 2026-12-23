@@ -409,7 +409,8 @@ const JOBS: &str = "jobs.json";
 /// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
 /// write, so no task file sends a prompt to a worker.
 fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
-    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    // Room for hundreds, each told `MAX_TOLD` besides its prompt: one not read is lost at the next write.
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 64 << 20);
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 

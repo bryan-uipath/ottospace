@@ -33238,11 +33238,14 @@ fn a_workers_agent_is_told_its_persona_and_a_skill_of_one_page() {
     assert!(task["machine"].is_u64(), "{task}");
     let otto = rig.otto();
     let stdin = otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
-    assert!(stdin.contains("Use the skill `tidy`.") && !stdin.contains("vast"), "{stdin}");
+    assert!(!stdin.contains("skill"), "the prompt names none: {stdin}");
     let argv = std::fs::read_to_string(rig.fake.join("argv")).unwrap();
     assert!(argv.contains("\n--effort\nhigh\n"), "{argv}");
     let told = argv.split("--append-system-prompt=").nth(1).expect("told");
-    assert!(told.starts_with("Be brief.\n\nThe skill `tidy`, in full") && told.contains("Tidy up after."), "{argv}");
+    assert!(
+        told.starts_with("Be brief.\n\nUse the skill `tidy` for this task.") && told.contains("Tidy up after."),
+        "{argv}"
+    );
     // Its words are not in the state: their length is.
     let stays = "Not sent to the worker: the skill vast (it has more files than SKILL.md).";
     otto.wait_for("what stays, said", |_| {

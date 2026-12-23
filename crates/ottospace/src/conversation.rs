@@ -573,7 +573,7 @@ fn skill_pages(
         return Vec::new();
     }
     let listed = skills::read(&crate::config::skills_globals().unwrap_or_default(), repo.map(Path::new));
-    let loads = |s: &&ottospace_core::skills::Skill| runner.spec().skills.contains(&s.runner);
+    let loads = |s: &&ottospace_core::skills::Skill| ottospace_core::skills::loads(Some(runner), s.runner);
     let page = |name: &String| {
         let found = listed.iter().filter(loads).filter(|s| s.name == *name).min_by_key(|s| s.scope != Scope::Global);
         (name.clone(), found.ok_or_else(|| "not found".to_string()).and_then(skills::page))
@@ -802,7 +802,7 @@ impl Workspace {
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &told.skills),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,

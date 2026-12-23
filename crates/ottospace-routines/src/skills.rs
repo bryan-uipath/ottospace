@@ -157,22 +157,33 @@ fn list(root: &Root, listed: &mut Vec<Skill>) {
     }
 }
 
-/// The words of a skill that is its `SKILL.md` alone, for an agent that cannot load it; else why not.
+/// The words of a skill that is its `SKILL.md` alone, for an agent that cannot load it; else why not. Its
+/// folder may be a link, never the file: a repository's could name any file of the user's.
 pub fn page(skill: &Skill) -> Result<String, String> {
-    let file = Path::new(&skill.file);
-    let beside = file.parent().and_then(|dir| std::fs::read_dir(dir).ok()).ok_or("its folder does not read")?;
+    let dir = Path::new(&skill.at).canonicalize().map_err(|e| e.to_string())?;
+    let file = dir.join("SKILL.md");
+    if file != Path::new(&skill.file) {
+        return Err("its SKILL.md is a link".into());
+    }
     let other = |name: &str| !name.starts_with('.') && name != "SKILL.md" && !name.starts_with("LICENSE");
+    let beside = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
     if beside.flatten().any(|entry| other(&entry.file_name().to_string_lossy())) {
         return Err("it has more files than SKILL.md".into());
     }
-    let text = plain(file)?;
+    let text = plain(&file)?;
     let body = frontmatter(&text).map_or(text.as_str(), |(_, body)| body).trim();
-    // Claude Code runs a !`command` as it loads the skill, and puts its output there.
     match body {
         "" => Err("it says nothing".into()),
-        _ if body.contains("!`") => Err("it runs a command as it loads".into()),
+        _ if runs(body) => Err("it runs a command as it loads".into()),
         _ => Ok(body.into()),
     }
+}
+
+/// Whether Claude Code runs a command as it loads `body`, its output put there: !`command` at a line's
+/// start or after a space, or a block opened with ```!.
+fn runs(body: &str) -> bool {
+    let starts = |at: usize| body[..at].chars().next_back().is_none_or(char::is_whitespace);
+    body.match_indices("!`").any(|(at, _)| starts(at)) || body.lines().any(|line| line.trim_start().starts_with("```!"))
 }
 
 /// A `SKILL.md`'s name and description. Frontmatter that is no valid YAML (an unquoted `: ` in a
@@ -222,6 +233,16 @@ mod tests {
         skill(&at("two"), "---\nname: two\n---\nSee more.md\n");
         std::fs::write(at("two").join("more.md"), "more").unwrap();
         skill(&at("runs"), "---\nname: runs\n---\nNow: !`date`\n");
+        skill(&at("block"), "Now:\n```!\ndate\n```\n");
+        skill(&at("says"), "Escape the `!` character, and stop!`");
+        // A link to a file elsewhere, alone in its folder: never read out.
+        std::fs::create_dir_all(home.0.join("private")).unwrap();
+        std::fs::write(home.0.join("private/.env"), "KEY=1").unwrap();
+        std::fs::create_dir_all(at("leak")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(home.0.join("private/.env"), at("leak").join("SKILL.md")).unwrap();
+        #[cfg(unix)]
+        assert!(page(read(&Globals::of_home(&home.0), None).iter().find(|s| s.name == "leak").unwrap()).is_err());
         skill(&at("empty"), "---\nname: empty\n---\n");
         for beside in ["LICENSE.txt", ".DS_Store"] {
             std::fs::write(at("one").join(beside), "x").unwrap();
@@ -229,8 +250,9 @@ mod tests {
         let listed = read(&Globals::of_home(&home.0), None);
         let page = |name: &str| page(listed.iter().find(|s| s.name == name).unwrap());
         assert_eq!(page("one").as_deref(), Ok("Do it."));
+        assert!(page("says").is_ok());
         assert_eq!(page("bare").as_deref(), Ok("No frontmatter."));
-        assert!(["two", "runs", "empty"].iter().all(|name| page(name).is_err()));
+        assert!(["two", "runs", "block", "empty"].iter().all(|name| page(name).is_err()));
     }
 
     #[test]

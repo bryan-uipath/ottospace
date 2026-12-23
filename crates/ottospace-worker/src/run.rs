@@ -694,6 +694,11 @@ impl Worker<'_> {
         if runner(&spec.runner).is_none() {
             return self.reject(main, job, Rejection::Runner);
         }
+        // The main keeps to it: more may not fit a command line.
+        use ottospace_core::workers::{MAX_TOLD, told_len};
+        if spec.told.as_deref().is_some_and(|told| told_len(told) > MAX_TOLD) {
+            return self.reject(main, job, Rejection::Policy);
+        }
         let Some(path) = self.policy.folder(&spec.alias).map(|f| f.path.clone()) else {
             return self.reject(main, job, Rejection::Alias);
         };
