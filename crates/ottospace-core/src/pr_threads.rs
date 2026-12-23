@@ -73,75 +73,75 @@ mod wire {
     use super::Side;
 
     #[derive(Deserialize)]
-    pub struct Answer {
-        pub data: Data,
+    pub(super) struct Answer {
+        pub(super) data: Data,
     }
     #[derive(Deserialize)]
-    pub struct Data {
-        pub repository: Repository,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct Repository {
-        pub pull_request: PullRequest,
+    pub(super) struct Data {
+        pub(super) repository: Repository,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct PullRequest {
-        pub head_ref_oid: String,
-        pub review_threads: Threads,
+    pub(super) struct Repository {
+        pub(super) pull_request: PullRequest,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Threads {
-        pub page_info: PageInfo,
-        pub nodes: Vec<Thread>,
+    pub(super) struct PullRequest {
+        pub(super) head_ref_oid: String,
+        pub(super) review_threads: Threads,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct PageInfo {
-        pub has_next_page: bool,
-        pub end_cursor: Option<String>,
+    pub(super) struct Threads {
+        pub(super) page_info: PageInfo,
+        pub(super) nodes: Vec<Thread>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Thread {
-        pub id: String,
-        pub is_resolved: bool,
-        pub is_outdated: bool,
-        pub path: String,
-        pub line: Option<u32>,
-        pub start_line: Option<u32>,
-        pub diff_side: Side,
-        pub start_diff_side: Option<Side>,
-        pub on: On,
-        pub comments: Comments,
+    pub(super) struct PageInfo {
+        pub(super) has_next_page: bool,
+        pub(super) end_cursor: Option<String>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Comments {
-        pub total_count: usize,
-        pub nodes: Vec<Comment>,
+    pub(super) struct Thread {
+        pub(super) id: String,
+        pub(super) is_resolved: bool,
+        pub(super) is_outdated: bool,
+        pub(super) path: String,
+        pub(super) line: Option<u32>,
+        pub(super) start_line: Option<u32>,
+        pub(super) diff_side: Side,
+        pub(super) start_diff_side: Option<Side>,
+        pub(super) on: On,
+        pub(super) comments: Comments,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Comment {
-        pub author: Option<Author>,
-        pub body: String,
-        pub state: String,
-    }
-    #[derive(Deserialize)]
-    pub struct On {
-        pub nodes: Vec<Hunk>,
+    pub(super) struct Comments {
+        pub(super) total_count: usize,
+        pub(super) nodes: Vec<Comment>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub struct Hunk {
-        pub diff_hunk: String,
+    pub(super) struct Comment {
+        pub(super) author: Option<Author>,
+        pub(super) body: String,
+        pub(super) state: String,
     }
     #[derive(Deserialize)]
-    pub struct Author {
-        pub login: String,
+    pub(super) struct On {
+        pub(super) nodes: Vec<Hunk>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub(super) struct Hunk {
+        pub(super) diff_hunk: String,
+    }
+    #[derive(Deserialize)]
+    pub(super) struct Author {
+        pub(super) login: String,
     }
 }
 

@@ -26987,8 +26987,7 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
     let state = otto.wait_for("two insets", |o| {
         let drawn = o.drawn();
-        let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
-        (view["insets"].as_array()?.len() == 2).then_some(drawn)
+        (view(&drawn, 2)["insets"].as_array()?.len() == 2).then_some(drawn)
     });
     assert!(
         !state.to_string().contains("already gave away") && !state.to_string().contains("ada-lovelace"),
