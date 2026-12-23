@@ -3357,6 +3357,9 @@ impl Workspace {
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
+                Effect::ThreadResolve { of, thread, resolved } => {
+                    self.pr_threads.resolve(of.clone(), thread.clone(), *resolved)
+                }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),

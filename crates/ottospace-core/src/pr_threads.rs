@@ -10,7 +10,7 @@ use crate::review::Row;
 pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$first:Int!,$after:String){\
 repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid viewerDidAuthor \
 reviewThreads(first:$first,after:$after){pageInfo{hasNextPage endCursor} \
-nodes{id isResolved isOutdated path line startLine diffSide startDiffSide \
+nodes{id isResolved viewerCanResolve viewerCanUnresolve isOutdated path line startLine diffSide startDiffSide \
 on:comments(first:1){nodes{diffHunk}} comments(first:50){totalCount nodes{author{login} body state}}}}}}}";
 
 /// How many threads a page asks for, and the page after one longer than `prs::MAX_BYTES`.
@@ -51,6 +51,8 @@ pub struct Thread {
     /// The file, from the repository's top.
     pub path: String,
     pub resolved: bool,
+    /// The user may resolve it, or reopen it once it is.
+    pub turns: bool,
     /// Its first and last line, each with its side; none: outdated, or on the whole file.
     pub lines: Option<Lines>,
     pub said: Vec<Said>,
@@ -115,6 +117,10 @@ mod wire {
     pub(super) struct Thread {
         pub(super) id: String,
         pub(super) is_resolved: bool,
+        #[serde(default)]
+        pub(super) viewer_can_resolve: bool,
+        #[serde(default)]
+        pub(super) viewer_can_unresolve: bool,
         pub(super) is_outdated: bool,
         pub(super) path: String,
         pub(super) line: Option<u32>,
@@ -171,6 +177,7 @@ pub fn parse(text: &str) -> Result<Page, String> {
         id: t.id,
         path: t.path,
         resolved: t.is_resolved,
+        turns: if t.is_resolved { t.viewer_can_unresolve } else { t.viewer_can_resolve },
     });
     let info = pr.review_threads.page_info;
     let next = info.end_cursor.filter(|_| info.has_next_page);

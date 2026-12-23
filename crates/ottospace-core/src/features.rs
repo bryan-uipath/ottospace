@@ -225,7 +225,7 @@ impl Feature {
                 "A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
             }
             Feature::PrPost => {
-                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. Never by an agent (design: docs/ai/editor/plan.md)"
+                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
         }
     }

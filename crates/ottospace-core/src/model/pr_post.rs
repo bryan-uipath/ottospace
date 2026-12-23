@@ -221,6 +221,63 @@ impl Model {
         (c.github.is_none() || self.posts()) && !self.being_posted(c)
     }
 
+    /// Its thread on GitHub is on its way to resolved, or reopened.
+    pub fn resolving(&self, c: &DiffComment) -> bool {
+        c.github.as_ref().is_some_and(|on| self.resolving.contains(&on.thread))
+    }
+
+    /// The user may resolve or reopen `c`'s thread now.
+    pub fn resolves(&self, c: &DiffComment) -> bool {
+        self.posts()
+            && c.github.as_ref().is_some_and(|on| on.turns && !on.pending)
+            && self.writes(c)
+            && !self.resolving(c)
+    }
+
+    /// `R`: the thread of comment `at` resolved on GitHub, or reopened. Nothing changes here until it says so.
+    pub(super) fn thread_resolve(&mut self, at: usize, effects: &mut Vec<Effect>) {
+        let c = &self.diff_comments[at];
+        let Some(on) = c.github.as_ref().filter(|_| self.resolves(c)) else { return };
+        let (of, thread, resolved) = (on.of.clone(), on.thread.clone(), !on.resolved);
+        self.resolving.push(thread.clone());
+        effects.push(Effect::ThreadResolve { of, thread, resolved });
+    }
+
+    /// What came of it.
+    pub(super) fn thread_resolved(
+        &mut self,
+        of: Of,
+        thread: String,
+        resolved: bool,
+        turns: Result<bool, String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let asked = self.resolving.len();
+        self.resolving.retain(|on| *on != thread);
+        if self.resolving.len() == asked {
+            return;
+        }
+        let turns = match turns {
+            Ok(turns) => turns,
+            Err(why) => {
+                let what = if resolved { "resolved" } else { "reopened" };
+                let text = format!("PR #{}'s thread was not {what}: {why}", of.number);
+                return effects.push(Effect::Notice { text });
+            }
+        };
+        // As the next read will say, which may fail.
+        let read = self.pr_threads.iter_mut().flat_map(|(_, threads, _)| threads).filter(|t| t.id == thread);
+        read.for_each(|t| (t.resolved, t.turns) = (resolved, turns));
+        // In focus it stays open, so `R` takes it back.
+        let focused: Vec<u32> = self.viewers.values().filter_map(|view| Some(view.thread?.0)).collect();
+        for c in &mut self.diff_comments {
+            if let Some(on) = c.github.as_mut().filter(|on| on.thread == thread) {
+                (on.resolved, on.turns) = (resolved, turns);
+                c.folded = resolved && (c.folded || !focused.contains(&c.id));
+            }
+        }
+    }
+
     /// What the user wrote for a pull request in the workspace on show: the focused viewer's, else
     /// the first there is.
     pub fn review_drafts(&self) -> Option<Drafts<'_>> {
@@ -641,6 +698,58 @@ mod tests {
         assert_eq!(m.space_discarded().map(|gone| gone.count), Some(1));
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.pr_replies.iter().map(|on| on.words.as_str()).collect::<Vec<_>>(), ["second"]);
+    }
+
+    #[test]
+    fn a_thread_is_resolved_once_github_says_so_and_reopened() {
+        let (mut m, pane) = posts(true);
+        keys(&mut m, "] n");
+        let on = |m: &Model| {
+            let c = m.drawn_comments(pane)[0];
+            (c.github.as_ref().unwrap().resolved, c.folded, m.resolving(c))
+        };
+        let of = m.viewer_pr(pane).unwrap();
+        let asked = |resolved| vec![Effect::ThreadResolve { of: of.clone(), thread: "A".into(), resolved }];
+        let ended = |m: &mut Model, resolved, turns: Result<bool, &str>| {
+            let turns = turns.map_err(String::from);
+            let ended = Action::ThreadResolved { of: of.clone(), thread: "A".into(), resolved, turns };
+            m.update(ended.sent_by(Origin::System))
+        };
+        // The user's alone.
+        let key = || Action::ViewerKey { key: "R".into() };
+        assert!(m.update(key().sent_by(Origin::Socket)).is_empty() && !on(&m).2);
+        assert_eq!((m.update(key()), on(&m)), (asked(true), (false, false, true)));
+        assert!(m.update(key()).is_empty(), "once");
+        let said = ended(&mut m, true, Err("GitHub refused it"));
+        assert!(matches!(&said[..], [Effect::Notice { text }] if text.contains("was not resolved")));
+        assert_eq!(on(&m), (false, false, false));
+        m.update(key());
+        ended(&mut m, true, Ok(true));
+        assert_eq!(on(&m), (true, false, false));
+        // Unasked, it changes nothing.
+        ended(&mut m, false, Ok(true));
+        assert_eq!(on(&m), (true, false, false));
+        // Read again, still open; the next `R` takes it back.
+        read(&mut m, pane, vec![thread("A", true, &["why?"])]);
+        placed(&mut m, pane, &[("A", [2, 4])]);
+        assert_eq!((on(&m), m.update(key())), ((true, false, false), asked(false)));
+        ended(&mut m, false, Ok(true));
+        assert_eq!(on(&m), (false, false, false));
+        // Left before GitHub answers: folded. And not the user's to reopen, as it said.
+        m.update(key());
+        keys(&mut m, "escape");
+        ended(&mut m, true, Ok(false));
+        assert_eq!(on(&m), (true, true, false));
+        assert!(!m.resolves(m.drawn_comments(pane)[0]));
+    }
+
+    #[test]
+    fn a_thread_github_does_not_let_the_user_resolve_has_no_key() {
+        let (mut m, pane) = posts(true);
+        read(&mut m, pane, vec![crate::pr_threads::Thread { turns: false, ..thread("A", false, &["why?"]) }]);
+        placed(&mut m, pane, &[("A", [2, 4])]);
+        keys(&mut m, "] n");
+        assert!(m.thread_takes(pane, "r") && !m.thread_takes(pane, "R"));
     }
 
     #[test]

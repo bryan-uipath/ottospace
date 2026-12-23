@@ -1168,7 +1168,7 @@ the way.
   through `/usr/bin/curl`: `https:` only, no redirects (a feed that has moved is not read: a
   toast asks for its final address), only from a host on the internet (looked up once,
   checked, and curl pinned to that address), at most 5 MB, 30 seconds. A proxy set in your
-  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads (`pr_threads`), for a review you submit (`pr_post`), and for a clone you start (From GitHub…), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
+  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), and for a clone you start (From GitHub…), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
   its arguments, and is never shown, logged or put in the state. A read that fails keeps the
   events of the last one, and is tried again 15 seconds later, then 30, doubling up to
   `calendar_refresh_minutes`. Each fetch is in the app's log (`<home>/log`): its try, then its
@@ -1449,6 +1449,8 @@ says so.
   unfinished review on GitHub, or if GitHub refuses any part: then all is kept here. Only you submit.
   A push does not lose a draft: it is found again by its text, `outdated` where that is gone or there twice. One with
   no place on the pull request now stays a draft, and the question says so.
+  `R` (or its button) resolves a thread on GitHub at once, and `R` again reopens it, where GitHub lets you; a draft
+  answer in it stays a draft.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
@@ -1886,7 +1888,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
-| `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. Never by an agent (design: docs/ai/editor/plan.md) |
+| `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

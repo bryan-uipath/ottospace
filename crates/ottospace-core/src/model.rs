@@ -2532,6 +2532,13 @@ pub enum Action {
     ReviewSubmit,
     /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
     ReviewDiscard,
+    /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
+    ThreadResolved {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
+        turns: Result<bool, String>,
+    },
     /// What came of `Effect::ReviewPost`. The shell's alone.
     ReviewPosted {
         outcome: pr_post::Outcome,
@@ -4648,6 +4655,7 @@ impl Action {
             | Action::ReviewSubmit
             | Action::ReviewDiscard
             | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -4816,6 +4824,7 @@ impl Action {
             | Action::SetPrThreads { .. }
             | Action::PrThreadsPlaced { .. }
             | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -5732,6 +5741,12 @@ pub enum Effect {
     ReviewPost {
         submission: pr_post::Submission,
         left: Option<pr_post::Left>,
+    },
+    /// Resolve `thread` of `of` on GitHub, or reopen it: `Action::ThreadResolved`.
+    ThreadResolve {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
     },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
@@ -7159,6 +7174,9 @@ pub struct Model {
     pub(crate) pr_replies: Vec<pr_post::Reply>,
     /// The review on its way to GitHub.
     pub posting: Option<pr_post::Submission>,
+    /// GitHub's ids of the threads on their way to resolved, or reopened.
+    #[serde(skip)]
+    pub(crate) resolving: Vec<String>,
     #[serde(skip)]
     pub(crate) review_left: Vec<pr_post::Left>,
     #[serde(skip)]
@@ -7514,6 +7532,7 @@ impl Default for Model {
             pr_threads: Vec::new(),
             pr_replies: Vec::new(),
             posting: None,
+            resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
             comment_quote: None,
@@ -8203,7 +8222,9 @@ impl Model {
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
-            Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+            Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                Some(pr_post::SHELLS_ALONE)
+            }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
@@ -11351,6 +11372,9 @@ impl Model {
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
+            Action::ThreadResolved { of, thread, resolved, turns } => {
+                self.thread_resolved(of, thread, resolved, turns, effects)
+            }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
@@ -17519,6 +17543,7 @@ mod tests {
         Action::ReviewSubmit,
         Action::ReviewDiscard,
         Action::ReviewPosted { .. },
+        Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
@@ -18214,6 +18239,12 @@ mod tests {
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
             Action::ReviewDiscard,
+            Action::ThreadResolved {
+                of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
+                thread: text(),
+                resolved: true,
+                turns: Ok(true),
+            },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
@@ -19416,7 +19447,9 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
@@ -30005,7 +30038,9 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard

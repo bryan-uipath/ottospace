@@ -2638,6 +2638,7 @@ const MAKERS: &[Make] = &[
             id: "T".into(),
             path: rel.unwrap_or_default(),
             resolved: g.rng.coin(),
+            turns: g.rng.coin(),
             lines: None,
             said: vec![said],
             more: 0,
@@ -2649,6 +2650,12 @@ const MAKERS: &[Make] = &[
         let at = g.rng.below(50) as u32;
         let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
+    |g| {
+        let other =
+            crate::model::pr_comments::Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let turns = if g.rng.coin() { Ok(g.rng.coin()) } else { Err("GitHub refused it".to_string()) };
+        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), turns }
     },
     |_| Action::ReviewSubmit,
     |_| Action::ReviewDiscard,
@@ -2669,6 +2676,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::Reply,
             ThreadAct::Fold,
             ThreadAct::Close,
+            ThreadAct::Resolve,
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
@@ -8239,6 +8247,10 @@ impl Run {
                 Effect::ReviewPost { submission, .. } => ensure!(
                     user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
                     "{origin:?}'s {action:?} posted a review"
+                ),
+                Effect::ThreadResolve { .. } => ensure!(
+                    user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} resolved a thread"
                 ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
