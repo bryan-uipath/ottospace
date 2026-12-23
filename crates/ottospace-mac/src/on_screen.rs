@@ -153,7 +153,7 @@ pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame, insist: bool) 
         std::thread::sleep(Duration::from_millis(250));
         moved = put();
     }
-    moved.map_err(|err| format!("the app would not move it ({err:?})"))
+    moved.map(|_| ()).map_err(|err| format!("the app would not move it ({err:?})"))
 }
 
 #[cfg(test)]
@@ -166,6 +166,16 @@ mod tests {
         eprintln!("{} windows on the desktop", desktop.len());
         assert!(desktop.iter().all(|w| w.title.is_empty() && w.pid != me && !w.app.is_empty()));
         assert!(desktop.iter().filter(|w| w.front).count() <= 1);
+    }
+
+    /// By hand, on a window of the tester's own: `PLACE=<pid>,<window>,<x>,<y>,<w>,<h>`.
+    #[test]
+    #[ignore = "moves the window it is given"]
+    fn a_window_given_moves() {
+        let given = std::env::var("PLACE").unwrap();
+        let n: Vec<f64> = given.split(',').map(|n| n.parse().unwrap()).collect();
+        let frame = ottospace_core::ax::Frame::new(n[2], n[3], n[4], n[5]);
+        assert_eq!(super::place(n[0] as i32, n[1] as u32, frame, true), Ok(()));
     }
 
     #[test]
