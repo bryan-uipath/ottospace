@@ -5,6 +5,7 @@
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
 mod controls;
+mod motions;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -116,9 +117,6 @@ const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
 /// moving to another file glides over this long.
 const ICON: f32 = 22.;
-/// A station's effect goes round once this long: a shell beam's dashes fall, a network call's
-/// waves rise.
-const STATION_CYCLE: Duration = Duration::from_millis(1200);
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
@@ -132,8 +130,6 @@ const GLIDE: Duration = Duration::from_millis(280);
 const SUBS: usize = 8;
 const SUB_ICON: f32 = 14.;
 const SUB_GAP: f32 = 4.;
-/// A busy agent's pulse: once this long.
-const PULSE: Duration = Duration::from_millis(1600);
 /// Room kept between a name and the empty tab's hints, in points.
 const CLEAR: f32 = 12.;
 /// The hints' backing fades out over this many points, in this many layers: no edge to see.
@@ -1003,12 +999,9 @@ struct Icon {
     effect: Option<Around>,
     context: Option<(f32, ottospace_core::activity::Level)>,
     mood: Option<Mood>,
-    /// The message its ring plays for (when it was sent) and when that ring was first drawn
-    /// (`MOOD_SENT`): a new message plays it again.
-    sent: Option<(u64, Instant)>,
     /// Its sub-agents' icons as drawn.
     subs: Vec<SubIcon>,
-    /// It needs the person: its radar pings (`radar`).
+    /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
 }
 
@@ -1065,17 +1058,8 @@ pub struct Drawn {
     rise_frames: u64,
     /// Rises started: one per folder a place shows, none under Reduce Motion.
     rises: u64,
-    /// Frames a needs-you radar's ping asked for: none while it rests, none under Reduce Motion.
-    radar_frames: u64,
-    /// When a resting radar's next ping wakes the window: one timer at a time.
-    radar_wake: Option<Instant>,
     /// Frames an agent's icon gliding to another file asked for: none at rest or under Reduce Motion.
     agent_frames: u64,
-    /// Frames a busy agent's pulse asked for: none once its calls end, none under Reduce Motion.
-    pulse_frames: u64,
-    pulse_wake: Option<Instant>,
-    /// Frames a running call's beam or antenna asked for: none once it ends, none under Reduce Motion.
-    station_frames: u64,
     /// Frames a read's flash, a search's sweep or its result's light asked for: none once they
     /// end, none under Reduce Motion.
     glimmer_frames: u64,
@@ -3076,19 +3060,9 @@ impl Workspace {
         self.city_drawn.borrow().agent_frames
     }
 
-    /// Frames a busy agent's pulse asked for: for the counts of a test run.
-    pub(crate) fn city_pulse_frames(&self) -> u64 {
-        self.city_drawn.borrow().pulse_frames
-    }
-
-    /// Frames a needs-you radar's ping asked for: for the counts of a test run.
-    pub(crate) fn city_radar_frames(&self) -> u64 {
-        self.city_drawn.borrow().radar_frames
-    }
-
-    /// Frames a running call's beam or antenna asked for: for the counts of a test run.
-    pub(crate) fn city_station_frames(&self) -> u64 {
-        self.city_drawn.borrow().station_frames
+    /// The marks the live layers' motions move now (`motion_layer`): for the state of a test run.
+    pub(crate) fn city_motions(&self) -> usize {
+        self.city_drawn.borrow().live_views.values().map(|(view, _)| view.moving()).sum()
     }
 
     /// Frames the reads' and searches' effects asked for: for the counts of a test run.
@@ -3858,7 +3832,8 @@ fn paint(
     }
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
-    let (icons, gliding, pulsing, stationing, radar) = agents(made, floating, &was, bounds, window, cx, &shape);
+    let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
+    let (icons, gliding) = agents(made, floating, &was, live_view, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
@@ -3893,7 +3868,7 @@ fn paint(
         beacon(made, i, beam, pointer, alpha, bounds, clear, window, cx, &shape)
     });
     let fades = beacon.is_some() && alpha < 1.;
-    let animating = fades || gliding || glimmering || stationing || radar.pinging;
+    let animating = fades || gliding || glimmering;
     if animating {
         window.request_animation_frame();
     }
@@ -3907,30 +3882,6 @@ fn paint(
     drawn.fade_frames += u64::from(fading_in);
     drawn.rise_frames += u64::from(rising);
     drawn.agent_frames += u64::from(gliding);
-    // A 1.6 s pulse needs no full-window redraw every refresh. Other frames still sample its clock.
-    if pulsing && !animating && !rising && !fading_in && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
-        let delay = Duration::from_millis(66);
-        drawn.pulse_wake = Some(Instant::now() + delay);
-        drawn.pulse_frames += 1;
-        let handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = handle.update(cx, |_, window, _| window.refresh());
-        })
-        .detach();
-    }
-    drawn.radar_frames += u64::from(radar.pinging);
-    // A radar resting: the window drawn again when the next ping starts, no frames meanwhile.
-    if let Some(rest) = radar.rest.filter(|_| drawn.radar_wake.is_none_or(|due| due <= Instant::now())) {
-        drawn.radar_wake = Some(Instant::now() + rest);
-        let handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(rest).await;
-            let _ = handle.update(cx, |_, window, _| window.refresh());
-        })
-        .detach();
-    }
-    drawn.station_frames += u64::from(stationing);
     drawn.glimmer_frames += u64::from(glimmering);
     if let Some(made) = drawn.pictures.get_mut(&shown) {
         (made.used, made.painted) = (Instant::now(), true);
@@ -4291,32 +4242,22 @@ fn agents(
     made: &Made,
     floating: &[Floating],
     was: &[Icon],
+    live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
-) -> (Vec<Icon>, bool, bool, bool, Radar) {
-    let Some(camera) = made.scene.camera else { return (Vec::new(), false, false, false, Radar::default()) };
+) -> (Vec<Icon>, bool) {
+    let Some(camera) = made.scene.camera else { return (Vec::new(), false) };
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let to_window = |p: [f32; 3]| camera.project(p).map(|(x, y)| bounds.origin + point(px(x * w), px(y * h)));
     let boxes: Vec<Option<usize>> = floating.iter().map(|agent| block_of(made, agent.at.as_deref()?)).collect();
     let (calm, now) = (crate::dial::calm(), Instant::now());
     let side = gpui::size(px(ICON), px(ICON));
-    let (mut gliding, mut pulsing, mut stationing) = (false, false, false);
+    let mut gliding = false;
     let mut icons = Vec::new();
-    let (ping, rest) = ping_now(calm);
-    let mut radars = Radar::default();
-    // 0 to 1 and back, one clock for every icon so two busy ones pulse together.
-    let beat = {
-        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        let t = START.get_or_init(Instant::now).elapsed().as_secs_f32() / PULSE.as_secs_f32();
-        0.5 - 0.5 * (t * std::f32::consts::TAU).cos()
-    };
-    // 0 to 1, again and again: a station's beam falls, its waves rise.
-    let cycle = {
-        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        (START.get_or_init(Instant::now).elapsed().as_secs_f64() / STATION_CYCLE.as_secs_f64()).fract() as f32
-    };
+    // Each agent's motions: under the window on the live layer, which plays them with no frame here.
+    let mut moves = Vec::new();
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
@@ -4357,71 +4298,40 @@ fn agents(
         gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
         let colour = Hsla::from(rgb(agent.colour));
-        let pulse = (agent.busy && !calm).then_some(beat);
-        pulsing |= pulse.is_some();
-        // Its beam and glowing roof are in the picture (`city_gpu::perches`). A busy one's halo
-        // swells and fades round its icon.
-        if let Some(p) = pulse {
-            let halo = rect.dilate(px(2. + 6. * p));
-            let ring = fill(halo, gpui::transparent_black()).corner_radii(px(ICON / 4. + 4.));
-            window.paint_quad(ring.border_widths(px(2.)).border_color(colour.opacity(0.6 * (1. - p))));
-        }
-        // One that needs the person: its radar pings, flat on its roof (round its icon at none).
+        // Its beam and glowing roof are in the picture (`city_gpu::perches`).
+        let mut motion =
+            motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm, origin: bounds.origin };
+        // One that needs the person: its radar, flat on its roof (round its icon at none).
         if agent.needs {
-            radars = Radar { pinging: ping.is_some() && !calm, rest };
             // On its glowing slab's top, not under it.
             let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
             let roof = block.map(|b| (top(b), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
-            // At rest, the still ring: no frames, still marked.
-            radar(window, roof, shown, &to_window, ping.unwrap_or(STILL));
+            let on_roof = roof.and_then(|(c, side)| Some((to_window(c)?, roof_ring(c, side, &to_window)?)));
+            let (at, ring) = on_roof.unwrap_or_else(|| (shown, motions::round(RING)));
+            motion.radar(at, ring, Hsla::from(rgb(theme::task(Group::NeedsYou))));
         }
-        // The call it runs, below and above it: a shell line's beam falls from it to its building
-        // or the ground, a network call's waves rise over it. Moving while it runs (still under
-        // Reduce Motion), in its station's colour as on the dial.
+        // One motion at a time: its call's, in its station's colour as on the dial; else what it does
+        // between calls; else that it is busy.
+        let hue = |station| Hsla::from(rgb(theme::station(station)));
         let effect = match agent.station {
             Some(Station::Shell) => {
                 let to = foot.or_else(|| to_window([mark.at[0], 0., mark.at[2]]));
-                let hue = Hsla::from(rgb(theme::station(Station::Shell)));
-                let drawn =
-                    to.is_some_and(|to| fall(window, point(shown.x, rect.bottom()), to, hue, (!calm).then_some(cycle)));
-                drawn.then_some(Around::Beam)
+                let from = point(shown.x, rect.bottom());
+                to.is_some_and(|to| motion.beam(from, to, hue(Station::Shell))).then_some(Around::Beam)
             }
             Some(station @ (Station::Network | Station::Mcp)) => {
-                let hue = Hsla::from(rgb(theme::station(station)));
-                rise(window, point(shown.x, rect.top()), hue, (!calm).then_some(cycle));
+                motion.waves(point(shown.x, rect.top()), hue(station));
                 Some(Around::Antenna)
             }
             _ => None,
         };
-        stationing |= effect.is_some() && !calm;
-        // What it does between calls: thinking dots over it, a reply's bubble beside it, a message
-        // just sent drawing in to it once. Still under Reduce Motion (the ring then not drawn).
         let ink = Hsla::from(rgb(theme::TEXT));
-        let sent = match (agent.mood, agent.sent_at) {
-            (Some(Mood::Sent), Some(at)) => {
-                let same = before.and_then(|icon| icon.sent).filter(|(was, _)| *was == at);
-                Some(same.unwrap_or((at, now)))
-            }
-            _ => None,
-        };
-        match agent.mood {
-            Some(Mood::Thinking) => {
-                think(window, point(shown.x, rect.top() - px(5.)), ink, (!calm).then_some(cycle));
-                stationing |= !calm;
-            }
-            Some(Mood::Talking) => {
-                talk(window, point(rect.right() + px(3.), rect.top() - px(2.)), ink, (!calm).then_some(cycle));
-                stationing |= !calm;
-            }
-            Some(Mood::Sent) if !calm => {
-                let t = sent.map_or(1., |(_, since)| since.elapsed().as_secs_f32() / MOOD_SENT.as_secs_f32());
-                if t < 1. {
-                    let r = ICON / 2. + 2. + ICON * (1. - t);
-                    let ring = crate::dial::arc(1.5, shown, r, 0., std::f32::consts::TAU);
-                    crate::dial::stroke(window, ring, colour.opacity(0.9 * t));
-                    stationing = true;
-                }
-            }
+        match (effect, agent.mood) {
+            (Some(_), _) => {}
+            (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
+            (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
+            (_, Some(Mood::Sent)) => motion.sent(shown, ICON, colour, agent.sent_at.unwrap_or(0)),
+            _ if agent.busy => motion.busy(shown, ICON, colour),
             _ => {}
         }
         // Its context used, as the dial says it: an arc round it from the top, faint until amber.
@@ -4544,7 +4454,7 @@ fn agents(
             rect,
             cone,
             fan: mark.fan,
-            pulsing: pulse.is_some(),
+            pulsing: agent.busy && !calm,
             subagents,
             station: agent.station,
             caption,
@@ -4552,153 +4462,35 @@ fn agents(
             effect,
             context: agent.context,
             mood: agent.mood,
-            sent,
             subs,
             needs: agent.needs,
         });
     }
-    (icons, gliding, pulsing, stationing, radars)
-}
-
-/// The radars drawn: whether one pings now (frames asked), else how long until the next does.
-#[derive(Clone, Copy, Debug, Default)]
-struct Radar {
-    pinging: bool,
-    rest: Option<Duration>,
-}
-
-/// How long a radar's ping lasts, then how long it rests (no frames): needs-you may wait hours.
-const PING: Duration = Duration::from_millis(1600);
-const RADAR: Duration = Duration::from_millis(4000);
-
-/// Where every radar is in its ping, one clock for all: `Some(0 to 1)` while one plays, none
-/// while they rest (a still ring); under Reduce Motion `Some(STILL)`, and no frames asked.
-fn ping_now(calm: bool) -> (Option<f32>, Option<Duration>) {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    if calm {
-        return (Some(STILL), None);
+    match live {
+        Some(view) => view.show(&moves, window.scale_factor().into()),
+        None => motions::paint_still(&moves, bounds.origin, window),
     }
-    let t = START.get_or_init(Instant::now).elapsed().as_secs_f64() % RADAR.as_secs_f64();
-    let ping = PING.as_secs_f64();
-    if t < ping {
-        (Some((t / ping) as f32), None)
-    } else {
-        (None, Some(Duration::from_secs_f64(RADAR.as_secs_f64() - t)))
-    }
+    (icons, gliding)
 }
 
-/// A still radar's share of its swell (at rest, and under Reduce Motion).
-const STILL: f32 = 0.6;
-
-/// An agent's radar (`Floating::needs`): an amber ring in needs-you's colour, swelling from `p` 0
-/// to 1 and fading. On a roof (its middle and widest side), a circle on its plane seen through the
-/// camera: drawn over the picture, not hidden by a building in front (a ring in the picture would
-/// render the city every frame). At no building, round its icon at `at`.
-fn radar(
-    window: &mut Window,
-    roof: Option<([f32; 3], f32)>,
-    at: Point<Pixels>,
-    to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>,
-    p: f32,
-) {
-    let hue = Hsla::from(rgb(theme::task(Group::NeedsYou))).opacity(0.9 * (1. - p).max(0.15));
-    // As wide on screen whatever the building's size: from `RING_FROM` to `RING_TO` points across.
-    let wide = RING_FROM + (RING_TO - RING_FROM) * p;
-    let ring = roof.and_then(|(c, side)| {
-        let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
-        let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
-        let r = side * wide / per_side;
-        let points: Option<Vec<Point<Pixels>>> = (0..RING_STEPS)
-            .map(|k| {
-                let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
-                to_window([c[0] + r * a.cos(), c[1], c[2] + r * a.sin()])
-            })
-            .collect();
-        let points = points?;
-        let mut ring = PathBuilder::stroke(px(2.));
-        ring.move_to(points[0]);
-        for point in &points[1..] {
-            ring.line_to(*point);
-        }
-        ring.close();
-        Some(ring)
-    });
-    let ring = ring.unwrap_or_else(|| crate::dial::arc(2., at, wide, 0., std::f32::consts::TAU));
-    crate::dial::stroke(window, ring, hue);
+/// A radar's ring on a roof (its middle and widest side): a circle on its plane seen through the
+/// camera, round its middle in the window, as wide on screen whatever the building's size. Over the
+/// picture, not hidden by a building in front.
+fn roof_ring(c: [f32; 3], side: f32, to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>) -> Option<Vec<[f32; 2]>> {
+    let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
+    let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
+    let r = side * RING / per_side;
+    let at = |k: usize| {
+        let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
+        let p = to_window([c[0] + r * a.cos(), c[1], c[2] + r * a.sin()])? - o;
+        Some([p.x.into(), p.y.into()])
+    };
+    (0..RING_STEPS).map(at).collect()
 }
 
-/// The points round a radar's ring on a roof.
+/// The points round a radar's ring on a roof, and its radius on screen, in points.
 const RING_STEPS: usize = 48;
-/// A radar's ring's radius on screen, in points, as its ping starts and ends.
-const RING_FROM: f32 = ICON / 2.;
-const RING_TO: f32 = ICON * 2.;
-
-/// A shell line's beam from `from` (an icon's foot) down to `to`: a faint line, and dashes falling
-/// along it with `phase` (0 to 1; none: still, the dashes where they start). Drawn only below its
-/// icon and at least a dash and a gap long: whether it was.
-fn fall(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, colour: Hsla, phase: Option<f32>) -> bool {
-    const DASH: f32 = 6.;
-    if f32::from(to.y - from.y) < DASH * 2. {
-        return false;
-    }
-    let mut line = PathBuilder::stroke(px(1.));
-    line.move_to(from);
-    line.line_to(to);
-    crate::dial::stroke(window, line, colour.opacity(0.25));
-    let length = (to - from).magnitude() as f32;
-    let shift = phase.unwrap_or(0.) * DASH * 2.;
-    let mut at = shift - DASH * 2.;
-    while at < length {
-        let (a, b) = (at.max(0.) / length, (at + DASH).min(length) / length);
-        if b > a {
-            let mut dash = PathBuilder::stroke(px(2.));
-            dash.move_to(from + (to - from) * a);
-            dash.line_to(from + (to - from) * b);
-            crate::dial::stroke(window, dash, colour.opacity(0.9 - 0.6 * a));
-        }
-        at += DASH * 2.;
-    }
-    true
-}
-
-/// Thinking: three dots centred at `at`, each brightening in turn with `phase` (none: all half lit).
-fn think(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    for k in 0..3 {
-        let lit = phase.map_or(0.5, |phase| {
-            let d = (phase * 3. - k as f32).rem_euclid(3.);
-            if d < 1. { 1. - d } else { 0.25 }
-        });
-        let c = at + point(px((k as f32 - 1.) * 4.), px(0.));
-        crate::dial::disc(window, c, 1.4, colour.opacity(0.3 + 0.7 * lit));
-    }
-}
-
-/// Talking: a small bubble with its corner at `at` (the icon's top right), its dots filling in
-/// turn with `phase` (none: all lit).
-fn talk(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    let bubble = Bounds { origin: at - point(px(0.), px(8.)), size: gpui::size(px(16.), px(10.)) };
-    let quad = fill(bubble, rgb(theme::SELECTED)).corner_radii(px(4.)).border_widths(px(1.));
-    window.paint_quad(quad.border_color(colour.opacity(0.6)));
-    let shown = phase.map_or(3, |phase| (phase * 4.) as usize);
-    for k in 0..shown.min(3) {
-        let c = bubble.center() + point(px((k as f32 - 1.) * 4.), px(0.));
-        crate::dial::disc(window, c, 1.2, colour);
-    }
-}
-
-/// A network call's antenna over `top` (an icon's top): three arcs rising and fading with
-/// `phase` (0 to 1; none: still, evenly spaced), at most `WAVES` points above it.
-fn rise(window: &mut Window, top: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    const ARCS: usize = 3;
-    for k in 0..ARCS {
-        let t = (k as f32 + phase.unwrap_or(0.5)) / ARCS as f32;
-        let r = 6. + (WAVES - 6.) * t;
-        let centre = top + point(px(0.), px(r * 0.4));
-        let sweep = std::f32::consts::PI * 0.7;
-        let arc = crate::dial::arc(2., centre, r, -sweep / 2., sweep);
-        crate::dial::stroke(window, arc, colour.opacity(1. - 0.7 * t));
-    }
-}
+const RING: f32 = ICON * 0.9;
 
 /// Where the end of a beam from `foot` to `end` is drawn (window points), and its label's box (`label`: its
 /// size) beside the dot, right of it or else left: the beam lowered (to three quarters, a half, a
