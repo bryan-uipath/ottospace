@@ -9060,6 +9060,7 @@ impl Model {
             self.leave_visual(&mut effects);
         }
         self.keep_path_rows();
+        self.settle_removing();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.

@@ -43,6 +43,8 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
+    /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
+    Remove(crate::workers::WorkerId),
 }
 
 /// Setting one up, step by step.
@@ -181,6 +183,8 @@ impl Hosts {
         self.asked = self.asked.take().filter(|ask| match ask {
             Ask::Connect(id) | Ask::Delete(id) => self.find(id).is_some(),
             Ask::Create(provider) => self.of.contains_key(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) => true,
         });
     }
 }

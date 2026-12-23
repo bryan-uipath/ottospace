@@ -62,6 +62,18 @@ fn dots_control(row: &MenuOf) -> Option<String> {
 impl Workspace {
     /// The control that opens `row`'s menu: a routine's ⋯ by its row's place (`routines.drawn`), no name in an id.
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
+        // A machine's likewise by its place: its name is the user's data.
+        match row {
+            MenuOf::Machine(id) => {
+                let at = self.model.workers.iter().position(|w| w.id == *id)?;
+                return Some(format!("machine-more:{at}"));
+            }
+            MenuOf::Host(id) => {
+                let at = self.model.hosts.all().position(|h| h.id == *id)?;
+                return Some(format!("host-more:{at}"));
+            }
+            _ => {}
+        }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
         let at = self.routines.drawn.borrow().iter().position(|drawn| drawn.as_deref() == Some(name.as_str()))?;
         Some(format!("routine-menu:{at}"))

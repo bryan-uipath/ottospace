@@ -451,6 +451,8 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
+            1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
                 let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
                 keys.push("@made-up".into());
@@ -614,9 +616,10 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(3) {
+        match self.rng.below(4) {
             0 => Ask::Connect(self.host_id()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
         }
     }
@@ -5550,6 +5553,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),

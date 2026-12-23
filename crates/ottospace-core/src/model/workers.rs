@@ -459,6 +459,9 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
+            HostAsk::Remove(id) => {
+                self.sidebar() == Some(super::Section::Machines) && self.workers.iter().any(|w| w.id == *id)
+            }
         }
     }
 
@@ -483,6 +486,16 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
+            HostAsk::Remove(worker) => self.remove_worker(worker, effects),
+        }
+    }
+
+    /// Remove's question ends with its section or its worker: never answered later.
+    pub(super) fn settle_removing(&mut self) {
+        if let Some(ask @ HostAsk::Remove(_)) = &self.hosts.asked
+            && !self.host_may(ask)
+        {
+            self.hosts.asked = None;
         }
     }
 
@@ -835,6 +848,7 @@ mod tests {
     use super::*;
     use crate::features::{Feature, Features};
     use crate::model::Origin;
+    use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
     use crate::workers::{Os, RECONNECTING, State, Vitals};
@@ -1945,6 +1959,32 @@ mod tests {
         m.update(Action::ComposePick { mark: '%', name: None });
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
+    }
+
+    /// ⋯ on a machine's row is a menu as every row's: Remove… and Delete… ask, and only their yes does it.
+    #[test]
+    fn a_machines_menu_asks_before_it_removes_or_deletes() {
+        let mut m = paired();
+        let menu = |m: &mut Model, row: &MenuOf, by| {
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(by));
+            m.row_menu().map(|(_, items)| items.to_vec())
+        };
+        let of = MenuOf::Machine(WorkerId(9));
+        assert_eq!(menu(&mut m, &of, Origin::User), None, "Machines is not on show");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(menu(&mut m, &of, Origin::Socket), None, "the user's alone");
+        assert_eq!(menu(&mut m, &of, Origin::User), Some(vec![Item::RemoveMachine]));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        let asked = Some(HostAsk::Remove(WorkerId(9)));
+        assert_eq!((&m.hosts.asked, m.workers.len()), (&asked, 1), "asked");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(m.hosts.asked, None, "its question went with the section");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        m.update(Action::HostAsk { ask: asked.clone() });
+        m.update(Action::HostDo { ask: HostAsk::Remove(WorkerId(9)) }.sent_by(Origin::Socket));
+        assert_eq!(m.workers.len(), 1, "a client's yes is none");
+        m.update(Action::HostDo { ask: HostAsk::Remove(WorkerId(9)) });
+        assert!(m.workers.is_empty() && m.hosts.asked.is_none());
     }
 
     /// A folder taken for this Mac, a `>` nobody has, or more folders than have a tag: asked for, never guessed.
