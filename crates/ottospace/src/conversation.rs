@@ -1153,6 +1153,10 @@ impl Workspace {
         if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
             return cx.stop_propagation();
         }
+        // Text selected in the transcript: Esc clears it, before it stops a turn.
+        if self.chat_page_key(key, mods) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
@@ -1189,6 +1193,38 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
+    /// Row `id`'s, by its click or sneak label.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some("only the user's click opens a file".into());
+            return cx.notify();
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        let Some(path) = path else { return };
+        if let Some(why) = crate::viewer::open_refusal(&path) {
+            self.error = Some(why.into());
+            return cx.notify();
+        }
+        self.drawer.opened.push("viewer");
+        let open = Action::OpenFile {
+            path,
+            axis: ottospace_core::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        self.dispatch(open, Origin::User, window, cx);
+        cx.notify();
     }
 
     /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of

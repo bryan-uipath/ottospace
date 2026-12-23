@@ -135,6 +135,10 @@ pub(crate) struct Sent {
     unshown: Option<(String, std::time::Instant)>,
     /// The transcript has a selection: ⌘C asks for it (`copy`, its serial).
     selection: bool,
+    /// The user's last press was in the transcript, and nothing typed since: ⌘A is its.
+    pressed: bool,
+    /// Where the user's right press was: a link's menu opens there.
+    menu_at: Option<gpui::Point<Pixels>>,
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
@@ -235,6 +239,20 @@ fn blocks_json(blocks: &[Block], links: &mut Vec<Target>, src: &dyn Fn(&str) -> 
     Value::Array(blocks.iter().map(|block| block_json(block, links, src)).collect())
 }
 
+/// `marks` (sorted runs of `text`, in bytes) as the page draws them: `[from, to, "#rrggbb"]`, in UTF-16.
+fn marks_json(text: &str, marks: &[crate::highlight::Mark]) -> Value {
+    let (mut byte, mut unit) = (0, 0);
+    let mut to = |at: usize| {
+        unit += text.get(byte..at).map_or(0, |s| s.encode_utf16().count());
+        byte = at;
+        unit
+    };
+    let run = |(range, token): &crate::highlight::Mark| {
+        json!([to(range.start), to(range.end), format!("#{:06x}", crate::highlight::colour(*token))])
+    };
+    Value::Array(marks.iter().map(run).collect())
+}
+
 fn spans_json(spans: &[Span], links: &mut Vec<Target>) -> Value {
     let span = |span: &Span, links: &mut Vec<Target>| {
         let mut out = json!({ "t": span.text });
@@ -258,7 +276,9 @@ fn block_json(block: &Block, links: &mut Vec<Target>, src: &dyn Fn(&str) -> Opti
     match block {
         Block::Para(spans) => json!({ "k": "p", "s": spans_json(spans, links) }),
         Block::Heading { level, spans, .. } => json!({ "k": "h", "l": level, "s": spans_json(spans, links) }),
-        Block::Code { label, shown, more, .. } => json!({ "k": "code", "label": label, "text": shown, "more": more }),
+        Block::Code { label, shown, more, marks, .. } => {
+            json!({ "k": "code", "label": label, "text": shown, "more": more, "marks": marks_json(shown, marks) })
+        }
         Block::Quote { blocks, .. } => json!({ "k": "quote", "b": blocks_json(blocks, links, src) }),
         Block::List { start, items } => {
             let items: Vec<Value> = items
@@ -1561,6 +1581,18 @@ impl Workspace {
                 }),
             )
             .on_mouse_up(left, cx.listener(move |this, e, _, _| release(this, e)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    if this.input != Origin::User || this.model.annotated().is_some() {
+                        return;
+                    }
+                    if let Some(mut sent) = this.sent_at(host) {
+                        sent.menu_at = Some(e.position);
+                    }
+                    this.web.chat_menu(host, e.position);
+                }),
+            )
             // Let go outside it: a selection the page started still ends.
             .on_mouse_up_out(left, cx.listener(move |this, e, _, _| release(this, e)))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
@@ -1637,6 +1669,36 @@ impl Workspace {
         use ottospace_core::model::Mode;
         let writable = self.model.shown_draft_chat().is_some();
         matches!((self.model.mode(), writable), (Mode::Talk, _) | (Mode::Normal, false))
+    }
+
+    /// ⌘A after the user's press in the page's transcript: all of it. False: another's.
+    pub(crate) fn chat_page_select_all(&self) -> bool {
+        let on = self.input == Origin::User
+            && self.drawer.page.borrow().pressed
+            && self.chat_page_subject().is_some()
+            && self.chat_page_keyed()
+            && self.web.chat_open(ChatHost::Talk);
+        if on {
+            self.web.chat_run(ChatHost::Talk, "window.chatSelectAll()");
+        }
+        on
+    }
+
+    /// The user's `key` in the conversation: Esc with the page's transcript selected clears that alone
+    /// (true: taken); typing gives ⌘A back to the composer.
+    pub(crate) fn chat_page_key(&self, key: &str, mods: ottospace_core::keys::Mods) -> bool {
+        if self.input != Origin::User {
+            return false;
+        }
+        if ottospace_core::terminal::clears_selection(key, mods, self.chat_page_selected()) {
+            self.drawer.page.borrow_mut().selection = false;
+            self.web.chat_run(ChatHost::Talk, "window.chatDeselect()");
+            return true;
+        }
+        if !mods.cmd {
+            self.drawer.page.borrow_mut().pressed = false;
+        }
+        false
     }
 
     /// ⌘C with the page's transcript selected: the page is asked for its words (`Ask::Copied`).
@@ -1868,6 +1930,22 @@ impl Workspace {
                 drop(sent);
                 if let Some(target) = target {
                     self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx);
+                }
+            }
+            Ask::LinkMenu { id, n, rev } => {
+                let Some(mut sent) = self.sent_at(host) else { return };
+                let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);
+                let target = drawn.and_then(|links| links.get(&id)).and_then(|links| links.get(n).cloned());
+                let at = sent.menu_at.take();
+                drop(sent);
+                if let Some((target, at)) = target.zip(at) {
+                    self.open_row_menu_at(MenuOf::Link(target, None), at, window, cx);
+                }
+            }
+            Ask::CallFile(id) => self.open_call_file(subject, id, window, cx),
+            Ask::Pressed(on) => {
+                if let Some(mut sent) = self.sent_at(host) {
+                    sent.pressed = on;
                 }
             }
             Ask::Controls(rects) => {

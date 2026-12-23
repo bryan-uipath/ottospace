@@ -29,6 +29,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .desc .words.mono { font: 12px var(--mono); }
+.call .desc .file { cursor: pointer; }
+.call .desc .file:hover { color: var(--brand-hi); text-decoration: underline; }
 .call .desc .add { color: var(--ok); font: 11px var(--mono); }
 .call .desc .del { color: var(--err); font: 11px var(--mono); }
 .out { overflow-x: auto; }

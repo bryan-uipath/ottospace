@@ -2396,6 +2396,15 @@ mod cef_pages {
             });
         }
 
+        /// The user's right press at `at` over the conversation page at `host`: the page says what link is there
+        /// (`Ask::LinkMenu`). Never Chromium's own menu.
+        pub(crate) fn chat_menu(&self, host: ChatHost, at: Point<Pixels>) {
+            let from = CHAT.with_borrow(|chat| chat.get(&host).map(|page| at - page.frame.borrow().origin));
+            if let Some(from) = from {
+                self.chat_run(host, &format!("window.chatMenu({}, {})", f32::from(from.x), f32::from(from.y)));
+            }
+        }
+
         /// The pointer's shape over the conversation page at `host`, as it asks.
         pub(crate) fn chat_cursor(&self, host: ChatHost) -> gpui::CursorStyle {
             CHAT.with_borrow(|chat| chat.get(&host).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))

@@ -105,6 +105,19 @@
     d.prepend(w);
   }
 
+  // Code with its coloured runs (`marks`: UTF-16 from, to and the colour, in order).
+  function coloured(text, marks) {
+    const code = el("code");
+    let at = 0;
+    for (const [from, to, colour] of marks || []) {
+      if (from > at) code.appendChild(document.createTextNode(text.slice(at, from)));
+      code.appendChild(el("span", null, text.slice(from, to))).style.color = colour;
+      at = to;
+    }
+    code.appendChild(document.createTextNode(text.slice(at)));
+    return code;
+  }
+
   // `pics` counts a reply's pictures in the order the app lists them: a click names one by number;
   // `codes` its code blocks, alike.
   function blocks(parent, list, pics) {
@@ -115,7 +128,7 @@
         case "code": {
           const pre = el("pre");
           if (b.label) pre.appendChild(el("span", "label", b.label));
-          pre.appendChild(el("code", null, b.text));
+          pre.appendChild(coloured(b.text, b.marks));
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
           const c = pics.codes++;
           const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
@@ -234,7 +247,12 @@
     r.appendChild(dm(c.state));
     const ic = icon(c.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = c.tool; r.appendChild(ic);
     const desc = el("span", "desc");
-    desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.words));
+    const words = desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.file ? null : c.words));
+    // The file it names: a click opens it beside; elsewhere on the row, the row.
+    if (c.file) {
+      const f = words.appendChild(ctl(el("span", "file", c.words), "chat-file:" + key + ":" + c.id));
+      f.dataset.callfile = c.id; f.title = "Open it beside";
+    }
     if (c.added || c.removed) {
       const w = desc.firstChild;
       w.appendChild(document.createTextNode(" "));
@@ -1944,6 +1962,8 @@
       post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
+    const file = e.target.closest("[data-callfile]");
+    if (file && !getSelection().toString()) { post({ t: "call_file", id: +file.dataset.callfile }); return; }
     const r = e.target.closest(".call[data-row]");
     if (r && !getSelection().toString()) {
       const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;
@@ -2007,6 +2027,17 @@
     const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
     if (has !== selected) { selected = has; post({ t: "selection", has }); }
   });
+  // Where the last press was: ⌘A is the transcript's after one in it (the app's `chatSelectAll`).
+  document.addEventListener("mousedown", e => {
+    if (e.button === 0 && key !== "box" && key !== "ask") post({ t: "pressed", in: scroll.contains(e.target) });
+  }, true);
+  window.chatSelectAll = () => getSelection().selectAllChildren(stream);
+  window.chatDeselect = () => getSelection().removeAllRanges();
+  // A right press at a place on the page: a link there has a menu, the app's.
+  window.chatMenu = (x, y) => {
+    const at = document.elementFromPoint(x, y), link = at && at.closest("a[data-link]"), say = link && link.closest("[data-say]");
+    if (say) post({ t: "link_menu", id: +say.dataset.say, n: +link.dataset.link });
+  };
   // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
   // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
   let copying = null;

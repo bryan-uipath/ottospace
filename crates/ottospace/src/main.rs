@@ -12414,7 +12414,10 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.web_edit(web::WebEdit::SelectAll) && !this.viewer_select_all(window, cx) {
+                if !this.web_edit(web::WebEdit::SelectAll)
+                    && !this.viewer_select_all(window, cx)
+                    && !this.chat_page_select_all()
+                {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))
