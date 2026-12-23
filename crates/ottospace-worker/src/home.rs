@@ -94,6 +94,11 @@ impl Home {
         Ok(out)
     }
 
+    /// `main`'s pack on its way (`moves`).
+    pub(crate) fn pack(&self, main: &ottospace_link::Key) -> PathBuf {
+        self.dir.join(format!("move-{}.pack", hex(&main[..8])))
+    }
+
     /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
     /// can't be resolved: then the policy grants nothing.
     pub(crate) fn data(&self) -> String {
@@ -102,14 +107,14 @@ impl Home {
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
     pub(crate) fn may_grant(&self, folder: &str) -> bool {
-        // Windows: the user's sign-in is a file in their runner's config folder (refresh token
+        // Windows, Linux: the user's sign-in is a file in their runner's config folder (refresh token
         // and all), which a job's file tools could read.
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let configs: Vec<String> = crate::signin::user_dirs()
             .iter()
             .filter_map(|d| crate::paths::real(d).or_else(|| d.to_str().map(str::to_string)))
             .collect();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         let configs = Vec::new();
         self.grantable(folder, &configs)
     }

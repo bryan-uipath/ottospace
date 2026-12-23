@@ -801,9 +801,9 @@ mod tests {
         assert_eq!(m.listen.lost, None);
     }
 
-    /// The transcript's header has no ×: its ← hides it into the left rail, as a section's.
+    /// The transcript's header has no × or arrow: its rail icon hides it, as a section's.
     #[test]
-    fn the_headers_key_hides_the_transcript_and_it_goes_on() {
+    fn the_rail_icon_hides_the_transcript_and_it_goes_on() {
         let mut m = model();
         m.update(start(2));
         assert!(m.transcript_left(), "a start shows it over the left rail");

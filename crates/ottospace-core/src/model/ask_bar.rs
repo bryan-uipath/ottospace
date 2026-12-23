@@ -1,4 +1,4 @@
-//! Ask (`ask` flag): the pop-up ⌥Space opens over any app, for quick asks. Words a local match
+//! Ask: the pop-up ⌥Space opens over any app, for quick asks. Words a local match
 //! knows ("open Slack", "tile Slack and Zoom", "Zoom left", "undo") are done at once as the user's
 //! own desktop actions; the rest go to the dispatcher (`Effect::AskDispatch`), whose decision is
 //! checked by say's rule (`remote_say_decide`): the user's own words at once, the rest proposed.
@@ -10,7 +10,6 @@ use super::remote_say::{Context, Decision};
 use super::{Action, Effect, Model, Origin};
 use crate::compose;
 use crate::dictation::{Press, Target};
-use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
 
@@ -517,7 +516,8 @@ impl Model {
             None => self.tab_task(),
         };
         let path = task.and_then(|id| self.tasks.get(id)).and_then(|task| task.repo.clone());
-        Context { task, pane: self.focused, repo: path.and_then(|path| self.repo_name(&path)), note: None }
+        let repo = path.and_then(|path| self.repo_name(&path));
+        Context { task, pane: self.focused, repo, note: None, machines: true }
     }
 
     /// The dispatcher's answer to ask `id`, if still the one waiting: the user's own words carried
@@ -560,19 +560,30 @@ impl Model {
                 self.remote_act(Action::RemoteSnooze { task, until }, USER, effects);
                 format!("Snoozed {}", named(self, task))
             }
-            Decision::NewTask { ref title, ref repo, .. } => {
+            Decision::NewTask { ref title, ref repo, ref machine, .. } => {
                 let line = decision.line().unwrap_or_default();
                 let line = match repo {
                     Some(name) => format!(">{} {line}", compose::escape(name)),
                     None => line,
                 };
-                effects.push(Effect::AskFile { line, ask });
+                // Its worker, which the user saw before sending it: kept until it is filed.
+                let route = machine.as_deref().and_then(|name| self.worker_named(name)).map(|w| w.id).map(|worker| {
+                    self.next_route += 1;
+                    self.ask_routes.push((self.next_route, worker));
+                    self.next_route
+                });
+                effects.push(Effect::AskFile { line, ask, route });
                 // The tags reader files it after: never said filed before it is.
                 format!("Filing {title}…")
             }
             Decision::Reply { text, .. } | Decision::Ask { text, .. } => text,
             Decision::Nothing { why } => why,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ask_bar_carry_for_test(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
+        self.ask_bar_carry(decision, None, effects)
     }
 
     /// The ask waiting, moved into a task of its own as its card goes (closed, Esc, ⌘⌘ again): its
@@ -739,6 +750,10 @@ impl Model {
             Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
             _ => String::new(),
         };
+        let repo = match decision {
+            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}"),
+            _ => repo,
+        };
         let what = match shown.action {
             "message" => format!("Send to {title}"),
             "new_task" => format!("New task: {}{repo}", tags.unwrap_or(title)),
@@ -749,12 +764,9 @@ impl Model {
     }
 
     /// The moved ask whose preamble the conversation of `task` shows first: the latest that went
-    /// on in it, or proposes or proposed to. Not with Ask off, nor a proposal whose own task was
-    /// dismissed (its Send is gone with it).
+    /// on in it, or proposes or proposed to. Not a proposal whose own task was dismissed (its Send
+    /// is gone with it).
     fn dispatch_on(&self, task: TaskId) -> Option<&Dispatch> {
-        if !self.features.on(Feature::Ask) {
-            return None;
-        }
         self.dispatches.iter().rev().find(|d| {
             let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
             d.to.or(d.target) == Some(task) && !lost
@@ -998,20 +1010,6 @@ impl Model {
         }
     }
 
-    /// Ask turned off: no answer comes to a moved ask still waiting, and no proposal is sent (its
-    /// Send is Ask's); its task says so, done.
-    pub(super) fn ask_off(&mut self) {
-        let waiting: Vec<TaskId> = self.dispatches.iter_mut().filter_map(|d| d.asked.take().map(|_| d.task)).collect();
-        for task in waiting {
-            self.ask_task_end(task, "Ask was turned off before the dispatcher answered".into(), State::Done);
-        }
-        let proposed: Vec<TaskId> =
-            self.dispatches.iter_mut().filter_map(|d| d.proposal.take().map(|_| d.task)).collect();
-        for task in proposed {
-            self.ask_task_end(task, "Ask was turned off: nothing sent".into(), State::Done);
-        }
-    }
-
     /// Each tick: a moved ask whose task is gone is forgotten, and a task of the dispatcher's left
     /// Running or needing you with no ask (the app quit before its answer or Send) is done.
     fn ask_tasks_tick(&mut self) {
@@ -1113,7 +1111,6 @@ fn answered_in(d: &Dispatch) -> Option<String> {
 mod tests {
     use super::*;
     use crate::ax::Frame;
-    use crate::features::Features;
     use crate::model::displays::Display;
 
     #[test]
@@ -1195,13 +1192,16 @@ mod tests {
         assert!(dispatched(&submit(&mut m, words), words));
         let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#;
         let line = "Fix the flaky test\nfix the flaky test".to_string();
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None }]);
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line, ask: None, route: None }]);
         assert_eq!(said(&m), Some("Filing Fix the flaky test…"));
         // In a listed repository: `>repo` first, as the box reads it.
         m.update(Action::SetRepos { repos: vec![app()] }.sent_by(Origin::System));
         submit(&mut m, "fix it");
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it","repo":"app"}"#;
-        assert_eq!(routed(&mut m, 2, filed), [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None }]);
+        assert_eq!(
+            routed(&mut m, 2, filed),
+            [Effect::AskFile { line: ">app Fix it\nfix it".into(), ask: None, route: None }]
+        );
     }
 
     fn app() -> crate::repos::Repo {
@@ -1268,7 +1268,10 @@ mod tests {
         assert!(!submit(&mut m, "tile slack and zoom").is_empty());
         assert_eq!(said(&m), Some("Tiled Slack and Zoom"));
         let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
-        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None }]);
+        assert_eq!(
+            routed(&mut m, 1, filed),
+            [Effect::AskFile { line: "Fix it\nfix it".into(), ask: None, route: None }]
+        );
         // Answered, the next goes to a router of its own.
         assert!(dispatched(&submit(&mut m, "fix it now"), "fix it now"));
     }
@@ -1500,7 +1503,7 @@ mod tests {
         assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()));
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#);
         assert!(
-            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2) }),
+            filed.contains(&Effect::AskFile { line: "What is next\nwhat is next?".into(), ask: Some(2), route: None }),
             "{filed:?}"
         );
         // Nothing heard: the empty panel goes with the mic.
@@ -1697,7 +1700,10 @@ mod tests {
         submit_open(&mut m, "fix it");
         close(&mut m);
         let filed = routed(&mut m, 2, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#);
-        assert!(filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3) }), "{filed:?}");
+        assert!(
+            filed.contains(&Effect::AskFile { line: "Fix it\nfix it".into(), ask: Some(3), route: None }),
+            "{filed:?}"
+        );
         let new = Action::AskTaskFiled { ask: 3, task: 1 };
         assert_eq!(m.refusal(&new, Origin::Socket), Some(SHELLS_ALONE));
         m.update(new.sent_by(Origin::System));
@@ -1720,26 +1726,18 @@ mod tests {
     }
 
     #[test]
-    fn a_dispatchers_task_left_running_with_no_ask_is_done_and_ask_off_ends_a_wait() {
+    fn a_dispatchers_task_left_running_with_no_ask_is_done() {
         let mut m = with_task();
         submit(&mut m, "what is next?");
         m.update(Action::AskBarClose.sent_by(Origin::User));
         // As after a restart: the task kept, its ask not.
-        let kept = m.dispatches.clone();
         m.dispatches.clear();
         tick(&mut m, 5_000);
         assert_eq!(state(&m, 2), Some((State::Done, true)));
-        m.dispatches = kept;
-        m.tasks.set_state(2, State::Running);
-        let features = Features::all().with(Feature::Ask, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        let preamble = m.ask_preamble(2).unwrap();
-        assert_eq!(preamble.outcome.as_deref(), Some("Ask was turned off before the dispatcher answered"));
-        assert_eq!((preamble.waiting, state(&m, 2)), (false, Some((State::Done, true))));
     }
 
     #[test]
-    fn a_moved_ask_is_no_target_its_refusal_needs_you_and_ask_off_or_a_restart_ends_its_proposal() {
+    fn a_moved_ask_is_no_target_its_refusal_needs_you_and_a_restart_ends_its_proposal() {
         let mut m = with_task();
         let close = |m: &mut Model| m.update(Action::AskBarClose.sent_by(Origin::User));
         submit(&mut m, "what is next?");
@@ -1754,17 +1752,11 @@ mod tests {
         m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"what is next?"}"#);
         assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(2)));
-        // A proposal waiting as Ask goes off: nothing sent, done.
+        // After a restart a proposal's task needing you, its record gone, is done.
         submit_open(&mut m, "tell the rebase to hurry");
         close(&mut m);
         routed(&mut m, 3, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         assert_eq!(state(&m, 4), Some((State::NeedsYou, true)));
-        let off = Features::all().with(Feature::Ask, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!(m.ask_preamble(4).unwrap().outcome.as_deref(), Some("Ask was turned off: nothing sent"));
-        assert_eq!(state(&m, 4), Some((State::Done, true)));
-        // After a restart a proposal's task needing you, its record gone, is done too.
-        m.tasks.set_state(4, State::NeedsYou);
         m.dispatches.clear();
         tick(&mut m, 5_000);
         assert_eq!(state(&m, 4), Some((State::Done, true)));
@@ -1826,7 +1818,7 @@ mod tests {
         submit(&mut m, "tell the rebase to hurry");
         m.update(Action::AskBarClose.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        // Its own task dismissed: its Send is gone, so is its slip; Ask off: none either.
+        // Its own task dismissed: its Send is gone, so is its slip.
         m.tasks.dismiss(2);
         assert!(m.dispatched(1).is_none());
         m.tasks.undo();
@@ -1836,8 +1828,6 @@ mod tests {
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         let pre = m.dispatched(1).unwrap();
         assert_eq!((pre.state, pre.status.as_str(), pre.held), ("failed", "Not done", None));
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Ask, false) }.sent_by(Origin::System));
-        assert!(m.dispatched(1).is_none());
     }
 
     #[test]
@@ -1959,14 +1949,6 @@ mod tests {
         m.installed.1.push("/Applications/Linear.app".into());
         assert_eq!(submit(&mut m, "open linear"), [Effect::OpenApp { app: "linear".into(), front: true }]);
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Opened Linear"));
-    }
-
-    #[test]
-    fn turning_ask_off_closes_its_panel() {
-        let mut m = model();
-        let features = Features::all().with(Feature::Ask, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert_eq!(m.ask_bar, None);
     }
 
     #[test]

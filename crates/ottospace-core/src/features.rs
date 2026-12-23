@@ -32,31 +32,35 @@ pub enum Feature {
     SideQuestions,
     Whisper,
     Remote,
-    CookieImport,
-    Ask,
     NativeEditing,
     WebDevtools,
-    Editor,
     Workers,
     GhostCursor,
     ChangeDots,
     WarmTarget,
+    SessionSend,
+    PrThreads,
+    PrPost,
+    SideRail,
+    UsageLimits,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 12] = [
+pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
-    Feature::CookieImport,
-    Feature::Ask,
     Feature::NativeEditing,
     Feature::WebDevtools,
-    Feature::Editor,
     Feature::Workers,
     Feature::GhostCursor,
     Feature::ChangeDots,
     Feature::WarmTarget,
+    Feature::SessionSend,
+    Feature::PrThreads,
+    Feature::PrPost,
+    Feature::SideRail,
+    Feature::UsageLimits,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -103,13 +107,16 @@ pub const RETIRED: &[&str] = &[
     "pane_tabs",
     "desktop_tools",
     "awake",
+    "ask",
+    "cookie_import",
+    "editor",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
 
 /// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
 const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
@@ -121,15 +128,17 @@ impl Feature {
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
-            Feature::CookieImport => "cookie_import",
-            Feature::Ask => "ask",
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
-            Feature::Editor => "editor",
             Feature::Workers => "workers",
             Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
             Feature::WarmTarget => "warm_target",
+            Feature::SessionSend => "session_send",
+            Feature::PrThreads => "pr_threads",
+            Feature::PrPost => "pr_post",
+            Feature::SideRail => "side_rail",
+            Feature::UsageLimits => "usage_limits",
         }
     }
 
@@ -138,15 +147,17 @@ impl Feature {
             Feature::SideQuestions
             | Feature::Whisper
             | Feature::Remote
-            | Feature::CookieImport
-            | Feature::Ask
             | Feature::NativeEditing
             | Feature::WebDevtools
-            | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor
             | Feature::ChangeDots
-            | Feature::WarmTarget => Stage::Experimental,
+            | Feature::WarmTarget
+            | Feature::SessionSend
+            | Feature::PrThreads
+            | Feature::PrPost
+            | Feature::SideRail
+            | Feature::UsageLimits => Stage::Experimental,
         }
     }
 
@@ -161,15 +172,17 @@ impl Feature {
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
-            Feature::CookieImport => "Import sign-ins from Chrome",
-            Feature::Ask => "Ask: quick asks from any app",
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
-            Feature::Editor => "Editor",
             Feature::Workers => "Remote workers",
             Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
             Feature::WarmTarget => "Warm Cargo target in new worktrees",
+            Feature::SessionSend => "Messages between agents",
+            Feature::PrThreads => "Pull request threads in diffs",
+            Feature::PrPost => "Pull request reviews from diffs",
+            Feature::SideRail => "Side rail on a second display",
+            Feature::UsageLimits => "Usage limits in the status bar",
         }
     }
 
@@ -190,20 +203,11 @@ impl Feature {
             Feature::Remote => {
                 "A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
             }
-            Feature::CookieImport => {
-                "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
-            }
             Feature::NativeEditing => {
                 "Draw the New Task text field in the app while Chromium draws the surrounding controls"
             }
             Feature::WebDevtools => {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
-            }
-            Feature::Ask => {
-                "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once, anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
-            }
-            Feature::Editor => {
-                "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
             }
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
@@ -216,6 +220,21 @@ impl Feature {
             }
             Feature::WarmTarget => {
                 "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
+            }
+            Feature::SessionSend => {
+                "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
+            }
+            Feature::PrThreads => {
+                "A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
+            }
+            Feature::PrPost => {
+                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
+            }
+            Feature::SideRail => {
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+            }
+            Feature::UsageLimits => {
+                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
         }
     }
@@ -230,15 +249,17 @@ impl Feature {
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
-            Feature::CookieImport => "feature off: cookie_import",
-            Feature::Ask => "feature off: ask",
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
-            Feature::Editor => "feature off: editor",
             Feature::Workers => "feature off: workers",
             Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
             Feature::WarmTarget => "feature off: warm_target",
+            Feature::SessionSend => "feature off: session_send",
+            Feature::PrThreads => "feature off: pr_threads",
+            Feature::PrPost => "feature off: pr_post",
+            Feature::SideRail => "feature off: side_rail",
+            Feature::UsageLimits => "feature off: usage_limits",
         }
     }
 }
@@ -362,15 +383,17 @@ mod tests {
             Feature::SideQuestions,
             Feature::Whisper,
             Feature::Remote,
-            Feature::CookieImport,
-            Feature::Ask,
             Feature::NativeEditing,
             Feature::WebDevtools,
-            Feature::Editor,
             Feature::Workers,
             Feature::GhostCursor,
             Feature::ChangeDots,
             Feature::WarmTarget,
+            Feature::SessionSend,
+            Feature::PrThreads,
+            Feature::PrPost,
+            Feature::SideRail,
+            Feature::UsageLimits,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -387,15 +410,17 @@ mod tests {
             Features(vec![
                 Feature::SideQuestions,
                 Feature::Remote,
-                Feature::CookieImport,
-                Feature::Ask,
                 Feature::NativeEditing,
                 Feature::WebDevtools,
-                Feature::Editor,
                 Feature::Workers,
                 Feature::GhostCursor,
                 Feature::ChangeDots,
-                Feature::WarmTarget
+                Feature::WarmTarget,
+                Feature::SessionSend,
+                Feature::PrThreads,
+                Feature::PrPost,
+                Feature::SideRail,
+                Feature::UsageLimits
             ])
         );
         assert_eq!(
@@ -403,18 +428,20 @@ mod tests {
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
-                .with(Feature::CookieImport, true)
-                .with(Feature::Ask, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
-                .with(Feature::Editor, true)
                 .with(Feature::Workers, true)
                 .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true),
+                .with(Feature::WarmTarget, true)
+                .with(Feature::SessionSend, true)
+                .with(Feature::PrThreads, true)
+                .with(Feature::PrPost, true)
+                .with(Feature::SideRail, true)
+                .with(Feature::UsageLimits, true),
             Features::all()
         );
-        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,remote,whisper,side_questions ";
+        let list = " usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -455,15 +482,17 @@ mod tests {
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
-                    ("cookie_import", false),
-                    ("ask", false),
                     ("native_editing", false),
                     ("web_devtools", false),
-                    ("editor", false),
                     ("workers", false),
                     ("ghost_cursor", false),
                     ("change_dots", false),
-                    ("warm_target", false)
+                    ("warm_target", false),
+                    ("session_send", false),
+                    ("pr_threads", false),
+                    ("pr_post", false),
+                    ("side_rail", false),
+                    ("usage_limits", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -488,7 +517,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

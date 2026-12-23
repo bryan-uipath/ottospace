@@ -23,7 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
-  const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote");
+  const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
   const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
@@ -37,6 +37,8 @@
   let keptPage = false;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
+  // Each look's picture made small (`src`, `w`, `h`), by its entry's id: sent once.
+  const lookPics = new Map();
   // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
   const proofThumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
@@ -201,6 +203,18 @@
     return r;
   }
 
+  // A call whose row leads somewhere (`call_rows::Link`): what it did, how it stands; a click goes there.
+  function link(c) {
+    const l = c.link, r = el("div", "call proof" + (c.sub ? " sub" : "") + (l.goes ? "" : " still"));
+    if (l.goes) { r.dataset.row = c.id; ctl(r, "chat-row:" + key + ":" + c.id); }
+    r.appendChild(el("span", "plead", l.mark));
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words", l.label));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur" + (l.lit ? " lit" : ""), l.said));
+    return r;
+  }
+
   // A proof row's lead becomes its picture once the app sent it.
   function pictured(root) {
     for (const s of root.querySelectorAll(".plead[data-proof]")) {
@@ -213,6 +227,7 @@
 
   function call(c) {
     if (c.proof) return proof(c);
+    if (c.link) return link(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);
@@ -280,7 +295,23 @@
     return d;
   }
 
-  // A message's images under its words, by place: a thumbnail once read, else its number.
+  // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
+  // the pane; refused, why.
+  function uses(r) {
+    const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
+    d.appendChild(icon("robot", "ic"));
+    d.appendChild(el("span", "app", r.app));
+    const steps = el("span", "steps");
+    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+    d.appendChild(steps);
+    d.appendChild(el("span", "pane", "pane " + r.pane));
+    if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
+    // Its looks' pictures, each by its own entry's id.
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    return d;
+  }
+
+  // A message's images under its words (or a look's picture), by place: a thumbnail once read, else its number.
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
     r.pics.forEach((p, n) => {
@@ -294,14 +325,76 @@
     return s;
   }
 
+  // A waiting row's question under its words (`RowAsks`): why, what its button does, its buttons.
+  function rowAsks(a) {
+    const box = el("div", "amsg-q");
+    if (a.why) box.appendChild(el("div", null, "Why: “" + a.why + "”"));
+    box.appendChild(el("div", null, a.advice));
+    const acts = el("div", "amsg-a");
+    const button = (act, cls) => {
+      const b = ctl(el("button", "c8-btn " + cls, act.label), "chat-" + a.of + ":" + key + ":" + a.id + ":" + act.name);
+      b.addEventListener("mousedown", e => { if (e.button === 0) e.preventDefault(); });
+      b.addEventListener("click", () => post({ t: "row-ask", of: a.of, id: a.id, do: act.name }));
+      acts.appendChild(b);
+    };
+    // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
+    if (a.ready) button(a.act, "prim");
+    else { const b = el("button", "c8-btn", a.act.label); b.disabled = true; b.style.opacity = ".5"; acts.appendChild(b); }
+    button(a.refuse, "deny");
+    return [box, acts];
+  }
+
+  // A message between agents, or a waiting row (`FootRow`): the robot in its sender's colour, who, its words.
+  function message(r) {
+    const d = el("div", "amsg"), ic = icon("robot", "ic"), b = el("div", "amsg-b"), h = el("div", "amsg-h");
+    ic.style.color = r.colour;
+    d.appendChild(ic);
+    h.appendChild(el("span", "amsg-w", r.who));
+    if (r.status) h.appendChild(el("span", "amsg-s", r.status));
+    b.appendChild(h);
+    if (r.reply) b.appendChild(el("div", "amsg-h", r.reply));
+    const words = el("div", "amsg-t", r.text);
+    if (r.asks) {
+      // One box for the words and the question: a small pane scrolls both, its buttons in view.
+      const said = b.appendChild(el("div", "amsg-in")), [box, acts] = rowAsks(r.asks);
+      said.append(words, box);
+      b.appendChild(acts);
+    } else b.appendChild(words);
+    d.appendChild(b);
+    return d;
+  }
+
+  // What waits for the user, docked over the composer; each one's scroll kept as it is drawn anew.
+  function drawAsks(list) {
+    const at = asksBox.scrollTop;
+    asksBox.textContent = "";
+    if (list.length) ctl(asksBox, "chat-asks:" + key); else delete asksBox.dataset.control;
+    for (const r of list) {
+      const d = asksBox.appendChild(message(r));
+      d.querySelector(".amsg-a").appendChild(el("span", "amsg-more", "↑ Scroll its words for the rest"));
+    }
+    cutAsks();
+    asksBox.scrollTop = at;
+  }
+
+  // Words out of view are said, so none is sent half read: asked again at each new size.
+  function cutAsks() {
+    for (const d of asksBox.children) {
+      const cut = [".amsg-t", ".amsg-in"].some(of => { const t = d.querySelector(of); return t.scrollHeight > t.clientHeight + 1; });
+      d.querySelector(".amsg-more").hidden = !cut;
+    }
+  }
+
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
+      case "message": return ctl(message(r), "chat-message:" + key + ":" + r.id);
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
+      case "uses": return uses(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
     }
@@ -654,12 +747,12 @@
     return d;
   }
 
-  // The model chip's menu (mockup §8.4), opened upward over the transcript: nothing moves. The
-  // one it runs on checked, the one picked for the next turn said, when a pick takes effect.
+  // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
+  // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
     const d = el("div", "c8-menu c8-up");
     const h = el("div", "h");
-    h.appendChild(el("span", null, "Model"));
+    h.appendChild(el("span", null, m.head));
     d.appendChild(h);
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
@@ -678,6 +771,24 @@
       d.appendChild(i);
     });
     d.appendChild(el("div", "c8-mf", m.foot));
+    d.addEventListener("scroll", report, { passive: true });
+    return d;
+  }
+
+  // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
+  function mentionEl(m) {
+    const d = el("div", "c8-menu c8-up");
+    m.rows.forEach((r, n) => {
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
+      i.dataset.mention = n;
+      i.appendChild(el("span", "ck"));
+      const nm = el("span", "nm", r.name);
+      if (r.colour) { const dot = el("span", "c8-dot"); dot.style.background = r.colour; nm.prepend(dot); }
+      nm.appendChild(el("small", null, m.details[n]));
+      i.appendChild(nm);
+      i.appendChild(el("span"));
+      d.appendChild(i);
+    });
     d.addEventListener("scroll", report, { passive: true });
     return d;
   }
@@ -725,18 +836,21 @@
 
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
-    const d = el("div", "think");
-    const g = el("span", "glyph", spun("think"));
-    g.dataset.spin = "think";
+    // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
+    const d = el("div", w.waits ? "think waits" : "think");
+    const g = el("span", "glyph", spun("think", w.waits || reduced()));
+    if (!w.waits) g.dataset.spin = "think";
     d.appendChild(g);
-    d.appendChild(el("span", "shimmer", w.label));
+    d.appendChild(el("span", w.waits ? "what" : "shimmer", w.label));
     const meta = el("span", "meta");
     const time = el("span", "elapsed");
     meta.appendChild(time);
-    if (w.tokens) meta.appendChild(el("span", null, w.tokens));
-    const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
-    meta.appendChild(stop);
+    meta.appendChild(el("span", "tokens", w.tokens));
+    if (!w.waits) {
+      const stop = el("span");
+      stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+      meta.appendChild(stop);
+    }
     d.appendChild(meta);
     return d;
   }
@@ -766,8 +880,8 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
-  // went stale. A click opens a piece beside, as the native drawer's.
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
+  // each piece of older code. A click opens a piece beside, as the native drawer's.
   // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
   function shelf(s, card) {
     const w = el("div", "shelf");
@@ -803,7 +917,20 @@
     });
     w.appendChild(tiles);
     if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
-    if (s.stale) w.appendChild(el("div", "stale", "◌ " + (s.stale === 1 ? "1 piece of proof is" : s.stale + " pieces of proof are") + " of older code"));
+    if (s.stale.length) {
+      // As the core's `STALE_WORDS`; each chip opens the copy kept then.
+      w.appendChild(el("div", "stale", "Proof from before the latest code changes"));
+      const chips = el("div", "olds");
+      s.stale.forEach(p => {
+        const c = ctl(el("span", "old"), "talk:proof:" + p.n);
+        c.dataset.brief = "proof"; c.dataset.n = p.n;
+        c.appendChild(el("span", "at", p.glyph));
+        c.appendChild(el("span", "label", p.label));
+        if (p.commit) c.appendChild(el("span", "at", p.commit));
+        chips.appendChild(c);
+      });
+      w.appendChild(chips);
+    }
     return w;
   }
 
@@ -930,7 +1057,8 @@
       const acts = el("span", "acts");
       const edit = ctl(el("span", "ib", "✎"), "talk:queue-edit:" + r.id); edit.title = "Back in the composer, unsent"; edit.dataset.queue = r.id; edit.dataset.edit = "1";
       const x = ctl(el("span", "ib", "×"), "talk:queue-remove:" + r.id); x.title = "Remove it, unsent"; x.dataset.queue = r.id;
-      acts.appendChild(edit); acts.appendChild(x);
+      if (r.edit) acts.appendChild(edit); // an agent's words are never the user's to edit
+      acts.appendChild(x);
       item.appendChild(acts);
       list.appendChild(item);
     });
@@ -972,8 +1100,8 @@
 
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
-  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts" };
+  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
+  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -1031,7 +1159,7 @@
       const p = ctl(el("span", "pick" + cls), id);
       // The clock's mark is a clock, never typed.
       if (mark === "~") p.appendChild(icon("clock", "m ti"));
-      else if (mark) p.appendChild(el("span", "m " + TAG[mark], mark));
+      else if (mark && mark !== "!") p.appendChild(el("span", "m " + TAG[mark], mark));
       p.appendChild(el("span", "l", label));
       p.appendChild(el("span", "v", "▾"));
       p.title = tip;
@@ -1041,8 +1169,8 @@
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.worktree != null) {
-        const w = pick(" wt", null, t.worktree ? "new worktree" : "this checkout", "pick:worktree", "This checkout or a new worktree · ⌥⌘N");
+      if (p.mark === ">" && t.place) {
+        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
         w.lastChild.textContent = "⇄";
         w.dataset.act = "worktree";
       }
@@ -1102,7 +1230,16 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
-    if (f.model) { const m = el("span", "chip" + (f.switch ? " switch" : "") + (menu ? " c8-on" : ""), f.model + (f.switch ? (menu ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    // A task not started: its agent, repository and worktree, each a menu.
+    for (const p of f.picks || []) {
+      const on = !!menu && menu.head === p.title;
+      const b = ctl(el("span", "chip switch pick" + (on ? " c8-on" : ""), p.label + (on ? " ▴" : " ▾")), "talk:" + p.id);
+      b.dataset.act = p.id; b.title = p.tip;
+      cf.appendChild(b);
+    }
+    const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
+    if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
+    if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
@@ -1149,6 +1286,11 @@
     if (menu) {
       foot.appendChild(menuEl(menu));
       // A long menu scrolls: the keys' row kept in view.
+      const cur = foot.querySelector(".c8-mi.cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
+    if (f.mention && !menu) {
+      foot.appendChild(mentionEl(f.mention));
       const cur = foot.querySelector(".c8-mi.cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
     }
@@ -1553,7 +1695,7 @@
   function latest() {
     const away = !atFoot() && rows.size > 0 && !!composer && !menu && !document.querySelector(".fswitch");
     latestEl.hidden = !away;
-    if (away) latestEl.style.bottom = foot.offsetHeight + 10 + "px";
+    if (away) latestEl.style.bottom = foot.offsetHeight + asksBox.offsetHeight + 10 + "px";
   }
   const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
   // Its sneak label, as its press.
@@ -1594,7 +1736,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1612,6 +1754,13 @@
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
     let made = false;
+    // The looks' pictures before their rows; those let go forgotten (ids are a conversation's own).
+    if (patch.reset) lookPics.clear();
+    if (patch.looks) {
+      for (const [id, pic] of Object.entries(patch.looks.new)) lookPics.set(id, pic);
+      const ids = new Set(patch.looks.ids.map(String));
+      for (const id of lookPics.keys()) if (!ids.has(id)) lookPics.delete(id);
+    }
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);
@@ -1649,7 +1798,7 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.tokens === working.tokens;
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.waits === working.waits;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
@@ -1657,8 +1806,10 @@
       if (workingEl) stream.appendChild(workingEl);
     } else {
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
-      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      const g = workingEl.querySelector(".glyph"), now = spun("think", working.waits || reduced());
       if (g.textContent !== now) g.textContent = now;
+      const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
+      if (n.textContent !== count) n.textContent = count;
     }
     if (workingEl) tick();
     // While idle, how long ago the last message came (`View::said`), under the last row.
@@ -1681,6 +1832,7 @@
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
     if ("pre" in patch) drawPre(patch.pre);
+    if ("asks" in patch) drawAsks(patch.asks);
     if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
@@ -1738,7 +1890,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -1747,7 +1899,7 @@
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
         const list = e.closest(".fswitch .rows, .c8-menu");
-        const by = scroll.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
+        const by = scroll.contains(e) ? clip : asksBox.contains(e) ? asksBox.getBoundingClientRect() : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
@@ -1757,7 +1909,9 @@
     });
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
-  addEventListener("resize", () => { latest(); report(); });
+  asksBox.addEventListener("scroll", () => report(), { passive: true });
+  addEventListener("resize", () => { cutAsks(); latest(); report(); });
+  new ResizeObserver(() => { cutAsks(); latest(); }).observe(asksBox);
 
   // ---- The user's hand ----
 
@@ -1813,10 +1967,11 @@
     const t = e.target;
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
-    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
+    const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || cp || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
+    if (act || q || b || cp || o || img || c || k || mi || mn || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
+    if (mn) return post({ t: "mention", n: +mn.dataset.mention });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });

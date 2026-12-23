@@ -1,18 +1,27 @@
 //! Web panes: Chromium (CEF) renders each page offscreen and the pane draws its
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
-//! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
+//! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
 use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
-#[cfg(not(feature = "web"))]
-use gpui::{Keystroke, Modifiers, Pixels, Point};
 use ottospace_core::model::PaneId;
+use ottospace_core::model::local_access::LocalTarget;
 
 use crate::theme;
 
+/// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:
+/// `Model::web_drawn`); live (`Model::web_paints`).
+#[derive(Clone, Copy)]
+pub(crate) struct Seen {
+    pub(crate) shown: bool,
+    pub(crate) drawn: bool,
+    pub(crate) live: bool,
+}
+
+/// The file pickers web pages would have opened in a test run, which shows none (`counts.web_file_picks`).
+pub(crate) static FILE_PICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// The pointer over a web pane, as its page gets it.
 #[derive(Clone, Copy, Debug)]
-// Read by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) enum Pointer {
     Press {
         button: MouseButton,
@@ -60,8 +69,6 @@ pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell
 
 /// A cookie to write into a profile (`cookie_import`): `domain` none for a host-only one, set
 /// from `url`'s host; `expires` in seconds since 1970, none for a session cookie.
-// Read by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) struct CookieOut {
     pub(crate) url: String,
     pub(crate) name: String,
@@ -98,177 +105,7 @@ fn unavailable(why: &str, url: &str) -> AnyElement {
         .into_any_element()
 }
 
-#[cfg(not(feature = "web"))]
-#[derive(Default)]
-pub(crate) struct Pages;
-
-#[cfg(not(feature = "web"))]
-impl Pages {
-    pub(crate) fn running(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn start(&mut self, _persist: bool) {}
-
-    pub(crate) fn sync(
-        &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
-        _tools: Vec<Tools>,
-        _local: Vec<Local>,
-    ) {
-    }
-
-    pub(crate) fn profiles(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// No browser: nothing written.
-    pub(crate) fn write_cookies(
-        &self,
-        _profile: Option<&str>,
-        cookies: Vec<CookieOut>,
-        done: Box<dyn FnOnce(Written)>,
-    ) {
-        done(Written { written: 0, refused: cookies.len(), fatal: true });
-    }
-
-    pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
-
-    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke, _held: bool) -> bool {
-        false
-    }
-
-    pub(crate) fn key_up(&self, _pane: PaneId, _key: &Keystroke) {}
-
-    pub(crate) fn edit(&self, _pane: PaneId, _edit: WebEdit) {}
-
-    pub(crate) fn cursor(&self, _pane: PaneId) -> gpui::CursorStyle {
-        gpui::CursorStyle::Arrow
-    }
-
-    pub(crate) fn drop_files(&self, _pane: PaneId, _at: Option<Point<Pixels>>, _paths: &[std::path::PathBuf]) {}
-
-    pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
-
-    pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
-
-    pub(crate) fn guard(&self, _pane: PaneId, _hold: (Option<ottospace_core::agent_mode::WebReach>, bool)) {}
-
-    pub(crate) fn left(&self, _pane: PaneId) -> Option<&'static str> {
-        None
-    }
-
-    pub(crate) fn refused(&self, _pane: PaneId) -> Option<&'static str> {
-        None
-    }
-
-    pub(crate) fn looked(&self) {}
-
-    pub(crate) fn checked(&self, _pane: PaneId, _host: String, _reach: ottospace_core::agent_mode::WebReach) {}
-
-    pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep, _user: bool) {}
-
-    pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
-        (false, false)
-    }
-
-    pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
-        Vec::new()
-    }
-
-    pub(crate) fn devtools(&mut self, _pane: PaneId, _method: &str, _params: serde_json::Value) -> Option<Answer> {
-        None
-    }
-
-    pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
-        false
-    }
-
-    pub(crate) fn latest(&self, _pane: PaneId) -> Option<(core_video::pixel_buffer::CVPixelBuffer, u64)> {
-        None
-    }
-
-    pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
-        false
-    }
-
-    pub(crate) fn scripted(&self, _pane: PaneId, _sent: bool) {}
-
-    pub(crate) fn listen(&mut self, _pane: PaneId, _hear: Hear) -> Result<i32, &'static str> {
-        Err("no page open in this pane: it opens once on show")
-    }
-
-    pub(crate) fn heard(&self, _browser: i32) -> Vec<(String, serde_json::Value)> {
-        Vec::new()
-    }
-
-    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool, bool)>) {}
-
-    pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
-        None
-    }
-
-    pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
-        unavailable("This build has no browser: scripts/web-bundle builds one", url)
-    }
-
-    pub(crate) fn chat_sync(&mut self, _host: ChatHost, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
-
-    pub(crate) fn chat_close(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_swap(&self, _a: ChatHost, _b: ChatHost) {}
-
-    pub(crate) fn chat_run(&self, _host: ChatHost, _script: &str) {}
-
-    pub(crate) fn chat_take(&self, _host: ChatHost) -> Vec<(String, std::time::Instant)> {
-        Vec::new()
-    }
-
-    pub(crate) fn chat_body(&self, _host: ChatHost, _painted: bool) -> Option<AnyElement> {
-        None
-    }
-
-    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<ottospace_core::model::web::PageStop> {
-        None
-    }
-
-    pub(crate) fn stopped(&self, _pane: PaneId) -> Option<ottospace_core::model::web::PageStop> {
-        None
-    }
-
-    pub(crate) fn reopen(&mut self, _pane: PaneId) {}
-
-    pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
-
-    pub(crate) fn chat_cursor(&self, _host: ChatHost) -> gpui::CursorStyle {
-        gpui::CursorStyle::Arrow
-    }
-
-    pub(crate) fn chat_painted(&self, _host: ChatHost) -> Option<std::time::Instant> {
-        None
-    }
-
-    pub(crate) fn chat_seq(&self, _host: ChatHost) -> u64 {
-        0
-    }
-
-    pub(crate) fn chat_frame(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_repaint(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_moving(&self, _host: ChatHost, _on: bool) {}
-
-    pub(crate) fn chat_open(&self, _host: ChatHost) -> bool {
-        false
-    }
-
-    pub(crate) fn chat_fits(&self, _host: ChatHost) -> bool {
-        false
-    }
-}
-
-#[cfg(feature = "web")]
-pub(crate) use cef_pages::Pages;
+pub(crate) use cef_pages::{Pages, before_shutdown};
 
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
@@ -305,13 +142,11 @@ const IMAGES: &str = "ottospace://image";
 /// An image beside a page of ours (`allowed`, its `local_url`): `url` in the page's folder or one
 /// under it, named as an image, at `LOCAL` (the page's own relative link: `<img src="shot.png">`) or
 /// `IMAGES` (where that is sent). Its file and type. No `..`, `?` or empty segment.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn beside_image(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
     beside(allowed, url, &IMAGE_TYPES)
 }
 
 /// A video beside a page of ours, as `beside_image` finds an image: `clip.mp4`. Its file and type.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
     beside(allowed, url, &VIDEO_TYPES)
 }
@@ -319,7 +154,6 @@ pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathB
 /// A Range header's one span in a file of `len` bytes, its first and last byte, as CEF reads it:
 /// `bytes=A-` or `bytes=A-B` (cut at the end). None: none CEF skips for (a suffix, several, none),
 /// or one starting past the end.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
     let spans = header.trim().strip_prefix("bytes")?.trim_start().strip_prefix('=')?;
     let (first, last) = spans.trim().split_once('-').filter(|_| !spans.contains(','))?;
@@ -364,7 +198,6 @@ fn beside(allowed: &str, url: &str, types: &[(&str, &'static str)]) -> Option<(s
 
 /// Whether `image` (`beside_image`'s, or `beside_video`'s) really is in page `allowed`'s folder or under it: no symlinked
 /// folder between them leads out.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
     let page = allowed.strip_prefix(LOCAL).and_then(ottospace_core::links::decode).map(std::path::PathBuf::from);
     let folder = page.as_deref().and_then(std::path::Path::parent).and_then(|dir| std::fs::canonicalize(dir).ok());
@@ -374,8 +207,6 @@ pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
 
 /// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
 /// else, so a report reaches no network and no other file.
-// Read by Chromium's side, a build with `--features web`, alone; and the tests.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
     let own = url.split('#').next() == Some(allowed);
     own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
@@ -386,8 +217,6 @@ pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
 /// a public host. Never plain `http:`, nor a host of this machine or its network
 /// (`https://127.0.0.1/`, `https://router.local/`), which untrusted markup copied into a report
 /// could otherwise reach. A public name that resolves to a private address still passes.
-// As `local_allows`.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn report_loads(allowed: &str, url: &str, part: bool) -> bool {
     local_allows(allowed, url)
         || part
@@ -416,8 +245,26 @@ fn public_host(host: url::Host<&str>) -> bool {
     }
 }
 
+/// What a page said of loading from this Mac or the local network (`Pages::take_local`).
+pub(crate) enum LocalSaid {
+    /// Chromium's prompt `id`; `users`: the user took the page where it is (`Guard::users_page`).
+    Ask { id: u64, site: String, target: LocalTarget, users: bool },
+    /// Chromium withdrew it.
+    Gone { id: u64 },
+    /// Whether its profile keeps an answer for its site.
+    Kept(bool),
+}
+
 /// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
+
+/// A web pane's page for `Pages::records`: its `Network` on, its requests kept, and where its bodies are.
+pub(crate) struct Recorded {
+    pub pane: PaneId,
+    pub on: bool,
+    pub record: bool,
+    pub bodies: Option<ottospace_core::agent_mode::Devtools>,
+}
 
 /// What `Pages::listen` keeps: the console's errors and warnings, or the script contexts. Never
 /// both: a page's 1,000 warnings would push its context out.
@@ -427,7 +274,6 @@ pub(crate) enum Hear {
     Contexts,
 }
 
-#[cfg(feature = "web")]
 mod cef_pages {
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -440,6 +286,7 @@ mod cef_pages {
     };
     use ottospace_core::agent_mode::WebReach;
     use ottospace_core::model::PaneId;
+    use ottospace_core::model::local_access::{LocalAnswer, LocalTarget};
     use ottospace_core::model::web::{PageStop, RendererEnd};
 
     use super::{ChatHost, Pointer, WebEdit, unavailable};
@@ -478,6 +325,10 @@ mod cef_pages {
         drag: Option<Dragging>,
         /// Where the page went since the workspace last looked (`Pages::take_went`).
         went: Option<String>,
+        /// Chromium's prompts to load from this Mac or the local network, until answered, and what
+        /// the workspace has not heard of them yet (`Pages::take_local`).
+        prompts: Vec<(u64, String, Live<PermissionPromptCallback>)>,
+        local_said: Vec<super::LocalSaid>,
         /// The conversation page's messages not yet taken (`Pages::chat_take`).
         posted: Vec<(String, std::time::Instant)>,
 
@@ -490,9 +341,17 @@ mod cef_pages {
         seq: u64,
         /// `surface` is our copy (`Copier`), not Chromium's own, reused once its paint returns.
         copied: bool,
+        /// The scale `surface` was painted at: drawn at its own size on a display of another.
+        painted_scale: f32,
+        /// Paints fitted in the page's old size since the last that was not (`SKIPS`).
+        skipped: u8,
         /// The paints so far when its main frame last committed a web address (http, https): a
         /// recording takes only paints after it, never a local file's left on show. None: not on one.
         web_since: Option<u64>,
+        /// Live off show, for a task (`paints`): its paints wake no one.
+        behind: bool,
+        /// Its pane is not on show, recorded or not: it opens no file picker (`Files`).
+        off_show: bool,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
         /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
@@ -505,6 +364,8 @@ mod cef_pages {
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
         waiting: Option<u32>,
+        /// How often its picture was asked for again after `WAIT` with none of its size (`ASKS`).
+        asks: u8,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
@@ -580,6 +441,15 @@ mod cef_pages {
     const HOST_CHECKED: std::time::Duration = std::time::Duration::from_secs(60);
 
     impl Guard {
+        /// Where the user took it: their navigation, or the page's first but a task's `web_open`'s.
+        fn users_page(&self) -> bool {
+            match self.own {
+                Some(Own::User) => true,
+                Some(Own::First) => !self.opened,
+                None => false,
+            }
+        }
+
         /// A step to `url`: go (0) or stop (1, Chromium's answer). A GET to a name not
         /// checked lately stops and is looked up; its answers passing, the page (or that frame) goes
         /// there (`Pages::looked`). `frame`: a frame within the page's identifier; none, the page's.
@@ -715,6 +585,9 @@ mod cef_pages {
         relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
 
+    /// The most paints in a row `skip` leaves out.
+    const SKIPS: u8 = 10;
+
     impl Frame {
         /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
         fn fits(&self) -> bool {
@@ -723,6 +596,11 @@ mod cef_pages {
             let want = |points: i32| (points.max(1) as f32 * self.scale).round() as i64;
             let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
             near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
+        }
+
+        /// Laid out, and its newest paint is not its whole picture (`fits`; `skip`): one is to come.
+        fn owed(&self) -> bool {
+            self.laid && (self.skipped > 0 || !self.fits())
         }
     }
 
@@ -737,10 +615,14 @@ mod cef_pages {
         /// Not started yet.
         #[default]
         Idle,
-        /// Why no page is drawn: a test run, or no framework beside the app.
+        /// Why no page is drawn: a test run (`TEST_RUN`), no framework beside the app (`NO_FRAMEWORK`),
+        /// or it did not start.
         Off(&'static str),
         Running(HashMap<PaneId, Page>),
     }
+
+    const TEST_RUN: &str = "A test run starts no browser";
+    const NO_FRAMEWORK: &str = "Chromium is not beside this app: run the bundle scripts/web-bundle makes";
 
     #[derive(Clone)]
     struct Host;
@@ -766,12 +648,22 @@ mod cef_pages {
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
                     // No copy of the app per launch (`X/<bundle id>.code_sign_clone`): a killed run leaks ~400 MB.
+                    // No least window size for a file picker (400x300, against pop-ups that hide it): a pane is
+                    // as narrow as the user made it, and its page's upload button did nothing.
+                    const OFF: &str = "MacAppCodeSignClone,FileChooserMinWindowSize";
                     // Added to CEF's own list (`LensOverlay`, ..): a second switch would replace it.
                     let name: CefString = "disable-features".into();
                     let had = CefString::from(&line.switch_value(Some(&name))).to_string();
-                    let value = if had.is_empty() { "MacAppCodeSignClone".to_string() } else { format!("{had},MacAppCodeSignClone") };
+                    let value = if had.is_empty() { OFF.to_string() } else { format!("{had},{OFF}") };
                     line.remove_switch(Some(&name));
                     line.append_switch_with_value(Some(&name), Some(&value.as_str().into()));
+                    // A test's page server on this Mac taken as one on the internet (`127.0.0.1:8080=public`).
+                    if std::env::var_os("OTTOSPACE_E2E").is_some()
+                        && let Ok(spaces) = std::env::var("OTTOSPACE_E2E_WEB_SPACES")
+                    {
+                        let name: CefString = "ip-address-space-overrides".into();
+                        line.append_switch_with_value(Some(&name), Some(&spaces.as_str().into()));
+                    }
                 }
             }
         }
@@ -1141,6 +1033,9 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
+                if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
+                    return;
+                }
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -1170,6 +1065,10 @@ mod cef_pages {
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
                         frame.copied = copied;
+                        // Of an older size (asked again below), it is as the one before it.
+                        if frame.fits() || frame.painted_scale == 0. {
+                            frame.painted_scale = frame.scale;
+                        }
                         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
                     }
                     (true, Some(shown)) => shown.1 = buffer,
@@ -1185,8 +1084,9 @@ mod cef_pages {
                     crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
-                    // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
-                    frame.waiting = stale.then_some(0);
+                    // Owed (stale, or shown past `SKIPS`): begin frames go on (`pace`, on show only)
+                    // until its whole picture paints.
+                    (frame.waiting, frame.asks) = if frame.owed() { (Some(0), frame.asks) } else { (None, 0) };
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1197,13 +1097,44 @@ mod cef_pages {
                     }
                     return super::PAINTED.ring();
                 }
+                let behind = frame.behind;
                 drop(frame);
                 if let Some(host) = &host {
                     resync(host);
                 }
-                super::PAINTED.ring();
+                if !behind {
+                    super::PAINTED.ring();
+                }
             }
         }
+    }
+
+    /// Whether this paint is the page's new size fitted inside its old one, black at the sides: not
+    /// shown, the last picture stays and Chromium is asked again. Past `SKIPS` in a row it is shown:
+    /// a page is never left on an old picture.
+    fn skip(frame: &RefCell<Frame>, browser: Option<&Browser>, info: &AcceleratedPaintInfo) -> bool {
+        let (all, page) = (&info.extra.visible_rect, &info.extra.content_rect);
+        let fitted = page.width < all.width || page.height < all.height;
+        let mut frame = frame.borrow_mut();
+        frame.skipped = if fitted { frame.skipped.saturating_add(1) } else { 0 };
+        if !fitted || frame.skipped > SKIPS {
+            return false;
+        }
+        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+        let wait = frame.chat.then(|| {
+            (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
+            hold(frame.begun, REFRESH)
+        });
+        drop(frame);
+        if let Some(wait) = wait {
+            pace_at(wait);
+        }
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            resync(&host);
+            // Its size may be as it was: a resync alone then paints nothing.
+            host.invalidate(PaintElementType::default());
+        }
+        true
     }
 
     /// Copies Chromium's frames on the GPU into buffers of our own (a pool per size: the page's, a popup's).
@@ -1301,6 +1232,8 @@ mod cef_pages {
         static QUIT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         /// Inside `do_message_loop_work`, from the timer.
         static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// ottospace's own quit, done before Chromium's shutdown (`before_shutdown`).
+        static BEFORE_SHUTDOWN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
         /// Chromium has shut down: a release of one of its objects would reach freed state.
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
@@ -1593,12 +1526,7 @@ mod cef_pages {
         let (ip, port, url) = (response("remoteIPAddress"), response("remotePort"), response("url"));
         let Ok(mut frame) = frame.try_borrow_mut() else { return };
         let guard = &mut frame.guard;
-        let users = match guard.own {
-            Some(Own::User) => true,
-            Some(Own::First) => !guard.opened,
-            None => false,
-        };
-        let Some(reach) = guard.reach.filter(|_| !users) else { return };
+        let Some(reach) = guard.reach.filter(|_| !guard.users_page()) else { return };
         let to = (ip.as_str(), port.as_u64(), url.as_str().unwrap_or_default());
         let Err(why) = ottospace_core::ax_web::came_from(to, reach) else { return };
         (guard.refused, guard.left) = (Some(why), Some(why));
@@ -1635,6 +1563,17 @@ mod cef_pages {
                 let Some(browser) = browser else { return };
                 let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
+                if matches!(method.as_str(), "Page.frameNavigated" | "Page.frameDetached") {
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    NET.with_borrow_mut(|net| {
+                        match net.get_mut(&id) {
+                            Some((net, ..)) if method == "Page.frameNavigated" => net.navigated(&params),
+                            Some((net, ..)) => net.detached(&params),
+                            None => {}
+                        }
+                    });
+                    return;
+                }
                 if method.starts_with("Network.") {
                     if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
                         return;
@@ -1899,6 +1838,145 @@ mod cef_pages {
         }
     }
 
+    fn local_target(requested: u32) -> Option<LocalTarget> {
+        let mac = PermissionRequestTypes::LOOPBACK_NETWORK.get_raw();
+        let network = PermissionRequestTypes::LOCAL_NETWORK.get_raw();
+        match requested {
+            0 => None,
+            _ if requested == mac => Some(LocalTarget::ThisMac),
+            _ if requested & !(mac | network) == 0 => Some(LocalTarget::Network),
+            _ => None,
+        }
+    }
+
+    /// Both answers a profile keeps for a site (`LocalAnswer`).
+    const LOCAL_KEPT: [ContentSettingTypes; 2] =
+        [ContentSettingTypes::LOOPBACK_NETWORK, ContentSettingTypes::LOCAL_NETWORK];
+
+    /// What `browser`'s profile keeps for `site`, by permission.
+    fn local_settings(browser: &Browser, site: &str) -> Vec<(ContentSettingTypes, ContentSettingValues)> {
+        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return Vec::new() };
+        let site = CefString::from(site);
+        LOCAL_KEPT.into_iter().map(|kind| (kind, context.content_setting(Some(&site), Some(&site), kind))).collect()
+    }
+
+    fn is_kept(value: ContentSettingValues) -> bool {
+        value == ContentSettingValues::ALLOW || value == ContentSettingValues::BLOCK
+    }
+
+    /// `site`'s answers in `browser`'s profile put as `settings` says: with none kept, it asks again.
+    fn local_put(browser: &Browser, site: &str, settings: Vec<(ContentSettingTypes, ContentSettingValues)>) {
+        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return };
+        let site = CefString::from(site);
+        for (kind, value) in settings {
+            let value = if is_kept(value) { value } else { ContentSettingValues::DEFAULT };
+            context.set_content_setting(Some(&site), Some(&site), kind, value);
+        }
+    }
+
+    /// The origin of the web page `page` shows.
+    fn page_site(page: &Page) -> Option<String> {
+        let url = page.browser.main_frame().map(|frame| CefString::from(&frame.url()).to_string())?;
+        ottospace_core::ax_web::site(&url)
+    }
+
+    /// Whether `page`'s profile keeps an answer for its site: said at the next look.
+    fn local_read(page: &Page) {
+        let kept = page_site(page)
+            .is_some_and(|site| local_settings(&page.browser, &site).into_iter().any(|(_, value)| is_kept(value)));
+        page.frame.borrow_mut().local_said.push(super::LocalSaid::Kept(kept));
+        super::PAINTED.ring();
+    }
+
+    /// As `local_read`, for every web page: an answer is its site's in each pane of its profile.
+    fn local_read_all(pages: &HashMap<PaneId, Page>) {
+        pages.values().filter(|page| page.local.is_none() && page.inspects.is_none()).for_each(local_read);
+    }
+
+    wrap_permission_handler! {
+        struct Permissions { painter: Painter, web: bool }
+
+        impl PermissionHandler {
+            // Left to CEF, a prompt is ignored and the page's request never ends. A web page's ask to load
+            // from this Mac or the local network is the user's (`local_access`); any other (notifications, the
+            // clipboard, a place) has no card yet: refused at once.
+            fn on_show_permission_prompt(
+                &self,
+                _browser: Option<&mut Browser>,
+                prompt_id: u64,
+                requesting_origin: Option<&CefString>,
+                requested_permissions: u32,
+                callback: Option<&mut PermissionPromptCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(callback) = callback else { return 0 };
+                let Some(target) = local_target(requested_permissions).filter(|_| self.web) else {
+                    callback.cont(PermissionRequestResult::DISMISS);
+                    return 1;
+                };
+                let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
+                let site = site.trim_end_matches('/').to_string();
+                let mut frame = self.painter.frame.borrow_mut();
+                let users = frame.guard.users_page();
+                frame.prompts.push((prompt_id, site.clone(), Live::new(callback.clone())));
+                frame.local_said.push(super::LocalSaid::Ask { id: prompt_id, site, target, users });
+                drop(frame);
+                super::PAINTED.ring();
+                1
+            }
+
+            fn on_dismiss_permission_prompt(
+                &self,
+                _browser: Option<&mut Browser>,
+                prompt_id: u64,
+                _result: PermissionRequestResult,
+            ) {
+                let mut frame = self.painter.frame.borrow_mut();
+                let gone: Vec<_> = frame.prompts.extract_if(.., |(id, ..)| *id == prompt_id).collect();
+                if !gone.is_empty() {
+                    frame.local_said.push(super::LocalSaid::Gone { id: prompt_id });
+                    super::PAINTED.ring();
+                }
+                // Let go once the frame is free: the last hold may answer Chromium.
+                drop(frame);
+                drop(gone);
+            }
+        }
+    }
+
+    // A page off show opens no file picker over what the user is doing: none is chosen. (Its
+    // `alert` and `confirm` Chromium cancels itself: off-screen, they have no window.)
+    wrap_dialog_handler! {
+        struct Files { painter: Painter }
+
+        impl DialogHandler {
+            fn on_file_dialog(
+                &self,
+                _browser: Option<&mut Browser>,
+                _mode: FileDialogMode,
+                _title: Option<&CefString>,
+                _default_file_path: Option<&CefString>,
+                _accept_filters: Option<&mut CefStringList>,
+                _accept_extensions: Option<&mut CefStringList>,
+                _accept_descriptions: Option<&mut CefStringList>,
+                callback: Option<&mut FileDialogCallback>,
+            ) -> ::std::os::raw::c_int {
+                let refused = self.painter.frame.borrow().off_show;
+                // A test run shows none: counted, as if chosen from and cancelled.
+                let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+                if test && !refused {
+                    super::FILE_PICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                match callback.filter(|_| refused || test) {
+                    Some(callback) => {
+                        callback.cancel();
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -1906,10 +1984,16 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
+            dialog_handler: DialogHandler,
             request_handler: Option<RequestHandler>,
+            permission_handler: PermissionHandler,
         }
 
         impl Client {
+            fn dialog_handler(&self) -> Option<DialogHandler> {
+                Some(self.dialog_handler.clone())
+            }
+
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -1933,6 +2017,10 @@ mod cef_pages {
             fn request_handler(&self) -> Option<RequestHandler> {
                 self.request_handler.clone()
             }
+
+            fn permission_handler(&self) -> Option<PermissionHandler> {
+                Some(self.permission_handler.clone())
+            }
         }
     }
 
@@ -1941,7 +2029,7 @@ mod cef_pages {
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
         /// its profile then in the folder it names (`OTTOSPACE_HOME`). `persist`: every profile keeps
-        /// its session cookies over a quit (`cookie_import`: an imported sign-in's are often session ones).
+        /// its session cookies over a quit (`web_session_cookies`: an imported sign-in's are often session ones).
         pub(crate) fn start(&mut self, persist: bool) {
             if let Pages::Idle = self {
                 PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
@@ -1951,18 +2039,24 @@ mod cef_pages {
 
         fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
-                return Pages::Off("A test run starts no browser");
+                return Pages::Off(TEST_RUN);
+            }
+            // A test's stand-in for a start that failed.
+            if std::env::var_os("OTTOSPACE_E2E").is_some()
+                && std::env::var_os("OTTOSPACE_E2E_WEB").is_some_and(|web| web == "fails")
+            {
+                return Pages::Off("Chromium's start failed");
             }
             let Ok(exe) = std::env::current_exe() else { return Pages::Off("No path to this app") };
             // `LibraryLoader::new` panics on a framework that is not there: looked for first.
             let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
             if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off(NO_FRAMEWORK);
             }
             // Kept loaded for the app's life.
             let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
             if !loader.load() {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off("Chromium's framework did not load");
             }
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
@@ -1981,12 +2075,10 @@ mod cef_pages {
                 external_message_pump: 1,
                 ..Default::default()
             };
-            // The default profile's folder named, as CEF asks for its session cookies to persist:
-            // where it already is (`<home>/web/Default`).
-            if persist {
-                settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
-                settings.persist_session_cookies = 1;
-            }
+            // The default profile's folder named (`<home>/web/Default`), so its cookies stay on disk;
+            // session ones too only with `web_session_cookies`.
+            settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
+            settings.persist_session_cookies = persist.into();
             let args = Args::new();
             let started = initialize(
                 Some(args.as_main_args()),
@@ -1995,7 +2087,7 @@ mod cef_pages {
                 std::ptr::null_mut(),
             );
             if started != 1 {
-                return Pages::Off("Chromium did not start");
+                return Pages::Off("Chromium's start failed");
             }
             pump();
             // A quit waits for Chromium to shut down, outside GPUI's quit (`quitting`).
@@ -2007,15 +2099,24 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
+        /// Why Chromium does not run, and whether starting the app again may help. None while it runs,
+        /// and in a test run that starts none, whose conversations are still drawn natively.
+        pub(crate) fn off(&self) -> Option<(&'static str, bool)> {
+            match self {
+                Pages::Off(why) if *why != TEST_RUN => Some((why, *why != NO_FRAMEWORK)),
+                _ => None,
+            }
+        }
+
         /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
-        /// it, on show, focused); the page of
-        /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
+        /// it, on show and live (`Model::web_paints`), focused); the page of
+        /// a pane gone is closed, and one not live is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, super::Seen, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -2046,14 +2147,14 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, unseen, shown, _) in &panes {
+            for (pane, url, profile, unseen, seen, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site. A task's agent's
                 // `web_open` loads at once: it asked for that page.
                 if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && (*shown || *unseen)
+                    && (seen.drawn || *unseen)
                     && let Some(page) = open(url, *profile, false)
                 {
                     // The user's first address (`load`): its navigation theirs; a task's or a restored one's not.
@@ -2137,17 +2238,14 @@ mod cef_pages {
                 text.replace_range(at, &id.to_string());
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
-            let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
-            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, *shown, *focused)));
-            for (pane, shown, focused) in
-                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
+            let both = |shown: bool| super::Seen { shown, drawn: shown, live: shown };
+            let states = panes.iter().map(|(pane, .., seen, focused)| (*pane, *seen, *focused));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, both(*shown), *focused)));
+            for (pane, seen, focused) in
+                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, both(*shown), *focused)))
             {
-                if let Some(page) = pages.get_mut(&pane)
-                    && page.hidden == shown
-                    && let Some(host) = page.browser.host()
-                {
-                    page.hidden = !shown;
-                    host.was_hidden(page.hidden.into());
+                if let Some(page) = pages.get_mut(&pane) {
+                    paints(page, seen);
                 }
                 if let Some(page) = pages.get_mut(&pane)
                     && page.focused != focused
@@ -2156,6 +2254,15 @@ mod cef_pages {
                     page.focused = focused;
                     host.set_focus(focused.into());
                 }
+            }
+        }
+
+        /// Pane `pane`'s page live or hidden now (`Effect::WebPaints`), not at the next `sync`.
+        pub(crate) fn paints(&mut self, pane: PaneId, seen: super::Seen) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get_mut(&pane)
+            {
+                paints(page, seen);
             }
         }
 
@@ -2208,6 +2315,7 @@ mod cef_pages {
                         main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
                     }
                     if shown {
+                        page.frame.borrow_mut().asks = 0;
                         begin(page);
                     }
                 }
@@ -2351,6 +2459,21 @@ mod cef_pages {
         }
     }
 
+    /// `page` live (it paints and takes input) or hidden from Chromium; live and not drawn,
+    /// its paints draw no frame of the window.
+    fn paints(page: &mut Page, seen: super::Seen) {
+        let super::Seen { shown, drawn, live } = seen;
+        let mut frame = page.frame.borrow_mut();
+        (frame.behind, frame.off_show) = (live && !drawn, !shown);
+        drop(frame);
+        if page.hidden == live
+            && let Some(host) = page.browser.host()
+        {
+            page.hidden = !live;
+            host.was_hidden(page.hidden.into());
+        }
+    }
+
     /// A refresh, in seconds: the page's frame rate (`windowless_frame_rate`).
     const REFRESH: f64 = 1. / 60.;
     /// Begin frames sent after a change, one a refresh: its frame can reach the display after it
@@ -2359,6 +2482,9 @@ mod cef_pages {
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+    /// The most times a page on show with no picture of its size is asked for one again, `WAIT`
+    /// apart (10 s): a renderer slower than one `WAIT` (a loaded Mac) left it undrawn for good.
+    const ASKS: u8 = 20;
     /// The least time between a change's begin frame and the last, in seconds: a burst is one.
     const GAP: f64 = 0.004;
 
@@ -2374,7 +2500,8 @@ mod cef_pages {
     fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
-        f.waiting = Some(0);
+        // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
+        f.waiting = f.waiting.filter(|sent| f.owed() && *sent < WAIT).or(Some(0));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2419,6 +2546,14 @@ mod cef_pages {
     fn pace(page: &Page) -> Option<f64> {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
+        let owed = frame.owed() && !page.hidden && frame.stopped.is_none();
+        if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
+            (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
+            drop(frame);
+            resync(&host);
+            host.invalidate(PaintElementType::default());
+            frame = page.frame.borrow_mut();
+        }
         let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
@@ -2764,10 +2899,9 @@ mod cef_pages {
             }
         }
 
-        /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
-        pub(crate) fn hidden(&self, pane: PaneId) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            pages.get(&pane).is_some_and(|page| page.hidden)
+        /// Whether pane `pane`'s page is open.
+        pub(crate) fn is_open(&self, pane: PaneId) -> bool {
+            matches!(self, Pages::Running(pages) if pages.contains_key(&pane))
         }
 
         /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
@@ -2791,28 +2925,41 @@ mod cef_pages {
         /// requests kept while `record` (`Model::web_records`); else off and forgotten. Closing the
         /// user's DevTools turns it off (`LEFT_ON`: they share its one session), so it is turned on
         /// again; never off while they are open.
-        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool, bool)>) {
+        pub(crate) fn records(&mut self, panes: Vec<super::Recorded>) {
             let Pages::Running(pages) = self else { return };
             let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
             NET.with_borrow_mut(|net| net.retain(|id, _| live.contains(id)));
-            for (pane, on, record) in panes {
+            for super::Recorded { pane, on, record, bodies } in panes {
                 let Pages::Running(pages) = &*self else { return };
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
                 let inspected = self.inspected(pane);
+                // `Page` on while bodies are kept: it says when the page goes to another document
+                // (`Net::navigated`). Asked first, before any body is heard.
+                // On again as the user's DevTools close (one session: they may have turned it off); left on
+                // under them, it only sends events.
+                let developed = NET.with_borrow(|net| {
+                    net.get(&id).is_some_and(|(net, open, _)| net.developed() && (inspected || !open))
+                });
+                match (developed, on && bodies.is_some()) {
+                    (false, true) => drop(self.devtools(pane, "Page.enable", serde_json::json!({}))),
+                    (true, false) if !inspected => drop(self.devtools(pane, "Page.disable", serde_json::json!({}))),
+                    _ => {}
+                }
                 let was = NET.with_borrow_mut(|net| {
                     let (net, open, kept) = net.get_mut(&id)?;
                     if !record {
                         *net = ottospace_core::ax_web::Net::default();
                     }
+                    net.develop(bodies);
                     *kept = record;
                     Some(std::mem::replace(open, inspected))
                 });
                 let method = match (on, was) {
                     (true, None) => {
-                        NET.with_borrow_mut(|net| {
-                            net.insert(id, (ottospace_core::ax_web::Net::default(), inspected, record))
-                        });
+                        let mut fresh = ottospace_core::ax_web::Net::default();
+                        fresh.develop(bodies);
+                        NET.with_borrow_mut(|net| net.insert(id, (fresh, inspected, record)));
                         Some("Network.enable")
                     }
                     (true, Some(true)) if !inspected => Some("Network.enable"),
@@ -2823,7 +2970,9 @@ mod cef_pages {
                     _ => None,
                 };
                 if let Some(method) = method {
-                    drop(self.devtools(pane, method, serde_json::json!({})));
+                    // `Network.enable`'s: a request's event carries its body (off: ignored).
+                    let params = serde_json::json!({ "maxPostDataSize": ottospace_core::ax_web::NET_BODY_SENT });
+                    drop(self.devtools(pane, method, params));
                 }
             }
         }
@@ -2860,14 +3009,62 @@ mod cef_pages {
             HEARD.with_borrow_mut(|heard| heard.remove(&browser)).map(|(_, events)| events).unwrap_or_default()
         }
 
+        /// What each web page said of loading from this Mac or the local network since the last look.
+        pub(crate) fn take_local(&self) -> Vec<(PaneId, super::LocalSaid)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            let said = |(pane, page): (&PaneId, &Page)| {
+                let said = std::mem::take(&mut page.frame.borrow_mut().local_said);
+                said.into_iter().map(|said| (*pane, said)).collect::<Vec<_>>()
+            };
+            pages.iter().flat_map(said).collect()
+        }
+
+        /// The user's answer to prompt `id`, or none in time. Chromium keeps Allow and Block for the site in
+        /// its profile. Put off, what it kept before stays: Chromium's own dismissal would, after three,
+        /// stop asking for a week.
+        pub(crate) fn local_answer(&self, pane: PaneId, id: u64, answer: LocalAnswer) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            let mut frame = page.frame.borrow_mut();
+            let Some(at) = frame.prompts.iter().position(|(of, ..)| *of == id) else { return };
+            let (_, site, callback) = frame.prompts.remove(at);
+            // Chromium calls back into the frame as it is answered.
+            drop(frame);
+            let kept = local_settings(&page.browser, &site);
+            callback.cont(match answer {
+                LocalAnswer::Allow => PermissionRequestResult::ACCEPT,
+                LocalAnswer::Block | LocalAnswer::NotNow => PermissionRequestResult::DENY,
+            });
+            if answer == LocalAnswer::NotNow {
+                local_put(&page.browser, &site, kept);
+            }
+            local_read_all(pages);
+        }
+
+        /// The page's site asks again (its ⋯).
+        pub(crate) fn local_forget(&self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            if let Some(site) = page_site(page) {
+                let none = LOCAL_KEPT.map(|kind| (kind, ContentSettingValues::DEFAULT));
+                local_put(&page.browser, &site, none.to_vec());
+            }
+            local_read_all(pages);
+        }
+
         /// Where each page went since the last look.
         pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            pages
+            let went: Vec<(PaneId, String)> = pages
                 .iter()
                 .filter(|(_, page)| page.inspects.is_none())
                 .filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?)))
-                .collect()
+                .collect();
+            // Another site may have an answer kept.
+            for page in went.iter().filter_map(|(pane, _)| pages.get(pane)).filter(|page| page.local.is_none()) {
+                local_read(page);
+            }
+            went
         }
 
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
@@ -3004,7 +3201,10 @@ mod cef_pages {
     /// `page` following its place's size; its newest frame `painted`, or none.
     fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let surface_now = {
+            let frame = page.frame.borrow();
+            frame.surface.clone().filter(|_| painted).map(|buffer| (buffer, frame.painted_scale))
+        };
         let popup =
             page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
@@ -3033,6 +3233,9 @@ mod cef_pages {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);
                             (frame.size, frame.scale, frame.laid) = (size, scale, true);
+                            if changed {
+                                frame.asks = 0;
+                            }
                             changed
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
@@ -3048,8 +3251,12 @@ mod cef_pages {
                 )
                 .size_full(),
             )
-            .when_some(surface_now, |d, buffer| {
-                d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
+            .when_some(surface_now, |d, (buffer, scale)| {
+                d.child(
+                    canvas(|_, _, _| {}, move |place, _, window, _| paint(place, buffer, scale, window))
+                        .absolute()
+                        .inset_0(),
+                )
             })
             // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
             // through the page's: Chromium knows where it is.
@@ -3066,6 +3273,43 @@ mod cef_pages {
                 )
             })
             .into_any_element()
+    }
+
+    /// A page's picture in its place, never stretched (`picture_size`): one of an older size on the
+    /// page's own ground until Chromium paints the new one.
+    fn paint(place: gpui::Bounds<Pixels>, buffer: CVPixelBuffer, scale: f32, window: &mut gpui::Window) {
+        let points = (f32::from(place.size.width), f32::from(place.size.height));
+        let picture = (buffer.get_width(), buffer.get_height());
+        let (w, h) = ottospace_core::model::web::picture_size(points, picture, scale);
+        if (w < points.0 || h < points.1)
+            && let Some(ground) = ground(&buffer)
+        {
+            // Beside it and below it alone: a see-through page keeps what is under it.
+            let below = gpui::size(px(w.min(points.0)), px((points.1 - h).max(0.)));
+            let beside = gpui::size(px((points.0 - w).max(0.)), place.size.height);
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(0.), px(h)), below), ground));
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(w), px(0.)), beside), ground));
+        }
+        window.paint_surface(gpui::Bounds::new(place.origin, gpui::size(px(w), px(h))), buffer);
+    }
+
+    /// The page's ground: its picture's bottom left pixel, clear of its scrollbar.
+    fn ground(buffer: &CVPixelBuffer) -> Option<gpui::Rgba> {
+        use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly as READ;
+        let last = buffer.get_height().checked_sub(1)?;
+        if buffer.lock_base_address(READ) != 0 {
+            return None;
+        }
+        // SAFETY: locked; the first pixel (BGRA) of the last row.
+        let pixel = unsafe {
+            let base = buffer.get_base_address().cast::<u8>();
+            (!base.is_null()).then(|| base.add(last * buffer.get_bytes_per_row()).cast::<[u8; 4]>().read_unaligned())
+        };
+        buffer.unlock_base_address(READ);
+        let [b, g, r, a] = pixel?.map(|v| f32::from(v) / 255.);
+        // Its colours are multiplied by its alpha.
+        let whole = |v: f32| if a > 0. { v / a } else { 0. };
+        Some(gpui::Rgba { r: whole(r), g: whole(g), b: whole(b), a })
     }
 
     /// The main run loop's timer that does Chromium's work, made once Chromium started.
@@ -3103,6 +3347,10 @@ mod cef_pages {
                         do_message_loop_work();
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }
+                    // It waits up to 10 s for its network process, then may end the app: ottospace's own quit first.
+                    if let Some(work) = BEFORE_SHUTDOWN.take() {
+                        work();
+                    }
                     shutdown();
                 }
                 // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
@@ -3117,6 +3365,11 @@ mod cef_pages {
         TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
         // Never released: another thread may still move it as it is invalidated (`schedule`).
         std::mem::forget(timer);
+    }
+
+    /// `work` runs once every page closed, outside GPUI's updates, before Chromium shuts down.
+    pub(crate) fn before_shutdown(work: impl FnOnce() + 'static) {
+        BEFORE_SHUTDOWN.set(Some(Box::new(work)));
     }
 
     /// Asked as the app quits (`ottospace_mac::quit::hold`): every browser closes, and the quit
@@ -3524,19 +3777,26 @@ mod cef_pages {
             popup: None,
             drag: None,
             went: None,
+            prompts: Vec::new(),
+            local_said: Vec::new(),
             posted: Vec::new(),
             painted: None,
             scale: SCALE.get(),
             surface: None,
+            painted_scale: 0.,
+            skipped: 0,
             seq: 0,
             copied: false,
             web_since: None,
+            behind: false,
+            off_show: false,
             chat,
             train: 0,
             moving: false,
             begun: None,
             sent: None,
             waiting: None,
+            asks: 0,
             laid: false,
             stopped: None,
             guard: Guard {
@@ -3565,10 +3825,12 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
+            Files::new(painter.clone()),
             Some(match local.clone() {
-                Some((url, images)) => Local::new(url, !chat, images, painter),
-                None => Certs::new(painter),
+                Some((url, images)) => Local::new(url, !chat, images, painter.clone()),
+                None => Certs::new(painter.clone()),
             }),
+            Permissions::new(painter, local.is_none() && !tools),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.

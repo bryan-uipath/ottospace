@@ -9,7 +9,7 @@ What differs between apps lives in an **app profile**: data, as a runner is its 
 
 **Supersedes**, once slice 1 lands: the "no accessibility mode" lines in
 [capture.md](capture.md), [sneak-apps.md](sneak-apps.md) ("What is not allowed", Open questions),
-[agent-mode.md](agent-mode.md) (Limits) and [sdk.md](sdk.md); capture.md's "runs no OCR" from
+[agent-mode.md](agent-mode.md) (Limits); capture.md's "runs no OCR" from
 slice 4, for picks only. Until then those docs describe the build. [backlog.md](backlog.md)'s
 idea of setting the mode while an app is hosted is replaced by §3.
 

@@ -1,0 +1,40 @@
+# An agent's message to another task's agent (`session_send` flag): ⌘J goes from another task to its
+# row, at the foot of its sender's conversation; Send makes it the other agent's next turn, fenced.
+# Its pass: the stand-in `claude`'s, started last (`FAKE_SAY_PASS`).
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there. The guard is in src/auth/refresh.ts, line 48.","why":"Your retry policy is about to retry 401; that causes this loop."}
+{"settle":500}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"settle":500}
+{"shot":"elsewhere"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":800}
+{"shot":"landed"}
+{"click":"chat-draft:1:1:send"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"until":"drawer.native.chats.2.replies","len":3}
+{"settle":800}
+{"shot":"delivered"}
+# Longer than the row: it fades and says how much there is.
+{"cmd": "session_send", "pass": "{PASS}", "to": {"task": 2}, "text": "Findings, line by line:\n1. src/auth/step1.ts: the made-up check number 1 is missing.\n2. src/auth/step2.ts: the made-up check number 2 is missing.\n3. src/auth/step3.ts: the made-up check number 3 is missing.\n4. src/auth/step4.ts: the made-up check number 4 is missing.\n5. src/auth/step5.ts: the made-up check number 5 is missing.\n6. src/auth/step6.ts: the made-up check number 6 is missing.\n7. src/auth/step7.ts: the made-up check number 7 is missing.\n8. src/auth/step8.ts: the made-up check number 8 is missing.\n9. src/auth/step9.ts: the made-up check number 9 is missing.\n10. src/auth/step10.ts: the made-up check number 10 is missing.\n11. src/auth/step11.ts: the made-up check number 11 is missing.\n12. src/auth/step12.ts: the made-up check number 12 is missing.\n13. src/auth/step13.ts: the made-up check number 13 is missing.\n14. src/auth/step14.ts: the made-up check number 14 is missing.\n15. src/auth/step15.ts: the made-up check number 15 is missing.\n16. src/auth/step16.ts: the made-up check number 16 is missing.\n17. src/auth/step17.ts: the made-up check number 17 is missing.\n18. src/auth/step18.ts: the made-up check number 18 is missing.\n19. src/auth/step19.ts: the made-up check number 19 is missing.\n20. src/auth/step20.ts: the made-up check number 20 is missing.\n21. src/auth/step21.ts: the made-up check number 21 is missing.\n22. src/auth/step22.ts: the made-up check number 22 is missing.\n23. src/auth/step23.ts: the made-up check number 23 is missing.\n24. src/auth/step24.ts: the made-up check number 24 is missing.\n25. src/auth/step25.ts: the made-up check number 25 is missing.\n26. src/auth/step26.ts: the made-up check number 26 is missing.\n27. src/auth/step27.ts: the made-up check number 27 is missing.\n28. src/auth/step28.ts: the made-up check number 28 is missing.\n29. src/auth/step29.ts: the made-up check number 29 is missing.\n30. src/auth/step30.ts: the made-up check number 30 is missing.", "why": "Each of these is on your path."}
+{"cmd": "key", "keys": "cmd-j", "as": "user"}
+{"settle": 500}
+{"shot": "long"}

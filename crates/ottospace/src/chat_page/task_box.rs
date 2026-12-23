@@ -126,7 +126,7 @@ impl Workspace {
         let picks = choices.map_or_else(Vec::new, |c| {
             let project = m.compose_offers_project().then(|| c.project.unwrap_or_else(|| "no project".into()));
             let place = Some(c.place.unwrap_or_else(|| "no repository".into()));
-            [('>', place), ('@', Some(c.agent)), ('~', c.when), ('#', project)]
+            [('>', place), ('%', c.machine), ('@', Some(c.agent)), ('!', c.effort), ('~', c.when), ('#', project)]
                 .into_iter()
                 .filter_map(|(mark, label)| Some(BoxPick { mark, label: label? }))
                 .collect()
@@ -143,7 +143,7 @@ impl Workspace {
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
                 lines: lines.into_iter().collect(),
                 picks,
-                worktree: m.compose_worktree().map(|choice| choice.new),
+                place: m.compose_where(),
                 chips: folder.into_iter().collect(),
                 tools: tools(),
                 note: m.compose_note().map(str::to_string),

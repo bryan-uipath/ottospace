@@ -287,8 +287,8 @@ pub enum Request {
         state: State,
         #[serde(default)]
         tab: Option<u32>,
-        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`),
-        /// else the request is refused. `paths`: what it is about, kept as given, not checked.
+        /// Who works it and the skills it loads: names `task_new` would know (`@agent`, `$skill`;
+        /// `codex@high` its effort too), else the request is refused. `paths`: what it is about, kept as given, not checked.
         #[serde(default)]
         agent: Option<String>,
         #[serde(default)]
@@ -328,6 +328,25 @@ pub enum Request {
         #[serde(default)]
         files: Vec<String>,
     },
+    /// Saves a note to the memory of the agent of the live task named by the caller's pass
+    /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
+    /// task's repository's section. A `key` replaces that note; a key with no `note` forgets it.
+    /// The reply is `{"ok":true,"memory":{"agent":"bob","section":"General"}}`; never in the state.
+    AgentMemory {
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        scope: Option<String>,
+    },
+    /// An answer in the thread of a comment the user sent the live task named by the caller's pass:
+    /// `comment` its number in the message (`[comment 12]`). The reply is `{"ok":true}`; its words
+    /// are never in the state. Only the user closes a comment.
+    CommentReply {
+        comment: u32,
+        text: String,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
@@ -346,6 +365,19 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of the
+    /// same repository (`session_send` flag): a row in its conversation, sent only by the user's Send; to one
+    /// ottospace does not run, only copied by the user. `text`: up to 4000
+    /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
+    /// "draft":3}`, not the state. Refused: its own task, another repository's, a fourth waiting.
+    SessionSend {
+        to: SendTo,
+        text: String,
+        why: String,
+    },
+    /// The caller's own drafts (its pass), oldest first, never their words: `{"ok":true,"drafts":
+    /// [{"draft":3,"to":{"task":7},"status":"delivered","at":..}]}`, not the state. Read-only.
+    SessionDrafts,
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
@@ -374,16 +406,24 @@ pub enum Request {
     TaskUndo,
     /// The inbox, in order: `{"ok":true,"inbox":[{"group":"needs_you","id":1,..}]}`, not the state.
     TaskList,
+    /// The machines a task may run on (`workers` flag), this Mac first:
+    /// `{"ok":true,"machines":[{"id":null,"name":"this Mac","here":true,"os":"macOS","state":"online",..}]}`
+    /// (`workers::Listed`), not the state. Read-only; never an address, a key or a policy.
+    Machines,
     /// Files a task from one line, as the new-task box does: `#project`, `>repo` (a listed
     /// repository), `@agent`, `/path`, `$skill`, `p1`..`p9`; the rest is the title. The reply is
     /// `{"ok":true,"task":{..}}`. `open`: also show the task's tabs ("add and start"). `body`:
-    /// lines its agent is asked after the title, as typed under it; no tags read.
+    /// lines its agent is asked after the title, as typed under it; no tags read. `machine`: a paired
+    /// worker's name (`workers` flag), online and sharing its repository: suggested, a chip the user
+    /// picks before ↵, never where it runs by itself; else refused, saying why.
     TaskNew {
         line: String,
         #[serde(default)]
         open: bool,
         #[serde(default)]
         body: Option<String>,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
     /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line
@@ -524,7 +564,7 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
-    /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
+    /// For tests (`OTTOSPACE_E2E`): Ask as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
     /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn;
     /// `slip`, the web build's page drawing it: the step painted, its lines and controls).
@@ -544,6 +584,17 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the side rail's pointer (`at`, global, at `now` ms), or its drop at
+    /// a point (`drop`), over `displays_set`'s made-up displays. Refused outside a test run: only
+    /// the user's own hand calls or moves the rail.
+    SideRail {
+        #[serde(default)]
+        at: Option<[f64; 2]>,
+        #[serde(default)]
+        now: u64,
+        #[serde(default)]
+        drop: Option<[f64; 2]>,
+    },
     /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
     /// in front. Refused outside a test run: only the user brings ottospace back.
     Unhide,
@@ -702,11 +753,26 @@ pub enum Request {
         node: u64,
     },
     /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
+    /// `replace`: in place of what it holds (empty: cleared).
     WebType {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
         text: String,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// On a web pane (`web_devtools` flag), each step at its single request's grant: `steps`
+    /// (`web_steps::Step`, 1 to 20) in order, each once its target is there, enabled and not
+    /// covered, until one fails or `timeout_ms` is up (default 30000, at most 60000). The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","steps":[{"do":
+    /// "click","ref":12,"role":"button","title":"Run","ms":40}]}}`, one of `steps` for each done; one that failed adds
+    /// `"failed":{"step":3,"do":"wait","why":".."}`, and `matches` and the page's `tree` to `captured`.
+    WebSteps {
+        pane: PaneId,
+        steps: Vec<ottospace_core::web_steps::Step>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
     },
     /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
     /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
@@ -732,9 +798,11 @@ pub enum Request {
     },
     /// At See and act, on a web pane (`web_devtools` flag): the requests its page made while a task
     /// held it, the last `limit` (default 50, at most 200) whose address has `pattern` (any case),
-    /// oldest first. Never a header or a body; an address without its query. The reply is
+    /// oldest first. Never a header; an address without its query; what it sent (`body`, at
+    /// most 8 KB; `body_cut`: more) only from a document under Develop. The reply is
     /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","total":3,
-    /// "requests":[{"url","method","type","status","failed","bytes","ms"}]}}`, not the state.
+    /// "requests":[{"url","method","type","status","failed","bytes","ms",
+    /// "body","body_cut"}]}}`, not the state.
     WebNetwork {
         pane: PaneId,
         #[serde(default)]
@@ -925,8 +993,8 @@ pub enum Request {
         by: Option<By>,
     },
     /// For tests (`test_refusal`): modifier changes, as the listener for ⌘⌘ would see them in
-    /// another app (`double_cmd::Flags`); a double tap returns as the return key does
-    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘ returns.
+    /// another app (`double_cmd::Flags`); a double tap says anything (Ask, `SayToggle`)
+    /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘⌘ opens Ask.
     ModifierFlags {
         changes: Vec<ottospace_core::double_cmd::Flags>,
     },
@@ -989,11 +1057,11 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
-    /// Proposes one setting (`decision_sources`): `{"cmd":"settings_propose","key":"opacity",
-    /// "value":0.8,"why":".."}`. It writes nothing: a card in Decisions waits for the user's ↵. The
+    /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
+    /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
-    /// Refused: a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
-    /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
+    /// Refused: no live task pass (nowhere to ask), a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
+    /// the file would not take, six an hour.
     SettingsPropose {
         key: String,
         value: serde_json::Value,
@@ -1007,60 +1075,9 @@ pub enum Request {
     Note {
         task: TaskId,
     },
-    /// Files a decision (`decision_sources`): `{"cmd":"decision_file","source":"slack",
-    /// "key":"slack:C0MADEUP:1763500000.000100","question":"Reply today, or hand it over?",..}`. The
-    /// same `source` and `key` again is the next revision of its decision, not another. The reply
-    /// is `{"ok":true,"id":..,"revision":..,"status":"open","triage":"pending"}`. Every word in it
-    /// is kept as untrusted text; nothing it says is done but by the user's key.
-    DecisionFile {
-        source: ottospace_core::filed::Source,
-        key: String,
-        #[serde(default)]
-        summary: String,
-        question: String,
-        #[serde(default)]
-        options: Vec<ottospace_core::filed::Choice>,
-        #[serde(default)]
-        recommend: Option<usize>,
-        #[serde(default)]
-        why: String,
-        #[serde(default)]
-        evidence: Vec<ottospace_core::filed::Evidence>,
-        #[serde(default)]
-        suggest: ottospace_core::filed::Suggest,
-        #[serde(default)]
-        claims: ottospace_core::filed::Claims,
-        #[serde(default)]
-        expires: Option<u64>,
-        #[serde(default)]
-        task: Option<TaskId>,
-    },
-    /// This week's focus (`decision_sources`), read-only: `{"ok":true,"week":"2026-W48","focus":
+    /// This week's focus, read-only: `{"ok":true,"week":"2026-W48","focus":
     /// {"untrusted":true,"warning":"..","areas":[{"name","projects","repos"}],"set_by":"user"}}`.
     WeekFocus,
-    /// Proposes this week's focus (`decision_sources`): `{"cmd":"focus_set","week":"2026-W48",
-    /// "areas":[{"name":"Login rewrite","projects":["atlas"]}],"provenance":{"path":"..","lines":[5,9],
-    /// "quote":".."}}`. It sets nothing: a card in Decisions waits for the user's ↵. The reply is
-    /// `{"ok":true,"status":"pending","revision":..}` (or `same`: it is set; `declined`: the user
-    /// declined it this week).
-    FocusSet {
-        /// Default: this week. Another week is refused.
-        #[serde(default)]
-        week: Option<String>,
-        areas: Vec<ottospace_core::focus::Area>,
-        #[serde(default)]
-        provenance: Option<ottospace_core::focus::Provenance>,
-    },
-    /// The decision of `source` and `key` is moot: it closes as withdrawn.
-    DecisionWithdraw {
-        source: ottospace_core::filed::Source,
-        key: String,
-    },
-    /// A filed decision, its words labelled untrusted: `{"ok":true,"decision":{"untrusted":true,
-    /// "warning":"..","id":..,"status":"open",..}}`, not the state. Read-only.
-    Decision {
-        id: u64,
-    },
     /// The marks, in the user's order: `{"ok":true,"marks":[{"name":"notes","key":"n",
     /// "kind":"terminal","open":true,"available":true,..}]}`, not the state.
     Marks,
@@ -1107,6 +1124,29 @@ pub enum Request {
     /// the state. Names, counts, times and ids only. Read-only.
     Trace,
     Quit,
+}
+
+/// Whom `session_send` writes to: a task, or a session as `session_search` names it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum SendTo {
+    Task(ToTask),
+    Session(ToSession),
+}
+
+/// `{"task":7}`
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToTask {
+    pub task: TaskId,
+}
+
+/// `{"runner":"claude","session":"<id>"}`
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToSession {
+    pub runner: String,
+    pub session: String,
 }
 
 fn opaque() -> f32 {
@@ -1229,7 +1269,7 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would make up displays that are not there.
+/// `displays_set`: it would make up displays that are not there. `side_rail`: it would move ottospace's window.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -1313,7 +1353,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
         Request::ModifierFlags { .. } => {
-            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ returns")
+            Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ opens Ask")
         }
         Request::OptionKey { .. } => Some("option_key is for tests (OTTOSPACE_E2E): only the user dictates"),
         Request::InputMethod { .. } => {
@@ -1323,6 +1363,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
         Request::UiGallery { .. } => Some("ui_gallery is for tests (OTTOSPACE_E2E): it covers the user's workspace"),
+        Request::SideRail { .. } => {
+            Some("side_rail is for tests (OTTOSPACE_E2E): only the user's own hand calls or moves the rail")
+        }
         Request::DisplaysSet { .. } => {
             Some("displays_set is for tests (OTTOSPACE_E2E): ottospace reads the displays itself")
         }
@@ -1349,7 +1392,7 @@ pub struct Call {
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
-/// and the SDK attach it). A `pass` that is not 32 hex digits is an error, its text not repeated.
+/// attaches it). A `pass` that is not 32 hex digits is an error, its text not repeated.
 fn parse(line: &str) -> Result<(Request, Option<Pass>), String> {
     let fields = match serde_json::from_str::<serde_json::Value>(line).map_err(|err| err.to_string())? {
         serde_json::Value::Object(_) => Some(serde_json::from_str::<Fields>(line).map_err(|err| err.to_string())?.0),

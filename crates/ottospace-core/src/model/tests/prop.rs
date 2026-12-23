@@ -17,6 +17,7 @@ use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::history::{ModelTokens, Tokens};
+use crate::hosts::HostId;
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -25,6 +26,7 @@ use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
+use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
@@ -76,7 +78,7 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
-/// The editor's caret and editing keys in a viewer (`editor`).
+/// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
     "left",
     "up",
@@ -97,8 +99,75 @@ const CARET_KEYS: &[&str] = &[
     "cmd-shift-z",
     "cmd-s",
 ];
-/// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
-const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
+/// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
+const VIM_KEYS: &[&str] = &[
+    "d",
+    "c",
+    "y",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "S",
+    "Y",
+    "p",
+    "P",
+    "u",
+    "ctrl-r",
+    ".",
+    "r",
+    "~",
+    "J",
+    ">",
+    "<",
+    "f",
+    "F",
+    "t",
+    "T",
+    ";",
+    ",",
+    "W",
+    "B",
+    "E",
+    "{",
+    "}",
+    "i",
+    "a",
+    "(",
+    "{",
+    "\"",
+    "A",
+    "o",
+    "O",
+    "escape",
+    "v",
+    "V",
+    "h",
+    "l",
+    "j",
+    "k",
+    "w",
+    "b",
+    "e",
+    "0",
+    "^",
+    "$",
+    "g",
+    "G",
+    "3",
+    "/",
+    "?",
+    "n",
+    "N",
+    "x",
+    "enter",
+    "backspace",
+    "ctrl-w",
+];
+/// A viewer's text: empty, lines with a missing last break, `\r\n`, clusters.
+const VIEWER_TEXTS: &[&str] =
+    &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny", "{é} (\"\u{301}x\") \"\"\n  }"];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",
@@ -393,8 +462,11 @@ impl Gen<'_> {
                 self.rng.one_in(2).then(|| self.pane()),
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
-            9 => MenuOf::Model(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
+            9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
             6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
@@ -403,8 +475,10 @@ impl Gen<'_> {
                 self.m.space().clone()
             }),
             6 if self.rng.coin() => MenuOf::Back,
+            2 if self.rng.coin() => ListRow::RoutineRun(self.task()).into(),
             2 => MenuOf::RailTools,
             4 => ListRow::Repo(self.checkout()).into(),
+            5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 => MenuOf::Pane(self.pane()),
             3 => {
@@ -437,7 +511,7 @@ impl Gen<'_> {
     }
 
     fn task(&mut self) -> TaskId {
-        let real: Vec<TaskId> = self.m.tasks.list.iter().map(|t| t.id).collect();
+        let real: Vec<TaskId> = self.m.tasks.all().map(|t| t.id).collect();
         self.one_of(&real, Self::stray)
     }
 
@@ -490,6 +564,8 @@ impl Gen<'_> {
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: self.rng.coin().then(|| "high".into()),
+            told: self.rng.coin().then(|| "Be brief.".into()),
             stage,
             stopped: self.rng.coin(),
         }
@@ -506,11 +582,15 @@ impl Gen<'_> {
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit }
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits: self.rng.coin() }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
-            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let ram = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let cores = vec![cpu; self.rng.pick(&[0, 1, 300])];
+            let jobs = self.rng.pick(&[0, 1, u32::MAX]);
+            WorkerSays::Vitals(Vitals { cpu, cores, memory, ram, disk, on_battery, jobs, at })
         }
     }
 
@@ -525,6 +605,40 @@ impl Gen<'_> {
             3 => PairStep::Allowed,
             4 => PairStep::Paired { worker: self.worker() },
             _ => PairStep::Failed { why: "gone".into() },
+        }
+    }
+
+    fn host_id(&mut self) -> HostId {
+        let id = self.rng.pick(&["h1", "h2", "gone"]).into();
+        HostId { provider: "lab".into(), id }
+    }
+
+    fn host_ask(&mut self) -> crate::hosts::Ask {
+        use crate::hosts::Ask;
+        match self.rng.below(3) {
+            0 => Ask::Connect(self.host_id()),
+            1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            _ => Ask::Delete(self.host_id()),
+        }
+    }
+
+    fn hosts(&mut self) -> Vec<crate::hosts::Host> {
+        let host = |g: &mut Self, id: &str| crate::hosts::Host {
+            id: HostId { provider: "lab".into(), id: id.into() },
+            name: id.into(),
+            os: g.rng.pick(&[Os::Linux, Os::Linux, Os::Windows]),
+            ready: g.rng.below(4) > 0,
+            status: String::new(),
+        };
+        vec![host(self, "h1"), host(self, "h2")]
+    }
+
+    fn host_step(&mut self) -> crate::hosts::Step {
+        use crate::hosts::{Stage, Step};
+        match self.rng.below(3) {
+            0 => Step::At(self.rng.pick(&[Stage::Installing, Stage::Pairing, Stage::Starting])),
+            1 => Step::Failed { why: "no".into() },
+            _ => Step::Joined { worker: self.worker() },
         }
     }
 
@@ -544,10 +658,13 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            limits: false,
+            host: self.rng.coin().then(|| self.host_id()),
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
+            worker.limits = limits;
         }
         worker
     }
@@ -572,6 +689,7 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
+                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -636,6 +754,10 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Windows {
+                windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
+                whole: self.rng.coin(),
+            },
             11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -677,122 +799,18 @@ impl Gen<'_> {
         }
     }
 
-    /// The Decisions card on show, most of the time there is one; else a task and a ticket.
-    /// A filed decision's source and key: one there is half the time, else a few made-up ones.
-    fn filed_key(&mut self) -> (crate::filed::Source, String) {
-        let real: Vec<(crate::filed::Source, String)> =
-            self.m.filed.list.iter().map(|d| (d.source, d.key.clone())).collect();
-        self.one_of(&real, |g| {
-            use crate::filed::Source as S;
-            // Most in their source's format, two of one Slack channel; some not.
-            let good = [
-                (S::Slack, "slack:C1:1.0"),
-                (S::Slack, "slack:C1:2.0"),
-                (S::Slack, "slack:C2:1.0"),
-                (S::Jira, "jira:ABC-1"),
-                (S::Routine, "routine:dri:x"),
-                (S::Calendar, "calendar:e1"),
-                (S::AgentSession, "agent_session:q1"),
-            ];
-            let (source, key) = match g.rng.below(4) {
-                0 => (g.rng.pick(&crate::filed::SOURCES), g.rng.pick(&["k", "", "../k", "a b", "slack::1"])),
-                _ => g.rng.pick(&good),
-            };
-            (source, key.to_string())
-        })
-    }
-
     /// The waiting setting proposal's revision most of the time, else a stray one.
     fn setting_revision(&mut self) -> u32 {
-        match self.m.setting_asks.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
+        match self.m.setting_asks.pending.first().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
             Some(revision) => revision,
             None => self.rng.pick(&[0, 1, 2, u32::MAX]),
         }
     }
 
-    /// The waiting proposal's revision most of the time, else a stray one.
-    fn proposal_revision(&mut self) -> u32 {
-        match self.m.focus.pending.as_ref().map(|p| p.revision).filter(|_| !self.rng.one_in(4)) {
-            Some(revision) => revision,
-            None => self.rng.pick(&[0, 1, 2, u32::MAX]),
-        }
-    }
-
-    /// The item triage shows, most of the time; else any filed one, or none there is.
-    fn sort_item(&mut self) -> u64 {
-        let shown = self.m.decisions.as_ref().and_then(|run| run.sort.as_ref()).and_then(|sort| sort.item);
-        match shown.filter(|_| !self.rng.one_in(4)) {
-            Some(id) => id,
-            None => {
-                let real: Vec<u64> = self.m.filed.list.iter().map(|d| d.id).collect();
-                self.one_of(&real, |g| g.rng.pick(&[0, 1, u64::MAX]))
-            }
-        }
-    }
-
-    /// A filing's time: the model's, an hour on, a week on (past the default expiry), or anything.
-    fn filed_time(&mut self) -> u64 {
-        let now = self.m.now;
-        let on = [crate::filed::HOUR_MS, crate::filed::DEFAULT_EXPIRY_MS].map(|ms| now.saturating_add(ms));
-        self.rng.pick(&[now, on[0], on[1], 0, u64::MAX])
-    }
-
-    /// What a client files: mostly well-formed, with hostile words; sometimes not.
-    fn filing(&mut self) -> crate::filed::Filing {
-        use crate::filed::{Act, At, Choice, Claims, Evidence, EvidenceKind, Filing, Role, Suggest};
-        let (source, key) = self.filed_key();
-        let act = |g: &mut Self| match g.rng.below(5) {
-            0 => None,
-            1 => Some(Act::DraftReply { text: g.text() }),
-            2 => Some(Act::OpenLink { url: g.rng.pick(&["https://example.com/a", "http://x", "https://"]).into() }),
-            3 => Some(Act::StartTask { title: g.text(), brief: g.text() }),
-            _ => Some(Act::Answer),
-        };
-        let options = (0..self.rng.pick(&[0, 1, 2, 7]))
-            .map(|_| Choice { label: self.text(), consequence: self.text(), act: act(self) })
-            .collect::<Vec<_>>();
-        let at = |g: &mut Self| match g.rng.below(3) {
-            0 => None,
-            1 => Some(At::Url(g.rng.pick(&["https://example.com/p1", "javascript:x"]).into())),
-            _ => Some(At::File {
-                path: g.rng.pick(DIRS).to_string() + "/f.rs",
-                lines: g.rng.maybe(|r| (r.pick(&[0, 1, 5]), 3)),
-            }),
-        };
-        let evidence = (0..self.rng.below(3))
-            .map(|_| Evidence {
-                kind: self.rng.pick(&[EvidenceKind::Quote, EvidenceKind::Link, EvidenceKind::File]),
-                text: self.text(),
-                at: at(self),
-                provenance: None,
-            })
-            .collect();
-        let task = self.rng.coin().then(|| self.task());
-        let blocks = self.rng.maybe(|r| r.below(4) as TaskId).into_iter().collect();
-        let claims =
-            Claims { due: self.rng.maybe(|r| r.pick(&[0, 1, u64::MAX])), person_waits: self.rng.coin(), blocks };
-        let suggest = Suggest { projects: vec![self.text()], role: Some(Role::Core), role_why: self.text() };
-        Filing {
-            source,
-            key,
-            summary: self.text(),
-            question: self.rng.pick(&["Reply today?", "", "\n"]).to_string() + &self.text(),
-            recommend: self.rng.maybe(|r| r.below(3)),
-            why: self.text(),
-            evidence,
-            suggest,
-            claims,
-            expires: self.rng.maybe(|r| r.pick(&[0, u64::MAX])),
-            task,
-            options,
-        }
-    }
-
-    fn decision(&mut self) -> (TaskId, u64) {
-        match self.m.decision_card().filter(|_| !self.rng.one_in(4)) {
-            Some(card) => card,
-            None => (self.task(), self.rng.below(3) as u64),
-        }
+    /// A question card that waits, most of the time there is one; else a task and a ticket.
+    fn waiting_card(&mut self) -> (TaskId, u64) {
+        let real: Vec<(TaskId, u64)> = self.m.cards_waiting().iter().map(|w| (w.task, w.ticket)).collect();
+        self.one_of(&real, |g| (g.task(), g.rng.below(3) as u64))
     }
 
     /// Whose a space is: Workspace, a task's, a session's, a workbook's.
@@ -1019,6 +1037,8 @@ impl Gen<'_> {
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "r".into() }),
             title: Some(g.text()),
+            base_ref_name: Some(g.rng.pick(&["main", "feature"]).into()),
+            head_ref_oid: Some("0123456789".repeat(4)),
             ..Default::default()
         };
         (0..self.rng.below(3)).map(|_| pr(self)).collect()
@@ -1039,7 +1059,20 @@ impl Gen<'_> {
         let most = if self.rng.one_in(8) { 30 } else { 2 };
         let paths = self.names(DIRS, most);
         let resolved = if self.rng.coin() { paths.clone() } else { self.names(DIRS, 2) };
-        Assign { agent: self.rng.coin().then(|| self.name(AGENTS)), paths, resolved, skills: self.names(SKILLS, 3) }
+        let (agent, effort) = (self.rng.coin().then(|| self.name(AGENTS)), self.effort());
+        Assign { agent, effort, paths, resolved, skills: self.names(SKILLS, 3) }
+    }
+
+    /// An effort level, now and then one no model takes, or no level at all.
+    fn effort(&mut self) -> Option<String> {
+        self.rng.coin().then(|| self.rng.pick(&["high", "low", "max", "ultra", "--x", "High"]).to_string())
+    }
+
+    /// Models a CLI listed, each with levels now and then.
+    fn listed_models(&mut self) -> Vec<agents::Found> {
+        let ids = self.names(AGENTS, 3);
+        let levels = |g: &mut Self| (0..g.rng.below(3)).filter_map(|_| g.effort()).collect();
+        ids.into_iter().map(|id| agents::Found { id, efforts: levels(self) }).collect()
     }
 
     fn link(&mut self) -> Link {
@@ -1083,16 +1116,23 @@ impl Gen<'_> {
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
+            effort: self.effort(),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
+            suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
             job: None,
             paths: self.names(DIRS, 2),
             resolved: self.names(DIRS, 2),
             skills: self.names(SKILLS, 2),
             filed_by: self.rng.coin().then(|| self.task()),
+            member_of: self.rng.one_in(4).then(|| self.task()),
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
+            asks: false,
+            call: None,
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -1110,6 +1150,7 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1225,7 +1266,11 @@ impl Gen<'_> {
 
     fn record(&mut self, id: u32) -> PaneRecord {
         let kind = match self.rng.below(5) {
-            4 => RecordKind::File { path: self.file_path(), top: self.rng.pick(&[0, 12, u32::MAX]) },
+            4 => RecordKind::File {
+                path: self.file_path(),
+                source: self.rng.pick(&[true, false]),
+                top: self.rng.pick(&[0, 12, u32::MAX]),
+            },
             0 => RecordKind::Empty,
             1 | 2 => RecordKind::Terminal,
             _ => RecordKind::App {
@@ -1661,6 +1706,7 @@ const MAKERS: &[Make] = &[
             path: c.path,
             name: c.branch,
             slug: Some("o/r".into()),
+            oid: Some("0123456789".repeat(4)),
             ..Default::default()
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
@@ -1724,6 +1770,12 @@ const MAKERS: &[Make] = &[
         Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
     },
     |_| Action::CookieImportClose,
+    |g| Action::ProfileRulesOpen { pane: g.pane() },
+    |g| Action::ProfileRulesMove { delta: g.rng.pick(&[-1, 1, i32::MIN, i32::MAX]) },
+    |g| Action::ProfileRulesStep { delta: g.rng.pick(&[-1, 1, i32::MIN, i32::MAX]) },
+    |g| Action::ProfileRulesPick { row: g.rng.pick(&crate::profile_rules::Row::ALL), option: g.index(3) },
+    |_| Action::ProfileRulesSave,
+    |_| Action::ProfileRulesClose,
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -1737,6 +1789,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
@@ -1747,10 +1800,44 @@ const MAKERS: &[Make] = &[
         Action::WebAt { pane: g.pane(), url }
     },
     |g| {
+        let target = g.rng.pick(&[LocalTarget::ThisMac, LocalTarget::Network]);
+        let (pane, id) = (g.pane(), g.rng.below(4) as u64);
+        Action::LocalAsk { pane, id, site: g.text(), target, users: g.rng.coin(), now: g.m.now }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        let answer = g.rng.pick(&[LocalAnswer::Allow, LocalAnswer::Block, LocalAnswer::NotNow]);
+        Action::LocalAnswer { pane, id, answer }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        Action::LocalGone { pane, id }
+    },
+    |g| Action::LocalKept { pane: g.pane(), kept: g.rng.coin() },
+    |g| Action::LocalForget { pane: g.pane() },
+    |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
+    },
+    |g| {
+        use crate::model::call_rows::{Go, Opened};
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
+        }
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
+        }
+        let opened = if g.rng.coin() {
+            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string(), page: g.rng.coin() }
+        } else {
+            let url = g.rng.pick(&["https://example.com/a", "http://example.com", "javascript:x"]).to_string();
+            Opened::Web { url, profile: g.rng.coin().then(|| "work".into()) }
+        };
+        Action::CallGo { go: Go::Pane(opened) }
     },
     |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
@@ -1819,6 +1906,17 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::LayoutSaved { on: g.rng.coin() },
+    |g| Action::CommentReply {
+        task: g.task(),
+        comment: g.rng.below(6) as u32,
+        text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
+    },
+    |g| Action::AgentMemory {
+        id: g.task(),
+        // A file as written: made up, now and then empty.
+        text: g.rng.pick(&["", "## General\n- [k] x\n", "## /code/app\n- [e] y\n"]).into(),
+    },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
@@ -1873,7 +1971,9 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker { mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('~'), Some('/')]) },
+    |g| Action::ComposePicker {
+        mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('!'), Some('~'), Some('/')]),
+    },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1897,8 +1997,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '~']);
-        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
+        let names =
+            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -1942,6 +2043,7 @@ const MAKERS: &[Make] = &[
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
+    |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
@@ -1952,12 +2054,41 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
+    |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
+    |g| Action::HostsSaid {
+        provider: "lab".into(),
+        by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
+        result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
+    },
+    |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
+    |g| Action::HostSignIn {
+        host: g.host_id(),
+        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+    },
+    |g| Action::HostClone { host: g.host_id() },
+    |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
+    |g| Action::HostSigned {
+        host: g.host_id(),
+        ask: g.m.hosts.sign_asks,
+        claude: g.rng.coin().then(|| g.rng.coin()),
+        github: g.rng.pick(&[
+            None,
+            Some(crate::hosts::Gh::In),
+            Some(crate::hosts::Gh::Out),
+            Some(crate::hosts::Gh::Absent),
+        ]),
+    },
+    |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
+    |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
+    |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
         jobs: (0..g.rng.below(2)).map(|_| (g.task(), g.job())).collect(),
     },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| Action::TaskJob { task: g.task(), job: g.rng.coin().then(|| g.job()) },
+    |g| Action::TaskSuggest { task: g.task(), machine: g.worker_id() },
+    |g| Action::AskRouted { route: g.rng.below(3) as u64 },
     |g| Action::RunHere { task: g.task() },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -2206,16 +2337,23 @@ const MAKERS: &[Make] = &[
             .collect(),
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
+        motion: Vec::new(),
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(11) {
+        let step = match g.rng.below(13) {
             9 => CameraStep::Tour,
+            10 => CameraStep::Ask {
+                caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
+                path: g.name(&["src", ""]),
+                trail: String::new(),
+            },
+            11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
-            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300. },
+            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
             3 => CameraStep::Grab,
             4 => CameraStep::Let,
@@ -2324,13 +2462,26 @@ const MAKERS: &[Make] = &[
         tab: g.rng.coin(),
     },
     |g| {
-        let keys = if g.rng.one_in(3) { CARET_KEYS } else { VIEWER_KEYS };
+        let keys = match g.rng.below(6) {
+            0 | 1 => CARET_KEYS,
+            2 => VIM_KEYS,
+            _ => VIEWER_KEYS,
+        };
         Action::ViewerKey { key: g.name(keys) }
     },
     |g| {
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
         let odd = g.rng.one_in(8).then_some(u32::MAX);
         Action::ViewerScrolled { pane: g.file_pane(), top: odd.unwrap_or(top), most, page }
+    },
+    |g| {
+        let one = |g: &mut Gen, id| crate::insets::Inset {
+            id,
+            after: g.rng.below(300) as u32,
+            rows: if g.rng.one_in(8) { u32::MAX } else { g.rng.below(9) as u32 },
+        };
+        let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
+        Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
         use crate::viewer::Read;
@@ -2387,6 +2538,12 @@ const MAKERS: &[Make] = &[
         let files: Vec<String> = g.m.buffers.keys().cloned().collect();
         let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
         Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
+    },
+    |g| {
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerRecovered { file, text: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp }
     },
     |g| {
         use crate::caret::Choice;
@@ -2527,21 +2684,77 @@ const MAKERS: &[Make] = &[
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
         let quote = (0..=n + u32::from(g.rng.one_in(6))).map(|i| format!("+line {i}")).collect();
         let lines = g.rng.coin().then_some([a + 1, a + n + 1]);
-        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines }
+        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines, on: None }
     },
     |g| {
         let moved = (0..g.rng.below(3))
             .map(|_| {
                 let at = g.rng.below(50) as u32;
                 let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
-                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None }
+                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None, on: None }
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
     },
+    |g| {
+        use crate::model::pr_comments::Of;
+        let other = Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let of = g.m.prs_viewed().into_iter().next().unwrap_or(other);
+        let rel = g.m.viewers.keys().filter_map(|pane| g.m.pane(*pane)).find_map(|pane| match &pane.kind {
+            Kind::File { path } => path.strip_prefix(&of.root)?.strip_prefix('/').map(String::from),
+            _ => None,
+        });
+        let said = crate::pr_threads::Said { by: None, pending: g.rng.coin(), words: "words".into() };
+        let thread = crate::pr_threads::Thread {
+            id: "T".into(),
+            path: rel.unwrap_or_default(),
+            resolved: g.rng.coin(),
+            turns: g.rng.coin(),
+            lines: None,
+            said: vec![said],
+            more: 0,
+            quote: None,
+        };
+        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin() }
+    },
+    |g| {
+        let at = g.rng.below(50) as u32;
+        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
+    |g| {
+        let other =
+            crate::model::pr_comments::Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let turns = if g.rng.coin() { Ok(g.rng.coin()) } else { Err("GitHub refused it".to_string()) };
+        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), turns }
+    },
+    |_| Action::ReviewSubmit,
+    |_| Action::ReviewDiscard,
+    |g| {
+        use crate::model::pr_post::Outcome;
+        let left = g.rng.coin().then(|| "R".to_string());
+        let failed = Outcome::Failed { why: "gh failed".into(), left };
+        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
+    },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
+    |g| {
+        use crate::model::threads::{Audience, ThreadAct};
+        let act = g.rng.pick(&[
+            ThreadAct::Focus,
+            ThreadAct::Reply,
+            ThreadAct::Fold,
+            ThreadAct::Close,
+            ThreadAct::Resolve,
+            ThreadAct::To(Audience::Me),
+            ThreadAct::To(Audience::Agent),
+            ThreadAct::To(Audience::Pr),
+            ThreadAct::Tall,
+        ]);
+        Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
+    },
     |g| Action::ChangesBase {
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
@@ -2568,7 +2781,8 @@ const MAKERS: &[Make] = &[
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
     },
-    |g| Action::SettingsRead {
+    |g| {
+        Action::SettingsRead {
         text: g
             .rng
             .pick(&[
@@ -2577,8 +2791,10 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
+                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -2586,6 +2802,7 @@ const MAKERS: &[Make] = &[
             ])
             .into(),
         written: g.rng.coin(),
+    }
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -2602,12 +2819,13 @@ const MAKERS: &[Make] = &[
         claude: g.rng.coin().then(|| g.names(AGENTS, 2)),
         codex: Some(Vec::new()),
         default: g.rng.coin().then(|| g.name(AGENTS)),
+        effort: g.effort(),
         shows: g.rng.pick(&[View::Native, View::Native, View::Terminal]),
     },
     |g| Action::RecheckModels { told: g.rng.coin() },
     |g| Action::ModelsRead {
         asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
-        models: vec![(RunnerId::Claude, g.names(AGENTS, 3)), (RunnerId::Codex, Vec::new())],
+        models: vec![(RunnerId::Claude, g.listed_models()), (RunnerId::Codex, Vec::new())],
     },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
@@ -2642,9 +2860,9 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkAnswer { allow: g.rng.coin(), ticket: g.card() },
     |g| Action::TalkExpand { ticket: g.card() },
     |g| Action::TalkAsk { ticket: g.card(), act: g.ask_act() },
-    // A device's answer: to the card Decisions would show, or a stray one; picks in range or not.
+    // A device's answer: to a card that waits, or a stray one; picks in range or not.
     |g| {
-        let (task, ticket) = g.decision();
+        let (task, ticket) = g.waiting_card();
         let answers = (0..g.rng.below(3)).map(|_| (0..g.rng.below(3)).map(|_| g.rng.below(4)).collect()).collect();
         // Its agent's run now, or an earlier one's (a device that read the card before a restart).
         let run = g.m.chat(&Subject::Task(task)).map_or(0, |chat| chat.run);
@@ -2668,27 +2886,6 @@ const MAKERS: &[Make] = &[
     // A device reads a task's city (or a stray one's).
     |g| Action::RemoteCity { task: g.task() },
     |_| Action::RemoteRoutines,
-    // Decisions: open, and keys on the card it shows (else a stray one).
-    |_| Action::DecisionsOpen,
-    |g| {
-        let (task, ticket) = g.decision();
-        Action::DecisionsAsk { task, ticket, act: g.ask_act() }
-    },
-    |g| {
-        let (task, ticket) = g.decision();
-        Action::DecisionsSkip { task, ticket }
-    },
-    |g| {
-        let (task, ticket) = g.decision();
-        Action::DecisionsLater { task, ticket, until: g.time() }
-    },
-    |_| Action::DecisionsClose,
-    // Decisions filed by a client: a made-up thread, hostile words, a stray or a real task.
-    |g| Action::DecisionFile { filing: Box::new(g.filing()), now: g.filed_time() },
-    |g| {
-        let (source, key) = g.filed_key();
-        Action::DecisionWithdraw { source, key, now: g.filed_time() }
-    },
     // Evidence a task's agent attached, against the rules or not; or kept.
     |g| Action::EvidenceAdd { proof: Box::new(g.proof()) },
     |g| {
@@ -2728,45 +2925,6 @@ const MAKERS: &[Make] = &[
             task,
         }
     },
-    |g| {
-        // What was kept, sometimes changed on disk: twice, a key that is no key, words.
-        let mut kept = g.m.filed.list.clone();
-        if let Some(d) = kept.first().cloned().filter(|_| g.rng.coin()) {
-            let mut other = d.clone();
-            match g.rng.below(3) {
-                0 => other.key = "../x".into(),
-                1 => other.question = g.text(),
-                _ => other.id = other.id.wrapping_add(1),
-            }
-            kept.push(other);
-        }
-        let trusted = g.rng.coin().then(|| crate::filed::Trust {
-            source: crate::filed::Source::Slack,
-            scope: g.rng.pick(&["C1", "", "slack:"]).into(),
-        });
-        Action::RestoreDecisions { kept, trusted: trusted.into_iter().collect() }
-    },
-    // Triage: its card's keys, on the item on show (else a stray one).
-    |_| Action::SortStart,
-    |_| Action::SortSkip,
-    |g| {
-        let until = g.filed_time();
-        let how = g.rng.pick(&[
-            crate::filed::Sort::Keep,
-            crate::filed::Sort::Now { until },
-            crate::filed::Sort::Later { until },
-            crate::filed::Sort::NotMine,
-            crate::filed::Sort::Dismiss,
-        ]);
-        let id = g.sort_item();
-        let current = g.m.filed.get(id).map_or(0, |d| d.revision);
-        let revision = g.rng.pick(&[current, current, 0, 1, 2]);
-        Action::SortItem { id, how, revision }
-    },
-    |g| Action::SortToggle { id: g.sort_item(), claims: g.rng.coin() },
-    |g| Action::SortPromote { id: g.sort_item() },
-    |_| Action::SortUndo,
-    |_| Action::DecisionsSeen,
     // The week's focus: the week (a real one, another, none), kept weeks, the editor's keys.
     |g| Action::SetWeek { week: g.rng.pick(&["2026-W48", "2026-W49", "", "../x"]).into() },
     |g| {
@@ -2777,35 +2935,9 @@ const MAKERS: &[Make] = &[
             set_by: crate::focus::SetBy::User,
             at: g.time(),
         };
-        Action::RestoreFocus {
-            kept: crate::focus::Kept { weeks: (0..g.rng.below(3)).map(|_| week(g)).collect(), ..Default::default() },
-        }
+        Action::RestoreFocus { kept: crate::focus::Kept { weeks: (0..g.rng.below(3)).map(|_| week(g)).collect() } }
     },
-    |g| {
-        let from = match g.rng.below(3) {
-            0 => crate::model::focus::Seed::Current,
-            1 => crate::model::focus::Seed::Last,
-            _ => crate::model::focus::Seed::Proposal(g.proposal_revision()),
-        };
-        Action::FocusEditOpen { from }
-    },
-    // A proposal: this week or another, made-up areas linking a real project, a stray, too many.
-    |g| {
-        let names = ["atlas", "Atlas", "nope"];
-        let area = |g: &mut Gen| crate::focus::Area {
-            name: g.rng.pick(&["Login rewrite", "Hiring", "", "x"]).into(),
-            projects: g.rng.maybe(|r| r.pick(&names).to_string()).into_iter().collect(),
-            repos: Vec::new(),
-        };
-        let areas = (0..g.rng.pick(&[1, 2, 5])).map(|_| area(g)).collect();
-        let week = g.rng.pick(&["2026-W48", "2026-W49"]).into();
-        let provenance =
-            g.rng.coin().then(|| crate::focus::Provenance { path: g.text(), lines: Some((5, 9)), quote: g.text() });
-        Action::FocusPropose { week, areas, provenance, now: g.time() }
-    },
-    |g| Action::FocusAccept { revision: g.proposal_revision(), at: g.time() },
-    |g| Action::FocusDecline { revision: g.proposal_revision() },
-    |g| Action::FocusCarry { keep: g.rng.coin(), at: g.time() },
+    |_| Action::FocusEditOpen,
     |_| Action::FocusEditClose,
     |g| Action::FocusEditMove { delta: g.rng.pick(&[-1, 1, 5, i32::MIN]) },
     |g| Action::FocusEditToggle { row: g.rng.maybe(|r| r.below(7)) },
@@ -2820,10 +2952,35 @@ const MAKERS: &[Make] = &[
             ("nope", "1"),
         ]);
         let current = g.rng.maybe(|r| r.pick(&["1", "0.8"]).to_string());
-        Action::SettingPropose { key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
+        let task = g.task();
+        Action::SettingPropose { task, key: key.into(), value: value.into(), why: g.text(), current, now: g.time() }
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
+    |g| {
+        let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
+        let from = g.task();
+        // A task's agent, or a session: a task's, or one no task has.
+        let to = if g.rng.one_in(4) {
+            let id = g.rng.pick(&["s1", "s2", "none"]).to_string();
+            g.m.draft_target(from, Subject::Session { runner: "claude".into(), id })
+        } else {
+            Subject::Task(g.task())
+        };
+        let dirs = match to.task() {
+            Some(to) => g.m.draft_dirs(from, to),
+            None => g.m.draft_dirs(from, from),
+        };
+        let dirs = dirs.filter(|_| !g.rng.one_in(4));
+        let given = Box::new(crate::drafts::Given { to, text, why: "it helps".into() });
+        Action::SessionSendDraft { from, given, dirs, title: None, at: g.time() }
+    },
+    |g| {
+        let waiting = g.m.drafts_pending().first().map(|d| d.id).filter(|_| !g.rng.one_in(4));
+        use crate::chat_page::RowAct;
+        let act = g.rng.pick(&[RowAct::Send, RowAct::Decline, RowAct::Copy, RowAct::Set]);
+        Action::SessionSendDecide { draft: waiting.unwrap_or(1), act }
+    },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
     |g| Action::ZoomMove { dir: g.dir() },
@@ -2846,7 +3003,17 @@ const MAKERS: &[Make] = &[
     |_| Action::TalkDenyNote,
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
+    |g| {
+        use crate::model::mention::Mention;
+        let act = match g.index(3) {
+            0 => Mention::Move { delta: g.delta() },
+            1 => Mention::Take { index: g.index(10) },
+            _ => Mention::Close,
+        };
+        Action::TalkMention { act }
+    },
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
+    |g| Action::TalkEffort { effort: g.effort() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
@@ -2966,6 +3133,18 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| {
+        use crate::model::side_rail::Act;
+        let (x, y) =
+            (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
+        let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
+        Action::SideRail(match g.rng.below(6) {
+            0 => Act::Pin,
+            1 => Act::Drop { x, y, window },
+            2 => Act::Box { beside: g.rng.coin() },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+        })
+    },
     |g| g.desktop_windows(),
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
@@ -3081,6 +3260,7 @@ const MAKERS: &[Make] = &[
             next_fire: g.rng.coin().then(|| g.time()),
             model: g.rng.coin().then(|| g.text()),
             agent: g.rng.coin().then(|| g.text()),
+            effort: g.effort(),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
             body: g.text(),
             // Two versions of a file: an arm of one is changed by the other.
@@ -3150,19 +3330,35 @@ const MAKERS: &[Make] = &[
             .collect();
         Action::SetSavedAgents { saved, dir: g.rng.coin().then(|| "/home/agents".into()) }
     },
+    |g| {
+        // Memories read back: an agent's name of the pool's, its text made up.
+        let memories = (0..g.rng.below(3)).map(|_| (g.name(AGENTS), g.text())).collect();
+        Action::SetAgentMemories { memories }
+    },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
         title: g.text(),
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
     },
-    |g| Action::AgentOpen { name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into() },
+    |g| Action::AgentOpen {
+        name: g.rng.pick(&["worker", "briefer", "dispatcher", "@bob", "bob", ""]).into(),
+        memory: g.rng.coin(),
+    },
     |g| Action::AgentFold {
         name: g.rng.pick(&["worker", "briefer", "@bob", "@worker", ""]).into(),
         fold: g.rng.pick(&[None, Some(true), Some(false)]),
     },
     |g| Action::RoutineRun { name: format!("routine-{}", g.rng.below(4)) },
     |g| Action::RoutineRunOpen { task: g.task() },
+    |g| {
+        let task = g.task();
+        Action::RoutineDiscuss {
+            task,
+            notes: Some("/m/notes.md".into()),
+            reports: vec![(task, "/runs/report.md".into())],
+        }
+    },
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let name = format!("routine-{}", g.rng.below(4));
@@ -3403,6 +3599,8 @@ const MAKERS: &[Make] = &[
             Act::Copy,
             Act::Open { n: 0, browser: true },
             Act::Open { n: 3, browser: false },
+            Act::Proof(1),
+            Act::Proof(2),
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
@@ -3441,6 +3639,14 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::AppPictured {
+        task: g.task(),
+        pane: g.app_pane(),
+        at: g.time(),
+        id: g.rng.pick(&["0000000000000001", "0000000000000002", "../x"]).into(),
+        kind: g.rng.pick(&["png", "exe"]).into(),
+    },
+    |g| Action::PageUsed { task: g.task(), pane: g.app_pane(), at: g.time() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -3588,6 +3794,7 @@ const WAYS_OUT: &[Action] = &[
     Action::ClosePalette,
     Action::CloneClose { cancel: false },
     Action::CookieImportClose,
+    Action::ProfileRulesClose,
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -3678,6 +3885,7 @@ fn selects_tab(action: &Action) -> bool {
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
+            | Action::RoutineDiscuss { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
@@ -3691,6 +3899,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
+            | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::RoutineDiff { .. }
@@ -3698,6 +3907,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -3724,8 +3934,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TalkToggle
             // The flag off.
             | Action::SetFeatures { .. }
-            // Decisions opened: its tab is on show.
-            | Action::DecisionsOpen
             // Into a tile, or back to the tab the overview opened on.
             | Action::ZoomOut
             | Action::ZoomEnter { .. }
@@ -3735,7 +3943,7 @@ fn selects_tab(action: &Action) -> bool {
 /// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
-/// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
+/// folded away has its routine's fold row there, and ⌘J lands on one in the view on show only if it asks.
 fn check_run_folds(m: &Model) -> Result<(), String> {
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
@@ -3778,7 +3986,8 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
                         .iter()
                         .any(|r| matches!(r, ListRow::RunFold(f) if f.to_lowercase() == name.to_lowercase()));
                     ensure!(fold, "{view:?}: run {id} of {name} folded away with no fold row under {heading:?}");
-                    ensure!(m.tasks_view != view || m.next_task() != Some(*id), "⌘J lands on run {id}, folded away");
+                    let lands = m.tasks_view == view && m.next_task() == Some(*id);
+                    ensure!(!lands || m.asks_user(*id), "⌘J lands on run {id}, folded away");
                 }
             }
         }
@@ -3936,14 +4145,6 @@ fn asks(id: TaskId) -> Action {
     Action::AgentEvents { task: Subject::Task(id), events: vec![Said::TurnStarted, ask], at: 5 }
 }
 
-/// The place on the row a hide names: `None`, the selected space.
-fn hidden_at(action: &Action) -> Option<usize> {
-    match action {
-        Action::SpaceHide { index } | Action::SpaceHideAsked { index, .. } => *index,
-        _ => None,
-    }
-}
-
 fn unique<T: PartialEq>(list: &[T]) -> bool {
     list.iter().enumerate().all(|(i, item)| !list[..i].contains(item))
 }
@@ -4010,71 +4211,39 @@ fn check_cards(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Decisions: while open, its card is the queue's first, the queue not
-/// empty, its one card pane in its one tab, "at of of" its title; closed, nothing of it is left.
-fn check_decisions(m: &Model) -> Result<(), String> {
-    // The rank: every open, sorted (or trusted) decision once and no triage item; the focus tier
-    // never inverted.
-    {
-        use crate::filed::Triage;
-        use crate::rank::Card;
-        let ranked = m.ranked();
-        let mut filed: Vec<u64> =
-            ranked.iter().filter_map(|e| if let Card::Filed(id) = e.card { Some(id) } else { None }).collect();
-        filed.sort_unstable();
-        let want: Vec<u64> =
-            m.filed.list.iter().filter(|d| d.open() && d.triage != Triage::Pending).map(|d| d.id).collect();
-        ensure!(filed == want, "ranked filed {filed:?}, open and sorted {want:?}");
-        ensure!(ranked.windows(2).all(|w| w[0].why.tier() <= w[1].why.tier()), "a focus tier inverted");
+/// What needs the user: each card in the queue is a live agent's, once, those in this week's focus
+/// first; a task asks while its foot has something to act on, and ⌘J goes to one that asks first.
+fn check_needs(m: &Model) -> Result<(), String> {
+    let queue = m.cards_waiting();
+    let ids: Vec<TaskId> = queue.iter().map(|w| w.task).collect();
+    ensure!(unique(&ids), "a task's card is queued twice: {ids:?}");
+    for w in &queue {
+        let chat = m.chat(&Subject::Task(w.task)).filter(|chat| chat.transcript.live);
+        let front = chat.and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket);
+        ensure!(front == Some(w.ticket), "card {w:?} queued, {front:?} in front");
     }
-    let cards: Vec<PaneId> = m.panes.iter().filter(|p| p.kind == Kind::Decision).map(|p| p.id).collect();
-    let tabs: Vec<&crate::model::Tab> = m.tabs.iter().filter(|tab| tab.space == Owner::Decisions).collect();
-    let Some(run) = &m.decisions else {
-        ensure!(cards.is_empty() && tabs.is_empty(), "no Decisions, but cards {cards:?} and {} tabs", tabs.len());
-        ensure!(!m.spaces.iter().any(|s| s.of == Owner::Decisions), "a Decisions space with no run");
-        return Ok(());
+    let foot = |id: TaskId| crate::chat_page::foot_rows(m, &Subject::Task(id));
+    // A sub-agent's view draws none: it asks still.
+    let acts = |id: TaskId| match m.foot_drawn(&Subject::Task(id)) {
+        true => foot(id).iter().any(|row| row.asks.ready),
+        false => m.foot_asks(id),
     };
-    let queue = m.decision_queue();
-    ensure!(run.queue == queue, "the run's queue {:?} is not the queue {queue:?}", run.queue);
-    // Held while the person types to its task in the drawer: it moves on at their next step.
-    if m.decision_held() {
-        ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
-        return Ok(());
-    }
-    // The week's card on show: no question or triage with it, and the card is the one waiting.
-    if let Some(card) = run.week {
-        ensure!(run.task.is_none() && run.sort.is_none(), "the week's card with another on show");
-        let next = m.next_week_card(run.weeked);
-        ensure!(next == Some(card), "week card {card:?} on show, {next:?} waiting");
-    } else if let Some(sort) = &run.sort {
-        ensure!(run.task.is_none() && run.ticket.is_none(), "triage and card {:?} on show", run.task);
-        let waits = |id: u64| m.filed.get(id).is_some_and(|d| d.to_sort(m.now));
-        ensure!(sort.item.is_none_or(waits), "triage shows item {:?}, which waits for nothing", sort.item);
-        let all_sorted = sort.item.is_none() && !sort.undo.is_empty();
-        ensure!(m.filed.to_sort(m.now) > 0 || all_sorted, "triage on show with nothing to sort");
-    } else {
-        ensure!(!queue.is_empty(), "Decisions open with nothing waiting");
+    for task in m.tasks.all() {
+        ensure!(task.asks == acts(task.id), "task {} asks: {}, its foot {:?}", task.id, task.asks, foot(task.id));
+        let needs = task.asks && task.undone() && task.snoozed_until().is_none() && task.group().is_some();
         ensure!(
-            (Some(queue[0].task), Some(queue[0].ticket)) == (run.task, run.ticket),
-            "card {:?} on show, not the queue's first",
-            (run.task, run.ticket)
+            !needs || task.group() == Some(crate::tasks::Group::NeedsYou),
+            "task {} asks under {:?}",
+            task.id,
+            task.group()
         );
     }
-    ensure!(cards == [run.pane], "card panes {cards:?}, the run's {}", run.pane);
-    ensure!(
-        tabs.len() == 1 && tabs[0].id == run.tab,
-        "Decisions tabs {:?}, its {}",
-        tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
-        run.tab
-    );
-    ensure!(m.tab_of(run.pane) == Some(run.tab), "its card is in tab {:?}", m.tab_of(run.pane));
-    let triage = usize::from(run.sort.is_some() || (!run.sorted && m.sortable()));
-    let week = m.week_cards(run.weeked);
-    // The week's card and triage, dealt with in this run, count as one done each; each setting's too.
-    let done = run.done.len() + usize::from(run.weeked) + usize::from(run.sorted) + run.settings_done;
-    let of = done + queue.len() + triage + week;
-    ensure!(run.at == done + 1 && run.of == of, "{} of {}, not of {of}", run.at, run.of);
-    ensure!(tabs[0].title == format!("Decisions · {} of {}", run.at, run.of), "its tab reads {:?}", tabs[0].title);
+    let next = m.next_task().and_then(|id| m.tasks.get(id));
+    // A member's shows on its task.
+    let hosts: Vec<TaskId> = ids.iter().map(|id| m.tasks.host(*id)).collect();
+    let asks = |task: &Task| hosts.contains(&task.id) || m.asks_user(task.id);
+    let any = m.task_inbox().iter().any(|(_, task)| asks(task) && !m.snoozed(task.id));
+    ensure!(!any || next.is_some_and(asks), "a task asks, and ⌘J goes to {:?}", next.map(|task| task.id));
     Ok(())
 }
 
@@ -4093,60 +4262,6 @@ fn check_focus(m: &Model) -> Result<(), String> {
         ensure!(once && edit.ticked.len() <= crate::focus::MAX_AREAS, "ticked {:?}", edit.ticked);
         ensure!(edit.ticked.iter().all(|r| *r < edit.count) && edit.count == edit.rows.len(), "ticks past the rows");
         ensure!(edit.cursor < edit.count.max(1), "cursor {} of {}", edit.cursor, edit.count);
-    }
-    Ok(())
-}
-
-/// Filed decisions: one open per key, the caps, every word as kept, nothing open past its time
-/// or its task, triage as its source says, nothing a client may not file.
-fn check_filed(m: &Model) -> Result<(), String> {
-    use crate::filed::{MAX_LINE, MAX_QUOTE, OPEN_ALL, OPEN_PER_SOURCE, Source as From, Triage};
-    let list = &m.filed.list;
-    let open: Vec<_> = list.iter().filter(|d| d.open()).collect();
-    for (i, d) in list.iter().enumerate() {
-        ensure!(list[..i].iter().all(|e| e.id != d.id), "decision id {} twice", d.id);
-        let twin = |e: &&crate::filed::Decision| e.id != d.id && e.source == d.source && e.key == d.key;
-        ensure!(!d.open() || !open.iter().any(twin), "two open of key {:?}", d.key);
-        ensure!(crate::filed::valid_key(&d.key), "a key that is no key: {:?}", d.key);
-        ensure!(d.source != From::TerminalSession, "a client filed a terminal session's");
-        let triaged = d.source.spec().triage || d.triage == Triage::Skipped;
-        ensure!(triaged, "{:?} triaged as {:?}", d.source, d.triage);
-        // An open item skips triage exactly while the scope its key names is trusted.
-        let trusted = m.filed.trusts(d.source, &d.key);
-        if d.open() && d.source.spec().triage && d.triage != Triage::Sorted {
-            ensure!((d.triage == Triage::Skipped) == trusted, "{} triaged {:?}, trusted {trusted}", d.id, d.triage);
-        }
-        // No acceptance stands for other words than it was given to.
-        if d.triage == Triage::Sorted || (d.triage == Triage::Skipped && trusted) {
-            ensure!(
-                d.accepted.revision == d.revision,
-                "{} accepted at {}, now {}",
-                d.id,
-                d.accepted.revision,
-                d.revision
-            );
-        }
-        ensure!(crate::filed::scope_of(d.source, &d.key).is_ok(), "a key not its source's: {:?}", d.key);
-        let line = |text: &str| text.chars().count() <= MAX_LINE + 1 && text.chars().all(crate::capture::shows);
-        let one_line = line(&d.summary) && line(&d.question) && d.options.iter().all(|c| line(&c.label));
-        ensure!(one_line && !d.question.is_empty(), "words not kept: {:?} {:?}", d.summary, d.question);
-        let quotes = d.evidence.iter().all(|e| e.text.chars().count() <= MAX_QUOTE + 1);
-        ensure!(quotes && d.options.len() <= crate::filed::MAX_OPTIONS, "evidence or options past their caps");
-        ensure!(d.recommend.is_none_or(|at| at < d.options.len()), "recommends no option: {:?}", d.recommend);
-        if d.open() {
-            ensure!(d.expires > m.now, "decision {} open past its time", d.id);
-            let live = |t: &TaskId| m.tasks.get(*t).is_some_and(|t| !t.dismissed && t.state != State::Done);
-            ensure!(d.task.is_none_or(|t| live(&t)), "decision {} open with its task gone", d.id);
-        }
-    }
-    ensure!(open.len() <= OPEN_ALL, "{} open", open.len());
-    // A promotion trusts a scope a key can name: never a free prefix or a whole source.
-    for t in &m.filed.trusted {
-        ensure!(crate::filed::valid_scope(t.source, &t.scope), "trusts {t:?}");
-    }
-    for source in crate::filed::SOURCES {
-        let of = open.iter().filter(|d| d.source == source).count();
-        ensure!(of <= OPEN_PER_SOURCE, "{of} open from {source:?}");
     }
     Ok(())
 }
@@ -4232,6 +4347,18 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A page a task uses is a web page at See or more, its use not over.
+fn check_page_uses(m: &Model) -> Result<(), String> {
+    for ((pane, _), last) in &m.agent.using {
+        let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+        ensure!(web && !m.shows_no_web_page(*pane), "a use of {pane}, no web page");
+        ensure!(m.agent.level(*pane) >= crate::agent_mode::Level::See, "a use of {pane}, off");
+        ensure!(m.now < last.at.saturating_add(crate::agent_mode::LIVE_TURN_MS), "a use of {pane} long over");
+        ensure!(m.web_paints(*pane), "{pane} is used and hidden");
+    }
+    Ok(())
+}
+
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
 /// either way of motion, is somewhere real, and marks only at rest.
 fn check_acts(m: &Model) -> Result<(), String> {
@@ -4261,6 +4388,17 @@ fn check_workers(m: &Model) -> Result<(), String> {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+        // A disk said has a size and no more free than it.
+        let disk = w.vitals.as_ref().and_then(|v| v.disk);
+        ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
+        let ram = w.vitals.as_ref().and_then(|v| v.ram);
+        ensure!(ram.is_none_or(|(used, total)| total > 0 && used <= total), "worker {:?}'s memory {ram:?}", w.id);
+        let cores = w.vitals.as_ref().map_or(&[][..], |v| &v.cores);
+        ensure!(
+            cores.len() <= crate::load::MAX_CORES && cores.iter().all(|c| *c <= 100),
+            "worker {:?}'s cores {cores:?}",
+            w.id
+        );
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -4270,7 +4408,68 @@ fn check_workers(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A call's member is by id alone: on no list, in no space, and of a task on the list.
+fn check_members(m: &Model) -> Result<(), String> {
+    ensure!(m.tasks.list.iter().all(|t| t.member_of.is_none()), "a member is on the list");
+    let member = |id: &TaskId| m.tasks.members.iter().any(|t| t.id == *id);
+    ensure!(!m.tasks.list.iter().any(|t| member(&t.id)), "a member's id is on the list too");
+    for t in &m.tasks.members {
+        let host = t.member_of.filter(|id| m.tasks.list.iter().any(|h| h.id == *id));
+        ensure!(host.is_some(), "member {} of {:?}, which is not on the list", t.id, t.member_of);
+        ensure!(m.task_space(t.id) == m.task_space(m.tasks.host(t.id)), "member {} is not in its task's space", t.id);
+    }
+    if m.tasks.members.is_empty() {
+        return Ok(());
+    }
+    // By id, the ways that do not start from the list.
+    let of = |owner: &Owner| owner.task().is_some_and(|id| member(&id));
+    ensure!(!m.tabs.iter().any(|tab| of(&tab.space)), "a tab is a member's");
+    for space in &m.spaces {
+        ensure!(!of(&space.of), "a space is a member's");
+        ensure!(!m.members(&space.of).iter().any(member), "a member joined {:?}", space.of);
+    }
+    ensure!(!m.workbooks.list.iter().any(|b| b.task.is_some_and(|id| member(&id))), "a workspace is bound to a member");
+    ensure!(!m.remote_agents().iter().any(|a| a.task.is_some_and(|id| member(&id))), "a phone's agents hold a member");
+    ensure!(
+        !m.unsent().iter().any(|u| u.of.as_ref().and_then(Subject::task).is_some_and(|id| member(&id))),
+        "a draft is a member's"
+    );
+    ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
+    // A task shows what its call says; the user's Done, hold or dismissal stays.
+    for task in &m.tasks.list {
+        let open = task.undone() && task.state != State::Parked && task.snoozed_until().is_none();
+        let said = m.call_state(task).filter(|_| open);
+        ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
+        // The same said from its members alone.
+        let of = |id: TaskId| m.tasks.members.iter().filter(move |t| t.member_of == Some(id) && !t.dismissed);
+        let card = |t: &Task| {
+            m.chat(&Subject::Task(t.id)).is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+        };
+        let asks = of(task.id).any(|t| t.asks || card(t));
+        ensure!(!(open && asks) || task.shown() == State::NeedsYou, "task {} does not say a member asks", task.id);
+        let works = of(task.id).any(|t| t.state == State::Running);
+        ensure!(!(open && works) || matches!(task.shown(), State::NeedsYou | State::Running), "task {} works", task.id);
+    }
+    // A member's question that waits is in the queue once, and its task is one that asks.
+    let queue = m.cards_waiting();
+    for chat in m.chats.iter().filter(|chat| chat.transcript.live && chat.form().is_some()) {
+        let Some(id) = chat.subject.task().filter(member) else { continue };
+        let Some(ticket) = chat.transcript.cards.front().map(|card| card.ticket) else { continue };
+        let times = queue.iter().filter(|w| (w.task, w.ticket) == (id, ticket)).count();
+        let free = |id: TaskId| {
+            let task = m.tasks.there(id).filter(|task| task.undone());
+            task.is_some_and(|task| m.back_at(task).is_none_or(|until| until <= m.now)) && !m.put_away(id)
+        };
+        let host = m.tasks.host(id);
+        let waits = free(id) && free(host);
+        ensure!(times == usize::from(waits), "member {id}'s question {ticket} is in the queue {times} times");
+        ensure!(!waits || m.asks_user(host), "task {host} does not ask, its member {id} does");
+    }
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
+    check_members(m)?;
     // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
     if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
         return Err(format!("task {} keeps a job not its worker's", t.id));
@@ -4281,16 +4480,23 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The side rail is never on ottospace's display, and pinned it is out.
+    if let Some(rail) = m.side_rail() {
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+    }
     check_run_folds(m)?;
     check_recordings(m)?;
+    let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+    ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
+    check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
     check_models(m)?;
-    check_decisions(m)?;
+    check_needs(m)?;
     check_focus(m)?;
-    check_filed(m)?;
     check_zoom(m)?;
     // Ask's panel holds the keyboard only while say anything listens: never under the Curtain or with ⌘↵ armed.
     let keys = m.ask_keys();
@@ -4674,9 +4880,15 @@ fn check(m: &Model) -> Result<(), String> {
         m.glance,
         m.space()
     );
-    // One selection: the drawer is only ever on the selected space's conversation.
+    // One selection: the drawer is only ever on the selected space's conversation, or on a put-away
+    // task's of it while the user is in its pane (`follow_space`, #1402).
+    let away = |s: &Subject| {
+        s.task().is_some_and(|id| m.put_away(id) && m.task_space(id) == *m.space())
+            && m.focused.is_some()
+            && m.focused == m.talk_pane(s)
+    };
     ensure!(
-        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.space()).as_ref()),
+        m.talk.as_ref().is_none_or(|t| Some(&t.task) == m.space_subject(m.space()).as_ref() || away(&t.task)),
         "the drawer is on {:?}, the selected space is {:?}",
         m.talk,
         m.space()
@@ -4751,8 +4963,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(more.is_none(), "a space has more than one tab: {more:?}");
     // And the conversation open has its pane in the tab on show, once no picture is annotated.
     let annotating = m.annotated().is_some();
-    let open =
-        m.talk.as_ref().filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
+    let open = m.talk.as_ref().filter(|talk| talk.open && !annotating && *m.space() != Owner::Home);
     ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
@@ -4950,6 +5161,22 @@ fn check(m: &Model) -> Result<(), String> {
     // A picker's list and the tag's dropdown never both; a list only of a picker the box shows.
     ensure!(m.picker_menu().is_none() || m.dropdown().is_none(), "a picker's list and the dropdown at once");
     ensure!(m.picker_menu().is_none_or(|menu| m.compose_pickers().contains(&menu.mark)), "a list of no picker");
+    // A draft waits in its recipient's queue exactly while it is `queued`; its id is its alone.
+    let mut ids = std::collections::BTreeSet::new();
+    for draft in m.every_draft() {
+        use crate::drafts::Status;
+        ensure!(ids.insert(draft.id), "two drafts are {}", draft.id);
+        let queue = m.queue_of(&draft.given.to);
+        let entries = queue.iter().filter(|q| q.draft == Some(draft.id)).count();
+        let most = usize::from(matches!(draft.status, Status::Queued | Status::Failed));
+        ensure!(
+            entries <= most && (draft.status != Status::Queued || entries == 1),
+            "draft {} is {:?}, {entries} times in its queue",
+            draft.id,
+            draft.status
+        );
+        ensure!(queue.iter().all(|q| q.draft != Some(draft.id) || q.text == draft.message()), "its words changed");
+    }
     // A queued message is never empty, and a queue stays small enough for its task's file.
     for task in &m.tasks.list {
         ensure!(task.queued.iter().all(|q| !q.text.trim().is_empty()), "an empty message queued in task {}", task.id);
@@ -5042,12 +5269,13 @@ fn check(m: &Model) -> Result<(), String> {
     }
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
-            Some(id) => m.agent_runs(&Subject::Task(id)),
+            Some(id) => m.call_runs(id),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -5103,7 +5331,7 @@ fn check(m: &Model) -> Result<(), String> {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
-        Some(MarkInput::Comment { pane, comment, text }) => {
+        Some(MarkInput::Comment { pane, comment, text, .. }) => {
             let selects = m.viewers.get(pane).is_some_and(|view| view.select.is_some());
             ensure!(selects, "a comment is typed for viewer {pane}, which selects nothing");
             let known = comment.is_none_or(|id| m.diff_comments.iter().any(|c| c.id == id));
@@ -5125,7 +5353,14 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
         ensure!(m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space", c.id);
-        ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
+        let words = !c.said.is_empty() && c.said.iter().all(|said| !said.trim().is_empty());
+        ensure!(c.rows[0] <= c.rows[1] && words, "comment {} on {:?}: {:?}", c.id, c.rows, c.said);
+        ensure!(c.sent <= c.said.len(), "comment {}: {} sent of {}", c.id, c.sent, c.said.len());
+        ensure!(
+            c.to == crate::model::threads::Audience::Agent || c.sent == 0,
+            "comment {}, the user's alone, sent",
+            c.id
+        );
     }
     if m.mark_input.is_some() {
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some();
@@ -5317,6 +5552,8 @@ fn check(m: &Model) -> Result<(), String> {
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
             MenuOf::Link(..) => !items.is_empty(),
+            // The bar over an agent's file, on show.
+            MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
@@ -5326,19 +5563,27 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => true,
+            MenuOf::DesktopApps => !items.is_empty(),
+            MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_switch(subject)
             }
+            // The shown task's agent takes effort levels.
+            MenuOf::Effort(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_efforts(subject).is_empty()
+            }
+            // A task not started, its conversation shown.
+            MenuOf::Start(id, _) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
+            }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane or a slot, or a web pane with cookie import.
+            // A pane's ⋯: on show, an app pane, a slot or a web pane.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
-                let web = m.features.on(Feature::CookieImport);
                 match m.pane(*id).map(|pane| &pane.kind) {
-                    Some(Kind::App { .. } | Kind::Slot { .. }) => shown,
-                    Some(Kind::Web { .. }) => shown && web,
+                    Some(Kind::App { .. } | Kind::Slot { .. } | Kind::Web { .. }) => shown,
                     _ => false,
                 }
             }
@@ -5381,11 +5626,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(!tabs, "task {id} is in {:?} and has a space of its own", space.of);
             ensure!(m.task_space(*id) == space.of, "task {id} is in {:?}, not where it is said", space.of);
         }
-        // Decisions holds no task: its card's is in front.
-        let members = match space.of {
-            Owner::Decisions => m.front(&space.of).into_iter().collect(),
-            _ => m.members(&space.of),
-        };
+        let members = m.members(&space.of);
         ensure!(space.front.is_none_or(|id| members.contains(&id)), "{:?}: front {:?}", space.of, space.front);
         ensure!(m.front(&space.of).is_none_or(|id| members.contains(&id)), "{:?}: its front is not its", space.of);
         // A task the user put away (Done, Later) is never in front: with only those, none is.
@@ -5539,7 +5780,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         }
         let typing = m.keyboard_viewer() == Some(*id);
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
-        ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
+        ensure!(typing || !(view.delete || view.fold), "viewer {id} waits for dc's c or z's key with no keys");
         if let Some([a, b]) = view.select {
             ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
@@ -5552,7 +5793,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             buffer.is_some()
         );
         if let (Some(c), Some(b)) = (&view.caret, buffer) {
-            ensure!(m.features.on(crate::features::Feature::Editor) && !view.diff, "viewer {id} has a caret");
+            ensure!(!view.diff, "viewer {id} has a caret");
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
@@ -5561,7 +5802,22 @@ fn check_viewers(m: &Model) -> Result<(), String> {
                 "viewer {id} marks {:?} past its text",
                 c.marked
             );
+            // Vim's keys while `editor.vim` is on; out of Insert the caret is on a character, and
+            // only Visual mode selects.
+            ensure!(view.vim.is_some() == m.vim, "viewer {id}: vim {:?} with the setting {}", view.vim, m.vim);
+            if let Some(mode) =
+                view.vim.as_ref().map(|vim| vim.mode).filter(|mode| *mode != crate::vim_edit::Mode::Insert)
+            {
+                ensure!(
+                    crate::vim_edit::normal_at(b, c.head) == c.head,
+                    "viewer {id} in {mode:?} at {} of {:?}",
+                    c.head,
+                    b.text()
+                );
+                ensure!(mode.visual() || c.anchor == c.head, "viewer {id} selects in Normal mode");
+            }
         }
+        ensure!(view.caret.is_some() || view.vim.is_none(), "viewer {id} keeps vim's keys with no caret");
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
@@ -5878,13 +6134,13 @@ fn check_layout(m: &Model) -> Result<(), String> {
         return Ok(());
     }
     let mut fresh = Model::default();
-    let floor = m.tasks.list.iter().map(|task| task.id).max().unwrap_or(0);
+    let floor = m.tasks.all().map(|task| task.id).max().unwrap_or(0);
     let (on, notify, links_only) = (m.calendar.on, m.calendar.notify, m.calendar.links_only);
     let (hide_free, colors) = (m.calendar.hide_free, m.calendar.rules.clone());
     for action in [
         // The settings are read before the layout, as at a start.
         Action::SetCalendar { on, notify, links_only, hide_free, colors },
-        Action::RestoreTasks { tasks: m.tasks.list.clone(), floor },
+        Action::RestoreTasks { tasks: m.tasks.all().cloned().collect(), floor },
         Action::SetRepos { repos: m.repos.clone() },
         Action::RestoreMarks { marks: m.marks.list.clone(), extra: m.marks.extra.clone() },
         Action::RestoreLayout { layout: Box::new(read), gone: Vec::new(), home: None, launch: false },
@@ -5892,7 +6148,7 @@ fn check_layout(m: &Model) -> Result<(), String> {
         fresh.update(action.sent_by(Origin::System));
     }
     // A task a file would not keep (an id past `tasks::MAX_ID`) is not one the comparison can use.
-    let ids = |m: &Model| m.tasks.list.iter().map(|task| task.id).collect::<Vec<_>>();
+    let ids = |m: &Model| m.tasks.all().map(|task| task.id).collect::<Vec<_>>();
     if ids(&fresh) != ids(m) {
         return Ok(());
     }
@@ -6032,6 +6288,7 @@ impl Run {
         };
         let started: Vec<(TaskId, Option<WorkerId>)> =
             m.tasks.list.iter().filter(|t| m.task_started(t.id)).map(|t| (t.id, t.machine)).collect();
+        let here: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.machine.is_none()).map(|t| t.id).collect();
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
@@ -6044,6 +6301,7 @@ impl Run {
         let continuing = m.continuing.clone();
         let runs_here = m.runs_here.clone();
         let import_before = m.cookie_import.is_some();
+        let rules_before = m.profile_rules.clone();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -6115,6 +6373,7 @@ impl Run {
         let joins_default = m.joins().and_then(|of| m.space_worktree(&of).map(String::from));
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
+        let box_shared = m.box_shared_place().0;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -6171,11 +6430,6 @@ impl Run {
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
-        // Decisions' run before the step, and its tab: the user's step may end the run, its tab with it.
-        let deciding = m.decisions.is_some();
-        // Nothing left to decide before it: a card skipped in the run comes back once the run ends.
-        let none_left = m.decisions.as_ref().is_some_and(|run| run.queue.is_empty());
-        let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let tab_held_before: Vec<(u32, Vec<PaneId>)> = m.tabs.iter().map(|t| t.id).zip(m.tab_panes()).collect();
         let talks = matches!(
             action,
@@ -6211,12 +6465,7 @@ impl Run {
                 | Action::SpaceHideAsked { .. }
                 | Action::SpaceOpen { .. }
         );
-        // Hiding Decisions closes it (`settle_decisions`): it is never kept off the row.
-        // A Decisions card a system step held under the person (`decision_held`) goes at their next
-        // step, a hide too: that is Decisions settling, not the hide (seed 171).
-        let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. })
-            && !m.touches_decisions(&Action::SpaceHide { index: hidden_at(&action) })
-            && !m.decision_held();
+        let hides = matches!(action, Action::SpaceHide { .. } | Action::SpaceHideAsked { .. });
         let owners_before: Vec<(u32, Owner)> = m.tabs.iter().map(|tab| (tab.id, tab.space.clone())).collect();
         let books_before: Vec<String> = m.workbooks.list.iter().map(|book| format!("{book:?}")).collect();
         let uids_before: Vec<String> = m.workbooks.list.iter().map(|book| book.uid.clone()).collect();
@@ -6275,11 +6524,8 @@ impl Run {
         let task_worktrees_before = task_worktrees(m);
         let menu_before = m.row_menu.clone();
         let rail_before = (m.space().clone(), m.rail_selected());
-        // Not Decisions': its front is its card's task, which moves on as cards are dealt with.
-        let fronts_before: Vec<(Owner, TaskId)> = (m.spaces().iter())
-            .filter(|space| space.of != Owner::Decisions)
-            .filter_map(|space| Some((space.of.clone(), m.front(&space.of)?)))
-            .collect();
+        let fronts_before: Vec<(Owner, TaskId)> =
+            (m.spaces().iter()).filter_map(|space| Some((space.of.clone(), m.front(&space.of)?))).collect();
         let joined_before: Vec<(Owner, TaskId)> =
             m.spaces().iter().flat_map(|space| space.joined.iter().map(|id| (space.of.clone(), *id))).collect();
         let typing_to = m.talk.clone().filter(|talk| talk.keys && origin != Origin::User);
@@ -6321,7 +6567,6 @@ impl Run {
         // Words said into Ask are the user's own, kept at the mic's close (⌘⌘).
         let said_to_ask = matches!(action, Action::DictateClosed { .. })
             && m.dictation.as_ref().is_some_and(|on| on.target == crate::dictation::Target::Ask);
-        let proposal_before = m.focus.pending.clone();
         let setting_before = m.setting_asks.pending.clone();
         let agent_menu_before =
             m.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Row(ListRow::Agent(_))));
@@ -6395,7 +6640,6 @@ impl Run {
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar();
         let transcript_was = m.transcript_left();
-        let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
             (m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), m.panes.iter().map(|p| p.id).collect::<Vec<_>>())
@@ -6446,16 +6690,47 @@ impl Run {
             (dirs, found)
         };
         let repos_before = matches!(action, Action::ReorderDrop).then(|| repo_set(m));
-        // No answer applies to a card other than the one, at the revision, on show before it.
-        let on_show_before = m.on_show();
-        let sort_item = |m: &Model| match &action {
-            Action::SortItem { id, .. } => m.filed.get(*id).cloned(),
-            _ => None,
+        // An agent's message or setting is answered on its row alone, on show before the step.
+        let row_before = match action {
+            Action::SessionSendDecide { draft, .. } => m.draft_row(draft).is_some(),
+            Action::SettingAccept { revision } | Action::SettingDecline { revision } => m.setting_row_on_show(revision),
+            _ => false,
         };
-        let (sort_item_before, week_before) = (sort_item(m), m.focus.clone());
-        let setting_before_card = m.setting_asks.pending.clone();
+        // The keyboard viewer's caret and top before a key.
+        let caret_place = |m: &Model| {
+            let id = m.keyboard_viewer()?;
+            let view = m.viewer(id)?;
+            Some((id, view.caret.as_ref()?.head, view.top))
+        };
+        let caret_before = matches!(action, Action::ViewerKey { .. }).then(|| caret_place(m)).flatten();
+        let all_drafts = |m: &Model| m.every_draft().cloned().collect::<Vec<_>>();
+        let drafts_before = all_drafts(m);
         let effects = m.update(sent);
         check(m)?;
+        // A key that moved the caret or the view leaves the caret on show, unless the view can go
+        // no further (`most`) or has no rows.
+        if let (Some(before), Some(after)) = (caret_before, caret_place(m))
+            && before.0 == after.0
+            && before != after
+            && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
+        {
+            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            // Or an inset's words fill the view.
+            let end = view.top.saturating_add(view.page.max(1) - 1);
+            let inset = |at: u32| match view.insets.at(at) {
+                crate::insets::Shown::Inset { index, .. } => view.insets.get(index).map(|inset| inset.after),
+                _ => None,
+            };
+            let filled = inset(view.top).is_some() && inset(view.top) == inset(end);
+            let pinned = view.most.is_some_and(|most| view.top >= most);
+            ensure!(
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned || filled,
+                "{action:?}: the caret's row {line} off show, top {} page {} most {:?}",
+                view.top,
+                view.page,
+                view.most
+            );
+        }
         // It tells that agent nothing, now or queued: as strong as a shell, `control`'s alone.
         if let Some((subject, queue)) = unasked_before {
             let told = effects.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if *task == subject));
@@ -6477,27 +6752,25 @@ impl Run {
                 "{origin:?}'s {action:?} sent a device's {text:?} to {subject:?}, asking nothing"
             );
         }
-        {
-            use crate::model::decisions::On;
-            let target = match &action {
-                Action::SortItem { id, revision, .. } if sort_item(m) != sort_item_before => {
-                    Some((On::Sort(Some(*id)), *revision))
-                }
-                Action::FocusAccept { revision, .. } | Action::FocusDecline { revision } if m.focus != week_before => {
-                    Some((On::Week, *revision))
-                }
-                Action::FocusCarry { .. } if m.focus != week_before => Some((On::Week, 0)),
-                Action::SettingAccept { revision } | Action::SettingDecline { revision }
-                    if m.setting_asks.pending != setting_before_card =>
-                {
-                    Some((On::Setting, *revision))
-                }
-                Action::DecisionsAsk { task, ticket, .. } if !effects.is_empty() => Some((On::Ask(*task, *ticket), 0)),
-                _ => None,
-            };
+        let answered = match &action {
+            Action::SettingAccept { .. } | Action::SettingDecline { .. } => m.setting_asks.pending != setting_before,
+            Action::SessionSendDecide { .. } => all_drafts(m) != drafts_before,
+            _ => false,
+        };
+        ensure!(!answered || row_before, "{action:?} applied to a row that was not on show");
+        // No draft is sent or declined but by the user's key on it.
+        for was in drafts_before.iter().filter(|d| d.status == crate::drafts::Status::Pending) {
+            use crate::drafts::Status;
+            // Its sender's task gone, it went with it; or the tasks read back from disk, drafts kept with them.
+            if m.tasks.get(was.from).is_none() || matches!(action, Action::RestoreTasks { .. }) {
+                continue;
+            }
+            let now = m.message_draft(was.id).map(|d| d.status);
+            let named = matches!(action, Action::SessionSendDecide { draft, .. } if draft == was.id);
             ensure!(
-                target.is_none() || target == on_show_before,
-                "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
+                matches!(now, Some(Status::Pending | Status::Expired)) || (named && origin == Origin::User),
+                "{origin:?}'s {action:?} took draft {} to {now:?}",
+                was.id
             );
         }
         ensure!(repos_before.is_none_or(|was| was == repo_set(m)), "a reorder changed the Repos list's entries");
@@ -6532,14 +6805,6 @@ impl Run {
             };
             ensure!(main == into, "left the overview of {was:?} for tab {main}, not {into}");
         }
-        // Only the user's own act opens Decisions: ⌘J, or Done (its key, the header's, or yes to its
-        // question) that hid its workspace (#642: what needs you next shows instead).
-        let opened = !decisions_before && m.decisions.is_some();
-        let done = matches!(action, Action::TaskDone { .. } | Action::TaskDoneAsked { .. })
-            || (action == Action::QuitConfirm && done_asked.is_some());
-        let hid = done && m.finish.offer.as_ref().is_some_and(|offer| offer.hid == Some(true));
-        let by_user = action == Action::DecisionsOpen || hid;
-        ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
             let collapses = rail_shown == Some(*item);
@@ -6862,7 +7127,7 @@ impl Run {
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
         }
         // Hiding ends nothing: no agent, no pane, no tab.
-        let ends = |e: &Effect| matches!(e, Effect::StopAgent { .. } | Effect::Closed(_));
+        let ends = |e: &Effect| matches!(e, Effect::Closed(_) | Effect::StopAgent { .. });
         ensure!(!hides || !effects.iter().any(ends), "{action:?} ended something: {effects:?}");
         ensure!(!hides || (m.agents.clone(), m.starting.clone()) == agents_before, "{action:?} changed an agent");
         let tabs_kept = m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>() == tabs_before;
@@ -7185,7 +7450,10 @@ impl Run {
         // A draft's title and drawings are the user's: nobody else changes them, and a line
         // someone else wrote is never a draft's title.
         if let (Some(before), Some(draft), false) = (&drafted, &m.capture, origin == Origin::User) {
-            let now = (m.compose_line().cloned(), draft.materials.iter().map(drawn).collect());
+            // What the user's own editor saved (⌃G) is their title.
+            let saved = origin == Origin::System && matches!(action, Action::EditorDone { .. });
+            let title = if saved { before.0.clone() } else { m.compose_line().cloned() };
+            let now = (title, draft.materials.iter().map(drawn).collect());
             ensure!(*before == now, "a draft's title or drawings changed, and not by the user: {before:?}");
         }
         ensure!(m.capture.is_none() || !m.compose_theirs, "a draft's title holds what a client wrote");
@@ -7238,14 +7506,9 @@ impl Run {
             );
         }
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
-        // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
-        let ended =
-            origin == Origin::User && deciding && m.decisions.is_none() && (none_left || m.decision_queue().is_empty());
         // A tab whose panes all went on in another (its space's one tab, a pane's tabs) closed nothing.
         let merged = |panes: &Vec<PaneId>| !panes.is_empty() && panes.iter().all(|p| m.tab_of(*p).is_some());
-        let closed = tab_held_before
-            .iter()
-            .any(|(id, panes)| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)) && !merged(panes));
+        let closed = tab_held_before.iter().any(|(id, panes)| !tabs_now.contains(id) && !merged(panes));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
         ensure!(!talks || (!closed && made.len() <= 1 && made.iter().all(first)), "{action:?} changed the tabs");
@@ -7314,11 +7577,21 @@ impl Run {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
         // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
-        // again from their files are as their files say.
+        // again from their files are as their files say. One started here with the flag off is this Mac's.
+        let off = !m.features.on(Feature::Workers);
+        let started_here =
+            |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
         let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
-        for (id, machine) in started.iter().filter(|_| !moves) {
+        for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
+        }
+        // A task here goes to a worker only by the user's act, or the dispatcher's task the user
+        // sent (`AskRouted`, the shell's); tasks read again are as their files say. A suggestion moves none.
+        let routes = origin == Origin::User
+            || matches!(action, Action::AskRouted { .. } | Action::RestoreTasks { .. } | Action::WorkersRestore { .. });
+        if let Some(t) = m.tasks.list.iter().find(|t| here.contains(&t.id) && t.machine.is_some()).filter(|_| !routes) {
+            return Err(format!("{origin:?}'s {action:?} moved task {} to a worker", t.id));
         }
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
@@ -7365,7 +7638,10 @@ impl Run {
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
         let opens = |action: Option<&Action>| {
-            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+            matches!(
+                action,
+                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+            )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
@@ -7536,8 +7812,8 @@ impl Run {
         }
         if sneak.is_some() && !sneak_own {
             let now = m.sneak.as_ref().map(|sneak| sneak.typed.clone());
-            // An action of a feature that is off is no move at all: it ends nothing.
-            let moved = user && gated.is_none();
+            // An action of a feature that is off, or refused, is no move at all: it ends nothing.
+            let moved = user && gated.is_none() && refused.is_none();
             ensure!(if moved { now.is_none() } else { now == sneak }, "sneak mode: {sneak:?} before, {now:?} after");
         }
         if let Some(asked) = asked.filter(|_| !user && !matches!(action, Action::QuitCancel)) {
@@ -7663,7 +7939,9 @@ impl Run {
                 let repo = draft.repo.as_deref().and_then(|name| m.repo_named(name));
                 // A task that joined a workspace (or made it its own) and named no repository shares
                 // the workspace's.
-                let shares = repo.is_none() && joined && !box_no_repo;
+                // So does one started in its own workspace from there.
+                let own = task.repo.is_some() && task.repo == box_shared;
+                let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
@@ -7720,6 +7998,15 @@ impl Run {
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
+                // A draft's news is what the model holds; approved or declined, by the user's key alone.
+                Effect::DraftStatus { draft, to, status, .. } => {
+                    use crate::drafts::Status;
+                    let decided = matches!(status, Status::Declined | Status::Queued | Status::Copied);
+                    ensure!(!decided || user, "{origin:?}'s {action:?} took draft {draft} to {status:?}");
+                    // A session is copied by the user, never written to.
+                    let written = matches!(status, Status::Queued | Status::Delivered | Status::Failed);
+                    ensure!(!written || to.task().is_some(), "draft {draft} to {to:?} is {status:?}");
+                }
                 // A pairing's confirm, end, or a worker forgotten: the user's own act, or the flag off.
                 Effect::WorkerPairConfirm => {
                     ensure!(origin == Origin::User, "{origin:?}'s {action:?} confirmed a pairing");
@@ -7728,9 +8015,64 @@ impl Run {
                     let flag = matches!(action, Action::SetFeatures { .. });
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
                 }
+                // A provider's command runs on the user's word alone, as the settings name it; one set up at a time, one that can be.
+                Effect::HostsRead { provider, .. } => {
+                    let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
+                    let known = m.workers_reach.providers.contains_key(provider);
+                    // Asked for, or read again as the making or deletion the user asked for ends.
+                    let asked = user && matches!(action, Action::HostsRead { .. });
+                    let made = origin == Origin::System
+                        && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
+                    ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
+                }
+                Effect::HostSignIn { pane, host, .. } => {
+                    let opened = effects.contains(&Effect::Opened(*pane));
+                    let asked = user && matches!(action, Action::HostSignIn { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostClone { host, .. } => {
+                    let asked = user && matches!(action, Action::CloneChoose { .. });
+                    let there = m.hosts.cloning.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    ensure!(asked && there, "{origin:?}'s {action:?} cloned on {host:?}")
+                }
+                Effect::HostSignCheck { host, .. } => {
+                    ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
+                }
+                Effect::HostCreate { provider, .. } => {
+                    let making = m.hosts.making.contains(provider);
+                    ensure!(user && matches!(action, Action::HostDo { .. }) && making, "{origin:?} made a machine")
+                }
+                Effect::HostDelete { host, .. } => {
+                    let going = m.hosts.deleting.as_ref() == Some(host);
+                    let busy = m.host_worker(host).is_some_and(|w| {
+                        let job = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(crate::workers::Job::resumes);
+                        w.state(m.now) == crate::workers::State::Busy
+                            || w.lease_left(m.now).is_some_and(|ms| ms > 0)
+                            || (w.link == WorkerLink::Up
+                                && m.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).any(|t| job(&t)))
+                    });
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && going && !busy,
+                        "{origin:?}'s {action:?} deleted {host:?}"
+                    )
+                }
+                Effect::HostConnect { host, .. } => {
+                    let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
+                    let fit = host.ready && host.os == Os::Linux;
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && at && fit,
+                        "{origin:?}'s {action:?} set up {host:?}"
+                    )
+                }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
-                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                    // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
+                    let ended = matches!(
+                        action,
+                        Action::HostStepped { .. } | Action::HostDone { .. } | Action::HostsSaid { .. }
+                    );
+                    let ended = ended && origin == Origin::System;
+                    ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -7996,6 +8338,24 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
+                // An agent's file rewritten by the user's pick on the bar over it, in the agents folder.
+                Effect::AgentFront { path, .. } => {
+                    let dir = m.agents_dir().map(|dir| format!("{dir}/"));
+                    let theirs = origin == Origin::User && matches!(action, Action::RowMenuChoose { .. });
+                    ensure!(
+                        theirs && dir.is_some_and(|dir| path.starts_with(&dir)),
+                        "{origin:?}'s {action:?} wrote {path}"
+                    );
+                }
+                // Posted by the user's yes alone, one at a time.
+                Effect::ReviewPost { submission, .. } => ensure!(
+                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
+                    "{origin:?}'s {action:?} posted a review"
+                ),
+                Effect::ThreadResolve { .. } => ensure!(
+                    user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} resolved a thread"
+                ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -8014,6 +8374,9 @@ impl Run {
                     let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
+                }
+                Effect::DiffAgain { pane } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
@@ -8105,6 +8468,12 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // ottospace moves only at the user's drop of the side rail.
+                Effect::MoveMain { .. } => ensure!(
+                    origin == Origin::User
+                        && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
+                    "{origin:?}'s {action:?} moved ottospace"
+                ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
@@ -8259,8 +8628,8 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, None),
-                        agents::Start::Resume { runner, session, model } => {
-                            agents::resume(*runner, session, model.as_deref(), Vec::new())
+                        agents::Start::Resume { runner, session, model, effort } => {
+                            agents::resume(*runner, session, model.as_deref(), effort.as_deref(), Vec::new())
                         }
                     };
                     ensure!(command.is_some(), "an agent that cannot be started is asked for: {start:?}");
@@ -8341,6 +8710,11 @@ impl Run {
                         "{origin:?}'s {action:?} switched {task:?} to {model}: no pick waited"
                     );
                 }
+                // The limits are read by the clock alone, of an agent that runs.
+                Effect::AgentReadLimits { task } => {
+                    let clock = origin == Origin::System && matches!(action, Action::LimitsAsk { .. });
+                    ensure!(clock && m.agent_runs(task), "{origin:?}'s {action:?} read {task:?}'s limits");
+                }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
                 | Effect::AgentSendWith { task, .. }
@@ -8348,12 +8722,10 @@ impl Run {
                 | Effect::AgentAnswers { task, .. }
                 | Effect::AgentInterrupt { task }
                 | Effect::AgentSetModel { task, .. } => {
-                    // Shown when it was sent: in Decisions the drawer moves on with the next card.
-                    let open_on =
-                        |talk: &Option<crate::talk::Talk>| talk.as_ref().is_some_and(|t| t.open && t.task == *task);
-                    let shown = open_on(&m.talk) || (decisions_before && open_on(&talk_before));
-                    // Or the Decisions card's, answered there.
-                    let decided = matches!(&action, Action::DecisionsAsk { task: t, .. } if Subject::Task(*t) == *task);
+                    let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
+                    // Or Send on an agent's message to it, in its sender's conversation.
+                    let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
+                        if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
                     // Or its stop of the turn, or its queue sent now.
@@ -8543,6 +8915,12 @@ impl Run {
                         "{action:?} dropped Chrome's copy with the dialog open"
                     );
                 }
+                // Only the user's Save widens what agents may do, and only to what the dialog showed.
+                Effect::SaveProfileRule { profile, change } => {
+                    let shown = rules_before.as_ref().is_some_and(|d| (&d.profile, &d.change()) == (profile, change));
+                    let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
+                    ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {change:?}");
+                }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
                     ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
@@ -8552,18 +8930,21 @@ impl Run {
                 Effect::CloneCancel { id } => {
                     ensure!(user && matches!(action, Action::CloneClose { cancel: true }), "{origin:?} cancelled {id}");
                 }
-                // What is written is what the model holds; a decision's file goes only once closed two weeks.
-                Effect::SaveDecision { decision } => {
-                    ensure!(
-                        m.filed.get(decision.id) == Some(&**decision),
-                        "{action:?} wrote {decision:?}, not what is held"
-                    );
-                }
+                // Its pane may have closed; the shell asks `web_paints` (`check_page_uses`).
+                Effect::WebPaints { .. } => {}
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                    // At the clock's very end its cap is now: ended as it starts.
+                    let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
+                    ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
+                // A site is let onto this Mac, blocked or forgotten by the user alone.
+                Effect::LocalAnswer { answer, .. } => {
+                    let theirs = user && matches!(action, Action::LocalAnswer { .. });
+                    ensure!(theirs || *answer == LocalAnswer::NotNow, "{origin:?}'s {action:?} answered {answer:?}");
+                }
+                Effect::LocalForget { .. } => ensure!(user, "{origin:?}'s {action:?} forgot a site's answer"),
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
                     // An agent ends its own task's alone.
@@ -8578,41 +8959,24 @@ impl Run {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
-                // A task with evidence is checked; a piece opens on the user's click: on its shelf, or its row's.
+                // A task with evidence is checked; a piece opens on the user's click: on its brief, or its row's.
                 Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {
-                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::on_brief(&p, *n));
                     let row = matches!(action, Action::EvidenceOpen { .. }) && m.evidence.of(*task).any(|p| p.n == *n);
-                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
+                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its brief");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
-                    // An accept sets the proposal of the revision it names, as it was: no other.
-                    if let Action::FocusAccept { revision, .. } = &action {
-                        let shown = proposal_before.as_ref().filter(|p| p.revision == *revision);
-                        ensure!(
-                            shown.is_some_and(|p| m.focus.areas() == p.areas.as_slice()),
-                            "accepted other words than revision {revision}'s"
-                        );
-                    }
-                    let acts = user
-                        && matches!(
-                            action,
-                            Action::FocusEditSave { .. }
-                                | Action::FocusAccept { .. }
-                                | Action::FocusDecline { .. }
-                                | Action::FocusCarry { .. }
-                        );
+                    let acts = user && matches!(action, Action::FocusEditSave { .. });
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
-                // Only the user's ↵ on the setting card writes a setting: the proposal of the revision it names, as it was.
+                // Only the user's Set it on a setting's row writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
-                        Action::SettingAccept { revision } => {
-                            setting_before.as_ref().filter(|p| p.revision == *revision)
-                        }
+                        Action::SettingAccept { revision } => setting_before.iter().find(|p| p.revision == *revision),
                         _ => None,
                     };
                     let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
@@ -8631,15 +8995,6 @@ impl Run {
                         user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
-                }
-                // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
-                Effect::SaveTrust { trusted } => {
-                    let acts = user && matches!(action, Action::SortPromote { .. } | Action::SortUndo);
-                    ensure!(acts && *trusted == m.filed.trusted, "{origin:?}'s {action:?} wrote trust.json");
-                }
-                Effect::RemoveDecision { id } => {
-                    let held = m.filed.get(*id).is_some();
-                    ensure!(!held, "{action:?} removed decision {id}, still held");
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
@@ -8688,7 +9043,16 @@ impl Run {
                     let saved = *fresh
                         && !bugs
                         && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
-                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or a start of a task a new worktree was chosen for: the user's, a device's or its time's.
+                    let chosen = *fresh
+                        && origin != Origin::Socket
+                        && m.making.iter().any(|w| {
+                            w.asked == *path && !w.bug && m.tasks.get(w.task).is_some_and(|task| task.fresh.is_some())
+                        });
+                    ensure!(
+                        (user && (field || boxed || saved)) || chosen || undone,
+                        "{origin:?}'s {action:?} made a worktree"
+                    );
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
                     ensure!(
                         bugs || saved || m.repos.iter().any(|r| r.path == *repo),
@@ -8709,7 +9073,9 @@ impl Run {
                     }
                 }
                 Effect::Notice { text } => {
-                    ensure!((user || answered) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or a proposal unanswered in time, by a tick (seed 262).
+                    let gone = matches!(action, Action::Tick { .. }) && text == super::super::ask_bar::PROPOSAL_GONE;
+                    ensure!((user || answered || gone) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -8790,7 +9156,7 @@ impl Run {
                     );
                 }
                 // The seal plays for the user's own Done, of a task now done and put away.
-                Effect::Seal { task } => {
+                Effect::Seal { task, .. } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
                         user && matches!(
@@ -8802,6 +9168,7 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -8824,6 +9191,7 @@ impl Run {
                             ))
                             || answered
                             || cloned
+                            || back
                             || asked
                             || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"
@@ -8845,6 +9213,11 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                // Only the user's level from the apps' menu.
+                Effect::SaveDesktopGrant { .. } => ensure!(
+                    user && matches!(action, Action::RowMenuChoose { .. } | Action::DesktopGrant { .. }),
+                    "{origin:?}'s {action:?} wrote desktop_grants"
                 ),
                 // Said once, as the Curtain is drawn with its note.
                 Effect::SaveCurtainNoted => ensure!(
@@ -8991,6 +9364,7 @@ impl Run {
                     let listed = listed_flags.iter().any(|(f, was)| f == feature && was != on);
                     ensure!(user && listed, "{origin:?}'s {action:?} wrote the flag {feature:?} {on}")
                 }
+                Effect::Yanked { .. } => ensure!(user, "{origin:?}'s {action:?} yanked"),
                 // A program's text reaches the clipboard only by the user's answer, or a pane they
                 // let copy always; never one past the cap.
                 Effect::CopyText { text } => {
@@ -9135,7 +9509,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    ensure!((count(&first), count(&last)) == (2, 2), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations.
+                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
@@ -9382,10 +9757,10 @@ const BASES: &[(&str, Setup)] = &[
     ),
 ];
 
-/// Decisions' own start, apart from `BASES`, so the main run's seeds stay as they were: two tasks
-/// whose native agents each wait on a question, the P1 one's card on show.
-const DECISIONS: &[(&str, Setup)] = &[(
-    "decisions",
+/// What needs the user, its own start, apart from `BASES`, so the main run's seeds stay as they were:
+/// two tasks whose native agents each wait on a question, ⌘J on the P1 one.
+const ASKING: &[(&str, Setup)] = &[(
+    "asking",
     &[
         |_| Action::TaskAdd {
             title: "a".into(),
@@ -9409,9 +9784,40 @@ const DECISIONS: &[(&str, Setup)] = &[(
         |_| Action::TalkStart,
         |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
         |_| asks(2),
-        |_| Action::DecisionsOpen,
+        |_| Action::TaskGo { id: None },
     ],
 )];
+
+/// A call's start, apart too: a task (1) and two members of it, their native agents running; one
+/// member asks, the other works.
+const CALLS: &[(&str, Setup)] = &[(
+    "call",
+    &[
+        |_| filed("host"),
+        |_| filed("bob"),
+        |_| filed("ana"),
+        |_| Action::TaskTalk { id: 1 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
+        |_| Action::TaskTalk { id: 2 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
+        |_| Action::TaskTalk { id: 3 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 },
+        |m| {
+            let mut tasks: Vec<Task> = m.tasks.all().cloned().collect();
+            tasks.iter_mut().filter(|t| t.id != 1).for_each(|t| t.member_of = Some(1));
+            Action::RestoreTasks { tasks, floor: 0 }
+        },
+        |_| asks(2),
+        |_| Action::AgentEvents { task: Subject::Task(3), events: vec![Said::TurnStarted], at: 5 },
+    ],
+)];
+
+fn filed(title: &str) -> Action {
+    Action::TaskAdd { title: title.into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+}
 
 const MODES: &[(Mode, Setup)] = &[
     // Esc out of an open sidebar's list too: it closes (an overlay).
@@ -9489,6 +9895,7 @@ const MODES: &[(Mode, Setup)] = &[
                 controls: vec![("top:fill".into(), [1300.0, 0.0, 28.0, 22.0])],
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
+                motion: Vec::new(),
             },
         ],
     ),
@@ -9624,16 +10031,23 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Placed",
+        "Thread",
+        "Said",
+        "Of",
         "Tokens",
         "ModelTokens",
         "Worker",
+        "HostId",
         "Vitals",
         "Job",
         "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
+        ("outcome", "crate::model::pr_post::Outcome"),
         ("then", "crate::later::Then"),
+        ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
@@ -9683,6 +10097,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
@@ -9698,13 +10113,17 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
-        ("how", "crate::filed::Sort"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.
         ("files", "crate::review"),
         ("status", "crate::review::Status"),
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("ask", "crate::hosts::Ask"),
+        ("login", "crate::hosts::Login"),
+        ("github", "crate::hosts::Gh"),
+        ("by", "crate::settings"),
+        ("fields", "crate::settings"),
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
@@ -9718,11 +10137,6 @@ fn code(sent: &Envelope) -> String {
             (serde_json::to_string(marks).unwrap_or_default(), serde_json::to_string(extra).unwrap_or_default());
         return format!("restore_marks({marks:?}, {extra:?}).sent_by(Origin::{:?})", sent.origin);
     }
-    // A filed decision is JSON on the socket and on disk: given as its JSON.
-    if let Action::DecisionFile { filing, now } = &sent.action {
-        let filing = serde_json::to_string(filing).unwrap_or_default();
-        return format!("decision_file({filing:?}, {now}).sent_by(Origin::{:?})", sent.origin);
-    }
     // Evidence is JSON on disk: given as its JSON.
     if let Action::EvidenceAdd { proof } = &sent.action {
         let proof = serde_json::to_string(proof).unwrap_or_default();
@@ -9732,11 +10146,6 @@ fn code(sent: &Envelope) -> String {
         let kept = serde_json::to_string(kept).unwrap_or_default();
         return format!("restore_evidence({kept:?}).sent_by(Origin::{:?})", sent.origin);
     }
-    if let Action::FocusPropose { week, areas, provenance, now } = &sent.action {
-        let (areas, provenance) =
-            (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
-        return format!("focus_propose({week:?}, {areas:?}, {provenance:?}, {now}).sent_by(Origin::{:?})", sent.origin);
-    }
     if let Action::SetRoutineArms { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
         return format!("set_routine_arms({kept:?}).sent_by(Origin::{:?})", sent.origin);
@@ -9744,25 +10153,6 @@ fn code(sent: &Envelope) -> String {
     if let Action::RestoreFocus { kept } = &sent.action {
         let kept = serde_json::to_string(kept).unwrap_or_default();
         return format!("restore_focus({kept:?}).sent_by(Origin::{:?})", sent.origin);
-    }
-    if let Action::RestoreDecisions { kept, trusted } = &sent.action {
-        let (kept, trusted) =
-            (serde_json::to_string(kept).unwrap_or_default(), serde_json::to_string(trusted).unwrap_or_default());
-        return format!("restore_decisions({kept:?}, {trusted:?}).sent_by(Origin::{:?})", sent.origin);
-    }
-    // Its `from` is a seed, not a speaker.
-    if let Action::FocusEditOpen { from } = &sent.action {
-        return format!(
-            "Action::FocusEditOpen {{ from: crate::model::focus::Seed::{from:?} }}.sent_by(Origin::{:?})",
-            sent.origin
-        );
-    }
-    // Its source is a decision's, not a capture's (`source` names `ax::Source` elsewhere).
-    if let Action::DecisionWithdraw { source, key, now } = &sent.action {
-        return format!(
-            "Action::DecisionWithdraw {{ source: crate::filed::Source::{source:?}, key: {key:?}.into(), now: {now} }}.sent_by(Origin::{:?})",
-            sent.origin
-        );
     }
     // So are kept tasks, and a session's work: both are read from files.
     if let Action::RestoreTasks { tasks, floor } = &sent.action {
@@ -9801,6 +10191,13 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    if let Action::SessionSendDecide { draft, act } = &sent.action {
+        let act = format!("crate::chat_page::RowAct::{act:?}");
+        return format!(
+            "Action::SessionSendDecide {{ draft: {draft}, act: {act} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
     // A side answer's text, as an agent's: that many `x`.
     if let Action::BtwAnswered { task, id, text, plain, synthetic } = &sent.action {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());
@@ -9816,6 +10213,26 @@ fn code(sent: &Envelope) -> String {
             "Action::TaskHandoff {{ id: {id}, given: Box::new(crate::handoff::Given {{ summary: {:?}.into(), open: vec![{}], ..Default::default() }}), at: {at} }}.sent_by(Origin::{:?})",
             given.summary,
             open.join(", "),
+            sent.origin
+        );
+    }
+    if let Action::SetAgentMemories { memories } = &sent.action {
+        let memories: Vec<String> =
+            memories.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())")).collect();
+        return format!(
+            "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
+            memories.join(", "),
+            sent.origin
+        );
+    }
+    if let Action::SessionSendDraft { from, given, dirs, title, at } = &sent.action {
+        let to = subject_code(&given.to);
+        return format!(
+            "Action::SessionSendDraft {{ from: {from}, given: Box::new(crate::drafts::Given {{ to: {}, text: {:?}.into(), why: {:?}.into() }}), dirs: {}, title: {title:?}, at: {at} }}.sent_by(Origin::{:?})",
+            to,
+            given.text,
+            given.why,
+            dirs.as_ref().map_or("None".into(), |[a, b]| format!("Some([{a:?}.into(), {b:?}.into()])")),
             sent.origin
         );
     }
@@ -9961,6 +10378,11 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            // What a call's pane showed, inside `go`.
+            _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
+                out += &format!("crate::model::call_rows::Opened::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
@@ -10051,6 +10473,15 @@ fn event_code(event: &Said) -> String {
         ),
         Said::Compaction => "Said::Compaction".into(),
         Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
+        Said::Windows { windows, whole } => {
+            let of = |w: &crate::limits::Window| {
+                format!("crate::limits::Window {{ mins: {}, used: {}, resets: {:?} }}", w.mins, w.used, w.resets)
+            };
+            format!(
+                "Said::Windows {{ windows: vec![{}], whole: {whole} }}",
+                windows.iter().map(of).collect::<Vec<_>>().join(", ")
+            )
+        }
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -10066,6 +10497,7 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
+        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()
@@ -10085,12 +10517,6 @@ fn set_features(on: &[&str]) -> Action {
 }
 
 /// `RestoreMarks` from the JSON of its marks and of the file's own keys, as `code` writes it.
-/// `DecisionFile` from its filing's JSON, and `RestoreDecisions` from the decisions', as `code` writes them.
-#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
-fn decision_file(filing: &str, now: u64) -> Action {
-    Action::DecisionFile { filing: Box::new(serde_json::from_str(filing).expect("a filing is JSON")), now }
-}
-
 /// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn evidence_add(proof: &str) -> Action {
@@ -10103,13 +10529,6 @@ fn restore_evidence(kept: &str) -> Action {
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
-fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action {
-    let read = "a proposal is JSON";
-    let (areas, provenance) = (serde_json::from_str(areas).expect(read), serde_json::from_str(provenance).expect(read));
-    Action::FocusPropose { week: week.into(), areas, provenance, now }
-}
-
-#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn set_routine_arms(kept: &str) -> Action {
     Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
 }
@@ -10117,15 +10536,6 @@ fn set_routine_arms(kept: &str) -> Action {
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn restore_focus(kept: &str) -> Action {
     Action::RestoreFocus { kept: serde_json::from_str(kept).expect("focus.json is JSON") }
-}
-
-#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
-fn restore_decisions(kept: &str, trusted: &str) -> Action {
-    let read = "decisions are JSON";
-    Action::RestoreDecisions {
-        kept: serde_json::from_str(kept).expect(read),
-        trusted: serde_json::from_str(trusted).expect(read),
-    }
 }
 
 fn restore_marks(marks: &str, extra: &str) -> Action {
@@ -10355,10 +10765,16 @@ fn random_actions_keep_the_model_sound() {
     explore(BASES, 2_000, 200, true);
 }
 
-/// The same from Decisions open, in every mode: random runs rarely open it themselves.
+/// The same from two agents asking, in every mode: random runs rarely get there themselves.
 #[test]
-fn random_actions_keep_decisions_sound() {
-    explore(DECISIONS, 300, 200, true);
+fn random_actions_keep_what_needs_the_user_sound() {
+    explore(ASKING, 300, 200, true);
+}
+
+/// The same from a call at work: random runs rarely start a member's agent.
+#[test]
+fn random_actions_keep_calls_sound() {
+    explore(CALLS, 300, 200, true);
 }
 
 /// `cargo test -p ottospace-core --release -- --ignored random_actions`: minutes.
@@ -10370,6 +10786,75 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
+/// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).
+#[test]
+fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
+    use crate::model::threads::{Audience, ThreadAct};
+    replay(&[
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::TabEdit { tab: Some(1) }.into(),
+        Action::Thread { pane: 1, thread: 2, act: ThreadAct::To(Audience::Pr) }.into(),
+    ])
+    .unwrap();
+}
+
+/// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
+/// machine suggestion's makers).
+#[test]
+fn tasks_read_back_take_their_drafts_with_them() {
+    let task = r#"[{"id":7,"title":"zoom","state":"triaged","priority":3,"dismissed":false,"project":null,"agent":null,"paths":[],"skills":[],"created":null,"session":null,"title_generated":false,"materials":[],"refs":[]}]"#;
+    let given = crate::drafts::Given {
+        to: Subject::Session { runner: "claude".into(), id: "none".into() },
+        text: "the cause is X".into(),
+        why: "it helps".into(),
+    };
+    replay(&[
+        restore_tasks(task, 5).sent_by(Origin::User),
+        Action::SessionSendDraft { from: 7, given: Box::new(given), dirs: None, title: None, at: 60000 }
+            .sent_by(Origin::System),
+        restore_tasks(task, 0).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The user's app open with a rect of no size is refused, and keeps the inspector's filter (seed
+/// 598, with the machine suggestion's makers).
+#[test]
+fn the_users_app_open_of_no_size_changes_nothing() {
+    replay(&[
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::Open {
+            kind: Kind::App {
+                window: 2,
+                title: "general".into(),
+                bundle: Some("com.slack".into()),
+                name: "Slack".into(),
+            },
+            axis: Axis::Down,
+            beside: Some(1),
+        }
+        .into(),
+        Action::Open {
+            kind: Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::InspectorOpen { pane: 5, app: "Fixture".into() }.into(),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .into(),
+    ])
+    .unwrap();
+}
 
 /// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
 /// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).
@@ -10400,7 +10885,7 @@ fn a_routine_runs_normal_verdict_sets_it_aside_from_the_front() {
     .unwrap();
 }
 
-/// TalkCycle in Decisions, a new empty tab kept in front of the card: the card's pane, stacked
+/// TalkCycle with a new empty tab kept in front of a pane: that pane, stacked
 /// behind, took the focus, a pane in no layout (seed 179, with a limit maker). Its tab in front does.
 #[test]
 fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
@@ -10429,7 +10914,7 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, card], at: 5 }
             .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
+        Action::TaskGo { id: None }.into(),
         Action::OverlayDismiss.into(),
         set_features(&[]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
@@ -10579,36 +11064,6 @@ fn a_rail_click_on_a_conversation_in_its_pane_leaves_the_drawer_collapsed() {
     .unwrap();
 }
 
-/// Decisions came on show with its card's conversation collapsed: its pane beside the card
-/// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
-#[test]
-fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
-    let running = |pane| Running { pane, program: None, background: false };
-    let add = |title: &str, priority| Action::TaskAdd {
-        title: title.into(),
-        priority,
-        state: State::Triaged,
-        tab: None,
-        assign: Assign::default(),
-    };
-    replay(&[
-        add("a", 2).into(),
-        add("b", 1).into(),
-        Action::TaskTalk { id: 1 }.into(),
-        Action::TaskTalk { id: 2 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        asks(2).sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        set_features(&[]).sent_by(Origin::System),
-        Action::SpaceSelect { index: 0 }.into(),
-        Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
-        Action::ZoomOut.into(),
-        Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
 /// A repository named over `MAX_TAG` (its name 994 chars) completed after `>`: the check wanted it read
 /// as the line's repository, but a name that long is no tag by rule (seed 70).
 #[test]
@@ -10643,70 +11098,6 @@ fn a_report_page_is_not_marked() {
         restore_tasks(task, 1).sent_by(Origin::Socket),
         Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
         Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
-    ])
-    .unwrap();
-}
-
-/// Tabs in panes turned on in Decisions, in visual mode: the card's conversation got its pane and
-/// the focus went back to the card, visual mode left on the terminal (seed 224).
-#[test]
-fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let ask = Said::Permission {
-        ticket: 1,
-        tool: "AskUserQuestion".into(),
-        label: "AskUserQuestion".into(),
-        detail: Text::new(""),
-        len: 0,
-        cut: false,
-        claim: Text::new(""),
-        questions: vec![crate::ask::tests::question(2, false)],
-    };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskTalk { id: 2 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
-            .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::ToggleVisual.into(),
-        set_features(&["routines", "task_summaries", "suggested_reply"]).sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// Tabs in panes, in Decisions: the user's drop of a task's conversation pane beside another closed
-/// it (Decisions shows one), after the step's check for emptied task spaces; its space stayed open
-/// and empty (seed 149).
-#[test]
-fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let ask = Said::Permission {
-        ticket: 1,
-        tool: "AskUserQuestion".into(),
-        label: "AskUserQuestion".into(),
-        detail: Text::new(""),
-        len: 0,
-        cut: false,
-        claim: Text::new(""),
-        questions: vec![crate::ask::tests::question(2, false)],
-    };
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }.into(),
-        Action::TaskTalk { id: 2 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
-            .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        set_features(&["routines", "task_names", "task_summaries", "changes"]).into(),
-        Action::TaskTalk { id: 1 }.into(),
-        Action::RowSnooze { id: 1, until: 0 }.into(),
-        Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
     ])
     .unwrap();
 }
@@ -10891,7 +11282,7 @@ fn seed_1_parks_a_live_app_folded_away() {
             at: 5,
         }
         .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
         Action::Open {
             kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
             axis: Axis::Right,
@@ -10901,6 +11292,40 @@ fn seed_1_parks_a_live_app_folded_away() {
         Action::Enter { pane: 2 }.sent_by(Origin::User),
         set_features(&["code_city", "city_goto", "routines", "place_box", "task_names", "task_summaries", "skills"])
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A client closed a hidden pane of the chat the user typed in, another pane of it on show: it took the keys.
+#[test]
+fn seed_266_a_hidden_pane_of_the_chat_closed_keeps_its_keys() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(""),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(""),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Close { pane: Some(1) }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -10962,6 +11387,7 @@ fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
             claude: Some(vec![]),
             codex: Some(vec![]),
             default: Some(">\u{feff}\0\u{7f}".into()),
+            effort: None,
             shows: View::Native,
         }
         .sent_by(Origin::Socket),
@@ -11312,55 +11738,6 @@ fn a_cards_row_brings_its_card_to_the_front_and_changes_nothing_else() {
     .unwrap();
 }
 
-/// The same row clicked with Decisions open on that question, its only one: the run ends, its tab
-/// with it.
-#[test]
-fn a_cards_row_that_leaves_nothing_to_decide_may_close_decisions() {
-    replay(&[
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .into(),
-        Action::TaskTalk { id: 1 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(1),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(""),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(""),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(1),
-            events: vec![Said::Permission {
-                ticket: 0,
-                tool: "Bash".into(),
-                label: "fix".into(),
-                detail: Text::new(&"x".repeat(28)),
-                len: 9,
-                cut: false,
-                claim: Text::new(""),
-                questions: vec![],
-            }],
-            at: 0,
-        }
-        .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        Action::TaskCard { id: 1, ticket: Some(0) }.into(),
-    ])
-    .unwrap();
-}
-
 /// ⇧↵ with a picker's list open took its row, as ↵ does, and the check took it for a lost task.
 #[test]
 fn seed_667_enter_in_a_pickers_list_takes_its_row() {
@@ -11500,7 +11877,7 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
             priority: 2,
             state: State::Running,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskAdd {
@@ -11508,7 +11885,7 @@ fn seed_19637_a_close_question_goes_with_the_undo_not_a_clients_step() {
             priority: 1,
             state: State::NeedsYou,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskFromLine {
@@ -11574,7 +11951,7 @@ fn seed_59164_a_turn_after_the_agent_exited_is_none() {
 #[test]
 fn seed_6864_a_btw_goes_once_its_task_names_a_runner_that_takes_none() {
     replay(&[
-        Action::TaskAdd { title: "deploy".into(), priority: 1, state: State::Running, tab: None, assign: Assign { agent: Some("claude".into()), paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
+        Action::TaskAdd { title: "deploy".into(), priority: 1, state: State::Running, tab: None, assign: Assign { agent: Some("claude".into()), effort: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
         Action::OpenCompose { text: "$>yǅ".into() }.sent_by(Origin::User),
         Action::ComposeEnter.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 40 }.sent_by(Origin::User),
@@ -12349,7 +12726,7 @@ fn a_rail_cell_reached_by_keys_shows_its_space() {
 /// can go on with it (#130), so the keyboard may stay. The check asked for a running agent.
 #[test]
 fn an_ended_agent_lets_the_keyboard_go() {
-    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let none = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
@@ -12515,23 +12892,39 @@ fn an_edit_with_no_field_ends_the_inspectors_filter_and_types_nothing() {
     .unwrap();
 }
 
+/// xreview, #1350: a task in its own workspace shares the folder of the one it was started from. The
+/// rule took a shared folder for a joined workspace: the rule was wrong.
+#[test]
+fn a_task_in_its_own_workspace_shares_the_folder_it_was_started_from() {
+    let app = repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+    let mut run = Run::default();
+    for sent in [
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::System),
+        Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.sent_by(Origin::User),
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::OpenCompose { text: "fix".into() }.into(),
+        Action::ComposeSubmit { open: true }.into(),
+    ] {
+        run.step(sent).unwrap();
+    }
+    let task = &run.m.tasks.list[0];
+    assert_eq!((task.repo.as_deref(), run.m.workbooks.bound_to(task.id)), (Some("/code/app"), None));
+}
+
 /// Seed 1088: a client's tasks read again without a workspace's own task; a task that had joined
 /// it is its heir and takes its kept workspace's link, as built ("Several tasks in one
 /// workspace"). The rule took that for a new binding: the rule was wrong.
 #[test]
 fn seed_1088_a_workspaces_heir_takes_its_link() {
-    let line = |line: &str| Action::TaskFromLine {
-        line: line.into(),
-        known: Known::default(),
-        open: true,
-        body: None,
-        by: None,
-    };
     let mut run = Run::default();
     for sent in [
         Action::Open { kind: slack(9), axis: Axis::Right, beside: None }.into(),
-        line("first").into(),
-        line("second").into(),
+        Action::OpenCompose { text: "first".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
+        Action::OpenCompose { text: "second".into() }.into(),
+        Action::ComposeWorktree { new: Some(false) }.sent_by(Origin::User),
+        Action::ComposeEnter.into(),
     ] {
         run.step(sent).unwrap();
     }
@@ -12679,7 +13072,7 @@ fn seed_316_the_users_pick_in_the_transcripts_picker_starts_one() {
 /// Nobody but the user opens a pane in one.
 #[test]
 fn seed_835_nothing_opens_in_a_closing_workspace() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: assign() }.into(),
@@ -12916,7 +13309,7 @@ fn seed_23315_a_closed_workspace_ending_ends_its_panes_transcript() {
 /// takes the box.
 #[test]
 fn seed_158804_a_clients_dismissal_leaves_the_new_task_box() {
-    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let none = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let known = Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: none() }.into(),
@@ -13132,7 +13525,7 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
             priority: 2,
             state: State::Running,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskAdd {
@@ -13140,7 +13533,7 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
             priority: 1,
             state: State::NeedsYou,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskFromLine {
@@ -13624,20 +14017,6 @@ fn seed_4087_shift_enter_over_a_picker_takes_its_row_while_asked() {
     .unwrap();
 }
 
-/// Seed 4950 of the long run (main 33117a79): ↵ in the editor opened from last week's focus wrote
-/// `focus.json` before marking "keep last week's?" answered, so the file lacked it.
-#[test]
-fn seed_4950_saving_last_weeks_focus_writes_it_answered() {
-    replay(&[
-        restore_focus("{\"weeks\":[{\"week\":\"2026-W47\",\"areas\":[],\"set_by\":\"user\",\"at\":0}]}")
-            .sent_by(Origin::User),
-        Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System),
-        Action::FocusEditOpen { from: crate::model::focus::Seed::Last }.sent_by(Origin::User),
-        Action::FocusEditSave { at: 200000001 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 /// Seed 13700 of the long run (main 3cb3d6d6): a paste of an image the box already held, refused
 /// while the quit question had the keys, dropped its file.
 #[test]
@@ -13689,71 +14068,6 @@ fn seed_1812_a_swap_moves_no_window_another_pane_holds() {
             Action::SlotSwap { pane: 6, with: 2 }.sent_by(Origin::User),
         ])
         .unwrap();
-}
-
-/// Done on the task in front hid its workspace and opened Decisions (#642, what needs you next):
-/// the check took it for Decisions opened by itself.
-#[test]
-fn seed_844_done_that_hides_its_workspace_opens_decisions() {
-    replay(&[
-        restore_tasks("[{\"id\":1000000000,\"title\":\"deploy\",\"state\":\"running\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":\",👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":\"\\tمرحبا../..\",\"made\":{\"repo\":\"مرحبا/\",\"branch\":\"fix\",\"path\":\"/code/app-2\",\"asked\":\"/code/app-2\",\"root\":\"/w\",\"removed\":true},\"agent\":null,\"paths\":[\"ǅ\"],\"resolved\":[\"relative\"],\"skills\":[\"code-review\",\"\"],\"created\":200000000,\"session\":null,\"title_generated\":false,\"materials\":[\"/etc/passwd\",\"/etc/passwd\"],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"\u{7f}\\\\\\\\مرحبا\",\"session\":\"🏳\u{fe0f}\u{200d}🌈 ß\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":1,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":7,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":0}],\"context\":null,\"window\":null}],\"colour\":255},{\"id\":4294967295,\"title\":\"zoom\",\"state\":\"triaged\",\"priority\":200,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"/code/app\",\"worktree\":\"\u{202e}abc~//src/export,\u{feff}\",\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/app-2\",\"/tmp\"],\"skills\":[],\"created\":0,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"finished_at\":200000000,\"colour\":255},{\"id\":1,\"title\":\"x\",\"state\":\"stale\",\"priority\":9,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"app\",\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[\".\\\\ /src/export,@z\"],\"created\":6000,\"session\":null,\"title_generated\":false,\"materials\":[\"\\\"\"],\"refs\":[],\"started_at\":1,\"finished_at\":1,\"work\":[{\"runner\":\"codex\",\"session\":\".\u{7f}\",\"clock\":{\"ms\":0,\"last\":0,\"day\":1,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":30000}],\"context\":60000,\"window\":null}],\"colour\":3,\"tabs\":[1]}]", 0).sent_by(Origin::Socket),
-        Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
-        Action::TaskDone { id: 1000000000 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// As seed 844, by the header's Done (asked, nothing running).
-#[test]
-fn seed_844_the_headers_done_that_hides_its_workspace_opens_decisions() {
-    replay(&[
-        restore_tasks("[{\"id\":1000000000,\"title\":\"deploy\",\"state\":\"running\",\"priority\":1,\"snoozed_until\":null,\"dismissed\":false,\"project\":\",👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":\"\\tمرحبا../..\",\"made\":{\"repo\":\"مرحبا/\",\"branch\":\"fix\",\"path\":\"/code/app-2\",\"asked\":\"/code/app-2\",\"root\":\"/w\",\"removed\":true},\"agent\":null,\"paths\":[\"ǅ\"],\"resolved\":[\"relative\"],\"skills\":[\"code-review\",\"\"],\"created\":200000000,\"session\":null,\"title_generated\":false,\"materials\":[\"/etc/passwd\",\"/etc/passwd\"],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"\u{7f}\\\\\\\\مرحبا\",\"session\":\"🏳\u{fe0f}\u{200d}🌈 ß\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":false,\"input\":1,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":7,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":0}],\"context\":null,\"window\":null}],\"colour\":255},{\"id\":4294967295,\"title\":\"zoom\",\"state\":\"triaged\",\"priority\":200,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"/code/app\",\"worktree\":\"\u{202e}abc~//src/export,\u{feff}\",\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/app-2\",\"/tmp\"],\"skills\":[],\"created\":0,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"finished_at\":200000000,\"colour\":255},{\"id\":1,\"title\":\"x\",\"state\":\"stale\",\"priority\":9,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"app\",\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[\".\\\\ /src/export,@z\"],\"created\":6000,\"session\":null,\"title_generated\":false,\"materials\":[\"\\\"\"],\"refs\":[],\"started_at\":1,\"finished_at\":1,\"work\":[{\"runner\":\"codex\",\"session\":\".\u{7f}\",\"clock\":{\"ms\":0,\"last\":0,\"day\":1,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":30000}],\"context\":60000,\"window\":null}],\"colour\":3,\"tabs\":[1]}]", 0).sent_by(Origin::Socket),
-        Action::SettingPropose { key: "opacity".into(), value: "0.8".into(), why: "e\u{301}#\u{7f}🏳\u{fe0f}\u{200d}🌈".into(), current: Some("1".into()), now: 200000000 }.sent_by(Origin::User),
-        Action::TaskGo { id: Some(1000000000) }.sent_by(Origin::User),
-        Action::TaskDoneAsked { id: 1000000000, running: vec![] }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// A card held while the user typed to its task (its question gone by a client's restore) moves at
-/// the user's next step, an adopt here: Decisions ends and its tab closes. Allowed, as held.
-#[test]
-fn a_held_card_moved_by_the_users_next_step_may_close_decisions() {
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, Said::Permission { ticket: 1, tool: "AskUserQuestion".into(), label: "AskUserQuestion".into(), detail: Text::new(&"x".repeat(0)), len: 0, cut: false, claim: Text::new(&"x".repeat(0)), questions: vec![crate::ask::tests::question(2, false)] }], at: 5 }.sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
-        restore_tasks("[{\"id\":2,\"title\":\">y\",\"state\":\"needs_you\",\"priority\":9,\"snoozed_until\":18446744073709551615,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"#\\\\#\",\"worktree\":\"/code/app\",\"agent\":\"\\\"/\u{feff} \",\"paths\":[\"relative\",\"ǅ@z\"],\"resolved\":[\"/Users/me/My Notes\"],\"skills\":[],\"created\":0,\"session\":{\"runner\":\"claude\",\"id\":\"s3\",\"state\":null},\"title_generated\":false,\"materials\":[\"1/1.json\"],\"note\":\"../x\",\"refs\":[],\"work\":[{\"runner\":\"claude\",\"session\":\"s1\",\"clock\":{\"ms\":59999,\"last\":60000,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-opus-5-5\",\"sub\":true,\"input\":18446744073709551615,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":1,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"not a model\",\"sub\":false,\"input\":0,\"output\":7,\"cached\":30000}],\"context\":60000,\"window\":200000000}],\"colour\":7},{\"id\":1000000001,\"title\":\"zoom\",\"state\":\"captured\",\"priority\":3,\"snoozed_until\":0,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":\"/code/canvas\",\"worktree\":\"/tmp\",\"agent\":\"codex-gpt-6-astra\",\"paths\":[\"p1\\t\",\"\\r\\n@שלום>\"],\"resolved\":[],\"skills\":[\"deploy\",\"code-review\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"'مرحبا\",\"2-k3f9a2c41b7d/1.json\"],\"refs\":[],\"started_at\":200000000,\"work\":[{\"runner\":\"codex\",\"session\":\"s2\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":200000000,\"window\":null}],\"routine\":\"routine-3\",\"tabs\":[1]},{\"id\":2,\"title\":\"fix\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":\"codex-gpt-6-astra\",\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null,\"title_generated\":true,\"materials\":[],\"note\":\"1-k3f9a2c41b7d\",\"refs\":[],\"started_at\":1,\"work\":[{\"runner\":\"claude\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":0,\"last\":null,\"day\":0,\"day_ms\":0},\"tokens\":[],\"context\":60000,\"window\":null},{\"runner\":\"../..qשלום\\u0000\",\"session\":\"s3\",\"clock\":{\"ms\":0,\"last\":18446744073709551615,\"day\":6000,\"day_ms\":0},\"tokens\":[{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":0,\"cached\":0},{\"model\":\"claude-haiku-5\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":6000}],\"colour\":255}]", 5).sent_by(Origin::Socket),
-        Action::SessionAdopt { runner: "\u{202e}abc/src/export,$\u{1b}[31m".into(), id: "s1".into() }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// Decisions, opened from a temporary workspace the user then closed, ended (its flag off) and went
-/// back to that workspace's tab: closing, it was on the row again.
-#[test]
-fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::SettingPropose {
-            key: "tasks_view".into(),
-            value: "\"project\"".into(),
-            why: "$'\u{202e}abc\0".into(),
-            current: None,
-            now: 1000001,
-        }
-        .sent_by(Origin::User),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::SpaceHideAsked { index: Some(0), running: vec![] }.sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::User),
-    ])
-    .unwrap();
 }
 
 /// A session looked at in place (`terminal_tasks`), the flag turned off, then Resume: it went
@@ -13809,26 +14123,7 @@ fn seed_65_resuming_a_session_looked_at_before_its_flag_went_off_keeps_the_tab()
     .unwrap();
 }
 
-/// Decisions' card on show, held while its question went with a restore, then a hide of no space:
-/// the card goes with its run at the person's step, which is Decisions settling, not the hide.
-#[test]
-fn seed_171_a_hide_after_decisions_lost_its_question_ends_only_the_card() {
-    replay(&[
-            Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
-            Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] } }.sent_by(Origin::User),
-            Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-            Action::TalkStart.sent_by(Origin::User),
-            Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-            Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, Said::Permission { ticket: 1, tool: "AskUserQuestion".into(), label: "AskUserQuestion".into(), detail: Text::new(&"x".repeat(0)), len: 0, cut: false, claim: Text::new(&"x".repeat(0)), questions: vec![crate::ask::tests::question(2, false)] }], at: 5 }.sent_by(Origin::System),
-            Action::DecisionsOpen.sent_by(Origin::User),
-            Action::TaskGo { id: None }.sent_by(Origin::User),
-            restore_tasks("[{\"id\":1000000000,\"title\":\"fix\",\"state\":\"review\",\"priority\":3,\"snoozed_until\":200000000,\"dismissed\":false,\"project\":\"Ottospace\",\"repo\":null,\"agent\":null,\"paths\":[\"/code/canvas\"],\"resolved\":[\"/code/canvas\"],\"skills\":[\"deploy\",\"code-review\"],\"created\":18446744073709551615,\"session\":null,\"title_generated\":true,\"materials\":[],\"refs\":[],\"started_at\":1},{\"id\":0,\"title\":\"\\\\ \",\"state\":\"stale\",\"priority\":200,\"snoozed_until\":null,\"dismissed\":true,\"project\":\"שלום\\\"👨\u{200d}👩\u{200d}👧\u{200d}👦\",\"repo\":null,\"folder\":\"/tmp\",\"made\":{\"repo\":\"/Users/me/My Notes\",\"branch\":\"deploy\",\"path\":\"/code/app\",\"asked\":\"/code/app\",\"root\":\"/w\",\"removed\":false},\"agent\":\"Claude Code\",\"paths\":[\"/Users/me/My Notes\"],\"resolved\":[\"/Users/me/My Notes\",\"/tmp\"],\"skills\":[\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"مرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبامرحبا\"],\"refs\":[],\"started_at\":1},{\"id\":2,\"title\":\"zoom\",\"state\":\"done\",\"priority\":3,\"snoozed_until\":1,\"dismissed\":false,\"project\":\"My Project\",\"repo\":\"\u{202e}abcS>y\",\"agent\":\"Claude Code\",\"paths\":[\"relative\",\"/code/app-2\"],\"resolved\":[],\"skills\":[\"deploy\",\"deploy\"],\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[\"1-k3f9a2c41b7d/x.json\",\"2-k3f9a2c41b7d/1.json\",\"1-k3f9a2c41b7d/1.json\"],\"refs\":[],\"work\":[{\"runner\":\"\u{202e}abca\u{300}\u{301}\u{302}\\\\مرحبا\",\"session\":\"8f14e45f-ceea-467f-a8d3-0242ac130004\",\"clock\":{\"ms\":1,\"last\":1,\"day\":200000000,\"day_ms\":0},\"tokens\":[{\"model\":\"$a\u{300}\u{301}\u{302}~/\",\"sub\":false,\"input\":40000,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":null},{\"runner\":\"codex\",\"session\":\"ǅ\",\"clock\":{\"ms\":0,\"last\":1,\"day\":0,\"day_ms\":0},\"tokens\":[{\"model\":\"\",\"sub\":false,\"input\":0,\"output\":18446744073709551615,\"cached\":30000},{\"model\":\"\",\"sub\":true,\"input\":18446744073709551615,\"output\":7,\"cached\":0},{\"model\":\"not a model\",\"sub\":true,\"input\":1,\"output\":7,\"cached\":30000}],\"context\":null,\"window\":0}],\"colour\":255,\"routine\":\"routine-2\"}]", 5).sent_by(Origin::System),
-            Action::SpaceHide { index: Some(99) }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// The user's hide of Decisions with a new line in the box, an older one put aside: the new one
+/// The user's hide of a workspace with a new line in the box, an older one put aside: the new one
 /// is put aside over it, then the empty place arrived at opens its box with it.
 #[test]
 fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
@@ -13838,7 +14133,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             priority: 2,
             state: State::Triaged,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskAdd {
@@ -13846,7 +14141,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             priority: 1,
             state: State::Triaged,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskTalk { id: 2 }.sent_by(Origin::User),
@@ -13870,7 +14165,7 @@ fn seed_26_a_later_line_put_aside_may_be_back_in_the_place_box() {
             at: 5,
         }
         .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
         Action::OpenCompose { text: "x".into() }.sent_by(Origin::User),
         set_features(&["place_box"]).sent_by(Origin::System),
         Action::Focus { pane: 3 }.sent_by(Origin::User),
@@ -13907,7 +14202,7 @@ fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript()
 /// focused a pane it did not hold. The tab is shown first.
 #[test]
 fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }
             .sent_by(Origin::User),
@@ -13934,7 +14229,7 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
             at: 5,
         }
         .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: Some(4294967295) }.sent_by(Origin::User),
         Action::PaneTabNew.sent_by(Origin::System),
         Action::Focus { pane: 2 }.sent_by(Origin::User),
@@ -14032,7 +14327,7 @@ fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
             priority: 2,
             state: State::Triaged,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskAdd {
@@ -14040,7 +14335,7 @@ fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
             priority: 1,
             state: State::Triaged,
             tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
         }
         .sent_by(Origin::User),
         Action::TaskTalk { id: 2 }.sent_by(Origin::User),
@@ -14064,7 +14359,7 @@ fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
             at: 5,
         }
         .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
         set_features(&["routines", "task_names"]).sent_by(Origin::User),
@@ -14137,47 +14432,11 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
             at: 5,
         }
         .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
         set_features(&["place_box", "skills"]).sent_by(Origin::User),
         Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// A client's restore snoozed the card's task while the user typed to it: the card is held until
-/// the user's next step. Their zoom step, only a look, released it and closed Decisions' tab.
-#[test]
-fn a_zoom_step_leaves_a_held_card_on_show() {
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }.into(),
-        Action::TaskTalk { id: 2 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(2),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(""),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(""),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        Action::TaskGo { id: None }.into(),
-        restore_tasks("[{\"id\":2,\"title\":\"b\",\"state\":\"triaged\",\"priority\":1,\"snoozed_until\":1,\"dismissed\":false,\"project\":null,\"repo\":null,\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"created\":null,\"session\":null}]", 3).sent_by(Origin::Socket),
-        Action::ZoomPlace { tab: 0, at: [0.0, 1e9] }.into(),
     ])
     .unwrap();
 }
@@ -14191,56 +14450,6 @@ fn a_users_session_read_reports_no_agents_events() {
         restore_tasks(&format!("[{{\"id\":1,\"title\":\"fix\",\"state\":\"done\",\"priority\":1,\"folder\":\"/tmp\",\"session\":{{\"runner\":\"claude\",\"id\":\"{id}\",\"state\":null}}}}]"), 1).sent_by(Origin::Socket),
         Action::TaskCard { id: 1, ticket: None }.into(),
         Action::SessionRead { runner: "claude".into(), id: id.into(), found: None, past: vec![Said::TurnStarted] }.into(),
-    ])
-    .unwrap();
-}
-
-/// Seed 27: a Decisions card ended by a step's late settle took its inspector, but left the
-/// inspector's pane (tabs in panes).
-#[test]
-fn seed_27_a_cards_end_closes_its_inspectors_pane() {
-    replay(&[
-        Action::TaskAdd {
-            title: "a".into(),
-            priority: 2,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskAdd {
-            title: "b".into(),
-            priority: 1,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(2),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(""),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(""),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::InspectorOpen { pane: 1, app: "".into() }.sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::System),
-        restore_tasks("[]", 4294967295).sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -14307,56 +14516,6 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
     replay(&[
         set_features(&["task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
-/// Seed 68: tabs in panes turned on under visual mode moved the focus to the Decisions card;
-/// visual mode stayed on the terminal it left.
-#[test]
-fn seed_68_visual_mode_ends_when_a_flag_moves_the_focus() {
-    replay(&[
-        Action::TaskAdd {
-            title: "a".into(),
-            priority: 2,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskAdd {
-            title: "b".into(),
-            priority: 1,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(2),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(""),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(""),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::ToggleVisual.sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -14452,11 +14611,11 @@ fn seed_408_a_session_over_home_has_its_agent_chip() {
     ])
     .unwrap();
 }
-/// Decisions seed 4: a device's answer to a card reaches the agent, though its drawer is not shown.
+/// Seed 4: a device's answer to a card reaches the agent, though its drawer is not shown.
 #[test]
 fn a_devices_answer_reaches_the_agent_of_a_card_not_shown() {
     let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let question = vec![crate::ask::tests::question(2, false)];
     let empty = || Text::new("");
     let asks = Said::Permission {
@@ -14488,7 +14647,7 @@ fn a_devices_answer_reaches_the_agent_of_a_card_not_shown() {
 #[test]
 fn a_device_without_control_tells_an_agent_asking_nothing_nothing() {
     let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
-    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
     let idle = Said::TurnFinished { outcome: Outcome::Completed };
     replay(&[
@@ -14522,7 +14681,7 @@ fn a_devices_message_may_wait_on_the_read_its_tasks_resume_needs() {
 #[test]
 fn a_devices_queued_message_waits_once_its_agent_asks_nothing() {
     let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
-    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let mode = Said::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
     let idle = Said::TurnFinished { outcome: Outcome::Completed };
     replay(&[
@@ -14550,53 +14709,12 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
             claude: Some(vec!["claude".into()]),
             codex: Some(vec![]),
             default: Some("ap1p1".into()),
+            effort: None,
             shows: View::Terminal,
         }
         .sent_by(Origin::System),
         set_features(&["place_box", "task_summaries", "skills", "changes", "remote", "agents"]).sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
-/// Seed 50: the run ended on the user's step with nothing left but a card skipped in it, which
-/// comes back to the queue then: Decisions' tab closes with the run.
-#[test]
-fn a_run_ended_with_a_skipped_card_left_closes_its_tab() {
-    replay(&[
-        Action::TaskAdd {
-            title: "a".into(),
-            priority: 2,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskAdd {
-            title: "b".into(),
-            priority: 1,
-            state: State::Triaged,
-            tab: None,
-            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
-        }
-        .sent_by(Origin::User),
-        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
-        asks(1).sent_by(Origin::System),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        asks(2).sent_by(Origin::System),
-        Action::DecisionsOpen.sent_by(Origin::User),
-        Action::DecisionsSkip { task: 2, ticket: 1 }.sent_by(Origin::User),
-        Action::RemoteSnooze { task: 1, until: 60000 }.sent_by(Origin::Remote(crate::model::remote::Grants {
-            read: true,
-            answer: true,
-            start: true,
-            control: true,
-        })),
-        Action::TaskTalk { id: 4 }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -14713,7 +14831,7 @@ fn seed_270_a_filled_empty_pane_keeps_its_folder() {
 /// `Fill` does: the check knew only `Fill` (seed 840).
 #[test]
 fn a_continue_of_a_running_agent_starts_the_next_runner_once_it_exits() {
-    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let add = Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign };
     let given = crate::handoff::Given { summary: "done".into(), ..Default::default() };
     replay(&[
@@ -14730,7 +14848,7 @@ fn a_continue_of_a_running_agent_starts_the_next_runner_once_it_exits() {
 
 #[test]
 fn seed_162_a_continue_while_its_agent_ends_switches_nothing() {
-    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let none = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
     let add = |title: &str, priority| Action::TaskAdd {
         title: title.into(),
         priority,
@@ -15039,7 +15157,78 @@ fn a_users_unsized_place_is_a_step_that_does_nothing() {
     .unwrap();
 }
 
-/// A client's click on another task's space, Decisions on show: that space's conversation pane
+/// The user's AppOpen of no size is refused: it ended sneak mode all the same.
+/// A proposal unanswered in time is dropped by a tick, and the user told.
+#[test]
+fn seed_262_a_tick_drops_an_unanswered_proposal_with_its_notice() {
+    let assign = || Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: assign() }
+            .sent_by(Origin::User),
+        Action::AskBarSubmit { text: "open slack".into() }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("{\"do\":\"message\",\"task\":2,\"text\":\"what is next?\"}".into()) }
+            .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn seed_1136_a_refused_app_open_of_the_users_ends_no_sneak_mode() {
+    replay(&[
+        Action::SneakEnter {
+            targets: vec![
+                Target {
+                    frame: Frame { x: f32::INFINITY as _, y: 30.0, w: 20.0, h: f32::INFINITY as _ },
+                    source: Source::Own { id: "@zǅ/src/export,".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 150.0, y: 0.0, w: 20.0, h: 150.0 },
+                    source: Source::Own { id: "compose-start".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
+                    source: Source::Own { id: "pane:1".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: -4.0, y: 20.0, w: 0.0, h: f32::NAN as _ },
+                    source: Source::Own { id: "rail:apps".into() },
+                    clip: None,
+                    key: None,
+                },
+                Target {
+                    frame: Frame { x: 150.0, y: f32::NAN as _, w: f32::NAN as _, h: -4.0 },
+                    source: Source::Own { id: "$s/\r\n>".into() },
+                    clip: None,
+                    key: Some(Shortcut::Drawn),
+                },
+                Target {
+                    frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
+                    source: Source::Own { id: "tab:1".into() },
+                    clip: None,
+                    key: None,
+                },
+            ],
+        }
+        .sent_by(Origin::Socket),
+        Action::AppOpen {
+            app: "us.zoom.xos".into(),
+            region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })),
+        }
+        .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A client's click on another task's space: that space's conversation pane
 /// showed, its talk open, which the rule took for the agent chip's toggle (seed 3). Only a click
 /// on the selected space toggles.
 #[test]
@@ -15070,40 +15259,8 @@ fn a_clients_click_on_another_tasks_space_shows_its_conversation() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, card], at: 5 }
             .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
+        Action::TaskGo { id: None }.into(),
         Action::SpaceClick { index: 1 }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
-/// Decisions ended by the user's click, a pane they added beside the card: its tab went to the
-/// card task's workspace, whose tab it then held with the task's conversation, one tab of the
-/// space. The rule took the task's tab, merged, for one closed (seed 149).
-#[test]
-fn decisions_ending_into_its_tasks_workspace_closes_no_tab() {
-    let card = Said::Permission {
-        ticket: 1,
-        tool: "AskUserQuestion".into(),
-        label: "AskUserQuestion".into(),
-        detail: Text::default(),
-        len: 0,
-        cut: false,
-        claim: Text::default(),
-        questions: vec![crate::ask::tests::question(2, false)],
-    };
-    let device = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
-    replay(&[
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .into(),
-        Action::TaskTalk { id: 1 }.into(),
-        Action::TalkStart.into(),
-        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, card], at: 5 }
-            .sent_by(Origin::System),
-        Action::DecisionsOpen.into(),
-        Action::Open { kind: slack(1), axis: Axis::Right, beside: Some(4) }.into(),
-        Action::RemoteSnooze { task: 1, until: 60000 }.sent_by(Origin::Remote(device)),
-        Action::TaskCard { id: 7, ticket: Some(0) }.into(),
     ])
     .unwrap();
 }
@@ -15140,4 +15297,241 @@ fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
         .into(),
     ])
     .unwrap();
+}
+
+/// A client's close of one of two panes showing the conversation typed in left it collapsed, the
+/// keys gone with it: the other pane still holds it (seed 266, with the `@` dropdown's maker).
+#[test]
+fn closing_one_of_two_panes_of_the_chat_typed_in_keeps_its_keys() {
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Close { pane: Some(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The user's `AppOpen` with a rect of no size was refused before the user's move ended a mark's
+/// wait: the user's own is never refused, it opens the app placed nowhere.
+#[test]
+fn the_users_app_open_of_no_size_ends_a_marks_wait() {
+    replay(&[
+        Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
+        Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
+            .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Continue on a done task's handoff starts no agent.
+#[test]
+fn seed_870_a_continue_on_a_done_task_starts_nothing() {
+    let assign = Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let given = crate::handoff::Given { summary: "done".into(), ..Default::default() };
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Running, tab: None, assign }
+            .sent_by(Origin::User),
+        Action::TaskDone { id: 1 }.sent_by(Origin::User),
+        Action::TaskHandoff { id: 1, given: Box::new(given), at: 0 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 1, agent: None }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A capture's title written in the user's editor is theirs, though its save is the shell's report.
+#[test]
+fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceHideAsked { index: None, running: vec![] }.sent_by(Origin::Socket),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::EditorDone { saved: Some("a title".into()), more: false }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Seed 196: a system's close of a hidden tab holding a pane of the shown chat took its keys: the
+/// tab on show was asked for before the closed tab's place was taken out of `active`.
+#[test]
+fn seed_196_a_hidden_tabs_chat_pane_closed_keeps_the_keys() {
+    let permission = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::new(""),
+        len: 0,
+        cut: false,
+        claim: Text::new(""),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, permission], at: 5 }
+            .sent_by(Origin::System),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::CloseTab { index: Some(0) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A worker's task read again as its agent starts here with the flag off is this Mac's (seed 38, with the
+/// providers' makers).
+#[test]
+fn seed_38_a_task_started_here_with_the_flag_off_is_this_macs() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom".into() }.sent_by(Origin::User),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":1,\"title\":\"deploy\",\"state\":\"done\",\"priority\":2,\"machine\":1}]", 0)
+            .sent_by(Origin::System),
+        set_features(&["whisper"]).sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 61 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A done task's conversation, still open, stays on show while the user is in its pane.
+#[test]
+fn seed_1346_a_done_tasks_pane_is_gone_back_to() {
+    replay(&[
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] },
+            open: false,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::TaskGo { id: Some(1) }.sent_by(Origin::Socket),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::TaskDone { id: 1 }.sent_by(Origin::User),
+        Action::FocusCycle { delta: -1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// The user in the pane of a snoozed task's conversation: it stays the one shown (`follow_space`), in
+/// front of nothing (seed 1035, with the profile rules' makers).
+#[test]
+fn seed_1035_a_snoozed_tasks_chat_pane_focused_is_the_one_shown() {
+    let task = |id: u32| Action::TaskAdd {
+        title: format!("{id}"),
+        priority: 1,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task(1).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::FocusCycle { delta: -1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 135 of a call: a client's focus brought a pane whose inspector had waited behind it, whose
+/// pane then took the keys from the chat. It waits on until the user leaves the chat.
+#[test]
+fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
+    let talked = |id| [Action::TaskTalk { id }.into(), Action::TalkStart.into()];
+    let task = |title: &str, member_of: &str| {
+        format!(
+            r#"{{"id":{},"title":"{title}","state":"running","priority":2,{member_of}"dismissed":false,"started_at":1}}"#,
+            if member_of.is_empty() { 1 } else { 2 }
+        )
+    };
+    let call = format!("[{},{}]", task("host", ""), task("ana", r#""member_of":1,"#));
+    let mut steps: Vec<Envelope> = vec![filed("host").into(), filed("ana").into()];
+    steps.extend([1, 2].into_iter().flat_map(talked));
+    steps.extend([
+        restore_tasks(&call, 0).into(),
+        Action::InspectorOpen { pane: 2, app: "app".into() }.into(),
+        Action::PaneTabAt { index: 1 }.into(),
+        Action::Focus { pane: 2 }.sent_by(Origin::Socket),
+    ]);
+    replay(&steps).unwrap();
+    // Nor at the user's next key there.
+    let mut m = Model::default();
+    steps.push(Action::FieldEdit { edit: crate::edit::Edit::Insert("h".into()) }.into());
+    steps.into_iter().for_each(|step| drop(m.update(step)));
+    assert!(m.talk.as_ref().is_some_and(|talk| talk.keys) && m.inspector.as_ref().is_some_and(|i| !i.filtering));
+}
+
+/// A slot's pane behind the inspector's, which then closes: the slot offers its window at once.
+#[test]
+fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "Fixture".into() }.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":false,\"windows\":[{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 18446744073709551615, was: Some(crate::slot::Seen { pid: 2, window: 12, title: "SLOTSEEN general".into(), identifier: None, subrole: "AXStandardWindow".into(), frame: Frame { x: 2000.0, y: 0.0, w: 400.0, h: 300.0 }, sheet: false }) }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":1,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 2, zone: Zone::Center }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":11,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN שלום'مرحبا\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":11}").sent_by(Origin::System),
+        Action::InspectorClose.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.
+#[test]
+fn seed_1159_cmd_j_goes_to_a_folded_run_that_asks() {
+    let run = |id| {
+        let state = if id == 56 { "running" } else { "needs_you" };
+        format!(r#"{{"id":{id},"title":"x","state":"{state}","priority":2,"dismissed":false,"routine":"routine-0"}}"#)
+    };
+    let runs = format!("[{}]", (50..=56).map(run).collect::<Vec<_>>().join(","));
+    let propose = Action::SettingPropose {
+        task: 56,
+        key: "tasks_view".into(),
+        value: "\"project\"".into(),
+        why: "why".into(),
+        current: None,
+        now: 1,
+    };
+    let steps: Vec<Envelope> = vec![restore_tasks(&runs, 0).into(), propose.sent_by(Origin::Socket)];
+    replay(&steps).unwrap();
+    let mut m = Model::default();
+    steps.into_iter().for_each(|step| drop(m.update(step)));
+    assert_eq!((m.runs_hidden().contains(&56), m.next_task()), (true, Some(56)));
 }

@@ -22,7 +22,7 @@ impl Model {
         };
         // A conversation about to fill it (`settle_talk_pane`, later in the step): a new task's, an
         // undone Done's. Not an empty place, or the box would open over it.
-        let filling = !matches!(self.space(), Owner::Home | Owner::Decisions)
+        let filling = *self.space() != Owner::Home
             && self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none())
             && self.annotated().is_none();
         (empty && !filling).then_some(tab.id)
@@ -232,6 +232,7 @@ mod tests {
     fn arrival_opens_no_drawer() {
         let mut m = workspace();
         m.update(Action::OpenCompose { text: "one".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeSubmit { open: true });
         m.update(Action::TalkToggle);
         assert!(!m.drawer_open);

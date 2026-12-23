@@ -24,6 +24,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
 .call.proof .plead.pass { color: var(--ok); }
 .call.proof .plead.fail { color: var(--err); }
+.call.still { cursor: default; }
+.call .dur.lit { color: var(--fg); }
 .call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .desc .words.mono { font: 12px var(--mono); }
@@ -33,12 +35,43 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .out.in { color: var(--fg-2); }
 /* The user's own message: a raised card, a mono caps label. */
 .you { background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 12px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An agent's message: a card led by a robot in its sender's colour. */
+.amsg { display: flex; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 14px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.amsg .ic { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.amsg-b { flex: 1; min-width: 0; }
+/* Too narrow for both: the status goes under the name, never cut. */
+.amsg-h { font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; column-gap: 8px; }
+.amsg-w { flex: 1; min-width: 80px; }
+.amsg-s { margin-left: auto; flex: none; }
+.amsg-q { margin-top: 8px; font-size: 12px; color: var(--fg-2); }
+/* What waits for the user, docked over the composer: part of the drawer at most; long words scroll in a box of their own. */
+/* It gives way before the composer does: a brief open under it, a tall draft. */
+#asks { flex: 0 1 auto; min-height: 72px; max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
+#asks:empty { display: none; }
+#asks .amsg { flex: none; background: var(--raised); }
+#asks .amsg-t { max-height: clamp(60px, 22vh, 160px); overflow-y: auto; }
+@media (max-width: 360px), (max-height: 480px) {
+  #asks .amsg-t { max-height: none; }
+  #asks .amsg-in { max-height: max(60px, calc(50vh - 130px)); overflow-y: auto; }
+}
+.amsg-a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; }
 .you .lbl { display: block; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; }
-.you .shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
-.you .shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
-.you .shot:hover { opacity: .85; }
-.you .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
+.shots { display: flex; flex-wrap: wrap; gap: 6px; }
+.you .shots { margin-top: 6px; white-space: normal; }
+.shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
+.shot:hover { opacity: .85; }
+.shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uses { display: grid; grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 0 12px; font: 12px var(--sans); color: var(--muted); }
+.uses .ic { width: 14px; height: 14px; color: var(--brand-hi); }
+.uses .app { color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uses .steps { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.uses .step { border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; white-space: nowrap; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+.uses .step.acts { color: var(--fg-2); border-color: var(--border-2); }
+.uses .pane { font: 11px var(--mono); color: var(--subtle); white-space: nowrap; }
+.uses .why { grid-column: 2 / -1; color: var(--err); overflow-wrap: anywhere; }
+.uses .looks { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.uses.refused .ic { color: var(--err); }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
 .rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: var(--border); }
@@ -89,6 +122,10 @@ body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say
 body.clear .say pre code, body.clear .diffcard { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
+.think .tokens:empty { display: none; }
+/* Its turn over, a background task runs: its words may be a whole command, cut to one line. */
+.think.waits .what { color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.think.waits .meta { flex: none; }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
 .foot { flex: none; position: relative; padding-top: 12px; }
 .foot:empty { display: none; }
@@ -129,7 +166,10 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .qitem .txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qhead .when { text-transform: none; letter-spacing: 0; font: 11px var(--sans); color: var(--subtle); }
 .cfoot .chip { flex: none; white-space: nowrap; }
+/* Short of room the model is cut, never the mode after it. */
+.cfoot .chip.model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch { cursor: pointer; }
+.cfoot .chip.pick { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
 .cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }
 .cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -175,6 +215,8 @@ body.still .caret, body.still .led.run { animation: none; }
 body.calm .flip .it.leave, body.calm .flip .it.enter, body.calm .mx i.flare { animation: none; }
 body.calm .flip .it.leave { opacity: 0; }
 body.calm .flip .it.enter { opacity: 1; }
+/* Reduce Motion: every state change at once. */
+body.calm * { transition: none !important; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
@@ -226,7 +268,7 @@ body.calm .flip .it.enter { opacity: 1; }
    the city or panes (`.composer`'s `--raised`): a tint let the text under it through. */
 html.box, html.box body { height: auto; overflow: hidden; background: transparent; }
 body.box .drawer { position: static; background: transparent; }
-body.box .drawer::after, body.box .head, body.box .scroll, body.box .latest { display: none; }
+body.box .drawer::after, body.box .head, body.box .scroll, body.box #asks, body.box .latest { display: none; }
 body.box .foot { padding: 0; }
 body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55); }
 .boxline { padding: 8px 12px 0; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--brand-hi); }
@@ -236,7 +278,7 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 /* The box's lower part (tools, dropdowns, hint) sits a shade darker under a hairline: where you
    type stands apart from what you set. */
@@ -295,6 +337,10 @@ body.box .composer { container-type: inline-size; }
 .shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
 .shelf .stale { font-size: 11px; color: var(--muted); }
+.shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
+.shelf .old:hover { background: var(--overlay); }
+.shelf .old .at { flex: none; font: 10px var(--mono); color: var(--muted); }
 /* A dispatcher's ask (`View::dispatched`): the `.brief` readout first in the scroll, its lines `.c8-says`' label and fact. */
 #pre:empty, #dnote:empty { display: none; }
 .brief.pre { margin: 12px 12px 0; }

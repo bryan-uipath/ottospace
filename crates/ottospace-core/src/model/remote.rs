@@ -85,6 +85,8 @@ pub enum Refused {
     Terminal,
     /// The task's agent cannot start here: its session is at work elsewhere, say.
     NoAgent,
+    /// The new worktree chosen for the task cannot be made now: nothing starts it elsewhere.
+    NoWorktree,
     /// The task's agent is stopping: nothing restarts it for a device. Ask again once it has.
     Stopping,
     /// The task's queue has no room for it.
@@ -127,11 +129,14 @@ pub struct TaskRow {
 /// A question card, with its questions: what a device answers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
+    /// Whose agent asks: an answer names it.
     pub task: TaskId,
+    /// The task it shows under: its own, or the one it is a member of.
+    pub host: TaskId,
     /// Which ask of its agent's run this is; `run` says which run (`Chat::run`). An answer names both.
     pub ticket: u64,
     pub run: u64,
-    /// Its task's title.
+    /// Its host's title.
     pub title: String,
     pub since: u64,
     pub questions: Vec<Question>,
@@ -358,7 +363,7 @@ impl Model {
             id: task.id,
             title: task.title.clone(),
             group,
-            state: task.state,
+            state: task.shown(),
             priority: task.priority,
             project: task.project.clone(),
             repo: task.repo.clone(),
@@ -373,7 +378,8 @@ impl Model {
 
     /// The question cards waiting on the user, in ⌘J's order, with their questions.
     pub fn remote_cards(&self) -> Vec<Card> {
-        let card = |waiting: super::decisions::Waiting| {
+        let card = |waiting: super::needs::Waiting| {
+            let host = self.tasks.host(waiting.task);
             let form = self.chat(&Subject::Task(waiting.task))?.form().filter(|f| f.panes.is_empty())?;
             let questions = form.questions.iter().map(|q| Question {
                 header: q.header.text().to_string(),
@@ -388,14 +394,15 @@ impl Model {
             });
             Some(Card {
                 task: waiting.task,
+                host,
                 ticket: waiting.ticket,
                 run: self.chat(&Subject::Task(waiting.task))?.run,
-                title: self.named(&Subject::Task(waiting.task)),
+                title: self.named(&Subject::Task(host)),
                 since: waiting.since,
                 questions: questions.collect(),
             })
         };
-        self.decision_queue().into_iter().filter_map(card).collect()
+        self.cards_waiting().into_iter().filter_map(card).collect()
     }
 
     /// The calls of task `task`'s `tools` row `group` (`Line::Tools::group`), their outputs whole
@@ -405,7 +412,7 @@ impl Model {
         self.tasks.get(task)?;
         let chat = self.chat(&Subject::Task(task))?;
         // A preview (`settle_preview`) is nothing said yet.
-        let items: Vec<&transcript::Item> = chat.transcript.items().filter(|_| !chat.transcript.preview).collect();
+        let items = transcript::drawn(chat.transcript.items().filter(|_| !chat.transcript.preview).collect());
         let groups = transcript::groups(&items, |_| false);
         let found = groups.iter().find(|found| items[found.items.start].id == group)?;
         let call = |item: &&transcript::Item| {
@@ -435,7 +442,7 @@ impl Model {
             let native = self.talk_view(&Subject::Task(task)) == transcript::View::Native;
             return Some(Conversation { task, native, live: false, doing: None, entries, draft, queued, held });
         };
-        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        let items = transcript::drawn(chat.transcript.items().collect());
         let groups = transcript::groups(&items, |_| false);
         let mut entries = Vec::new();
         let mut at = 0;
@@ -450,11 +457,20 @@ impl Model {
                 at = group.items.end;
                 continue;
             }
+            // An agent's message, sent or received: neither a call nor the user's words.
+            if let Some(m) = crate::chat_page::message_row(self, &chat.subject, items[at]) {
+                let status = m.status.map(|status| format!(" · {status}")).unwrap_or_default();
+                entries.push(Line::Note { text: format!("{}{status}: {}", m.who, m.text) });
+                at += 1;
+                continue;
+            }
             let line = match &items[at].entry {
                 Entry::User { text, .. } => Some(match chat.asked.as_ref().filter(|(id, _)| *id == items[at].id) {
                     Some((_, parts)) => user_line(parts),
                     None => Line::User { text: text.text().to_string(), tags: Vec::new() },
                 }),
+                // Drawn above, by `message_row`.
+                Entry::Peer { .. } => None,
                 Entry::Assistant { text, streaming } => {
                     Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
                 }
@@ -481,7 +497,9 @@ impl Model {
     fn remote_waiting(&self, chat: Option<&super::chat::Chat>, task: TaskId) -> Vec<Waiting> {
         let held = chat.and_then(|chat| chat.queued.clone()).map(|text| Waiting { id: None, text });
         let queue = self.queue_of(&Subject::Task(task)).iter();
-        held.into_iter().chain(queue.map(|q| Waiting { id: Some(q.id), text: q.text.clone() })).collect()
+        // Another agent's by its row's line: never as the user's words.
+        let text = |q: &crate::tasks::Queued| q.draft.map_or_else(|| q.text.clone(), |_| self.queued_line(q));
+        held.into_iter().chain(queue.map(|q| Waiting { id: Some(q.id), text: text(q) })).collect()
     }
 
     /// Task `task`'s workspace: each pane of its space's tabs in reading order, with its own
@@ -564,7 +582,11 @@ impl Model {
         run: u64,
         answers: &[Vec<usize>],
     ) -> Result<(), Refused> {
-        self.tasks.live(task).ok_or(Refused::NotFound)?;
+        self.tasks.there(task).ok_or(Refused::NotFound)?;
+        // A member's goes with its task, done while its agent stops.
+        if self.tasks.host(task) != task && !self.tasks.open(task) {
+            return Err(Refused::Stale);
+        }
         let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
         let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
         let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;
@@ -590,11 +612,13 @@ impl Model {
         if !self.talk_live(&subject) && self.agent_start(&subject).is_none() {
             return Err(Refused::NoAgent);
         }
+        if self.worktree_stuck(task) {
+            return Err(Refused::NoWorktree);
+        }
         if !grants.control && self.remote_unasked(task) {
             return Err(Refused::Unasked);
         }
-        let used: usize = self.queue_of(&subject).iter().map(|queued| queued.text.chars().count()).sum();
-        if used + text.chars().count() > super::chat::MAX_QUEUE {
+        if !self.queue_room(&subject, text) {
             return Err(Refused::Full);
         }
         Ok(())
@@ -658,7 +682,8 @@ impl Model {
     }
 
     /// Task `task`'s agent started (or its session gone on with) if it does not run, as the
-    /// user's ↵ starts it, with the view left alone: no space opened, no drawer, no worktree.
+    /// user's ↵ starts it, with the view left alone: no space opened, no drawer, no worktree but the
+    /// one chosen for it (`chosen_worktree`).
     /// One that would ask nothing starts only for a device with `control`.
     fn remote_start(&mut self, task: TaskId, grants: Grants, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(task);
@@ -670,6 +695,9 @@ impl Model {
             return;
         }
         if !grants.control && self.starts_unasked(&subject) {
+            return;
+        }
+        if self.chosen_worktree(task, effects) {
             return;
         }
         let brief = self.tasks.get(task).and_then(|task| task.materials_dir().map(str::to_string));
@@ -693,6 +721,7 @@ impl Model {
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let Some((_, answers)) = chat.transcript.reply_with(&answers, now) else { return };
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
+                self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
             Action::RemoteInput { pane, text } => {
@@ -882,7 +911,7 @@ mod tests {
         assert_eq!(refusal(&said, Origin::Remote(READ)), Some(REFUSED));
         assert_eq!(refusal(&new, Origin::Remote(Grants { start: false, ..ALL })), Some(REFUSED));
         // Nothing else, whatever its grants: not a split, not the user's own answer.
-        assert_eq!(refusal(&Action::DecisionsOpen, Origin::Remote(ALL)), Some(REFUSED));
+        assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
             refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
             Some(REFUSED)
@@ -1300,6 +1329,7 @@ mod tests {
             next_fire: Some(9),
             model: None,
             agent: None,
+            effort: None,
             permission: Some(BYPASS.into()),
             body: "Made up.".into(),
             hash: "h1".into(),

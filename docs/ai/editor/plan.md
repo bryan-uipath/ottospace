@@ -2,7 +2,7 @@
 
 Merged from three brainstorms (`brainstorm-fable.md`, `brainstorm-opus.md`, `brainstorm-astra.md`).
 Owner's ask, 2026-12-20: grow the read-only viewer into a lightweight editor; vim-inspired but
-insert by default, vim (Normal by default) opt-in; Onivim-style smooth scroll and cursor glide;
+insert by default, vim (Normal by default) opt-in; smooth scroll and cursor glide;
 selections and motions very visible; changes selectable and commented; GitHub PR comments inline,
 read and posted, with back-and-forth navigation.
 
@@ -16,6 +16,53 @@ read and posted, with back-and-forth navigation.
   it (PR 3b, `editor/shared`); PR 3 kept one per pane.
 - **The owner, 2026-12-20:** three-way merge of unsaved text with an agent's write is deferred;
   the conflict foot (Keep mine / Take theirs / Show diff) stands.
+
+- **The owner, 2026-12-22:** comments are drawn in an *inset*: the document opens between two lines
+  onto a lower floor, shadowed by both edges, tight (half a row above and below), the gutter going on
+  through it (`comments-mockup.html`). Code lenses use the same inset later.
+  A bracket in the gutter runs beside the lines a comment is for and turns into it. No header row:
+  who sees it and its state sit at the right of its first line, its actions on the reply's row.
+- **The agent answers** in the comment (`comment_reply`, by the number its message gives), only the task's it was
+  last sent to, never closing it. No notice: its turn's end is one already.
+- **Kept** in `layout.json`, with their workspace: they live and go as it does. A number is not given twice (until Start Fresh), so an
+  agent's late answer cannot reach another comment.
+- **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
+  back, and pressed twice would change what others see.
+- **After a crash** unsaved text is back, not offered: over the file as one change, so ⌘Z is the answer no. Kept in
+  `~/.ottospace/unsaved`, a file each, by the one instance that holds `routines.lock`; let go by a save, a close or
+  a yes to the quit question that named it, never by a client's quit or a signal. Until it is in the editor, what is on
+  disk stays, for good if its file is never opened again.
+- **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
+  replaces what was copied elsewhere (⌘V pastes that).
+- **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
+  `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
+- **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull
+  request, to GitHub. Every thread names who sees it (Agent, Only me, PR #n), fixed once shared. ⌘↵
+  sends the agent's alone; a PR's are posted only by Submit review, which asks first.
+- **The owner, 2026-12-22:** to design once insets land: moving through a diff in the editor (next and
+  previous change, before / after), its deleted lines perhaps drawn in insets.
+  Mockup: [diff-mockup.html](diff-mockup.html), its keys agreed by the owner 2026-12-23. The page is one side, whole; the other side's lines lie in
+  insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
+  stretch, `zM` leaves only the changes, `zR` opens everything. `]c` / `[c` go on to the next file when pressed again at the last change,
+  `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen.
+- **The owner, 2026-12-23:** at the top, the file's full path, then what holds the line in the file (module, type, function), each
+  part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one
+  with what changed in each. It speaks of the caret's line, or of the first on show once the caret is scrolled out of sight.
+- **The owner, 2026-12-23:** a diff can leave out changes of white space only; said while it does.
+- **The owner, 2026-12-23:** to design: a review mode. Files marked complete collapse (as on GitHub); a progress bar of
+  the files reviewed, the brief one of the things to read; after the first read, a tour of the key changes, and comments
+  that ask an agent about them, not posted (yet). To build on: the review list (`review/plan.md`), whose tick today means opened,
+  not complete (the owner: confusing, and nothing clears it; first to change: a box the user ticks and clears, opening ticks nothing); threads for the agent; the city's tour. Open: who a comment in a review goes to first.
+- **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
+  limit, not ours): out of sight, a glow at the edge says which way it is.
+- **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+- **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
+  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+
+- **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
+  insets are the same. Placed by side and line at the head read, only where the line still has the text it
+  was written on (`diffHunk`). Outdated ones are not drawn yet: Review is to list them.
 
 ## Proposed (owner to confirm)
 
@@ -59,8 +106,8 @@ read and posted, with back-and-forth navigation.
   `Tree::edit` + a budgeted reparse off the main thread, one at a time; a result for an older
   text is kept and the edits since moved into it.
 - **Animation is the shell's**, over a model that already moved: cursor glides on motions, snaps
-  on typing; scroll eases; retargets from where it is painted; long jumps cover a page, not the
-  distance. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
+  on typing; scroll eases; a new target bends the motion from where it is painted, at its speed;
+  long jumps cover the whole distance on the same spring. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
   (`Model::clip`), the light computed by the shell (`clip_lights`).
   Reduce Motion: at once; `counts.editor_frames` zero at rest.
 - **Visible ranges**: strong visual-mode fill with anchor and head marked; linewise fills the
@@ -84,7 +131,7 @@ read and posted, with back-and-forth navigation.
   fixed argv, user-started only.
 - **Needs you**: one item per PR with threads awaiting the user, never one per comment.
 
-## Stack (flag `editor`, each PR shippable, core tests + e2e + pictures)
+## Stack (its flag, `editor`, retired; each PR shippable, core tests + e2e + pictures)
 
 | # | PR | Evidence |
 |---|---|---|
@@ -92,22 +139,24 @@ read and posted, with back-and-forth navigation.
 | 2 | `feat(viewer)`: cursor and selection, read-only: click, drag, shift-arrows, ⌘C, ⌘A | state `cursor`/`selection`; shot |
 | 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
 | 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
-| 5 | `feat(editor)`: glide, smooth scroll, flashes | recording; `editor_frames` at rest and Reduce Motion |
-| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts | keys `as: user`; mode in state; shot |
+| 5 | `feat(editor)`: glide, smooth scroll, sideways follow (flashes move to 7, with the operators that make them) | recording; `editor_frames` at rest and Reduce Motion |
+| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts; the caret's shape by mode (owner): Normal a block, Insert a bar, operator-pending an underline, the change of shape animated | keys `as: user`; mode in state; shot. Done; the underline comes with 7's operators |
 | 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
+| 7b | `feat(editor)`: comments drawn in insets (`insets.rs`: rows on show and the file's), a bracket in the gutter | core tests; e2e click under an inset; shot |
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
 | 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |
 | 10 | `feat(review)`: threads in needs-you; hand a thread to the agent | e2e fixture PR |
-| 11 | `feat(review)`: post replies, comments, resolve as one pending review | stand-in `gh` records argv; nothing posted in tests |
+| 11 | `feat(review)`: post replies and comments as one pending review; then resolve, on its own | stand-in `gh` records argv; nothing posted in tests |
 
 1–3 alone are a usable editor. 3 is the point of no return: the viewer starts writing files.
 
 ## Not building
 
-LSP, plugins, full vim (macros, registers, ex ranges), multi-cursor, autosave, auto-merge, a
+LSP, plugins, full vim (macros, registers, ex ranges), autosave, auto-merge, a
 Neovim backend, a separate review inbox.
 
 ## Unmeasured
 
-Glide timings (55–160 ms), per-key cost through `Model::update`, `String`/line-array cost on
+Glide feel: PR 5 chose one damped spring (the owner's ask): caret and view ω 50, trail ω 26 rad/s,
+ζ 0.72 (under 4% overshoot), a new target changing only the target; tunable (`developer.editor_*`). Per-key cost through `Model::update`, `String`/line-array cost on
 large files. PRs 3–5 measure them.

@@ -35,8 +35,9 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
    else. Pairing, removal and assignment are the user's acts.
-7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker; a
-   suggestion is a chip seen before ↵. A started task is never re-routed.
+7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
+   the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
+   task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
 9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
    (`RunnerSpec::confined`, Claude Code).
@@ -57,7 +58,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 
 | Main → worker | Worker → main |
 |---|---|
-| `Start{job, runner, model, alias, mode, prompt, policy_rev}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
+| `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
 | `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
@@ -71,9 +72,10 @@ deferred. Chosen: Noise over TCP, any carrier.
   `Snapshot`.
 - **Leases:** `Renew` keeps a job; disconnected past `offline_limit` it is interrupted, then
   killed. A waiting approval is never answered by time.
-- **Stop** ends the job's tree: a Job Object on Windows, a cgroup on Linux. macOS: every process
+- **Stop** ends the job's tree: a Job Object on Windows. macOS and Linux: every process
   carries the job's mark and each found is ended; one that shed it is listed as a survivor, never
-  "stopped". A crashed worker sweeps its jobs at its next start.
+  "stopped". On Linux the guard is the job's subreaper, so one that shed it is the guard's child and
+  is found too (no cgroup to delegate). A crashed worker sweeps its jobs at its next start.
 
 | Crate | Role |
 |---|---|
@@ -99,9 +101,11 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux Secret Service or `systemd-creds`.
+- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+  server has no Secret Service).
   No secure store: offline, and it says why.
-- **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value.
+- **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
+  unit (at boot where the user lingers).
 - **Logins:** a job's CLI uses a config folder of the worker's (no user settings, hooks, skills or
   MCP). Signed in there (`ottospace-worker login claude`), else seeded with the user's Claude
   access token alone, read at each start (macOS Keychain; elsewhere `.credentials.json`): never in
@@ -171,6 +175,9 @@ write while `main_approves_shell` is on.
 | Shell `allowed`, `bypass`, network off | Seatbelt | The sandbox | Refused |
 | App control | The allowed app | Same | Same |
 
+The sandboxes are slice 8: until then macOS and Linux have the path checks and the main's approval
+of each command, and refuse what needs a sandbox.
+
 A restriction the OS cannot enforce is refused, never shown as on. `AskMain` is the drawer's card;
 `AskLocal` is Later, so refused. A request is decided by its station (a command is the shell's)
 and by each path it names; the strictest stands. The main is shown the whole request it approves
@@ -195,7 +202,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **The Machines pane** (`workers` flag; the owner, 2026-12-20): a tool on the left rail, in
   place of a Workers tool and of remote-devices' Devices tool (its §8). Three sections:
   - **Workers**: a row each: name, OS, state (`online`, `busy`, `reconnecting`,
-    `offline · 12m`), CPU and memory, the lease left while disconnected; a click unfolds the
+    `offline · 12m`), CPU (a dot a core), memory used of all and free disk, the lease left while disconnected; a click unfolds the
     tasks running there. *Pair a worker…* (the code field, then the digits and *Pair*), *Remove*.
   - **Remote UIs**: the phone and the Quest (remote-devices), their grants and *Remove*.
   - **Trusted networks**: where the listeners open; *Remove*.
@@ -204,7 +211,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **Choosing:** this Mac by default. A `%name` tag; `>name` also names a folder only a worker
   grants. `route` filters (online, runner, alias) then ranks: the tag, the only worker with the
   repository, a declared `os:`, the last choice, OS words. The chip shows the reason before ↵.
-- **Routines:** `machine:` in frontmatter; offline, a fire is skipped as missed; the worker
+- **Routines:** `machine:` in frontmatter (§10); offline, a fire is skipped as missed; the worker
   returns bounded `Artifacts`, validated on the main.
 - **Offline:** "Waiting for mini", with *Run here*; no automatic failover. *Run here* is offered
   only while the worker cannot have the job: no `Start` sent, or the worker answered it with
@@ -222,6 +229,114 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 | A compromised main, or an injected agent | The policy's ceiling; with `main_approves_shell` on, an approved command has the account's reach |
 | An approved command | Reads and changes what the account can: the user's own sign-in (Windows: `.credentials.json` with its refresh token), `gh`/`git` credentials, the worker's key, pins and policy. A copied worker key lasts until *Remove* on the main; a pin it adds, until *Remove* on the worker |
 | A stolen SSH forwarding key | A local forward to the listener's port only; still needs a pinned Noise key |
+
+## 9. Machine providers
+
+A provider makes machines; it never sees a job (the owner, 2026-12-22: SSH over T3 Code's protocol).
+Two seams, kept apart:
+
+- **Machine provider:** `list`, `create`, `connect`, `delete`. It gives a machine and a byte stream to
+  it; our worker runs there, the wire unchanged. The user's settings name its commands (below). Each act is the user's.
+- **Remote runner:** a `Process` for a service that owns the agent's loop (Claude Managed Agents).
+  Later. Claude Code's cloud sessions fit neither: no documented way to read events, answer
+  approvals or stop, so at most a "send to cloud" that ends in a branch.
+
+**A provider is settings, never code** (the owner, 2026-12-22): `workers.providers` in the user's `settings.json`
+names the commands that list its machines and open SSH to one, and which JSON fields to read
+(`docs/reference.md`). ottospace names none. Its key is kept with each worker it made. Nothing new is trusted: only
+the user writes that file, each command is an argv run by no shell, and a listing gives it one checked word, an id.
+`create` and `delete` are optional commands there too. What `create` prints is not read: the list is read again, and
+Connect is the user's next act. A machine deleted takes its worker here with it.
+
+**The agent runs on the machine, signed in there once** (the owner, 2026-12-22: once a machine is fine if guided, once a
+task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
+file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
+find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+Sign in to GitHub… is the same for that machine's `gh`, offered after Claude's: optional, as only private repositories need it.
+
+The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
+new random port each session: an SSH server held a frozen session's port for the 58 s watched.
+`ottospace-worker join` pins the main and shares the user's repositories; `carry`, alive as long as the session, says
+the new port. SSH has authenticated both ends: the provider installs both pins over
+it, with no code or digits; `IK` after, as ever. The main can then change the policy over SSH, so
+there the VM is the boundary, not the policy (rule 5), and it holds the user's `gh` and cloud sign-ins.
+
+Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener):
+
+| | |
+|---|---|
+| Round trip | 225 ms |
+| 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
+| Again after the SSH client is killed | 4.5 s, the same port |
+
+**What a job there gets of the user's** (raised by the owner, 2026-12-22):
+
+- **Saved agents:** the runner, model, effort and instructions go in `Start` (`effort`, `told`). `told` is added to the
+  runner's system prompt, not the task's words, and journalled: a `Resume` says it again. It adds no right: the policy
+  decides as before. A worker of `Hello.version` 1 would drop both unsaid: it is sent neither, and the chat says so;
+  a job already sent whole waits until the worker is updated.
+- **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
+  its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
+  `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+
+Proposed, not built:
+
+- **Skills of many files:** first those the repository commits; then those the user picks for a machine, their files
+  alone, copied over SSH. Never hooks, settings or MCP servers. To probe: whether the CLI can allow some skills.
+- **Ownership:** a machine is the Mac's that connected it: another may pair, not delete it or stop its tasks. A session
+  is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
+  Not shared with other people: it holds its user's sign-ins.
+
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+for agents.
+
+## 10. Where a routine runs (proposed)
+
+`machine:` in a routine's frontmatter (the owner, 2026-12-22), one or a list as `model:` is, the first that can take it:
+
+| Value | Runs on |
+|---|---|
+| none, `local` | this Mac, as today |
+| `atlas` | that worker |
+| `linux`, `windows`, `macos` | any of that OS (`macos`: this Mac too) |
+| `any` | any, this Mac included |
+
+- **Can take it:** online, has the runner, shares the routine's repository, its policy allows the mode.
+  Among several: the fewest jobs, then this Mac, then the list's order.
+- **None can:** the fire is missed and its row says why. Never this Mac instead, unless the list says so:
+  `machine: [linux, local]`.
+- **Arming covers it:** it is in the file's hash, so a changed `machine:` asks again; the confirm names the
+  machines it means now. A repository's own routine never picks a worker the user did not see there.
+- **One matcher in the core**, for a task's `%` too (`%linux`, `%any`).
+- **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
+  held by the worker) is what changes that, and a cloud VM is always on: the better first case than a Mac Mini.
+
+## 11. Moving a running task to a machine
+
+A task started here goes on on a worker, its work with it. *Bring back* is the same the other way, later.
+
+- **Who:** the user alone (rule 7): *Move to…* in the task's menu, or `%atlas` in its composer. Its agent may
+  only propose it (`task_move`): a card in its conversation with the machine and why; *Move* on it is the user's.
+- **One writer:** as a change of agent here (`handover_ask`): the agent saves a handoff (`task_handoff`), its turn
+  ends, its process ends, and only then does the worker start. A step that fails leaves the task here,
+  and says why. Once the worker may have the `Start`, nothing here runs it again (§7).
+- **What goes:** the checkout as it is, in one commit over `HEAD`: changes not committed and new files git does
+  not ignore. Made through an index of its own: the user's index, branch and files stay as they are, and nothing
+  is pushed anywhere. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.
+- **How:** a git pack over the link. `Offer` names commits this checkout has; the worker answers with those it
+  has too (`Has`); the pack holds only what is past them. In parts of 1 MiB, 64 MiB at most, one at a time
+  (`Took`). The `Start` names the commit, so a worker starts on whole work or not at all. None in common: refused.
+- **There:** a branch and worktree of its own, `<folder>/.ottospace/worktrees/<name>`: inside the shared folder, so
+  the policy's file check holds unchanged, and never over the user's checkout. The folder must allow writing. git
+  runs by a fixed argv, no hooks and no filter the repository's config names (the moved files could pick one),
+  every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
+  the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
+  not committed there either.
+- **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
+  a session's file stays on the machine that ran it.
+- **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
+  and the branch there. What was said here stays above it, what is said there comes below.
+- **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
 
 ## Tests
 
@@ -254,6 +369,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    no Rust or cargo. It opens to the pairing code; folders are granted in its window (no
    `policy.json`); start at login is on. On the Mac, workers are turned on and the interface
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
+6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
+6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

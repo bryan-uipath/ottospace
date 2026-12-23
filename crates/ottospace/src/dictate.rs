@@ -361,7 +361,7 @@ impl Workspace {
     /// What the mic and recogniser gave since the last look, on the loop's wake: the words to the
     /// core, the level to the strip, the end. Hands-free, `SILENCE` with no sound stops it.
     pub(crate) fn dictate_take(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (id, taken) = match &self.dictate_sound {
+        let (id, mut taken) = match &self.dictate_sound {
             Some(Sound::Open(live)) => (live.id.clone(), live.take()),
             Some(Sound::Closing(closing)) => (closing.id.clone(), closing.take()),
             _ => return,
@@ -385,11 +385,13 @@ impl Workspace {
         let open = matches!(self.dictate_sound, Some(Sound::Open(_)));
         let quiet = self.dictate_ears.as_ref().is_some_and(|ears| now.saturating_duration_since(ears.sound) >= SILENCE);
         let hands_free = self.model.dictation.as_ref().is_some_and(|on| on.id == id && on.press == Press::HandsFree);
+        // Failed while it closes (the helper died, a model that did not load): half an ask is not sent.
+        if !open && let Some(why) = taken.failed.take() {
+            self.error = Some(why);
+            let failed = Action::DictateEnded { id: id.clone(), why: Ended::Failed };
+            self.dispatch(failed, Origin::System, window, cx);
+        }
         if taken.finished && !open {
-            // A recogniser that never came (a model that did not load) says why.
-            if let Some(why) = taken.failed {
-                self.error = Some(why);
-            }
             self.dictate_sound = None;
             self.dictate_ears = None;
             self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);

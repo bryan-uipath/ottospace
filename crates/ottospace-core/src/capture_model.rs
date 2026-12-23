@@ -131,7 +131,6 @@ impl Model {
             | Kind::File { .. }
             | Kind::Explorer { .. }
             | Kind::Review { .. }
-            | Kind::Decision
             | Kind::Web { .. }
             | Kind::WebTools { .. }
             | Kind::Page { .. }
@@ -766,7 +765,10 @@ mod tests {
         start(&mut titled, None);
         titled.update(Action::AnnotateLeave { title: true });
         typed(&mut titled, "fix zoom");
-        assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
+        assert_eq!(
+            titled.compose_status().as_deref(),
+            Some("↵ start in its own workspace · ⌘⇧↵ later · ⌃G editor · Esc")
+        );
         // × twice discards, as Esc twice does. Typing is no answer: the question goes.
         let mut m = terminal_and_app();
         start(&mut m, None);

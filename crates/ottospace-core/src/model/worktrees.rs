@@ -92,8 +92,11 @@ pub(crate) struct Swept {
     pub(crate) why: Option<String>,
 }
 
+/// A task and the listed checkout it works in (`Model::placed`).
+pub(super) type Placed<'a> = (&'a crate::tasks::Task, &'a str);
+
 /// A repository's checkouts: its own folder, then its worktrees.
-fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
+pub(super) fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
     std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|worktree| worktree.path.as_str()))
 }
 
@@ -107,8 +110,17 @@ pub(crate) fn subagent_path(path: &str) -> bool {
 impl Model {
     /// The listed checkout `dir` is in or below: a repository's own folder or a worktree, the longest.
     pub fn checkout_at(&self, dir: &str) -> Option<&str> {
-        let all = self.repos.iter().flat_map(paths);
-        all.filter(|path| sessions::below(dir, path)).max_by_key(|path| path.len())
+        // By bytes, `..` looked for once: every Repos row asks this of every task each frame, and
+        // `sessions::below` splits both paths each time. A `dir` not in one form (`/code//app`) goes there.
+        if dir.split('/').any(|part| part == "..") {
+            return None;
+        }
+        let plain = !dir.contains("//") && !dir.contains("/./");
+        let inside = |path: &&str| match plain {
+            true => crate::talk::below(dir, path).is_some(),
+            false => sessions::below(dir, path),
+        };
+        self.repos.iter().flat_map(paths).filter(inside).max_by_key(|path| path.len())
     }
 
     /// Where `dir` is, as the drawer says it (`talk::where_of`): the listed repository it is in,
@@ -173,10 +185,7 @@ impl Model {
         if !RunnerId::named(runner).is_some_and(|runner| runner.spec().disk.cwd_moves) {
             return;
         }
-        let of = |task: &crate::tasks::Task| {
-            task.session.as_ref().is_some_and(|link| link.runner == runner && link.id == session)
-        };
-        let Some(id) = self.tasks.list.iter().find(|task| of(task)).map(|task| task.id) else { return };
+        let Some(id) = self.tasks.adopter(runner, session).map(|task| task.id) else { return };
         // Said again (each read says the last one): nothing new.
         if self.agent_cwds.iter().any(|(task, seen)| *task == id && *seen == cwd) {
             return;
@@ -258,19 +267,19 @@ impl Model {
     /// The task works in `new` now. Its workspace's default follows it from `was` (its worktree
     /// until now) when it is the workspace's only task; with others there, it stays as it is.
     fn moved(&mut self, id: TaskId, was: &str, new: String) {
-        self.default_follows(id, was, &new);
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        self.default_follows(id, was, Some(new.clone()));
+        if let Some(task) = self.tasks.get_mut(id) {
             task.worktree = Some(new);
         }
     }
 
     /// A task's workspace's default follows it from `was` to `new` when it is the workspace's
-    /// only task; with others there, it stays as it is.
-    fn default_follows(&mut self, id: TaskId, was: &str, new: &str) {
+    /// only task; with others there, it stays as it is. `new` none: no default.
+    pub(super) fn default_follows(&mut self, id: TaskId, was: &str, new: Option<String>) {
         let of = self.task_space(id);
         let book = self.space_book(&of).filter(|book| book.worktree.as_deref() == Some(was)).map(|book| book.id);
         if let Some(book) = book.filter(|_| self.members(&of) == [id]) {
-            self.workbooks.set_worktree(book, Some(new.to_string()));
+            self.workbooks.set_worktree(book, new);
         }
     }
 
@@ -280,7 +289,9 @@ impl Model {
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
         let root = self.repo_dirs.worktrees.clone()?;
         // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
+        // Nor on a worker: it runs in the folder shared there.
         if self.compose_host() != Some(super::Host::Drawer)
+            || self.box_sends()
             || self.compose_folder().is_some()
             || self.compose_routine
             || self.compose_agent.is_some()
@@ -343,6 +354,7 @@ impl Model {
             root,
             fresh: true,
             restore: false,
+            from: None,
         });
         (making.asked, making.branch) = (path, branch);
         self.making.push(making);
@@ -361,6 +373,10 @@ impl Model {
     /// checkout" joins it). Git makes the worktree (`Effect::AddWorktree`), the workspace's default
     /// follows, and its agent starts there (`worktree_made`). A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.fresh = Some(crate::later::Fresh { repo: new.repo.clone(), seed: new.seed });
+        }
         if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
         }
@@ -372,14 +388,19 @@ impl Model {
     /// A task's start at its time (`later`) in a new worktree of `fresh.repo`, a listed repository:
     /// as `start_in_worktree`, never shown. False: it cannot start now.
     pub(crate) fn start_fresh(&mut self, id: TaskId, fresh: &crate::later::Fresh, effects: &mut Vec<Effect>) -> bool {
-        let Some(root) = self.repo_dirs.worktrees.clone() else { return false };
-        if !self.fresh_ok(fresh) || self.agent_start(&super::Subject::Task(id)).is_none() {
+        let Some(new) = self.worktree_of(fresh) else { return false };
+        if self.agent_start(&super::Subject::Task(id)).is_none() {
             return false;
         }
-        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
-        let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
         self.make_worktree_for(id, new, effects);
         true
+    }
+
+    /// `fresh`'s worktree, on a branch free now. None: it cannot be made (`fresh_ok`).
+    pub(crate) fn worktree_of(&self, fresh: &crate::later::Fresh) -> Option<NewWorktree> {
+        let root = self.repo_dirs.worktrees.clone().filter(|_| self.fresh_ok(fresh))?;
+        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
+        Some(NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed })
     }
 
     /// `fresh`'s worktree can be made now: a worktrees folder, its repository listed.
@@ -387,12 +408,16 @@ impl Model {
         self.repo_dirs.worktrees.is_some() && self.repos.iter().any(|repo| repo.path == fresh.repo)
     }
 
-    /// Asks git for task `id`'s new worktree, in a new workspace of its own; its agent starts there
+    /// Asks git for task `id`'s new worktree, in a workspace of its own (made if it has none); its agent starts there
     /// once made (`worktree_made`).
     fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
-        let NewWorktree { repo, branch, root, seed } = new;
+        // Its conversation opened before: it has its workspace, never a second.
+        let of = self.task_space(id);
+        if self.workbooks.bound_to(id).is_some() || self.spaces.iter().any(|space| space.of == of) {
+            return self.ask_worktree(id, new, effects);
+        }
         // Named for the task, not its branch (`brisk-otter`).
         let title = self.tasks.get(id).map(|task| task.title.clone());
         if let Owner::Workbook { id: book } = self.stray_workspace(title) {
@@ -402,6 +427,12 @@ impl Model {
             // Its place on the row is its workspace's in the list (`settle_space_order`).
             self.spaces.push(Space::new(Owner::Task { id }));
         }
+        self.ask_worktree(id, new, effects);
+    }
+
+    /// Asks git for `new`, task `id`'s.
+    pub(crate) fn ask_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        let NewWorktree { repo, branch, root, seed } = new;
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
         let (asked, refused) = (path.clone(), Vec::new());
         let making = Making {
@@ -415,19 +446,19 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
     /// default with it, if it is its one task), and its agent starts, unless it went or runs.
     pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
-        let Some(task) = self.tasks.live(id) else { return };
+        let Some(task) = self.tasks.there(id) else { return };
         let (was, brief) = (task.dir().cloned(), task.materials_dir().map(str::to_string));
         if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
-            self.default_follows(id, &was, &path);
+            self.default_follows(id, &was, Some(path.clone()));
         }
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            (task.repo, task.folder, task.bug_saved) = (Some(path), None, false);
+        if let Some(task) = self.tasks.get_mut(id) {
+            (task.repo, task.folder, task.bug_saved, task.fresh) = (Some(path), None, false, None);
         }
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
@@ -459,7 +490,7 @@ impl Model {
         let id = match of {
             Owner::Workbook { id } => Some(*id),
             Owner::Task { id } => self.workbooks.bound_to(*id),
-            Owner::Home | Owner::Session { .. } | Owner::Decisions => None,
+            Owner::Home | Owner::Session { .. } => None,
         };
         self.workbooks.get(id?)
     }
@@ -510,8 +541,7 @@ impl Model {
         if let Some(of) = defaults.max_by_key(rank) {
             return Some((of, None));
         }
-        let working =
-            self.tasks.list.iter().filter(|task| !task.dismissed && self.task_worktree(task.id) == Some(path));
+        let working = self.tasks.list.iter().filter(|task| !task.dismissed && self.task_checkout(task) == Some(path));
         let latest = |task: &&crate::tasks::Task| (task.started_at, task.created, task.id);
         let mut working: Vec<&crate::tasks::Task> = working.collect();
         working.sort_by_key(latest);
@@ -624,6 +654,23 @@ impl Model {
     /// (not done, or its agent runs), as Done keeps one (`KEPT_TASK`): an adopted session's agent
     /// may run with no pane of ottospace's.
     pub fn worktree_busy(&self, path: &str) -> Option<&'static str> {
+        self.busy(path, &self.placed())
+    }
+
+    /// The tasks a checkout's row asks about (not done, or its agent runs), each with its checkout
+    /// (`task_checkout`): found once for every row of a frame, not once a row.
+    pub(super) fn placed(&self) -> Vec<Placed<'_>> {
+        let works = self.tasks.list.iter().filter(|t| self.works_there(t));
+        works.filter_map(|t| Some((t, self.task_checkout(t)?))).collect()
+    }
+
+    /// A task that holds its checkout: not done, or its agent runs.
+    fn works_there(&self, t: &crate::tasks::Task) -> bool {
+        self.tasks.there(t.id).is_some()
+            && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
+    }
+
+    fn busy(&self, path: &str, placed: &[Placed]) -> Option<&'static str> {
         // Locked (e.g. by another tool's agent): git refuses to remove it, so never asked.
         if self.linked_worktree(path).is_some_and(|(_, w)| w.locked) {
             return Some(crate::repos::LOCKED);
@@ -631,11 +678,10 @@ impl Model {
         if self.terminal_in(path) {
             return Some(crate::repos::TERMINAL_IN);
         }
-        let works = |t: &&crate::tasks::Task| {
-            !t.dismissed && (t.state != crate::tasks::State::Done || self.agent_runs(&crate::talk::Subject::Task(t.id)))
-        };
-        let inside = |t: &crate::tasks::Task| self.task_worktree(t.id).is_some_and(|w| sessions::below(w, path));
-        self.tasks.list.iter().filter(works).any(inside).then_some(crate::repos::TASK_IN)
+        // A call's members work in worktrees of their own: no row says so, but none may be removed.
+        let members = self.tasks.members.iter().filter(|t| self.works_there(t)).filter_map(|t| self.task_checkout(t));
+        let mut held = placed.iter().map(|(_, at)| *at).chain(members);
+        held.any(|at| sessions::below(at, path)).then_some(crate::repos::TASK_IN)
     }
 
     /// A linked worktree ready to delete; Repos draws × in its dot's place. One the new-task box
@@ -645,13 +691,17 @@ impl Model {
     /// request merged at its commit (`prs::merged_at_head`). Either: no session working there;
     /// deletable (not locked, no terminal or live task in it).
     pub fn worktree_done(&self, path: &str) -> bool {
+        self.done(path, &self.placed())
+    }
+
+    pub(super) fn done(&self, path: &str, placed: &[Placed]) -> bool {
         let Some((repo, tree)) = self.linked_worktree(path) else { return false };
         let made = |t: &&crate::tasks::Task| {
             t.made.as_ref().is_some_and(|m| {
                 !m.removed && m.path == path && m.repo == repo.path && tree.branch.as_deref() == Some(m.branch.as_str())
             })
         };
-        let mut owners = self.tasks.list.iter().filter(made).peekable();
+        let mut owners = self.tasks.all().filter(made).peekable();
         let branch = self.checkout_branch(path);
         let finished = |t: &crate::tasks::Task| {
             (t.state == crate::tasks::State::Done || t.dismissed) && !self.agent_runs(&crate::talk::Subject::Task(t.id))
@@ -666,15 +716,19 @@ impl Model {
         ready
             && self.checkout_pr(path).is_none()
             && !session
-            && self.checkout_dot(path, 0).activity == super::repo_dots::Activity::Idle
-            && self.deletable(path)
+            && self.activity(&[path], placed).0 == super::repo_dots::Activity::Idle
+            && self.free(path, placed)
     }
 
     /// The user may be asked to delete it: a listed linked worktree, nothing in it, not being
     /// deleted, nor removed by a Done.
     pub(crate) fn deletable(&self, path: &str) -> bool {
+        self.free(path, &self.placed())
+    }
+
+    fn free(&self, path: &str, placed: &[Placed]) -> bool {
         let asked = self.deleting.iter().any(|d| d.path == path) || self.removing(path).is_some();
-        self.linked_worktree(path).is_some() && self.worktree_busy(path).is_none() && !asked
+        self.linked_worktree(path).is_some() && self.busy(path, placed).is_none() && !asked
     }
 
     /// Delete worktree…: the question first. In use: why not, and no question.
@@ -693,7 +747,8 @@ impl Model {
     /// Every listed worktree ready to delete (`worktree_done`), in the Repos list's order.
     pub fn done_worktrees(&self) -> Vec<String> {
         let linked = self.repos.iter().flat_map(|repo| repo.worktrees.iter().map(|w| w.path.as_str()));
-        linked.filter(|path| self.worktree_done(path)).map(str::to_string).collect()
+        let placed = self.placed();
+        linked.filter(|path| self.done(path, &placed)).map(str::to_string).collect()
     }
 
     /// Delete Done Worktrees…: one question for all of them. None: why not, and no question.
@@ -765,7 +820,7 @@ impl Model {
         }
         self.workbooks.default_gone(path, &repo);
         // A done task's own: removed, as its Done would (Undo adds it back).
-        for task in self.tasks.list.iter_mut() {
+        for task in self.tasks.all_mut() {
             if let Some(made) = task.made.as_mut().filter(|made| made.path == path) {
                 made.removed = true;
             }
@@ -794,5 +849,55 @@ impl Model {
             }
         };
         effects.push(Effect::Told { text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repos::{Repo, Worktree};
+
+    /// `checkout_at` compares bytes: it must find what `sessions::below`, part by part, would.
+    #[test]
+    fn a_folders_checkout_is_the_longest_it_is_in_part_by_part() {
+        let mut m = Model::default();
+        let tree = |path: &str| Worktree { name: path.into(), path: path.into(), branch: None, locked: false };
+        let worktrees = ["/code/app-2", "/code/app/.trees/fix", "/code/é"].map(tree).to_vec();
+        m.repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees }];
+        for (dir, at) in [
+            ("/code/app", Some("/code/app")),
+            ("/code/app/", Some("/code/app")),
+            ("/code//app/src", Some("/code/app")),
+            ("/code/./app-2", Some("/code/app-2")),
+            ("/code/app/.", Some("/code/app")),
+            ("/code/app/src/a..b", Some("/code/app")),
+            ("/code/app-2/src", Some("/code/app-2")),
+            ("/code/app/.trees/fix/src", Some("/code/app/.trees/fix")),
+            ("/code/app/.trees/fixed", Some("/code/app")),
+            ("/code/é/src", Some("/code/é")),
+            ("/code/app-3", None),
+            ("/code/app/../app-2", None),
+            ("/code", None),
+            ("code/app", None),
+            ("", None),
+        ] {
+            assert_eq!(m.checkout_at(dir), at, "{dir}");
+            let below = m.repos.iter().flat_map(paths).filter(|path| sessions::below(dir, path));
+            assert_eq!(below.max_by_key(|path| path.len()), at, "{dir}");
+        }
+    }
+
+    /// A task's folder is kept as written: one with `//` still keeps its worktree from being deleted.
+    #[test]
+    fn a_task_in_a_folder_written_unevenly_keeps_its_worktree() {
+        let mut m = Model::default();
+        let tree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
+        m.repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![tree] }];
+        let id = m.tasks.add("t".into(), 3, crate::tasks::State::NeedsYou);
+        for folder in ["/code//app-2/src", "/code/./app-2"] {
+            m.tasks.set_folder(id, Some(folder.into()));
+            assert_eq!(m.worktree_busy("/code/app-2"), Some(crate::repos::TASK_IN), "{folder}");
+            assert_eq!(m.repo_task("/code/app-2"), Some(id), "{folder}");
+        }
     }
 }

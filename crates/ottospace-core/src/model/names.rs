@@ -71,15 +71,16 @@ impl Model {
     /// terminal's is not kept up). Its key (its item and words: a rebuilt chat numbers items again)
     /// and its words.
     pub(super) fn last_reply(&self, id: TaskId) -> Option<(u64, &str)> {
-        let needs = self.tasks.get(id).is_some_and(|task| task.group() == Some(Group::NeedsYou));
+        // A call's ask is no word of its own agent's.
+        let needs = self.tasks.get(id).is_some_and(|t| t.call.is_none() && t.group() == Some(Group::NeedsYou));
         let subject = Subject::Task(id);
         let native = needs && self.talk_view(&subject) == View::Native;
         let transcript = &self.chat(&subject).filter(|_| native)?.transcript;
         if transcript.busy() {
             return None;
         }
-        let last =
-            transcript.items().rev().find(|item| matches!(item.entry, Entry::Assistant { .. } | Entry::User { .. }));
+        let said = |entry: &Entry| matches!(entry, Entry::Assistant { .. } | Entry::User { .. } | Entry::Peer { .. });
+        let last = transcript.items().rev().find(|item| said(&item.entry));
         let Entry::Assistant { text, streaming: false } = &last?.entry else { return None };
         let mut key = DefaultHasher::new();
         (last?.id, text.text()).hash(&mut key);
@@ -162,10 +163,13 @@ impl Model {
         }
     }
 
-    /// Task `id`'s messages, newest first: the user's, and the agent's finished replies.
+    /// Task `id`'s messages, newest first: the user's, other agents' to it, and its finished replies.
     pub(super) fn exchanges(&self, id: TaskId) -> impl Iterator<Item = (&'static str, &str)> {
         let items = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.items().rev());
         items.into_iter().flatten().filter_map(|item| match &item.entry {
+            // Another agent's message is never the user's words (`session_send`).
+            Entry::User { text, .. } if crate::drafts::from_agent(text.text()) => Some(("other-agent", text.text())),
+            Entry::Peer { text, .. } => Some(("other-agent", text.text())),
             Entry::User { text, .. } => Some(("user", text.text())),
             Entry::Assistant { text, streaming: false } => Some(("agent", text.text())),
             _ => None,
@@ -256,13 +260,9 @@ impl Model {
         let Some(brief) = self.brief(id) else { return Vec::new() };
         let allowed = |url: &&str| crate::summary::on_hosts(url, &self.brief_hosts);
         let branch = self.task_worktree(id).and_then(|path| self.checkout_branch(path));
-        // `https://github.com/org/app/pull/7` → `org/app`.
-        let base = |pr: &crate::prs::Pr| {
-            let url = pr.url.as_deref().filter(|url| crate::prs::openable(url))?;
-            crate::prs::slug(url.rsplitn(3, '/').nth(2)?)
-        };
         let prs = branch.and_then(|branch| branch.prs.as_deref()).unwrap_or_default();
-        let slug = prs.iter().find_map(base).or_else(|| branch.and_then(|branch| branch.slug.clone()));
+        let slug =
+            prs.iter().find_map(crate::prs::Pr::base_slug).or_else(|| branch.and_then(|branch| branch.slug.clone()));
         let link = |artifact: &crate::summary::Artifact| match artifact.url.as_deref() {
             Some(url) => Some(url).filter(allowed).map(str::to_string),
             None => match slug.as_deref() {
@@ -305,10 +305,9 @@ impl Model {
     /// The user's `act` on task `id`'s summary row.
     pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
         use crate::summary::{Act, Row};
-        // The shelf's own: drawn with the brief, its piece opens while on it.
+        // The shelf's own: drawn with the brief, its piece opens while on it, an older code's too.
         if let Act::Proof(n) = act {
-            let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
-            if shelf.is_some_and(|shelf| shelf.shows(n)) {
+            if self.evidence.statuses(id).is_some_and(|pieces| crate::evidence::on_brief(&pieces, n)) {
                 effects.push(Effect::OpenEvidence { task: id, n });
             }
             return;

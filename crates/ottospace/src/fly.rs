@@ -3,25 +3,29 @@
 //! already the task's and takes keys under it; any other close fades it. With tabs in panes a new
 //! task's box grows into its conversation's pane (`Effect::TaskFill`). The ghost takes no click.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, hsla, prelude::*, px, rgb};
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::{fly, theme};
 
+use crate::motion::Clock;
 use crate::{PaneId, Workspace};
 
 /// The box's width at most, and its margin from the panes' edges.
-const WIDTH: f32 = 680.;
+pub(crate) const WIDTH: f32 = 680.;
 const MARGIN: f32 = 24.;
 /// How dark the dim over the panes is.
 const DIM: f32 = 0.45;
 
-/// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, the pane it
-/// grows into (a new task's), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
+/// The box leaving: when it left, its ghost's clock and how long that is at most (ms), where it was
+/// drawn, its line, whether it grows, the pane it grows into (a new task's), and whether the box was
+/// the page (`chat_page::task_box`): the ghost takes its look.
 /// `shown`: ms into the fill when that pane's page painted (`fly::fill` waits for it).
 pub(crate) struct Flying {
     left: Instant,
-    since: Option<Instant>,
+    clock: Clock,
+    lasts: f32,
     shown: Option<f32>,
     from: Bounds<Pixels>,
     line: String,
@@ -62,16 +66,17 @@ impl Workspace {
         if placed && into.is_none() {
             return;
         }
-        self.fly.now = Some(Flying {
-            left: Instant::now(),
-            since: into.is_none().then(Instant::now),
-            shown: None,
-            from,
-            line,
-            grow,
-            into,
-            page,
-        });
+        let (anim, lasts) = match (into, grow) {
+            (Some(_), _) => (Anim::BoxFill, fly::FILL_MOST_MS),
+            (None, true) => (Anim::BoxGrow, fly::GROW_MS),
+            (None, false) => (Anim::BoxFade, fly::FADE_MS),
+        };
+        let left = Instant::now();
+        let mut clock = Clock::new(anim, into, Duration::from_secs_f32(lasts / 1000.));
+        if into.is_none() {
+            clock.begin(left);
+        }
+        self.fly.now = Some(Flying { left, clock, lasts, shown: None, from, line, grow, into, page });
     }
 
     /// The dim, the centred box over it, and the ghost of one leaving. None at rest with no box.
@@ -102,16 +107,18 @@ impl Workspace {
             let place = div().absolute().bottom(px(crate::STATUS_BAR + 12.)).left_0().right_0().flex().justify_center();
             return Some(place.child(pill).into_any_element());
         }
-        let calm = crate::dial::calm();
         let into = self.fly.now.as_ref()?.into;
         let drawn =
             into.and_then(|pane| self.frames.get(&pane)).map(|cell| cell.get()).filter(|b| b.size.width > px(1.));
         let flying = self.fly.now.as_mut()?;
         // A new pane is drawn a frame or more after its step: the fill's clock starts at its first frame.
         match (into, drawn) {
-            (Some(_), Some(_)) if flying.since.is_none() => flying.since = Some(Instant::now()),
-            // Closed mid-way, not drawn in a moment, or Reduce Motion: it ends.
-            (Some(_), None) if flying.since.is_some() || calm || flying.left.elapsed().as_millis() > 500 => {
+            (Some(_), Some(_)) if !flying.clock.playing() => flying.clock.begin(Instant::now()),
+            // Closed mid-way, or not drawn in a moment: it ends.
+            (Some(_), None) if flying.clock.playing() || flying.left.elapsed().as_millis() > 500 => {
+                if !flying.clock.playing() {
+                    flying.clock.stop(Why::Late);
+                }
                 self.fly.now = None;
                 return None;
             }
@@ -119,6 +126,9 @@ impl Workspace {
         }
         // Its pane left the screen (another tab or space): the ghost goes with it, never over another.
         if into.is_some_and(|pane| !self.model.shown_panes().contains(&pane)) {
+            if !flying.clock.playing() {
+                flying.clock.stop(Why::Gone);
+            }
             self.fly.now = None;
             return None;
         }
@@ -126,19 +136,25 @@ impl Workspace {
         let page = self.chat_page_subject().and_then(|subject| self.model.talk_pane(&subject));
         let waits = into.is_some() && page == into && !self.chat_page_shown();
         let flying = self.fly.now.as_mut()?;
-        let t = flying.since.map_or(0., |since| since.elapsed().as_secs_f32() * 1000.);
+        let Some(share) = flying.clock.step(Instant::now(), crate::dial::calm()) else {
+            self.fly.now = None;
+            return None;
+        };
+        let t = share * flying.lasts;
         if flying.shown.is_none() && !waits {
             flying.shown = Some(t);
         }
         let frame = match flying.into {
-            Some(_) => fly::fill(t, flying.shown, calm),
-            None => fly::frame(t, flying.grow, calm),
+            Some(_) => fly::fill(t, flying.shown),
+            None => fly::frame(t, flying.grow),
         };
-        let flying = self.fly.now.as_ref()?;
         let Some(frame) = frame else {
+            flying.clock.end();
             self.fly.now = None;
             return None;
         };
+        let flying = self.fly.now.as_ref()?;
+        // Not the clock's ask (`Clock::frame`): the fill may end before its length.
         window.request_animation_frame();
         let to = match flying.into {
             // The pane as last drawn; before its first frame, where the box is.

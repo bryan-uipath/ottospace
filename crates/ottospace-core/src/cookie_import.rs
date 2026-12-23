@@ -1,5 +1,5 @@
-//! A sign-in imported from Chrome into a web pane's profile (`cookie_import` flag,
-//! `docs/ai/web-sign-in-via-chrome.md`): the browsers read, what of a cookie row is written,
+//! A sign-in imported from Chrome into a web pane's profile
+//! (`docs/ai/web-sign-in-via-chrome.md`): the browsers read, what of a cookie row is written,
 //! skipped or refused. Rows come without their values: values stay in the shell, by index.
 
 use std::collections::BTreeSet;
@@ -173,7 +173,7 @@ pub enum Failure {
     ProfileGone,
     /// The pane closed, or moved to another profile, before its cookies were written.
     PaneChanged,
-    /// No browser runs to write into (a build without one): Chrome is never read.
+    /// No browser runs to write into (Chromium did not start): Chrome is never read.
     NoBrowser,
 }
 
@@ -185,7 +185,7 @@ impl Failure {
             Failure::KeyDenied => "The Keychain refused Chrome's key: nothing imported",
             Failure::ProfileGone => "The pane's profile closed during the import",
             Failure::PaneChanged => "The pane closed or changed profile: nothing imported",
-            Failure::NoBrowser => "This build has no browser to import into: Chrome was not read",
+            Failure::NoBrowser => "Chromium is not running: Chrome was not read",
         }
     }
 }

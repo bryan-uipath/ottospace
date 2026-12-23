@@ -28,6 +28,8 @@ env:
   CARGO_TERM_COLOR: always
   # The runner's VM Metal says no frame was shown (presented time 0): the e2e tests count frames handed.
   OTTOSPACE_E2E_NO_PRESENT: "1"
+  # Nor can its 3-core VM draw the page at 60 Hz: the timing tests measure against it (#869).
+  OTTOSPACE_E2E_SLOW_PAGE: "1"
 
 jobs:
   # The passes' matrix, [1..repeat]: a matrix takes a static list or fromJSON.
@@ -76,6 +78,7 @@ jobs:
         with:
           shared-key: e2e
           save-if: false
+      - uses: ./.github/actions/web-bundle
       # Under the job's limit, so a hang still leaves time to upload what ran.
       - name: Run
         timeout-minutes: 80
@@ -167,6 +170,7 @@ jobs:
           save-if: false
       - name: cliclick
         run: command -v cliclick || HOMEBREW_NO_AUTO_UPDATE=1 brew install cliclick
+      - uses: ./.github/actions/web-bundle
       # Hosts real canary windows: the image grants bash Accessibility and Screen Recording, as
       # for app-windows.yml. Under the job's limit, so a hang still leaves time to tally and upload.
       - name: Repeat

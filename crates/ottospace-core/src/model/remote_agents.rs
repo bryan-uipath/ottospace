@@ -68,7 +68,7 @@ impl Model {
         let mut rows: Vec<AgentRow> = Vec::new();
         for chat in &self.chats {
             let Some(task) = chat.subject.task() else { continue };
-            let open = self.tasks.get(task).is_some_and(|t| t.state != State::Done);
+            let open = self.tasks.get(task).is_some_and(|t| t.state != State::Done && t.member_of.is_none());
             let t = &chat.transcript;
             if open && (t.live || t.session.is_some()) && !t.watched {
                 rows.push(self.chat_row(task, t, chat.form().is_some()));
@@ -77,7 +77,9 @@ impl Model {
         let chatted = |task: TaskId| self.chat(&Subject::Task(task)).is_some_and(|chat| chat.transcript.live);
         let live = (self.found.iter())
             .filter(|s| (Self::found_runs(s) || s.works()) && !self.is_hidden(&s.runner, &s.id))
-            .map(|s| (self.tasks.adopter(&s.runner, &s.id).map(|task| task.id), s))
+            .map(|s| (self.tasks.adopter(&s.runner, &s.id), s))
+            .filter(|(task, _)| task.is_none_or(|task| task.member_of.is_none()))
+            .map(|(task, s)| (task.map(|task| task.id), s))
             .filter(|(task, _)| !task.is_some_and(chatted));
         let sessions: Vec<AgentRow> = live.map(|(task, s)| self.session_row(task, s)).collect();
         // One row a session: a conversation that ended gives way to its session running in a terminal.
@@ -95,6 +97,8 @@ impl Model {
             Pulse::NeedsYou => {
                 (Presence::Waiting, Some(if asking { WaitsFor::Question } else { WaitsFor::Permission }))
             }
+            // A background task it started runs: it goes on when that ends.
+            Pulse::Idle if t.waiting().is_some() => (Presence::Working, None),
             Pulse::Idle => (Presence::Waiting, Some(WaitsFor::Turn)),
             // A turn that failed: its process runs on, the next turn the user's.
             Pulse::Error if t.live => (Presence::Waiting, Some(WaitsFor::Turn)),

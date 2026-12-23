@@ -244,8 +244,9 @@ rise's share as a uniform and each box's start as an instance value: nothing is 
 scene is made once (the picture's thread keeps the last). Frames measured offscreen: release at
 most 6 ms at 2,000 files and 8 ms at 20,000; a dev build 6 and 23 ms (load average 18 to 40).
 A frame of the rise rendered slower than 12 ms ends it for that city: its standing picture fades
-in over 250 ms instead. Reduce Motion: at once. No frames at rest (`counts.city_rise_frames`,
-`counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
+in over 250 ms instead. It plays once a folder, its clock from its first frame made (a slow layout
+uses up none of it; `counts.city_rises`). Reduce Motion: at once. No frames at rest
+(`counts.city_rise_frames`, `counts.city_fade_frames`). The newest two pictures no place shows are kept, so a tab shown
 again paints its city at once, with no rise. `scripts/bench`: `city_2000_ms`, `city_20000_ms`.
 
 ## The camera (built by the user's pointer, slice 7; following navigation proposed)
@@ -257,7 +258,8 @@ in the layout file (`layout.json`'s `cameras`, a moved one only) so a restart sh
 moved by `Action::CityCamera` from the user only (a client's is refused), clamped (pitch 12° to
 80°, zoom 0.05 to 1, the point looked at over the plan; checked by the property test). The shell
 translates: a middle drag pans by the ground under the pointer (`Camera::ground`), the wheel's
-lines zoom about it, a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
+lines zoom in about it (out: back to the city's middle, there at the whole city; from 0.95 out a
+turn is about that middle too, wherever it was panned), a left drag past 4 points turns (0.4° a point), a trackpad's scroll pans,
 ⌥ turns, ⌘ zooms (GPUI 0.2.2 delivers no pinch or rotate). Esc during a drag cancels it to where
 it began (`Grab`, `Cancel`); a moved camera shows a quiet "Reset view" button at the place's
 corner, which brings back the fitted view, eased over 200 ms (at once under Reduce Motion;
@@ -353,7 +355,9 @@ building's beam's end, a translucent cone of its colour from the icon down onto 
 top, its top washed in it. Several on one file fan out side by side; one at no file (a shell
 line, between calls) hovers over the buildings, above the camera's middle as high as a beam, with no cone;
 a running shell line that names a checkout path (`city_shell::paths`, words only) stands it over
-that file or folder's plinth; a busy agent pulses (`counts.city_pulse_frames`). Reads and
+that file or folder's plinth; a busy agent's ring breathes. An agent's motions
+(`city/motions.rs`) are Core Animation layers over the picture (`ottospace_mac::motion_layer`), one at a
+time for each agent: no frame of the app's while they loop (`counts.city_motions`). Reads and
 searches play once over the picture with no render (`glance`, `Glimpse`): a read's flash, a
 search's sweep over its scope, its result's files lit 1.5 s; within 250 ms one ripple, one sweep at
 a time (`counts.city_glimmer_frames`)

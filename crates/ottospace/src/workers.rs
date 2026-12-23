@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
 use ottospace_core::runner::RunnerId;
+use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
     self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
@@ -23,12 +25,13 @@ use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
 use ottospace_link::limits::{ConnId, Gate, Limits};
 use ottospace_link::msg::{ToMain, ToWorker, WorkerHello};
-use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Step, WINDOW_MS};
+use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Pin, PinState, Step as PairingStep, WINDOW_MS};
 use ottospace_link::reconnect::{Accept, Greeted, Greeting, Reconciled};
 use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
+mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
 
@@ -118,11 +121,19 @@ pub(crate) struct Link {
     confirmed: Option<Instant>,
     /// The pane last redrawn for its clocks: a lost worker's age, a lease's.
     drawn: Option<Instant>,
+    /// The pairing dialog's disclosure open: every line the worker allows.
+    pub(crate) details: bool,
+    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
+    pub(crate) removing: Option<WorkerId>,
+    /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
+    played: bool,
     /// The interfaces as last read for the pane, and when.
     nics: Option<(Instant, Vec<Nic>)>,
     /// The tasks running on workers.
     pub(crate) jobs: job::Jobs,
     renewed: Option<Instant>,
+    /// The providers' machines set up as workers, and their links' forwards.
+    pub(crate) hosts: hosts::Machines,
 }
 
 impl Default for Link {
@@ -146,9 +157,13 @@ impl Default for Link {
             digits: None,
             confirmed: None,
             drawn: None,
+            details: false,
+            removing: None,
+            played: false,
             nics: None,
             jobs: job::Jobs::default(),
             renewed: None,
+            hosts: hosts::Machines::default(),
         }
     }
 }
@@ -158,7 +173,7 @@ fn key_due(loaded: bool, failed: Option<Instant>, asked: bool) -> bool {
     !loaded && (asked || failed.is_none_or(|at| at.elapsed() >= KEY_RETRY))
 }
 
-/// A worker's id: its key's first bytes, below 2^53 (the SDK's number).
+/// A worker's id: its key's first bytes, below 2^53 (a JavaScript number).
 pub(crate) fn worker_id(key: &Key) -> WorkerId {
     let mut first = [0u8; 8];
     first.copy_from_slice(&key[..8]);
@@ -394,7 +409,8 @@ const JOBS: &str = "jobs.json";
 /// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
 /// write, so no task file sends a prompt to a worker.
 fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
-    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    // Room for hundreds, each told `MAX_TOLD` besides its prompt: one not read is lost at the next write.
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 64 << 20);
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
@@ -414,6 +430,7 @@ impl Workspace {
                 ids.into_iter().for_each(|id| drop(self.workers.close(id)));
                 (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
+            self.workers.hosts.drop_forwards();
             return;
         };
         if self.workers.book.is_none() {
@@ -447,6 +464,7 @@ impl Workspace {
             self.workers.nics = Some((Instant::now(), nics));
         }
         self.keep_listening();
+        self.tick_hosts(window, cx);
         let news: Vec<In> = self.workers.rx.try_iter().collect();
         for news in news {
             match news {
@@ -461,7 +479,7 @@ impl Workspace {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
         }
         // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
-        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        let jobs: Vec<_> = self.model.tasks.all().filter_map(|t| Some((t.id, t.job.clone()?))).collect();
         if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
             self.workers.kept = jobs;
             self.workers.jobs.saved();
@@ -485,6 +503,16 @@ impl Workspace {
         if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
             self.workers.code.clear();
         }
+        // The dialog closed: its disclosure shut for the next.
+        if self.model.pairing.is_none() {
+            self.workers.details = false;
+        }
+        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
+            self.workers.removing = None;
+        }
+        self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
         if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
@@ -650,7 +678,7 @@ impl Workspace {
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
-                        let rev = hello.policy_rev;
+                        let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
                             os: os_of(&hello.os),
                             arch: hello.arch,
@@ -658,10 +686,11 @@ impl Workspace {
                             aliases: hello.aliases,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
+                            limits: hello.version >= ottospace_link::msg::LIMITS,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
-                        self.workers.jobs.hello(worker, rev);
+                        self.workers.jobs.hello(worker, rev, version);
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -736,7 +765,10 @@ impl Workspace {
             self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
+                cores: v.cores,
                 memory: v.memory.min(100),
+                ram: Some(v.ram),
+                disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
                 at: now_ms(),
@@ -751,7 +783,7 @@ impl Workspace {
     }
 
     /// The pairing's steps: what to send, what the pane shows, the pin to write.
-    fn pair_steps(&mut self, conn: ConnId, step: Step, window: &Window, cx: &mut Context<Self>) {
+    fn pair_steps(&mut self, conn: ConnId, step: PairingStep, window: &Window, cx: &mut Context<Self>) {
         let mut steps = vec![step];
         while let Some(step) = steps.pop() {
             self.workers.send(conn, step.send);
@@ -794,7 +826,14 @@ impl Workspace {
                     // Paired again (its user forgot this Mac): it keeps its name, so its `%` tag.
                     let old = self.workers.book.as_ref().and_then(|b| b.find(&pin.peer)).filter(|p| !p.revoked);
                     let name = old.map_or_else(|| name.clone(), |p| p.name.clone());
-                    let paired = Paired { name, os: hello.os.clone(), arch: hello.arch.clone(), pin, revoked: false };
+                    let paired = Paired {
+                        name,
+                        os: hello.os.clone(),
+                        arch: hello.arch.clone(),
+                        pin,
+                        revoked: false,
+                        host: None,
+                    };
                     let Some(book) = self.workers.book.as_mut() else { return };
                     let before = book.paired.clone();
                     book.remove(&paired.pin.peer);
@@ -836,8 +875,52 @@ impl Workspace {
         }
     }
 
+    /// A test run's pairing, no worker: `OTTOSPACE_PAIRING` (`waiting`, `compare`, `allowed`,
+    /// `failed`) played once the user opened the field, a made-up worker and digits. Pictures each
+    /// step (`scripts/shots/machines-pairing`).
+    fn play_pairing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let open = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
+        if !open || self.workers.played || std::env::var_os("OTTOSPACE_E2E").is_none() {
+            return;
+        }
+        let Ok(to) = std::env::var("OTTOSPACE_PAIRING") else { return };
+        self.workers.played = true;
+        let peer = core_workers::Peer {
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            policy: {
+                use ottospace_worker_core::policy::{Folder, Policy};
+                let folder = |alias: &str, write| Folder {
+                    alias: alias.into(),
+                    path: format!("C:\\work\\{alias}"),
+                    write,
+                    bypass: false,
+                };
+                let folders = vec![folder("app", true), folder("docs", false)];
+                Policy { folders, offline_limit: 30 * 60_000, ..Policy::default() }.lines()
+            },
+        };
+        let mut steps = vec![PairStep::Waiting { closes: now_ms() + WINDOW_MS }];
+        match to.as_str() {
+            "compare" => steps.push(PairStep::Compare { peer }),
+            "allowed" => steps.extend([PairStep::Compare { peer }, PairStep::Allowed]),
+            "failed" => steps.push(PairStep::Failed { why: "The code ran out: pair again.".into() }),
+            _ => {}
+        }
+        self.workers.digits = Some("482913".into());
+        for step in steps {
+            self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
+        }
+    }
+
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The user's alone, whoever calls (a click, ↵, a socket's sneak).
+        if self.input != Origin::User {
+            return;
+        }
+        cx.notify();
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
@@ -901,6 +984,112 @@ impl Workspace {
         }
     }
 
+    /// The providers' news, and a forward for each machine set up, while the port it leads to is open.
+    fn tick_hosts(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
+        let providers = &self.model.workers_reach.providers;
+        let with = |host: &HostId| Some((host.clone(), providers.get(&host.provider)?.clone()));
+        let wanted: Vec<_> = paired.filter_map(|p| p.host.as_ref().and_then(with)).collect();
+        match &self.workers.keys {
+            // This Mac's own port, never another program's.
+            Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
+                let (port, main) = (self.model.workers_reach.port(), keys.public());
+                self.workers.hosts.keep(&wanted, port, main);
+            }
+            _ => self.workers.hosts.drop_forwards(),
+        }
+        for news in self.workers.hosts.news() {
+            let action = match news {
+                hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::Done(ask, result) => Action::HostDone { ask, result },
+                hosts::News::SetUp(host, ssh, news) => {
+                    // Given up meanwhile (the flag off, its settings changed): no pin is kept.
+                    let now = self.model.workers_reach.providers.get(&host.provider);
+                    if now.is_none_or(|p| p.ssh != ssh)
+                        || self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host)
+                    {
+                        continue;
+                    }
+                    let step = match news {
+                        hosts::SetUp::At(stage) => Step::At(stage),
+                        hosts::SetUp::Failed(why) => Step::Failed { why },
+                        hosts::SetUp::Joined(joined) => match self.host_joined(*joined) {
+                            Ok(worker) => Step::Joined { worker },
+                            Err(why) => Step::Failed { why },
+                        },
+                    };
+                    Action::HostStepped { host, step }
+                }
+            };
+            self.dispatch(action, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// A machine's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
+    /// again, the one it had. Another worker this machine was (made anew) goes.
+    fn host_joined(&mut self, joined: hosts::Joined) -> Result<Worker, String> {
+        let now = now_ms();
+        let book = self.workers.book.as_mut().ok_or("the paired workers were not read")?;
+        let old = book.find(&joined.key).filter(|p| !p.revoked).map(|p| p.name.clone());
+        // The name of the worker it was (another key) is free: the core removes that one.
+        let id = Some(&joined.host.id);
+        let others = book.paired.iter().filter(|p| !p.revoked && p.host.as_ref() != id);
+        let mut taken: Vec<&str> = others.map(|p| p.name.as_str()).collect();
+        taken.extend(self.model.workers.iter().filter(|w| w.host.as_ref() != id).map(|w| w.name.as_str()));
+        let name = old.unwrap_or_else(|| core_workers::unique_name(&core_workers::tag_name(&joined.host.name), &taken));
+        let pin = Pin { peer: joined.key, pairing: joined.pairing, state: PinState::Active, written: now };
+        let host = Some(joined.host.id);
+        let paired = Paired { name, os: joined.os, arch: joined.arch, pin, revoked: false, host };
+        let before = book.paired.clone();
+        book.remove(&joined.key);
+        let worker = restored(&paired, now);
+        book.paired.push(paired);
+        if book.save().is_err() {
+            book.paired = before;
+            return Err("this Mac could not keep the worker's key".into());
+        }
+        Ok(worker)
+    }
+
+    /// `Effect::HostConnect`: this Mac's key first (a Keychain prompt now, when the user asked), then
+    /// the machine set up over SSH.
+    pub(crate) fn host_connect(&mut self, host: Host, window: &Window, cx: &mut Context<Self>) {
+        let home = config::get().home.clone();
+        let loaded = home.map_or(Err("no home folder".into()), |home| self.workers.load_keys(&home, true));
+        let main = self.workers.keys.as_ref().map(Keypair::public);
+        let provider = self.model.workers_reach.providers.get(&host.id.provider).cloned();
+        match (loaded, main, provider) {
+            (Ok(()), Some(main), Some(provider)) => {
+                self.workers.hosts.connect(hosts::Setup { host, provider, main, name: this_mac() })
+            }
+            (loaded, ..) => {
+                let why = format!("This Mac's key: {}", loaded.err().unwrap_or_default());
+                let step = Step::Failed { why };
+                self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
+            }
+        }
+    }
+
+    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(
+        &self,
+        host: &HostId,
+        login: Login,
+        vars: &[(&str, String)],
+    ) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv =
+            provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
+    }
+
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
     pub(crate) fn forget_worker(&mut self, worker: WorkerId) {
         self.workers.jobs.forget(worker);
@@ -955,6 +1144,13 @@ impl Workspace {
 
     /// The code field's keys (the user's alone, while the Machines section has the keyboard):
     /// Crockford characters, ⌫, ↵ to pair, Esc to cancel, ⌘V its pasted text. True: taken.
+    /// The pairing dialog has the keyboard: Machines shows in list mode (not a pane's keys), no
+    /// key reference over it. Drawn only then (sneak mode labels it; its keys are sneak's).
+    pub(crate) fn pairing_has_keys(&self) -> bool {
+        let m = &self.model;
+        m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
+    }
+
     pub(crate) fn pair_code_key(
         &mut self,
         key: &str,
@@ -963,10 +1159,26 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
-        // The keyboard is the section's (list mode), not a pane's: a terminal's keys stay its own.
-        if !typing || self.input != Origin::User || !shown || self.model.list.is_none() {
+        let sneak = self.model.sneak.is_some();
+        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
             return false;
+        }
+        // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).
+        if matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. })) {
+            return key == "escape" || key == "enter";
+        }
+        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
+        // clicked, never a key's.
+        if !typing {
+            let failed = matches!(self.model.pairing, Some(core_workers::Pairing::Failed { .. }));
+            match key {
+                "escape" => drop(self.dispatch(Action::MachinesPairCancel, Origin::User, window, cx)),
+                "enter" if failed => drop(self.dispatch(Action::MachinesPair, Origin::User, window, cx)),
+                "enter" => {}
+                _ => return false,
+            }
+            cx.notify();
+            return true;
         }
         let pasted = (key == "paste").then(|| cx.read_from_clipboard().and_then(|item| item.text())).flatten();
         // A paste is the whole code: it replaces what was typed (a typo kept).
@@ -980,8 +1192,8 @@ impl Workspace {
             "backspace" => drop(self.workers.code.pop()),
             _ => {
                 let typed = ch.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric());
-                // 21 characters and a check one, at most: what is past it is a mistake anyway.
-                for c in typed.take(26usize.saturating_sub(self.workers.code.len())) {
+                // The code's 21 at most (the boxes show no more): what is past it is a mistake anyway.
+                for c in typed.take(ottospace_link::code::LEN.saturating_sub(self.workers.code.len())) {
                     self.workers.code.push(c.to_ascii_uppercase());
                 }
             }
@@ -1016,12 +1228,15 @@ impl Workspace {
                 let run_here: Vec<u32> =
                     self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
-                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                let up = w.vitals.as_ref().filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
                     "name": w.name,
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
+                    "cores": up.map(|v| crate::status_bar::heats(&v.cores)),
                     "memory": up.map(|v| v.memory),
+                    "ram": up.and_then(|v| v.ram).map(|(used, total)| serde_json::json!({"used": used, "total": total})),
+                    "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
@@ -1038,10 +1253,51 @@ impl Workspace {
             "networks": networks,
             "reachable": !self.workers.reach(&self.model.workers_reach).is_empty(),
             "pairing": pairing,
+            "hosts": self.hosts_state(),
             "typed": self.workers.code.len(),
             "workers": workers,
         })
     }
+}
+
+impl Workspace {
+    /// The providers' machines in the state, a test run's alone: their names are the user's.
+    fn hosts_state(&self) -> serde_json::Value {
+        let providers = &self.model.workers_reach.providers;
+        if std::env::var_os("OTTOSPACE_E2E").is_none() || providers.is_empty() {
+            return serde_json::Value::Null;
+        }
+        let h = &self.model.hosts;
+        let row = |a: &Host| {
+            let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
+            let signed = h.signed.get(&a.id).copied().unwrap_or_default();
+            let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
+        };
+        let provider = |(key, provider): (&String, &Provider)| {
+            let of = h.of.get(key).cloned().unwrap_or_default();
+            let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": h.making.contains(key),
+                    "unmade": h.unmade.get(key), "why": of.why })
+        };
+        serde_json::json!({
+            "providers": providers.iter().map(provider).collect::<Vec<_>>(),
+            "asked": h.asked.as_ref().map(|ask| match ask {
+                Ask::Connect(_) => "connect",
+                Ask::Create(_) => "create",
+                Ask::Delete(_) => "delete",
+            }),
+            "deleting": h.deleting.is_some(),
+            "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
+            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
+            "failed": h.failed.as_ref().map(|(_, why)| why),
+        })
+    }
+}
+
+/// Where a machine's forward leads.
+pub(crate) fn loopback(port: u16) -> SocketAddr {
+    (std::net::Ipv4Addr::LOCALHOST, port).into()
 }
 
 /// A kept worker as the core lists it: its link not up yet.
@@ -1058,6 +1314,8 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        limits: false,
+        host: p.host.clone(),
     }
 }
 

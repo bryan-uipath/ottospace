@@ -42,9 +42,11 @@ of its own.
 ## The bridge
 
 - **Core → page:** a view-model, `ottospace_core::chat_page::View` (rows: `you`, `say`, `group`,
-  `call`, `note`, `notice`, `denied`; the working line; `still`), made by `chat_page::view` from the
+  `call`, `note`, `notice`, `uses`, `denied`; the working line; `still`), made by `chat_page::view` from the
   transcript and the drawer's look. The shell pushes it on change (`window.chat(patch)`): a
   signature gates it, rows are diffed by id, only changed rows are sent (`reset`, `order`, `rows`).
+  `uses`: a task's uses of one app pane in a row, one line (`transcript::uses`),
+  under the calls that made them (`transcript::drawn`).
   A reply's markdown is the shell's own parse (`markdown::Block`), sent as plain spans.
 - **Page → core:** `console.log("ottospace-chat:" + json)`, heard only from this page's handler
   (`Shapes { chat: true }`), at most 256 queued. A closed set, parsed by `chat_page::ask`:
@@ -87,7 +89,7 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
 - Edit diffs and local image thumbnails in the page: slice 2.
 - Call durations: core call timing (#808); the page shows them as the native rows do (`CallRow::time`, `Group` `time`): none while a call runs and the glyphs are still.
 - Clicks carry the revision drawn; the core refuses one on an entry replaced since.
-- The web e2e runs in CI by the label `pr-e2e-web` (`.github/workflows/e2e-web.yml`).
+- The web e2e runs in CI with `cargo e2e`.
 
 ## Decided (Bryan, 2026-12-07, #817)
 
@@ -149,8 +151,11 @@ No Chromium: `chat_page_on()` is false, the native drawer draws as today. Withou
   a Withdrawn row at the turn's end.
 - The page has no btw: it is native only, behind `side_questions`.
 - **No flash of the native drawer:** until the page drew the first push after it loaded
-  (`Sent::shown`) its ground covers it; the native drawer only if it has not within `COVER_WAIT`
-  (1 s: a page stuck or slow). Before, the native drawer drew at once, then the page (#235).
+  (`Sent::shown`) its ground covers it, also while the page itself loads; past `COVER_WAIT` (1 s) the
+  cover has the header (Terminal is the way out) and says it is loading (`chat_cover`). Past
+  `SILENT_WAIT` (10 s) it counts as stopped (`RendererEnd::Silent`): Reload, the card and composer
+  native. Under the cover a waiting card takes no key: nobody saw it. Before, the
+  native drawer drew at once, then the page (#235), and after #952 still while the page loaded.
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
   a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
   21–23 / 26–28, native 1–5 / 7–8). Native is timed to its render, the page to the first GPUI frame
@@ -175,7 +180,7 @@ Mockup §7 (`ottospace-conversation.html`): running, needs you, done, collapsed;
   Reduce Motion), coalesced while one plays. ⇤ and ⇥ only in the side drawer.
 - **Clicks** are `Ask::Head(id)`, checked against what the header shows (`head_control`).
 - The native header and context dot are not drawn while the page's header shows
-  (`chat_page_heads`); until the page painted, its ground covers it (the native one past `COVER_WAIT`).
+  (`chat_page_heads`); until the page painted, its cover has the header past `COVER_WAIT`.
 - Not yet: Reopen on a done task (no action), a row's own calls in the hover.
 
 ## The page draws on the app's frames
@@ -268,7 +273,7 @@ again, so no page swap. A session with no id known yet (Codex's, until found) or
 "Not shown". Its messages' images are not kept (a city's follow keeps none).
 
 First open is mostly the page laying out again at its real place (its warm size is the drawer's);
-its ground covers it meanwhile (the native drawer past `COVER_WAIT`). Each row's JSON is not cached: building a
+its ground covers it meanwhile. Each row's JSON is not cached: building a
 push takes 0.2 ms, 2.6 ms over 400 replies and 1,200 calls (`--long 400`), and neither path waits
 for it: a click shows before its push (8 ms there), a key's push carries the foot alone (1.4 ms).
 
@@ -285,7 +290,7 @@ Each with a test that fails when it does not hold.
 | IME, dictation (Right Option), image paste | dictation: `dictating_into_the_page_composer_keeps_the_words_in_its_draft`; IME (the test request `input_method`): `the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc`; image paste: `an_image_pasted_into_the_page_composer_shows_its_thumbnail`. Done |
 | Every native key the same | the key table below, one e2e each |
 | Focus handoff loses no keystroke | none: keys never leave GPUI (above). `the_page_composer_types_queues_and_sends_now` types right after the click |
-| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows (the native drawer past `COVER_WAIT`): `scripts/chat-latency --first` |
+| First paint fast, no flash of the native drawer | page kept warm (below), its ground over it until it drew its rows: `scripts/chat-latency --first` |
 | Sneak labels and e2e rects | the page's reported rects (slice 1 does this) |
 
 Dictation is kept exactly: Right Option, the mic, strip, cancel and keep controls, the ⇧ variant,
@@ -337,9 +342,7 @@ Web equivalent: the same id, reported by the page. Slice 1 covers the transcript
 
 - Core: `chat_page` (the view-model, `ask` and its refusals). Shell: the document's CSP, no
   `innerHTML`/`eval`, link numbering.
-- E2E: under `OTTOSPACE_E2E_WEB`, the web bundle's binary
-  named by `OTTOSPACE_E2E_WEB_BIN` (skipped without it; CI's `cargo e2e` is the lite build, and the
-  label `pr-e2e-web` runs them on a pull request).
+- E2E: under `OTTOSPACE_E2E_WEB`, in `cargo e2e`.
 - Pictures: `scripts/shot chat-page --bin <web bundle binary>` (page, a group opened);
   `chat-page-queue` (§3: a draft, the queue docked, hovered) and `chat-page-brief` (§4, §5: the
   readout with ghost text, opened, choices); `chat-page-head` (§7: running, needs you, collapsed) and `chat-page-head-hover` (the matrix hovered).

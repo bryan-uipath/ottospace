@@ -7,10 +7,13 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
+use ottospace_core::activity::{Level, ago};
 use ottospace_core::awake::{Hold, Mode};
+use ottospace_core::limits::{Bar, Shown};
+use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part, Place, Usage, Widths};
+use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -129,10 +132,10 @@ impl UsageReader {
                 let trees: Vec<_> =
                     roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).collect();
                 let heavy = status_bar::heaviest(&trees);
-                // Only what is shown changing is sent: the bar's text, the hover's spaces, sizes and programs.
+                // Only what is shown changing is sent: the bar's text and dots, the hover's spaces, sizes and programs.
                 let lines: Vec<_> =
                     heavy.iter().map(|h| (h.space.clone(), h.bytes / HEAVY_STEP, h.top.clone(), h.count)).collect();
-                let shown = Some((usage.parts(), lines));
+                let shown = Some((usage.parts(), usage.memory, heats(&usage.cores), lines));
                 if sent != shown {
                     sent = shown;
                     if done.send((usage, heavy)).is_err() {
@@ -179,11 +182,14 @@ pub(crate) fn width_at(window: &Window, text: &str, size: Rems) -> f32 {
 
 /// The segments to draw, shortened to fit.
 pub struct Segments {
+    pub limits: Option<Stateful<Div>>,
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
+    pub pages: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
     pub awake: Stateful<Div>,
+    pub apps: Stateful<Div>,
     pub fit: Fit,
 }
 
@@ -215,15 +221,17 @@ impl Workspace {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let reader = self.usage_reader.get_or_insert_with(|| UsageReader::new(!test));
         let read = reader.reads.try_iter().last();
-        let (before, weighed) = (self.status_usage, read.is_some());
+        let mut changed = read.is_some();
         if let Some((usage, heavy)) = read {
             (self.status_usage, self.status_heavy) = (usage, heavy);
         }
         // A test run never samples the real Mac's load: its stand-in.
         if test {
-            self.status_usage = test_usage();
+            let made_up = test_usage();
+            changed |= self.status_usage != made_up;
+            self.status_usage = made_up;
         }
-        if weighed || self.status_usage != before {
+        if changed {
             cx.notify();
         }
     }
@@ -298,30 +306,53 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
+        let cores_width = if usage_width > 0. { dots_width(&self.status_usage.cores) } else { 0. };
         // ☕, and a timed On's time left beside it, which may be left out.
         let left = self.awake_left();
         let awake_left = left.as_ref().map_or(0., |text| width(window, text) + 6.);
+        let limits = self.model.limits_shown(now_ms());
+        // As `limits_segment` draws them, and their gap.
+        let limits_width = |form: LimitsForm| {
+            limits.as_ref().map_or(0., |shown| {
+                let bars = limit_bars(shown, form);
+                let track = if form == LimitsForm::Bars { LIMIT_TRACK + 6. } else { 0. };
+                let each = |bar: &&Bar| width(window, &bar.name) + 6. + track + width(window, &limit_figure(bar));
+                let machine = limits_machine(shown, form).map_or(0., |name| width(window, name) + GAP);
+                machine + bars.iter().map(each).sum::<f32>() + bars.len() as f32 * GAP
+            })
+        };
         let widths = Widths {
             awake_left,
             usage: usage_width,
+            cores: cores_width,
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
             meeting_short: meeting_width(true),
             agents: width(window, &agents.text(false)),
             agents_short: width(window, &agents.text(true)),
+            limits: limits_width(LimitsForm::Bars),
+            limits_figures: limits_width(LimitsForm::Figures),
+            limits_fuller: limits_width(LimitsForm::Fuller),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
-        // The load's gap is in its width: it may be left out. So is the time left; the cup is not.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 12.;
+        let shown = 4 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        // The pages agents use behind: never left out, so its room is taken first.
+        let pages = self.pages_text();
+        let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
+        // The load's gap is in its width: it may be left out. So is the time left; the cup and the
+        // robot are not.
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 24.;
         let fit = status_bar::fit(room, widths);
         Segments {
-            usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
+            limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
+            usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(!fit.cores_hidden)),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
+            pages: pages.map(|text| self.pages_segment(text, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
+            apps: self.apps_segment(cx),
             fit,
         }
     }
@@ -359,12 +390,53 @@ impl Workspace {
         }
     }
 
-    /// `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, muted; a figure running high in amber, full in red.
-    fn usage_segment(&self) -> Stateful<Div> {
+    /// The shown conversation's usage limits: `5h ▓▓░│░ 38%`, the tick at the time gone.
+    fn limits_segment(&self, shown: &Shown, form: LimitsForm) -> Stateful<Div> {
+        let bars = limit_bars(shown, form).into_iter().map(|bar| {
+            let color = rgb(theme::level(bar.level()));
+            let track = (form == LimitsForm::Bars).then(|| {
+                let fill = LIMIT_TRACK * f32::from(bar.used.unwrap_or(0)) / 100.;
+                let tick = bar.passed.map(|passed| {
+                    let left = (LIMIT_TRACK * passed - 1.).clamp(0., LIMIT_TRACK - 2.);
+                    div().absolute().left(px(left)).top(px(-3.)).w(px(2.)).h(px(12.)).bg(rgb(theme::TEXT))
+                });
+                let track = div().relative().flex_none().w(px(LIMIT_TRACK)).h(px(6.)).rounded(px(3.));
+                track
+                    .bg(rgb(theme::BORDER_STRONG))
+                    .child(div().h_full().w(px(fill)).rounded(px(3.)).bg(color))
+                    .children(tick)
+            });
+            let line = div().flex_none().flex().items_center().gap(px(6.)).text_color(color);
+            line.child(bar.name.clone()).children(track).child(limit_figure(bar))
+        });
+        let tip = limits_tip(shown);
+        div()
+            .id("status-limits")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .when(shown.stale, |segment| segment.opacity(0.5))
+            .children(
+                limits_machine(shown, form)
+                    .map(|name| div().flex_none().text_color(rgb(theme::TEXT)).child(name.to_string())),
+            )
+            .children(bars)
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .child(mark(&self.marks, Mark::StatusLimits))
+    }
+
+    /// `CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free`, muted; a figure running high in amber, full in
+    /// red. `cores`: a dot each, by how pegged it is.
+    fn usage_segment(&self, cores: bool) -> Stateful<Div> {
+        let mut dots = Some(&self.status_usage.cores).filter(|c| cores && dots_width(c) > 0.);
         let parts = self.status_usage.parts().into_iter().enumerate().flat_map(|(n, (text, load))| {
             let color = theme::level(load);
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
-            dot.into_iter().chain([div().text_color(rgb(color)).child(text)])
+            // Beside the CPU's figure, the first.
+            let cores = dots.take().map(|c| core_dots(c, c.len().div_ceil(dot_rows(c.len()))));
+            dot.into_iter().chain([div().text_color(rgb(color)).child(text)]).chain(cores)
         });
         let tip = usage_tip(&self.status_usage, &self.model.heavy_lines(&self.status_heavy));
         div()
@@ -451,18 +523,6 @@ impl Workspace {
             dot.into_iter().chain([part])
         });
         let tip = format!("{} · ⌘J goes to the next that needs you", agents.text(false));
-        // Filed items waiting in triage: beside needs you, quiet, never a dot.
-        let n = self.model.filed.to_sort(self.model.now());
-        let to_sort = (n > 0).then(|| {
-            let text = if short { format!("{n}") } else { format!("· {n} to sort") };
-            div().flex_none().text_color(rgb(theme::MUTED)).child(text)
-        });
-        // Agents' proposals (the week's focus, a setting) waiting in Decisions: as quiet, ⌘J opens them.
-        let p = self.model.proposals_waiting();
-        let proposed = (p > 0).then(|| {
-            let text = if short { format!("{p}") } else { format!("· {p} proposed") };
-            div().flex_none().text_color(rgb(theme::MUTED)).child(text)
-        });
         let segment = div()
             .id("status-agents")
             .relative()
@@ -471,8 +531,6 @@ impl Workspace {
             .items_center()
             .gap(px(6.))
             .children(parts)
-            .children(to_sort)
-            .children(proposed)
             .child(mark(&self.marks, Mark::StatusAgents));
         match agents == Agents::default() {
             true => segment,
@@ -482,6 +540,44 @@ impl Workspace {
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
                 .on_click(cx.listener(|this, _, window, cx| this.click_status("agents", window, cx))),
         }
+    }
+
+    /// How many pages agents use off show: `1 page behind`.
+    fn pages_text(&self) -> Option<String> {
+        match self.model.pages_behind().len() {
+            0 => None,
+            1 => Some("1 page behind".into()),
+            n => Some(format!("{n} pages behind")),
+        }
+    }
+
+    /// The robot in See and act's amber: agents use pages off show. A click goes to the last used
+    /// one, where its robot turns them off.
+    fn pages_segment(&self, text: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut tasks: Vec<String> = (self.model.pages_behind().into_iter())
+            .flat_map(|(_, tasks)| tasks)
+            .map(|task| self.model.space_title(&self.model.task_space(task)))
+            .collect();
+        tasks.sort();
+        tasks.dedup();
+        let tip = format!(
+            "An agent is using a web page not on show: {}\nClick to go there; its robot turns agents off",
+            tasks.join(", ")
+        );
+        div()
+            .id("status-pages")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_color(rgb(theme::AGENT_ACT))
+            .child(svg().path("icons/robot.svg").size(px(12.)).flex_none().text_color(rgb(theme::AGENT_ACT)))
+            .child(text)
+            .child(self.controls.mark("status:pages"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("pages", window, cx)))
     }
 
     /// A timed On's time left, as the bar says it: `3h 12m`.
@@ -516,6 +612,20 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 
+    /// The robot: the apps agents may use on the desktop. Lit while any is granted; a click opens
+    /// their levels.
+    fn apps_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let color = if self.model.desktop_granted() == 0 { theme::MUTED } else { theme::APP };
+        div()
+            .id("status-apps")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .child(svg().path("icons/robot.svg").size(px(12.)).text_color(rgb(color)))
+            .child(self.controls.mark("status:apps"))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("apps", window, cx)))
+    }
+
     /// A click on a segment, or its sneak label: the folder's path is copied (the user's alone),
     /// the meeting joined (the user's alone), the next task that needs you shown (as ⌘J).
     pub(crate) fn click_status(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
@@ -531,12 +641,18 @@ impl Workspace {
                 }
             }
             "agents" => self.next_task(window, cx),
+            "pages" => {
+                if let Some((pane, _)) = self.model.pages_behind().into_iter().next() {
+                    self.dispatch(Action::Focus { pane }, self.input, window, cx);
+                }
+            }
             "terminal" => drop(self.dispatch(Action::TerminalAgentGo, self.input, window, cx)),
             "awake" => {
                 // The core's clock as of now: its rows' time left, and an On's end, count from it.
                 self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
+            "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
             _ => {}
         }
         cx.notify();
@@ -558,6 +674,8 @@ impl Workspace {
         let fit = self.status_fit.get();
         let join = self.controls.bounds("status:join").map(crate::rect);
         let agents = self.model.agents();
+        // How much of the user's plan is used is no other program's to read.
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         serde_json::json!({
             "mode": drawn(Mark::StatusMode),
             "resting": drawn(Mark::StatusResting),
@@ -571,11 +689,29 @@ impl Workspace {
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
+            // The pages agents use off show: their panes, the last used first.
+            "pages": Some(self.model.pages_behind()).filter(|pages| !pages.is_empty()).map(|pages| serde_json::json!({
+                "panes": pages.iter().map(|(pane, _)| pane).collect::<Vec<_>>(),
+                "rect": self.controls.bounds("status:pages").map(crate::rect),
+            })),
+            "limits": self.model.limits_shown(now_ms()).filter(|_| test).map(|shown| serde_json::json!({
+                "text": limit_bars(&shown, fit.limits).iter().map(|b| format!("{} {}", b.name, limit_figure(b))).collect::<Vec<_>>().join(" · "),
+                "machine": limits_machine(&shown, fit.limits),
+                "bars": fit.limits == LimitsForm::Bars,
+                "stale": shown.stale,
+                "rect": drawn(Mark::StatusLimits),
+            })),
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
                 "text": self.status_usage.text(),
+                "cores": (!fit.cores_hidden).then(|| heats(&self.status_usage.cores)),
                 "rect": rect,
                 "heaviest": self.model.heavy_lines(&self.status_heavy),
             })),
+            // The robot: the apps agents may use, and how many are granted See or Act.
+            "apps": {
+                "rect": self.controls.bounds("status:apps").map(crate::rect),
+                "granted": self.model.desktop_granted(),
+            },
             // Stay awake's ☕: what holds, and a timed On's time left as drawn.
             "awake": serde_json::json!({
                 "rect": self.controls.bounds("status:awake").map(crate::rect),
@@ -588,6 +724,79 @@ impl Workspace {
     }
 }
 
+/// A limit's bar, in points.
+const LIMIT_TRACK: f32 = 56.;
+
+fn limit_bars(shown: &Shown, form: LimitsForm) -> Vec<&Bar> {
+    match form {
+        LimitsForm::Fuller => shown.fuller().into_iter().collect(),
+        _ => shown.bars.iter().collect(),
+    }
+}
+
+/// The worker's name before its bars; a narrow bar leaves it to the hover.
+fn limits_machine(shown: &Shown, form: LimitsForm) -> Option<&str> {
+    shown.machine.as_deref().filter(|_| form != LimitsForm::Fuller)
+}
+
+/// `38%`; from amber on, when it starts again too: `92% · 1:30 PM`.
+fn limit_figure(bar: &Bar) -> String {
+    match bar.resets.filter(|_| bar.level() != Level::Calm) {
+        Some(at) => format!("{} · {}", bar.figure(), crate::finish::resume_time(at)),
+        None => bar.figure(),
+    }
+}
+
+/// The limits' hover: whose, each window's pace and reset, and how old the reading is.
+fn limits_tip(shown: &Shown) -> String {
+    let line = |bar: &Bar| {
+        let pace = match bar.passed {
+            Some(_) if bar.ahead() => ", ahead of pace",
+            Some(_) => ", on pace",
+            None => "",
+        };
+        let resets = bar.resets.map_or(String::new(), |at| format!(" · resets {}", crate::finish::resume_time(at)));
+        match bar.used {
+            Some(used) => format!("{}: {used}% used{pace}{resets}", bar.name),
+            None => format!("{}: not read yet", bar.name),
+        }
+    };
+    let read = shown.at.map(|at| format!("Read {}", ago(at, now_ms())));
+    let on = shown.machine.as_ref().map_or(String::new(), |name| format!(" on {name}"));
+    let head = format!("{}'s usage limits{on}", shown.runner);
+    let older = shown.older.then(|| "Its worker is an older version: update it to read them".to_string());
+    [head].into_iter().chain(older).chain(shown.bars.iter().map(line)).chain(read).collect::<Vec<_>>().join("\n")
+}
+
+/// A core's dot and the gap after it, in points.
+const DOT: f32 = 4.;
+const DOT_GAP: f32 = 2.;
+
+/// How many rows the bar draws `n` cores in: two past ten, so they stay narrow.
+fn dot_rows(n: usize) -> usize {
+    if n > 10 { 2 } else { 1 }
+}
+
+/// The dots' width in the bar with the gap before them; none read: 0.
+fn dots_width(cores: &[u8]) -> f32 {
+    match cores.len().div_ceil(dot_rows(cores.len())) {
+        0 => 0.,
+        wide => wide as f32 * (DOT + DOT_GAP) - DOT_GAP + 6.,
+    }
+}
+
+/// A dot for each core, `wide` to a row, coloured by how pegged it is.
+pub(crate) fn core_dots(cores: &[u8], wide: usize) -> Div {
+    let dot = |c: &u8| div().size(px(DOT)).flex_none().rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
+    let row = |row: &[u8]| div().flex().gap(px(DOT_GAP)).children(row.iter().map(dot));
+    div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(cores.chunks(wide.max(1)).map(row))
+}
+
+/// Each core's dot in a word, for the state and to see one change.
+pub(crate) fn heats(cores: &[u8]) -> Vec<&'static str> {
+    cores.iter().map(|c| Heat::of(*c).word()).collect()
+}
+
 /// The load's hover: each figure named in full, the heaviest tasks under Memory, the disk's size
 /// with its room.
 fn usage_tip(usage: &Usage, heaviest: &[String]) -> String {
@@ -596,7 +805,15 @@ fn usage_tip(usage: &Usage, heaviest: &[String]) -> String {
         format!("Startup disk {} free of {}", status_bar::bytes_text(free), status_bar::bytes_text(total))
     });
     let tasks = usage.memory.map(|_| heaviest.iter().map(|line| format!("  {line}")).collect::<Vec<_>>());
-    let lines = [share("CPU", usage.cpu), share("GPU", usage.gpu), share("Memory", usage.memory)];
+    let more = |line: Option<String>, more: Option<String>| {
+        line.map(|l| l + &more.map_or(String::new(), |m| format!(" · {m}")))
+    };
+    let cores = (!usage.cores.is_empty()).then(|| cores_text(usage.cores.len()));
+    let lines = [
+        more(share("CPU", usage.cpu), cores),
+        share("GPU", usage.gpu),
+        more(share("Memory", usage.memory), usage.ram.map(ram_text)),
+    ];
     let lines = lines.into_iter().flatten().chain(tasks.into_iter().flatten()).chain(disk);
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -613,10 +830,14 @@ mod tests {
 
     #[test]
     fn the_mem_hover_lists_the_heaviest_tasks_under_memory() {
-        let usage = Usage { cpu: Some(5), gpu: None, memory: Some(91), disk: Some((4e11 as u64, 1e12 as u64)) };
+        let disk = Some((4e11 as u64, 1e12 as u64));
+        let usage = Usage { cpu: Some(5), memory: Some(91), disk, ..Usage::default() };
         let heaviest = ["Fix the form 28 GB · tsc ×5".to_string()];
         let tip = "CPU 5% used\nMemory 91% used\n  Fix the form 28 GB · tsc ×5\nStartup disk 400 GB free of 1.0 TB";
         assert_eq!(usage_tip(&usage, &heaviest), tip);
+        let sized = Usage { cores: vec![5; 10], ram: Some((33 << 30, 36 << 30)), ..usage.clone() };
+        let said = usage_tip(&sized, &[]);
+        assert!(said.starts_with("CPU 5% used · 10 cores\nMemory 91% used · 33.0/36 GB\n"), "{said}");
         let unread = Usage { memory: None, ..usage };
         assert!(!usage_tip(&unread, &heaviest).contains("Fix"), "no Memory line, no tasks");
     }

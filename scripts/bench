@@ -3,6 +3,8 @@
 
   scripts/bench [--bin PATH] [--release] [--runs N] [--out DIR]
   scripts/bench --compare <base-ref> [--bin-before PATH --bin-after PATH] [--runs N] [--out DIR]
+  scripts/bench --panes [..]    the side panes alone, about 40 s a side
+  scripts/bench --gif [..]      the long GIF alone, about 45 s a side
 
 Each instance is scripts/shot's (`Instance`): OTTOSPACE_E2E, its home and socket in a fresh
 temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the user's.
@@ -52,9 +54,23 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
                        display's refresh sets a floor the app cannot go under (a frame: 16.7 ms at
                        60 Hz, 13.3 at 75, 8.3 at 120); the app's share must stay under one 120 Hz frame.
 
-  editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer (`editor`) at CI's window:
+  editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer at CI's window:
                        each key's request to its reply, which waits for the frame that draws it (ms),
                        p50 / p95 / max. Reported, no threshold.
+
+  long GIF             a GIF too long to keep decoded (960 × 872, 160 frames, 10 a second: scripts/shots/
+                       viewer-long-gif) in a viewer, at CI's window. Held to a threshold, as a busy
+                       machine moves them little: the app's CPU until it plays, its CPU per frame
+                       shown over 10 s, and the footprint it adds (a few frames, never all 535 MB).
+                       Reported: opened to playing, frames missed, a frame's p95 on the main thread.
+
+  side panes           each side pane open over a large made-up home (`make_large`: 5 repositories with
+                       114 checkouts, 307 tasks, 32 not done, a merged pull request a branch, 50
+                       sessions, 40 routines, skills and projects), its frames while the user's pointer
+                       crosses it: render to paint on the main thread, p50 / p95, and by stage (build,
+                       layout, prepaint, paint). A pane's rows are built in prepaint. `closed`: none open;
+                       `machines`: none paired.
+                       A release build's p95 must stay under 10 ms (`PANE_LIMIT_MS`).
 
 Startups: median and p90 of --runs launches (cold: --cold-runs). With --compare, both sides
 run alternately, so drift of the machine falls on both; the deltas are printed and the exit
@@ -117,11 +133,21 @@ THRESHOLDS = [
 # 120 Hz frame (`ottospace_core::typing::APP_BUDGET_MS`).
 CEILINGS = [("typing_app_p99_ms", 8.3), ("typing_busy_app_p99_ms", 8.3), ("typing_full_app_p99_ms", 8.3)]
 LIVE_REPEATS = 12
+# The side panes timed, and what a frame with one open may take (p95) in a release build.
+PANES = ["closed", "tasks", "repos", "agents", "routines", "skills", "history", "changes", "marks", "projects", "calendar", "machines"]
+PANE_LIMIT_MS = 10
+# The long GIF: its frames a second, and how long it is watched.
+GIF, GIF_FPS, GIF_S = os.path.join(SHOTS, "viewer-long-gif", "clip.gif"), 10, 10
+PANE_MOVES = 12
+THRESHOLDS += [(f"pane_{pane}_p50_ms", 0.25, 2.0, 0) for pane in PANES]
+THRESHOLDS += [("gif_first_cpu_ms", 0.5, 1000, 0), ("gif_frame_cpu_ms", 0.25, 10, 0), ("gif_added_mb", 0.5, 100, 0)]
 LIMITS = ("startup median +20% and +50 ms; RSS +25% and +10 MB; idle CPU above 2% of a core and +1 point; "
           "code city +25% and +100 ms (20,000 files: +150 ms); "
           "a spin of 9,500 files: a new picture's wait p50 +25% and +3 ms, repeated frames above 24 and +24; "
           "a spin the base made and this side did not; typing's key to screen p99 +25% and +4 ms (each run); "
-          "the app's own share of a key (p99) above 8.3 ms on this side; typing the base timed and this side did not.")
+          "the app's own share of a key (p99) above 8.3 ms on this side; typing the base timed and this side did not; "
+          "a long GIF's CPU until it plays +50% and +1 s, per frame +25% and +10 ms, the footprint it adds +50% and +100 MB; "
+          f"a side pane's frame p50 +25% and +2 ms, or its p95 above {PANE_LIMIT_MS} ms in a release build.")
 
 
 # proc_pid_rusage(2): CPU times, wakeups, resident size and phys_footprint of a pid we started.
@@ -230,7 +256,84 @@ def make_fixture(root):
                 "session_dirs": {"claude": [os.path.join(root, "claude")], "codex": os.path.join(root, "codex")}}
     with open(os.path.join(home, "settings.json"), "w") as f:
         json.dump(settings, f)
+    # A day old: a Codex session just written reads as running, a card and not one of those listed.
+    day_ago = time.time() - 86400
+    for runner in ["claude", "codex"]:
+        for folder, _, names in os.walk(os.path.join(root, runner)):
+            for name in names:
+                os.utime(os.path.join(folder, name), (day_ago, day_ago))
     return home
+
+
+def make_large(root):
+    """`make_fixture`'s home grown to a heavy user's (scale as reported: 114 checkouts, 307 tasks);
+    returns the env for an instance."""
+    root = os.path.realpath(root)
+    home = make_fixture(root)
+    write = lambda path, text: (os.makedirs(os.path.dirname(path), exist_ok=True), open(path, "w").write(text))
+    trees, heads = [], {}
+    for name, count in [("app", 57), ("api", 30), ("site", 10), ("docs", 7), ("cli", 5)]:
+        repo = os.path.join(root, "repos", name)
+        shutil.rmtree(os.path.join(repo, ".git"))
+        shot.commit_all(root, f"repos/{name}", remote=f"https://github.com/acme/{name}.git")
+        with open(os.path.join(repo, ".git/refs/heads/main")) as f:
+            head = heads[name] = f.read().strip()
+        # Linked worktrees as git writes them, without 109 runs of it: a minute on a busy Mac.
+        for n in range(1, count + 1):
+            tree, at = os.path.join(root, "worktrees", name, f"made-up-{n:02d}"), os.path.join(repo, ".git", "worktrees", f"made-up-{n:02d}")
+            write(os.path.join(repo, ".git/refs/heads/fix", f"made-up-{n:02d}"), head + "\n")
+            write(os.path.join(at, "HEAD"), f"ref: refs/heads/fix/made-up-{n:02d}\n")
+            write(os.path.join(at, "gitdir"), os.path.join(tree, ".git") + "\n")
+            write(os.path.join(at, "commondir"), "../..\n")
+            write(os.path.join(tree, ".git"), f"gitdir: {at}\n")
+            trees.append(tree)
+    # app's own folder: the Changes pane's files.
+    for n in range(300):
+        write(os.path.join(root, "repos/app/src", f"made_up_{n}.rs"), "// made up\n")
+    # A stand-in gh: no open pull request, and each branch's merged at its commit, so a worktree no
+    # task works in reads as done. The shell's own words only: it runs once a branch.
+    gh = os.path.join(root, "gh")
+    pr = ('{"number":7,"state":"MERGED","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"%s"},'
+          '"headRepositoryOwner":{"login":"acme"},"isCrossRepository":false,"url":"https://github.com/acme/%s/pull/7","title":"made up"}')
+    cases = "".join(f"  {name}) head={head};;\n" for name, head in heads.items())
+    write(gh, f"""#!/bin/sh
+[ "$1" = auth ] && exit 0
+name=${{PWD##*/}}
+case $name in
+{cases}esac
+while [ $# -gt 0 ]; do
+  if [ "$1" = --head ]; then printf '[{pr}]' "$2" "$head" "$name" "$name"; exit 0; fi
+  shift
+done
+echo '[]'
+""")
+    os.chmod(gh, 0o755)
+    for t in range(13, 308):
+        task = {"id": t, "title": f"made-up task {t}", "state": "done" if t <= 275 else "needs_you", "priority": 1 + t % 3,
+                "repo": trees[t % len(trees)], "created": 1794800000000 + t * 1000, "colour": t % 6}
+        with open(os.path.join(home, "tasks", f"{t}.json"), "w") as f:
+            json.dump(task, f)
+    made = [("home/routines/made-up-{n}.md", '---\nname: made-up-{n}\ntrigger:\n  cron: "7 9 * * 1"\n---\n\nMade up.\n'),
+            ("user/.claude/skills/made-up-{n}/SKILL.md", "---\nname: made-up-{n}\ndescription: Made up.\n---\n\nMade up.\n"),
+            ("home/projects/made-up-{n}.md", "# Made-up project {n}\n")]
+    for n in range(40):
+        for path, text in made:
+            write(os.path.join(root, path.replace("{n}", str(n))), text.replace("{n}", str(n)))
+    day = time.strftime("%Y%m%d")
+    with open(os.path.join(home, "today.ics"), "w") as f:
+        f.write("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + "".join(
+            f"BEGIN:VEVENT\r\nUID:{n}@made-up\r\nDTSTART:{day}T{8 + n // 2:02d}{n % 2 * 3}000\r\n"
+            f"DTEND:{day}T{8 + (n + 1) // 2:02d}{(n + 1) % 2 * 3}000\r\nSUMMARY:Made up {n}\r\nEND:VEVENT\r\n" for n in range(20))
+            + "END:VCALENDAR\r\n")
+    path = os.path.join(home, "settings.json")
+    with open(path) as f:
+        settings = json.load(f)
+    settings.update({"projects_dir": os.path.join(home, "projects"), "calendar_ics": os.path.join(home, "today.ics"),
+                     "restore_layout": False})
+    with open(path, "w") as f:
+        json.dump(settings, f)
+    return {"OTTOSPACE_HOME": home, "OTTOSPACE_GH": gh, "OTTOSPACE_SKILLS_HOME": os.path.join(root, "user"),
+            "OTTOSPACE_FEATURES": "workers", "OTTOSPACE_E2E_WINDOW": "1900x1050"}
 
 
 def prime(binary, home):
@@ -533,13 +636,85 @@ def typing(binary, full, busy):
         inst.close()
 
 
+def panes(inst, trace):
+    """Each side pane's frames while the user's pointer crosses it: {pane: p50, p95 and each
+    stage's p50, ms}. None: a pane this build does not have."""
+    out = {}
+    for pane in PANES:
+        now = inst.state()["state"]["sidebar"]
+        # The request toggles: `closed` closes the one open.
+        want = None if pane == "closed" else pane
+        if now != want:
+            inst.call({"cmd": "section", "section": want or now})
+            if inst.state()["state"]["sidebar"] != want:
+                out[pane] = None
+                continue
+        inst.settle()
+        first = inst.state()["frame"]["number"]
+        for i in range(PANE_MOVES):
+            inst.ok({"cmd": "mouse", "action": "move", "x": 150, "y": 100 + i * 60, "as": "user"})
+        # Its reply waits for the trace's queued lines to be written.
+        inst.ok({"cmd": "trace"})
+        with open(trace) as f:
+            events = [json.loads(line) for line in f]
+        stages = [e.get("stages_us") for e in events if e["ev"] == "frame_paint" and e["n"] > first]
+        # A build from before the stages were traced.
+        if None in stages:
+            return {pane: None for pane in PANES}
+        names = ["build", "layout", "prepaint", "paint"]
+        took = [sum(s[n] for n in names) / 1000 for s in stages]
+        if len(took) < PANE_MOVES // 2:
+            raise Failed(f"{pane}: only {len(took)} frames drawn")
+        out[pane] = {"frames": len(took), "p50": stat(took, 50), "p95": stat(took, 95),
+                     **{n: stat([s[n] / 1000 for s in stages], 50) for n in names}}
+    return out
+
+
+def add_panes(row, timed):
+    """`panes`' numbers in a side's result, each pane's p50 and p95 a metric."""
+    row["panes"] = timed
+    for pane, m in timed.items():
+        if m:
+            row[f"pane_{pane}_p50_ms"], row[f"pane_{pane}_p95_ms"] = round(m["p50"], 2), round(m["p95"], 2)
+
+
+def panes_of(sides, scratch):
+    """Each side's panes: each number the median of `MOTION_RUNS` runs. One instance a side, all
+    started first (their pull requests take a while to read), then timed in turn."""
+    say(f"side panes ({MOTION_RUNS} runs a side) ...")
+    insts, traces, runs = {}, {}, {name: [] for name in sides}
+    try:
+        for name, binary in sides.items():
+            root = tempfile.mkdtemp(prefix="large-", dir=scratch)
+            traces[name] = os.path.join(root, "stages.jsonl")
+            insts[name] = inst = launch(binary, {**make_large(root), "OTTOSPACE_CHAT_TRACE": traces[name]})
+            # A terminal in app, marked: its changes and its mark are the panes' rows.
+            inst.ok({"cmd": "open_repo", "path": os.path.join(os.path.realpath(root), "repos/app")})
+            inst.ok({"cmd": "mark_add"})
+            inst.ok({"cmd": "section", "section": "repos"})
+        for inst in insts.values():
+            inst.poll = 1
+            # Every linked worktree's pull request read: the rows are then as they stay.
+            read = lambda: all(row["merged"] for repo in inst.state()["repos_bar"] for row in repo["rows"] if not row["default"])
+            inst.wait("the pull requests read", read, timeout=120)
+            inst.poll = 0.02
+        for i in range(MOTION_RUNS):
+            for name in order_of(list(sides), i):
+                runs[name].append(panes(insts[name], traces[name]))
+    finally:
+        for inst in insts.values():
+            inst.close()
+    return {name: {pane: median_of([r[pane] for r in rs]) if all(r[pane] for r in rs) else None for pane in PANES}
+            for name, rs in runs.items()}
+
+
 def editor_typing(binary, scratch):
     """Keys typed into a 2 MB Rust file in an editable viewer: each key's request to the reply after
     the frame that drew it (ms). None: a build with no editor."""
     path = os.path.join(scratch, "typed.rs")
     with open(path, "w") as f:
         f.write("".join(f"fn sow_{n}() -> u32 {{\n    let seed = \"kale\";\n    {n}\n}}\n\n" for n in range(40_000))[:2_000_000])
-    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674", "OTTOSPACE_FEATURES": "editor"})
+    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674"})
     try:
         inst.ok({"cmd": "open_file", "path": path})
         if not inst.wait("the file read", lambda: shot.path_get(inst.state(), "state.viewers.1.cursor") is not None,
@@ -554,6 +729,55 @@ def editor_typing(binary, scratch):
         return {"p50": stat(took, 50), "p95": stat(took, 95), "max": max(took)}
     finally:
         inst.close()
+
+
+def long_gif(binary):
+    """A GIF too long to keep decoded, playing in a viewer: see `long GIF` above. None: a build
+    that refuses it."""
+    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674"})
+    try:
+        read = lambda: shot.path_get(inst.state(), "state.viewers.1.read.status")
+        time.sleep(2)
+        idle = usage(inst.proc.pid)
+        start = time.perf_counter()
+        inst.ok({"cmd": "open_file", "path": GIF})
+        shown = lambda: inst.state()["counts"]["picture_frames"]
+        # Until it moves: its first frame may stand while the decoder starts.
+        inst.wait("the GIF playing", lambda: shown() or read() not in (None, "reading", "picture"), timeout=60, fail=False)
+        first, used = (time.perf_counter() - start) * 1000, usage(inst.proc.pid)
+        if not shown():
+            say(f"the long GIF never played: {read()}")
+            return None
+        begin = trace_events(inst)[-1]["ms"]
+        before, u0, since = shown(), usage(inst.proc.pid), time.perf_counter()
+        time.sleep(GIF_S)
+        frames, u1, wall = shown() - before, usage(inst.proc.pid), time.perf_counter() - since
+        if not frames:
+            say("the long GIF stopped")
+            return None
+        took = [e["took_ms"] for e in trace_events(inst) if e.get("ev") == "frame" and e["ms"] >= begin]
+        return {"first_cpu_ms": (used["cpu_s"] - idle["cpu_s"]) * 1000, "first_ms": first,
+                "frame_cpu_ms": (u1["cpu_s"] - u0["cpu_s"]) * 1000 / frames,
+                "missed": max(0, round(wall * GIF_FPS) - frames), "frame_p95_ms": pct(took, 95) or 0,
+                "added_mb": u1["footprint_mb"] - idle["footprint_mb"]}
+    finally:
+        inst.close()
+
+
+def gifs_of(sides):
+    """Each side's long GIF as metrics: the median of the runs it played in, and how many did."""
+    say(f"a long GIF ({MOTION_RUNS} runs a side) ...")
+    runs = {name: [] for name in sides}
+    for i in range(MOTION_RUNS):
+        for name in order_of(list(sides), i):
+            runs[name].append(long_gif(sides[name]))
+    out = {}
+    for name, rs in runs.items():
+        played = [r for r in rs if r]
+        out[name] = {"gif_played": len(played)}
+        if played:
+            out[name].update({f"gif_{key}": round(v, 1) for key, v in median_of(played).items()})
+    return out
 
 
 def stats(values):
@@ -613,6 +837,14 @@ def startup_stats(r):
 def bench(sides, args, scratch):
     """`sides`: {name: binary}. Returns each side's numbers."""
     names = list(sides)
+    if args.gif:
+        return {name: {"release": args.release, **gif} for name, gif in gifs_of(sides).items()}, []
+    timed = panes_of(sides, scratch)
+    if args.panes:
+        result = {name: {"release": args.release} for name in names}
+        for name in names:
+            add_panes(result[name], timed[name])
+        return result, []
     fresh = lambda: {name: {"warm": [], "cold": [], "sessions": [], "sessions_read": []} for name in names}
     raw = fresh()
     # A fixture a side, its layout saved by that side's own build.
@@ -663,6 +895,7 @@ def bench(sides, args, scratch):
     typed = {name: {kind: typing(sides[name], full, busy) for kind, full, busy in TYPING} for name in names}
     say("editor typing ...")
     edited = {name: editor_typing(sides[name], scratch) for name in names}
+    gifs = gifs_of(sides)
     result = {}
     for name in names:
         say(f"memory and CPU, {name} ({IDLE_S + STREAM_S + 20} s) ...")
@@ -687,7 +920,9 @@ def bench(sides, args, scratch):
             result[name]["editor_typing_p50_ms"] = round(edited[name]["p50"], 1)
             result[name]["editor_typing_p95_ms"] = round(edited[name]["p95"], 1)
             result[name]["editor_typing_max_ms"] = round(edited[name]["max"], 1)
+        result[name].update(gifs[name])
         result[name]["release"] = args.release
+        add_panes(result[name], timed[name])
     return result, sorted(held)
 
 
@@ -723,6 +958,13 @@ ROWS = [
     ("editor_typing_p50_ms", "typing in a 2 MB Rust file: key to drawn, p50 (ms)"),
     ("editor_typing_p95_ms", "  p95 (ms)"),
     ("editor_typing_max_ms", "  max (ms)"),
+    ("gif_played", f"a long GIF: runs it played in, of {MOTION_RUNS}"),
+    ("gif_first_cpu_ms", "  CPU until it plays (ms)"),
+    ("gif_first_ms", "  opened to playing (ms)"),
+    ("gif_frame_cpu_ms", "  CPU a frame shown (ms)"),
+    ("gif_missed", f"  frames missed of {GIF_S * GIF_FPS} due"),
+    ("gif_frame_p95_ms", "  a frame on the main thread, p95 (ms)"),
+    ("gif_added_mb", "  footprint it adds (MB)"),
 ]
 
 
@@ -762,9 +1004,15 @@ def regressions(before, after, held):
     live = after.get("spin_live_9500_repeats")
     if after.get("release") and live is not None and live > LIVE_REPEATS:
         found.append(f"spin_live_9500_repeats: {live:.0f} (at most {LIVE_REPEATS} in a release build)")
+    found += slow_panes(after)
+    found += [f"pane_{pane}: the base drew it, this side did not"
+              for pane, m in (before.get("panes") or {}).items() if m and not (after.get("panes") or {}).get(pane)]
     # A spin the base made and this side did not (no city, a failed spin): never a pass by absence.
     if "spin_9500_p99_ms" in before and "spin_9500_p99_ms" not in after:
         found.append("spin_9500: the base spun, this side did not")
+    played, base = after.get("gif_played", 0), before.get("gif_played", 0)
+    if played < base:
+        found.append(f"gif: played in {played} of {MOTION_RUNS} runs, the base in {base}")
     for kind in ("typing", "typing_busy", "typing_full"):
         if f"{kind}_total_p99_ms" in before and f"{kind}_total_p99_ms" not in after:
             found.append(f"{kind}: the base timed it, this side did not (or its run failed)")
@@ -831,18 +1079,50 @@ def typing_table(result):
     return lines
 
 
+def slow_panes(side):
+    """A release build's panes past `PANE_LIMIT_MS` (p95), whatever a base took."""
+    timed = side.get("panes", {}).items() if side.get("release") else []
+    return [f"pane_{pane}_p95_ms: {m['p95']:.1f} ms, past {PANE_LIMIT_MS} ms" for pane, m in timed if m and m["p95"] > PANE_LIMIT_MS]
+
+
+def panes_table(result):
+    """The side panes, each side: a frame with each open, and its stages."""
+    lines = ["", f"Side panes over 114 checkouts and 307 tasks, the median of {MOTION_RUNS} runs a side (a frame, render to paint on the "
+             "main thread, ms; then its stages' p50; rows are built in prepaint):", "",
+             "| pane | side | frame p50 / p95 | build | layout | prepaint | paint |", "|---|---|---|---|---|---|---|"]
+    for pane in PANES:
+        for name, side in result.items():
+            m = (side.get("panes") or {}).get(pane)
+            cells = " | ".join(f"{m[n]:.1f}" for n in ["build", "layout", "prepaint", "paint"]) if m else " | | | "
+            lines.append(f"| {pane} | {name} | " + (f"{m['p50']:.1f} / {m['p95']:.1f}" if m else "not in this build") + f" | {cells} |")
+    return lines
+
+
 def table(result, meta):
     names = list(result)
     first = result[names[0]]
-    runs, cold = len(first["startup_warm_ms"]["runs"]), len(first["startup_cold_ms"]["runs"])
-    lines = [f"Build: {meta['profile']}. Startups: median / p90 of {runs} runs (cold: {cold}).", ""]
+    # `--gif` alone: its rows, and no other table.
+    alone = "startup_warm_ms" not in first and "panes" not in first
+    rows = [row for row in ROWS if row[0].startswith("gif_") or not alone]
+    if "startup_warm_ms" not in first and not alone:
+        lines = [f"Build: {meta['profile']}."] + panes_table(result)
+        found = regressions(first, result[names[1]], []) if len(names) == 2 else slow_panes(first)
+        lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
+        return "\n".join(lines) + "\n"
+    if alone:
+        head, rest = f"Build: {meta['profile']}. The median of {MOTION_RUNS} runs a side.", []
+    else:
+        runs, cold = len(first["startup_warm_ms"]["runs"]), len(first["startup_cold_ms"]["runs"])
+        head = f"Build: {meta['profile']}. Startups: median / p90 of {runs} runs (cold: {cold})."
+        rest = motion_table(result) + spin_table(result) + typing_table(result) + panes_table(result)
+    lines = [head, ""]
     if len(names) == 1:
         lines += ["| | value |", "|---|---|"]
-        lines += [f"| {label} | {cell(result[names[0]], key)} |" for key, label in ROWS]
-        return "\n".join(lines + motion_table(result) + spin_table(result) + typing_table(result)) + "\n"
+        lines += [f"| {label} | {cell(result[names[0]], key)} |" for key, label in rows]
+        return "\n".join(lines + rest) + "\n"
     b, a = result[names[0]], result[names[1]]
     lines += [f"| | {names[0]} | {names[1]} | Δ |", "|---|---|---|---|"]
-    for key, label in ROWS:
+    for key, label in rows:
         vb, va = value(b, key), value(a, key)
         if vb is None or va is None:
             delta = ""
@@ -852,7 +1132,7 @@ def table(result, meta):
     found = regressions(b, a, meta["startup_held"])
     lines += ["", "**Past a threshold:** " + "; ".join(found) if found else "No metric past a threshold."]
     lines += ["", "Thresholds: " + LIMITS]
-    lines += motion_table(result) + spin_table(result) + typing_table(result)
+    lines += rest
     return "\n".join(lines) + "\n"
 
 
@@ -867,6 +1147,8 @@ def main():
     parser.add_argument("--cold-runs", type=int, default=5)
     parser.add_argument("--out", default=os.path.join(REPO, ".bench"))
     parser.add_argument("--city-large", action="store_true", help="also spin 50,000, 60,000, 200,000 and 600,000 files (slow)")
+    parser.add_argument("--panes", action="store_true", help="the side panes alone")
+    parser.add_argument("--gif", action="store_true", help="the long GIF alone")
     args = parser.parse_args()
     if args.runs < 1 or args.cold_runs < 1:
         parser.error("--runs and --cold-runs: at least 1")
@@ -907,7 +1189,9 @@ def main():
         shutil.rmtree(scratch, ignore_errors=True)
     print(md)
     say(f"wrote {args.out}/bench.json and bench.md")
-    return 1 if len(result) == 2 and regressions(result["before"], result["after"], held) else 0
+    if len(result) == 2:
+        return 1 if regressions(result["before"], result["after"], held) else 0
+    return 1 if args.panes and slow_panes(result["this"]) else 0
 
 if __name__ == "__main__":
     sys.exit(main())

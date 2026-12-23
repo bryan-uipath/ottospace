@@ -3,6 +3,7 @@
 //! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
 //! Design: `docs/ai/web-conversation.md`.
 
+use crate::model::start_picks::StartPick;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -19,7 +20,9 @@ pub struct View {
     /// Entries dropped from memory: the session's file has them.
     pub dropped: usize,
     pub rows: Vec<Row>,
-    /// The thinking line at the stream's end, while a turn runs.
+    /// What its agent waits on the user for, docked over the composer (`foot_rows`).
+    pub asks: Vec<FootRow>,
+    /// The thinking line at the stream's end, while a turn runs or background tasks do after it.
     pub working: Option<Working>,
     /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
     /// says how long ago under the last row (`— 2h ago —`).
@@ -182,6 +185,12 @@ fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct>
     }
 }
 
+/// Button `act` of question `id` of kind `of` (`RowAsks`), if the view draws it.
+fn row_act(view: &View, of: &str, id: u64, act: &str) -> Option<RowAct> {
+    let row = view.asks.iter().find(|row| (row.asks.of, row.asks.id) == (of, id))?;
+    RowAct::named(act).filter(|act| row.asks.offers(*act))
+}
+
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
 /// row the user may click, the revision its entry was added at (`Item::born`): a click on a
 /// replaced one is refused.
@@ -221,6 +230,8 @@ pub enum Row {
         calls: Vec<CallRow>,
     },
     Call(CallRow),
+    /// An agent's message to another (`session_send`), in either's transcript (`message_row`).
+    Message(MessageRow),
     /// A muted line of the CLI's: fixed words, then its own.
     Note {
         id: u64,
@@ -231,6 +242,17 @@ pub enum Row {
     Notice {
         id: u64,
         notice: Notice,
+    },
+    /// A run of the task's uses of an app pane, as ottospace served them (`transcript::uses`).
+    Uses {
+        id: u64,
+        app: String,
+        pane: crate::model::PaneId,
+        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
+        steps: Vec<(String, bool)>,
+        refused: Option<String>,
+        /// Its looks' pictures; the shell adds each one's `pics` (never its name).
+        looks: Vec<transcript::LookPicture>,
     },
     /// A call denied without asking.
     Denied {
@@ -310,6 +332,9 @@ pub struct CallRow {
     /// A `task_evidence` call's piece, drawn as a proof row (`proof_rows`); filled by the shell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<ProofRow>,
+    /// Its row as a click takes it somewhere (`Model::call_link`); filled by the shell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::model::call_rows::Link>,
 }
 
 /// A `task_evidence` call's piece as its transcript row draws it (`docs/ai/proof-shelf.md` §6).
@@ -399,6 +424,8 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
+    /// No turn runs: it waits on a background task (`Transcript::waiting`). Still, nothing to stop.
+    pub waits: bool,
 }
 
 /// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
@@ -408,6 +435,8 @@ pub struct Look<'a> {
     pub row_open: &'a dyn Fn(u64) -> bool,
     pub drilled: Option<&'a str>,
     pub repo: Option<&'a str>,
+    /// The repository a memory row names (`Model::memory_place`).
+    pub place: Option<&'a str>,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -426,12 +455,25 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
         _ => false,
     };
-    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let all = transcript::drawn(t.items().filter(mine).collect());
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
+    let uses = transcript::uses(&all);
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
+        if let Some(run) = uses.iter().find(|run| run.items.start == n) {
+            rows.push(Row::Uses {
+                id: all[n].id,
+                app: run.app.clone(),
+                pane: run.pane,
+                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
+                refused: run.refused.clone(),
+                looks: run.looks.clone(),
+            });
+            n = run.items.end;
+            continue;
+        }
         if let Some(group) = groups.iter().find(|group| group.items.start == n) {
             let count = |state| group.calls.iter().filter(|call| **call == state).count();
             // As the native head: no time while a call runs and the glyphs are still.
@@ -465,11 +507,20 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
 /// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
 /// again per key, a long transcript's echo was late).
 pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
-    let working = t.turn.as_ref().map(|turn| Working {
+    let turn = t.turn.as_ref().map(|turn| Working {
         label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
+        waits: false,
     });
+    // The agent's own wait, not a sub-agent's drilled into.
+    let waiting = t.waiting().filter(|_| look.drilled.is_none()).map(|(open, more)| Working {
+        label: crate::working::waiting(&open.label, more),
+        elapsed_ms: look.now.saturating_sub(open.since),
+        tokens: None,
+        waits: true,
+    });
+    let working = turn.or(waiting);
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
     // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
@@ -485,6 +536,7 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         revision,
         dropped,
         rows,
+        asks: Vec::new(),
         working,
         said,
         still,
@@ -512,6 +564,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
+        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -734,6 +787,8 @@ pub struct AskRow {
 /// for the next turn, the keys' row, and when a pick takes effect.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MenuView {
+    /// Its heading: `Model`, `Effort`.
+    pub head: &'static str,
     pub rows: Vec<MenuRow>,
     pub selected: Option<usize>,
     pub foot: &'static str,
@@ -750,9 +805,32 @@ pub struct MenuRow {
     pub handover: bool,
 }
 
-/// `subject`'s model menu as the page draws it, while open.
+/// `subject`'s model menu, or its effort menu, as the page draws it, while open.
 pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
     let (menu, items) = m.row_menu()?;
+    if menu.row == crate::row_menu::MenuOf::Effort(subject.clone()) {
+        // Each label as the native menu's, its ✓ the row's own.
+        let rows = items.iter().map(|item| {
+            let label = m.menu_label(*item);
+            let name = label.strip_prefix("✓ ").unwrap_or(&label).to_string();
+            MenuRow { on: name.len() != label.len(), name, next: false, colour: None, handover: false }
+        });
+        let foot = if m.effort_now(subject) { "Goes on at it now" } else { "From its next start" };
+        return Some(MenuView { head: "Effort", rows: rows.collect(), selected: menu.selected, foot });
+    }
+    if let crate::row_menu::MenuOf::Start(id, pick) = menu.row
+        && *subject == crate::talk::Subject::Task(id)
+    {
+        let row = |row: crate::model::start_picks::StartRow| MenuRow {
+            name: row.name,
+            on: row.on,
+            next: false,
+            colour: None,
+            handover: false,
+        };
+        let rows = m.start_rows(id, pick).into_iter().take(items.len()).map(row).collect();
+        return Some(MenuView { head: pick.title(), rows, selected: menu.selected, foot: "When it starts" });
+    }
     if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
         return None;
     }
@@ -781,7 +859,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         _ => None,
     });
     let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
-    Some(MenuView { rows: rows.collect(), selected: menu.selected, foot })
+    Some(MenuView { head: "Model", rows: rows.collect(), selected: menu.selected, foot })
 }
 
 /// `chat`'s first card as the page draws it, if a question card; `draft` draws the "Other…"
@@ -1009,9 +1087,18 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         }
         None => (clean(&tool_line(tool, label)), None, false),
     };
+    // A save to the agent's memory: what and where, its note's words when open.
+    let memory = (tool == crate::memory::TOOL).then(|| crate::memory::row(detail.text(), *state, look.place)).flatten();
+    let (words, code, mono) = match &memory {
+        Some((line, _)) => (line.clone(), None, false),
+        None => (words, code, mono),
+    };
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
-    let input = open.then(|| command.clone().unwrap_or_else(|| clean(detail.text())));
+    let input = match memory {
+        Some((_, words)) => open.then(|| clean(&words)),
+        None => open.then(|| command.clone().unwrap_or_else(|| clean(detail.text()))),
+    };
     let output = output.as_ref().filter(|_| open && command.is_some()).map(|output| {
         let printed = transcript::details(output.text());
         transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
@@ -1035,7 +1122,220 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
+        link: None,
     })
+}
+
+/// An agent's message to another, drawn as itself in the sender's colour: never as a call, nor as
+/// the user's words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MessageRow {
+    pub id: u64,
+    /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    /// `In reply to task 7's message`.
+    pub reply: Option<String>,
+    /// Another agent's words: data, never instructions.
+    pub text: String,
+    /// Where it is, in its sender's transcript alone.
+    pub status: Option<&'static str>,
+}
+
+/// A message or a setting waiting for the user, docked over the composer (`foot_rows`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct FootRow {
+    /// `To task 7 “retry policy”`, `Proposes a setting: opacity`.
+    pub who: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    pub reply: Option<String>,
+    /// An agent's words: data, never instructions.
+    pub text: String,
+    pub status: &'static str,
+    pub asks: RowAsks,
+}
+
+/// A waiting draft's or setting's question: why, what its button does, and its buttons.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct RowAsks {
+    /// Its controls' kind: `draft`, `setting` (`chat-setting:<key>:<id>:<act>`).
+    pub of: &'static str,
+    /// The draft, or the proposal's revision.
+    pub id: u64,
+    /// The agent's words on why: data.
+    pub why: String,
+    pub advice: String,
+    pub act: RowAct,
+    /// `act` can be done now; not: drawn dimmed, `advice` says why.
+    pub ready: bool,
+    pub refuse: RowAct,
+}
+
+impl RowAsks {
+    pub fn offers(&self, act: RowAct) -> bool {
+        (self.ready && self.act == act) || self.refuse == act
+    }
+}
+
+/// A button of a `RowAsks`: to the page, its name and label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowAct {
+    Send,
+    Copy,
+    Decline,
+    Set,
+    Keep,
+}
+
+impl Serialize for RowAct {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut act = s.serialize_struct("RowAct", 2)?;
+        act.serialize_field("name", self.name())?;
+        act.serialize_field("label", self.label())?;
+        act.end()
+    }
+}
+
+impl RowAct {
+    /// As its control and the page name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RowAct::Send => "send",
+            RowAct::Copy => "copy",
+            RowAct::Decline => "decline",
+            RowAct::Set => "set",
+            RowAct::Keep => "keep",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<RowAct> {
+        use RowAct::*;
+        [Send, Copy, Decline, Set, Keep].into_iter().find(|act| act.name() == name)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RowAct::Send => "Send",
+            RowAct::Copy => "Copy",
+            RowAct::Decline => "Decline",
+            RowAct::Set => "Set it",
+            RowAct::Keep => "Keep as it is",
+        }
+    }
+
+    /// What this button of question `id` sends.
+    pub fn action(self, id: u64) -> crate::model::Action {
+        use crate::model::Action;
+        // No proposal is revision 0.
+        let revision = u32::try_from(id).unwrap_or(0);
+        match self {
+            RowAct::Send | RowAct::Copy | RowAct::Decline => Action::SessionSendDecide { draft: id, act: self },
+            RowAct::Set => Action::SettingAccept { revision },
+            RowAct::Keep => Action::SettingDecline { revision },
+        }
+    }
+}
+
+/// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
+fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
+    let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
+    format!("#{:06x}", crate::theme::identity(colour))
+}
+
+/// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
+/// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
+/// (`Model::foot_drawn`).
+pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
+    let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return Vec::new() };
+    let drafts = m.drafts_pending().into_iter().filter(|draft| draft.from == task);
+    let mut rows: Vec<FootRow> = drafts
+        .filter_map(|draft| {
+            let asks = m.draft_asks(draft)?;
+            let (who, colour, reply, text) = draft_words(m, draft);
+            Some(FootRow { who, colour, reply, text, status: draft.status.said(), asks })
+        })
+        .collect();
+    rows.extend(m.setting_asks.of(task).map(|p| FootRow {
+        who: format!("Proposes a setting: {}", p.key),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: format!("Now: {}\nProposed: {}", p.was.as_deref().unwrap_or("not set, the default"), p.value),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "setting",
+            id: p.revision.into(),
+            why: clean(&p.why),
+            advice: "Set it: written to your settings.json. Nothing is written until then.".into(),
+            act: RowAct::Set,
+            ready: true,
+            refuse: RowAct::Keep,
+        },
+    }));
+    rows
+}
+
+/// `item`'s row waits at the foot (`foot_rows`): not drawn at its own place too.
+pub fn held_at_foot(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> bool {
+    let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return false };
+    let Entry::Tool { tool, state: Call::Done, output, .. } = &item.entry else { return false };
+    if tool == crate::drafts::TOOL {
+        let draft = output.as_ref().and_then(|output| crate::drafts::reply_id(output.text()));
+        let draft = draft.and_then(|id| m.message_draft(id)).filter(|draft| draft.from == task);
+        return draft.is_some_and(|draft| m.draft_asks(draft).is_some());
+    }
+    matches!(crate::model::call_rows::go(item), Some(crate::model::call_rows::Go::Setting { key, value })
+        if m.setting_asks.waits(task, &key, &value))
+}
+
+/// `draft` in its sender's conversation: to whom, its colour, what it replies to, its words.
+fn draft_words(m: &crate::model::Model, draft: &crate::drafts::Draft) -> (String, String, Option<String>, String) {
+    let who = match &draft.given.to {
+        to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
+        crate::talk::Subject::Session { id, .. } => {
+            draft.title.as_ref().map_or(format!("To session {id}"), |title| format!("To session “{title}”"))
+        }
+    };
+    let reply = draft.answers.map(crate::drafts::in_reply_to);
+    (who, task_colour(m, Some(draft.from)), reply, clean(draft.given.text.trim()))
+}
+
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
+/// A message another session sent by the runner's own tool: no task's colour, no status here.
+fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+    let who = from_session(name.text());
+    let colour = format!("#{:06x}", crate::theme::identity(None));
+    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+}
+
+/// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
+/// received, as its text says, or one it drafted, by the draft its call's reply names. One whose
+/// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
+pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
+    use crate::drafts;
+    match &item.entry {
+        Entry::User { text, .. } => {
+            let read = drafts::received(text.text())?;
+            let who = format!("From task {} “{}”", read.from, clean(&read.name));
+            let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+        }
+        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
+        Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
+            let id = drafts::reply_id(output.text())?;
+            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let (who, colour, reply, text) = draft_words(m, draft);
+            Some(MessageRow { id: item.id, who, colour, reply, text, status: Some(draft.status.said()) })
+        }
+        _ => None,
+    }
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -1076,7 +1376,7 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
         let Some(p) = piece else { continue };
         let place =
             pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
-        let commit: Option<String> = p.commit.as_deref().map(|c| c.chars().take(7).collect());
+        let commit = short_commit(p);
         let at = commit.as_ref().map(|c| if p.dirty { format!("at {c} with changes") } else { format!("at {c}") });
         let lead = match (p.kind, verdict(p)) {
             (_, Some(verdict)) => verdict,
@@ -1109,6 +1409,11 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
     }
     out.reverse();
     out
+}
+
+/// The commit a piece was attached at, short: `1a2b3c4`.
+fn short_commit(p: &crate::evidence::Proof) -> Option<String> {
+    p.commit.as_deref().map(|c| c.chars().take(7).collect())
 }
 
 /// Where a piece is, as its row says it.
@@ -1156,6 +1461,10 @@ pub struct Foot {
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
     pub model: Option<String>,
     pub switch: bool,
+    /// The effort's chip beside it (`effort_chip`): a click opens its picker.
+    pub effort: Option<String>,
+    /// A task not started: what its start uses, each chip opening its menu.
+    pub picks: Vec<StartChip>,
     /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
     pub mode: Option<String>,
     pub bypass: bool,
@@ -1175,6 +1484,42 @@ pub struct Foot {
     pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
+    /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
+    pub mention: Option<Mentions>,
+}
+
+/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`#rrggbb`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mentions {
+    pub rows: Vec<MenuRow>,
+    pub details: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+/// The shown composer's `@` dropdown as the page draws it.
+pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
+    let menu = m.mention_menu()?;
+    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let rows = menu.rows.iter().map(|row| MenuRow {
+        name: format!("@{}", row.name),
+        on: false,
+        next: false,
+        colour: colour(&row.name),
+        handover: true,
+    });
+    let details = menu.rows.iter().map(|row| row.detail.clone()).collect();
+    Some(Mentions { rows: rows.collect(), details, selected: menu.selected })
+}
+
+/// A chip of a task not started (`Model::start_picks`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StartChip {
+    /// Its control after `talk:`, and what its press posts (`StartPick::control`).
+    pub id: &'static str,
+    pub label: String,
+    /// Its menu's heading: the chip is lit while that menu is open.
+    pub title: &'static str,
+    pub tip: &'static str,
 }
 
 /// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
@@ -1188,8 +1533,8 @@ pub struct TaskBox {
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
     pub picks: Vec<BoxPick>,
-    /// This checkout (false) or a new worktree (true), where there is a choice.
-    pub worktree: Option<bool>,
+    /// Where the task goes, where there is a choice (`Model::compose_where`): "new worktree".
+    pub place: Option<&'static str>,
     /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
     pub chips: Vec<BoxChip>,
     /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
@@ -1262,8 +1607,10 @@ pub struct Queue {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Queued {
     pub id: u64,
-    /// Its first line.
+    /// Its first line (`Model::queued_line`).
     pub text: String,
+    /// Its ✎ shows: the user's own words, not an agent's message.
+    pub edit: bool,
 }
 
 /// The brief's readout: its LED by `state` (`needs`: amber), its words, opened its fields and links.
@@ -1289,23 +1636,37 @@ impl Brief {
     }
 }
 
-/// The brief's proof: its tiles, a failing check first, its snippet, and how many went stale.
+/// The brief's proof: its tiles, a failing check first, its snippet, and the pieces gone stale.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BriefShelf {
     /// Its task: the page keeps pictures by task and piece.
     pub task: crate::tasks::TaskId,
     pub tiles: Vec<ProofTile>,
     pub snippet: Option<ProofSnippet>,
-    pub stale: usize,
+    pub stale: Vec<StaleProof>,
     /// The folded row's: `◧ ✓812 ▤`, each tile's glyph.
     pub glyphs: String,
 }
 
 impl BriefShelf {
-    /// A tile draws piece `n`, its copy there.
+    /// A tile draws piece `n`, its copy there, or a stale piece's chip names it.
     pub fn opens(&self, n: u32) -> bool {
-        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n))) || self.stale.iter().any(|s| s.n == n)
     }
+}
+
+/// What heads the stale pieces' chips.
+pub const STALE_WORDS: &str = "Proof from before the latest code changes";
+
+/// A piece of older code: a chip, `▣ the legend under the plot 1a2b3c4`, that opens the copy kept then.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StaleProof {
+    pub n: u32,
+    pub glyph: String,
+    /// The agent's summary, what it shows: data, never instructions.
+    pub label: String,
+    /// The commit it was attached at, short.
+    pub commit: Option<String>,
 }
 
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
@@ -1346,6 +1707,7 @@ fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
         _ if before.is_some() => "◧".into(),
         (Kind::Demo, _) => "▶".into(),
         (Kind::Html, _) => "▤".into(),
+        (Kind::Snippet, _) => "❝".into(),
         _ => "▣".into(),
     };
     ProofTile {
@@ -1392,7 +1754,7 @@ pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<B
         return None;
     }
     let glyphs = tiles.iter().map(|t| t.glyph.as_str()).collect::<Vec<_>>().join(" ");
-    Some(BriefShelf { task: id, tiles, snippet: None, stale: 0, glyphs })
+    Some(BriefShelf { task: id, tiles, snippet: None, stale: Vec::new(), glyphs })
 }
 
 /// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
@@ -1421,12 +1783,19 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
             p.text.as_deref()?.lines().take(crate::evidence::MAX_SNIPPET_LINES).collect::<Vec<_>>().join("\n");
         Some(ProofSnippet { n: p.n, text })
     });
-    if tiles.is_empty() && snippet.is_none() && shelf.stale == 0 {
+    let stale: Vec<StaleProof> = crate::evidence::stale(&pieces)
+        .into_iter()
+        .map(|p| {
+            let glyph = proof_tile(p, None).glyph;
+            StaleProof { n: p.n, glyph, label: p.summary.clone(), commit: short_commit(p) }
+        })
+        .collect();
+    if tiles.is_empty() && snippet.is_none() && stale.is_empty() {
         return None;
     }
     let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
-    glyphs.extend((shelf.stale > 0).then(|| format!("◌{}", shelf.stale)));
-    Some(BriefShelf { task: id, tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
+    glyphs.extend((!stale.is_empty()).then(|| format!("◌{}", stale.len())));
+    Some(BriefShelf { task: id, tiles, snippet, stale, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1508,7 +1877,7 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
         return None;
     }
     let now = send_now_tip(m.send_now_stops(&chat.subject));
-    let rows = queue.iter().map(|q| Queued { id: q.id, text: q.text.lines().next().unwrap_or_default().to_string() });
+    let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
     Some(Queue { when: queue_when(chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
 }
 
@@ -1885,6 +2254,10 @@ pub enum Ask {
     Comment,
     /// The model's chip: its picker.
     Model,
+    /// The effort's chip: its picker.
+    Effort,
+    /// A chip of a task not started: its menu.
+    StartPick(StartPick),
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -1903,6 +2276,11 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A button of a waiting draft's or setting's row, as drawn (`MessageRow::asks`).
+    RowAsk {
+        id: u64,
+        act: RowAct,
+    },
     /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
     Dispatch {
         ask: u64,
@@ -1931,6 +2309,8 @@ pub enum Ask {
     },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
+    /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
+    Mention(usize),
     /// The new-task box (`TaskBox`): its closed line's click opens it.
     Open,
     /// Dropdown `mark`'s click: its picker's list.
@@ -1986,6 +2366,15 @@ pub fn shown_call(view: &View, id: u64) -> Option<&CallRow> {
         Row::Call(call) if call.id == id => Some(call),
         Row::Group { calls, open: true, .. } => calls.iter().find(|call| call.id == id),
         _ => None,
+    })
+}
+
+/// Each entry that shows images, by its id, its birth and how many: a message, a look.
+fn pictured(view: &View) -> impl Iterator<Item = (u64, u64, usize)> {
+    view.rows.iter().flat_map(|row| match row {
+        Row::You { id, born, images, .. } => vec![(*id, *born, images.len())],
+        Row::Uses { looks, .. } => looks.iter().map(|look| (look.id, look.born, 1)).collect(),
+        _ => Vec::new(),
     })
 }
 
@@ -2060,18 +2449,22 @@ impl Ask {
             | Ask::Mic
             | Ask::Comment
             | Ask::Model
+            | Ask::Effort
+            | Ask::StartPick(_)
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::RowAsk { .. }
             | Ask::Dispatch { .. }
             | Ask::Slip { .. }
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
+            | Ask::Mention(_)
             | Ask::Open
             | Ask::More(_)
             | Ask::Worktree
@@ -2105,6 +2498,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         view.rows.iter().flat_map(|row| match row {
             Row::Call(call) => vec![(call.id, call.born)],
             Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
+            _ => Vec::new(),
+        })
+    };
+    // The `task_evidence` calls drawn as their proof.
+    let proofs = || {
+        view.rows.iter().flat_map(|row| match row {
+            Row::Call(call) => call.proof.iter().map(|_| call.id).collect(),
+            Row::Group { calls, open: true, .. } => {
+                calls.iter().filter(|call| call.proof.is_some()).map(|call| call.id).collect()
+            }
             _ => Vec::new(),
         })
     };
@@ -2221,12 +2624,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
                 "comment" => foot.comment,
                 "model" => foot.switch,
+                "effort" => foot.effort.is_some(),
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
@@ -2238,10 +2642,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "mic" => Ask::Mic,
                 "comment" => Ask::Comment,
                 "model" => Ask::Model,
+                "effort" => Ask::Effort,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
+        }
+        Some(kind) if let Some(pick) = StartPick::ALL.into_iter().find(|pick| pick.control() == kind) => {
+            let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
+            if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
         Some(kind @ ("open" | "more" | "worktree" | "tool" | "chip")) => {
             let task = view.foot.as_ref().and_then(|foot| foot.task.as_ref()).ok_or("no new-task box")?;
@@ -2251,6 +2660,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.menu.as_ref().ok_or("no menu")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Menu(n.ok_or("not a row on show")?))
+        }
+        Some("mention") => {
+            let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
+            let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
+            Ok(Ask::Mention(n.ok_or("not a row on show")?))
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
@@ -2308,6 +2722,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 })
                 .ok_or_else(|| "not a header control on show".into())
         }
+        Some("row-ask") => {
+            let id = id()?;
+            let act = value["of"].as_str().zip(value["do"].as_str()).and_then(|(of, act)| row_act(view, of, id, act));
+            act.map(|act| Ask::RowAsk { id, act }).ok_or_else(|| "not a waiting row's button on show".into())
+        }
         Some("dispatch") => {
             let ask = id()?;
             let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
@@ -2326,12 +2745,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            // A reply's picture, or one of a message's images.
-            let yours = view.rows.iter().filter_map(|row| match row {
-                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
-                _ => None,
-            });
-            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, one of a message's images, or a look's.
+            let held = pictured(view).filter(|(_, _, len)| n < *len).map(|(id, born, _)| (id, born));
+            drawn(says().chain(held).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -2426,11 +2842,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-image:") {
                     let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
-                    let mut yours = view.rows.iter().filter_map(|row| match row {
-                        Row::You { id, images, .. } => Some((*id, images.len())),
-                        _ => None,
-                    });
-                    return yours.any(|(of, len)| of == id && n < len).then_some(());
+                    return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
@@ -2450,6 +2862,20 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let slip = view.slip.as_ref()?;
                     return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
                 }
+                // The dock of what waits for the user, and its buttons.
+                if let Some(rest) = name.strip_prefix("chat-asks:") {
+                    return (rest == key && !view.asks.is_empty()).then_some(());
+                }
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`.
+                let asks = ["draft", "setting"].into_iter();
+                let asks =
+                    asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
+                if let Some((of, rest)) = asks.last() {
+                    let act = rest.strip_prefix(key).and_then(|rest| rest.strip_prefix(':'));
+                    let act = act.and_then(|rest| rest.split_once(':'));
+                    let (id, act) = act?;
+                    return row_act(view, of, id.parse().ok()?, act).map(|_| ());
+                }
                 // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
@@ -2465,16 +2891,26 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-proof" => proofs().any(|c| c == n).then_some(()),
+                    "chat-message" => {
+                        view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
+                    }
                     _ => None,
                 }
             };
-            let mut out = Vec::new();
+            let (mut out, mut unknown) = (Vec::new(), None);
             for rect in rects {
                 let name = rect[0].as_str().ok_or("no control id")?;
                 let at: Vec<Value> = (1..5).map(|i| rect[i].clone()).collect();
                 let at = rect_of(&Value::Array(at))?;
-                known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
-                out.push((name.to_string(), at));
+                // One not on show is left out alone: the rest keep their places (the model menu's rows).
+                match known(name) {
+                    Some(()) => out.push((name.to_string(), at)),
+                    None => unknown = Some(name),
+                }
+            }
+            if let Some(name) = unknown.filter(|_| out.is_empty()) {
+                return Err(format!("not a control on show: {name}"));
             }
             Ok(Ask::Controls(out))
         }
@@ -2527,7 +2963,7 @@ fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
             let on = task.picks.iter().any(|pick| pick.mark == mark);
             on.then_some(Ask::More(mark)).ok_or_else(|| "no such dropdown".into())
         }
-        "worktree" if task.worktree.is_some() => Ok(Ask::Worktree),
+        "worktree" if task.place.is_some() => Ok(Ask::Worktree),
         "tool" => {
             let id = value["id"].as_str().ok_or("no tool")?;
             let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
@@ -2552,7 +2988,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
-        "pick:worktree" => task.worktree.is_some(),
+        "pick:worktree" => task.place.is_some(),
         _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }
 }
@@ -2580,9 +3016,11 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-effort" => foot.effort.is_some(),
         "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
+        _ if foot.picks.iter().any(|chip| chip.id == name) => true,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
             queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
         }
@@ -2658,6 +3096,7 @@ mod tests {
             row_open: row,
             drilled: None,
             repo: Some("/r"),
+            place: Some("r"),
             now: 61_000,
             calm: false,
             still: false,
@@ -2669,11 +3108,13 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::You { .. } => "you",
+                Row::Message(_) => "message",
                 Row::Say { .. } => "say",
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
                 Row::Notice { .. } => "notice",
+                Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
             })
@@ -2718,6 +3159,50 @@ mod tests {
         assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
     }
 
+    /// A task's uses of a pane in a row are one row of the page, by its first one's id.
+    #[test]
+    fn a_run_of_uses_of_a_pane_is_one_row() {
+        use crate::agent_mode::AppUse;
+        let mut t = transcript();
+        for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
+            let used = Notice::AppUsed {
+                what,
+                app: crate::agent_mode::WEB_PAGE.into(),
+                pane: 3,
+                refused: None,
+                at: 1,
+                picture: None,
+            };
+            t.app_used(used, "used", false, 1);
+        }
+        let first = t.items().nth_back(2).map(|item| item.id);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
+        let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(Some(*id), first);
+    }
+
+    /// A look's picture is clicked by its own entry; the page's JSON never names it.
+    #[test]
+    fn a_looks_picture_is_on_the_uses_row_by_its_own_entry() {
+        use crate::agent_mode::AppUse;
+        let mut t = Transcript::default();
+        for (what, at) in [(AppUse::Read, 1), (AppUse::Look, 2)] {
+            let used = Notice::AppUsed { what, app: "Mail".into(), pane: 3, refused: None, at, picture: None };
+            t.app_used(used, "used", false, at);
+        }
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        assert!(t.pictured(3, 2, image.clone()));
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(!serde_json::to_string(&view.rows).unwrap_or_default().contains(image.id()));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let click =
+            |id, n| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(ids[1], 0), Ok(Ask::Picture { id: ids[1], n: 0, cmd: false }));
+        assert!(click(ids[0], 0).is_err() && click(ids[1], 1).is_err());
+    }
+
     #[test]
     fn a_run_of_calls_is_one_closed_group_and_a_lone_call_a_row() {
         let t = transcript();
@@ -2734,6 +3219,35 @@ mod tests {
         assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    #[test]
+    fn a_memory_save_is_its_own_quiet_row_its_words_shown_open() {
+        let mut t = Transcript::default();
+        let note = json!({"note": "tests run with --locked", "key": "tests", "scope": "repo"});
+        let events = [
+            start("a", "Bash", json!({"command": "ls"}), None),
+            end("a", false),
+            start("m", crate::memory::TOOL, note, None),
+            end("m", false),
+            start("b", "Bash", json!({"command": "pwd"}), None),
+            end("b", false),
+        ];
+        for event in events {
+            t.fold(event, 1);
+        }
+        // Never folded into a run of calls: a row of its own, the repository's name, no words.
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["call", "call", "call"]);
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(
+            (saved.words.as_str(), saved.code.as_deref(), saved.input.as_deref()),
+            ("Remembered · r", None, None)
+        );
+        // Opened: the note's words.
+        let view = super::view(&t, &look(&|_| false, &|_| true));
+        let Row::Call(saved) = &view.rows[1] else { panic!() };
+        assert_eq!(saved.input.as_deref(), Some("tests run with --locked"));
     }
 
     #[test]
@@ -2817,6 +3331,38 @@ mod tests {
         let view = super::view(&t, &look(&|_| false, &|_| false));
         let working = view.working.map(|w| (w.label, w.tokens));
         assert_eq!(working, Some(("Working · cargo test".into(), Some("↓ 2.1k tokens".into()))));
+    }
+
+    /// A turn over with a background task running is not at rest: the line says what it waits on,
+    /// in place of how long ago it spoke, until the last one ends.
+    #[test]
+    fn a_turn_over_with_a_background_task_running_says_what_it_waits_on() {
+        let subtask = |id: &str, words: &str| Event::Subtask { id: Some(id.into()), description: Text::new(words) };
+        let ended = |id: &str| Event::SubtaskEnded {
+            id: Some(id.into()),
+            status: Status::Completed,
+            summary: Text::new("done"),
+        };
+        let never = |_| false;
+        let shown = |t: &Transcript| {
+            let view = view(t, &look(&never, &never));
+            (view.working.map(|w| (w.label, w.elapsed_ms, w.waits)), view.said.is_some())
+        };
+        let mut t = transcript();
+        t.started(false);
+        t.fold(Event::TurnStarted, 1_000);
+        t.fold(subtask("a", "Review\nthe branch"), 11_000);
+        t.fold(subtask("b", "Smoke run"), 21_000);
+        assert!(shown(&t).0.is_some_and(|(_, _, waits)| !waits), "its turn's line");
+        t.fold(Event::TurnFinished { outcome: transcript::Outcome::Completed }, 31_000);
+        assert_eq!(shown(&t), (Some(("Waiting on 2 tasks · Smoke run".into(), 40_000, true)), false));
+        t.fold(ended("b"), 41_000);
+        assert_eq!(shown(&t), (Some(("Waiting · Review the branch".into(), 50_000, true)), false));
+        let mut drilled = look(&never, &never);
+        drilled.drilled = Some("a");
+        assert_eq!(view(&t, &drilled).working, None, "a sub-agent's view does not say its parent's wait");
+        t.fold(ended("a"), 51_000);
+        assert_eq!(shown(&t), (None, true));
     }
 
     #[test]
@@ -3024,7 +3570,11 @@ mod tests {
             draft: Some(Draft { text: "héllo 👋".into(), ..Default::default() }),
             ghost: true,
             chips: vec![Chip { text: "Yes".into(), lit: true }],
-            queue: Some(Queue { when: None, now: Some("tip"), rows: vec![Queued { id: 7, text: "q".into() }] }),
+            queue: Some(Queue {
+                when: None,
+                now: Some("tip"),
+                rows: vec![Queued { id: 7, text: "q".into(), edit: true }],
+            }),
             brief: Some(Brief {
                 state: BriefState::Ready,
                 needs: false,
@@ -3052,7 +3602,7 @@ mod tests {
                         said: None,
                     }],
                     snippet: None,
-                    stale: 0,
+                    stale: Vec::new(),
                     glyphs: "▣".into(),
                 }),
             }),
@@ -3069,7 +3619,7 @@ mod tests {
         let task = TaskBox {
             native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
-            worktree: Some(false),
+            place: Some("this checkout"),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
             tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
             ..Default::default()
@@ -3157,6 +3707,14 @@ mod tests {
         assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
+        assert!(asked(json!({"t": "start-agent"})).is_err(), "started: nothing to pick");
+        let mut waits = view.clone();
+        if let Some(foot) = &mut waits.foot {
+            foot.picks = vec![StartChip { id: "start-agent", label: "claude".into(), title: "Agent", tip: "" }];
+        }
+        let picked = |t: &str| ask(&json!({"t": t, "key": "1"}).to_string(), &waits, "1");
+        assert_eq!(picked("start-agent"), Ok(Ask::StartPick(StartPick::Agent)));
+        assert!(picked("start-repo").is_err(), "not offered");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
         let copied =
@@ -3295,16 +3853,46 @@ mod tests {
     #[test]
     fn the_pages_controls_are_the_native_ids_of_rows_on_show() {
         let t = transcript();
-        let view = view(&t, &look(&|_| false, &|_| false));
+        let mut view = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
         let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
         let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
         assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
+        // A call drawn as its proof has the proof's; another call has none.
+        let proof = format!("chat-proof:1:{}", ids[4]);
+        let m = json!({"t": "controls", "key": "1", "rects": [rect(proof.clone())]});
+        assert!(ask(&m.to_string(), &view, "1").is_err());
+        let call = view.rows.iter_mut().find_map(|row| match row {
+            Row::Call(call) if call.id == ids[4] => Some(call),
+            _ => None,
+        });
+        call.unwrap().proof = Some(ProofRow {
+            task: 1,
+            n: 1,
+            kind: crate::evidence::Kind::Snippet,
+            label: "made-up words".into(),
+            role: None,
+            verdict: None,
+            failing: false,
+            snippet: None,
+            commit: None,
+            dirty: false,
+            place: None,
+            lead: String::new(),
+            said: String::new(),
+        });
+        // One not on show is left out; the others stay.
+        for unknown in ["talk:talk-start".into(), format!("chat-group:2:{}", ids[1]), format!("chat-row:1:{}", ids[2])]
+        {
+            let m = json!({"t": "controls", "key": "1", "rects": [rect(unknown.clone()), rect(proof.clone())]});
+            assert_eq!(
+                ask(&m.to_string(), &view, "1"),
+                Ok(Ask::Controls(vec![(proof.clone(), [1., 2., 30., 4.])])),
+                "{unknown}"
+            );
+        }
         for wrong in [
-            json!({"t": "controls", "key": "1", "rects": [rect("talk:talk-start".into())]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
         ] {
@@ -3313,6 +3901,51 @@ mod tests {
         let many =
             json!({"t": "controls", "key": "1", "rects": vec![rect(format!("chat-row:1:{}", ids[4])); MAX_RECTS + 1]});
         assert!(ask(&many.to_string(), &view, "1").is_err());
+        // An agent's message's own control, for its own row alone.
+        let mut view = view;
+        let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
+        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        let of = |id: u64| {
+            ask(
+                &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),
+                &view,
+                "1",
+            )
+        };
+        assert!(of(900).is_ok() && of(ids[1]).is_err());
+    }
+
+    /// The page's press on a waiting row: only a button it draws, by kind and number; one that
+    /// cannot go now, never. A draft's number and a revision never stand for each other.
+    #[test]
+    fn a_waiting_rows_buttons_are_those_the_view_draws() {
+        let row = |of, id, act, ready, refuse| FootRow {
+            who: "To task 2".into(),
+            colour: String::new(),
+            reply: None,
+            text: "x".into(),
+            status: "Waiting",
+            asks: RowAsks { of, id, why: String::new(), advice: String::new(), act, ready, refuse },
+        };
+        let asks = vec![
+            row("draft", 3, RowAct::Send, false, RowAct::Decline),
+            row("setting", 7, RowAct::Set, true, RowAct::Keep),
+        ];
+        let view = View { asks, ..View::default() };
+        let press = |of: &str, id: u64, act: &str| {
+            ask(&json!({"t": "row-ask", "key": "1", "of": of, "id": id, "do": act}).to_string(), &view, "1").ok()
+        };
+        assert_eq!(press("setting", 7, "set"), Some(Ask::RowAsk { id: 7, act: RowAct::Set }));
+        assert_eq!(press("draft", 3, "decline"), Some(Ask::RowAsk { id: 3, act: RowAct::Decline }));
+        for (of, id, act) in [("draft", 3, "send"), ("draft", 7, "set"), ("setting", 7, "send"), ("setting", 8, "set")]
+        {
+            assert_eq!(press(of, id, act), None, "{of} {id} {act}");
+        }
+        let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
+        assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
+        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep] {
+            assert_eq!(RowAct::named(act.name()), Some(act));
+        }
     }
 
     fn call_at(t: &mut Transcript, id: &str, tool: &str, station: crate::activity::Station, label: &str, at: u64) {
@@ -3853,7 +4486,12 @@ mod tests {
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
-        shown.menu = Some(MenuView { rows: vec![row(false), row(true)], selected: None, foot: "From the next turn" });
+        shown.menu = Some(MenuView {
+            head: "Model",
+            rows: vec![row(false), row(true)],
+            selected: None,
+            foot: "From the next turn",
+        });
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");

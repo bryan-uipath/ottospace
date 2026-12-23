@@ -1,0 +1,19 @@
+# The sidebar, pinned, then unpinned: it stays where it is (--record). Before the fix it vanished and slid in again.
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"task_add","title":"Move the login retry loop","state":"running"}
+{"cmd":"task_add","title":"Tidy the flaky upload test"}
+{"section":"tasks"}
+{"click":"bar:pin"}
+{"settle":900}
+{"record":"start"}
+{"sleep_ms":300}
+{"click":"bar:pin"}
+{"sleep_ms":900}
+{"click":"bar:pin"}
+{"sleep_ms":900}
+{"cmd":"key","keys":"cmd-shift-l","as":"user"}
+{"sleep_ms":700}
+{"record":"stop"}
+{"shot":"end"}

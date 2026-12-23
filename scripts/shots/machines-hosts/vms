@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for a provider's CLI: made-up machines, no SSH.
+# Claude signed in from the second list on; its gh never.
+if [ "$1" = list ]; then
+  [ -e "{ROOT}/listed" ] && touch "{ROOT}/again"
+  touch "{ROOT}/listed"
+  exec cat "{ROOT}/vms.json"
+fi
+case "$*" in *signed-in*)
+  [ -e "{ROOT}/again" ] && echo "signed-in:yes" || echo "signed-in:no"
+  echo "github:out"
+  exit ;;
+esac
+echo "ssh: connect to host atlas: Operation timed out" >&2
+exit 1

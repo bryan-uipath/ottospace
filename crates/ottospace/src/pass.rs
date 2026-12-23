@@ -25,6 +25,7 @@ pub(crate) const VAR: &str = ottospace_core::agents::PASS_FILE_VAR;
 /// request is refused as a dead pass's, never answered as one with no pass.
 const GONE: &str = "00000000000000000000000000000000";
 
+#[derive(Clone)]
 pub(crate) struct Pass([u8; 16]);
 
 /// A minted pass, live while held: its file is there, and its text is hidden (`hide`) from what

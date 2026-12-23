@@ -15,10 +15,12 @@ use gpui::{
     Window, black, canvas, div, point, prelude::*, px, rgb,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
+use ottospace_core::hosts::Ask;
 use ottospace_core::marks::Field;
 use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
+use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::{SECTIONS, SPLITS, Workspace, control};
@@ -225,7 +227,13 @@ impl Workspace {
 
     /// The `sneak` request: the mode is on when it replies, with the labels of a frame painted
     /// after the request came. It never replies with the controls of an earlier frame.
-    pub(crate) fn serve_sneak(&mut self, reply: Sender<String>, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn serve_sneak(
+        &mut self,
+        reply: Sender<String>,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         // The request before this one (a split, a section) may not be painted yet: draw.
         let seen = self.controls.frame();
         cx.notify();
@@ -252,7 +260,7 @@ impl Workspace {
                 this.sync_sneak(window, cx);
                 match this.model.sneak {
                     // In a test run, once the labels are drawn too.
-                    Some(_) => this.answer(reply, window, cx),
+                    Some(_) => this.answer(reply, caller, window, cx),
                     None => {
                         let why = refused.unwrap_or(
                             "sneak mode starts from normal, list or talk mode: leave the app or close the box",
@@ -373,7 +381,15 @@ impl Workspace {
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
-            ("machines", "cancel" | "reject" | "close") => Some(Action::MachinesPairCancel),
+            ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
+            ("machines", "continue") => {
+                self.pair_code_enter(window, cx);
+                return;
+            }
+            ("machines", "allows") => {
+                self.workers.details = !self.workers.details;
+                return cx.notify();
+            }
             ("machines", "copy" | "copy-pair") => {
                 if let Some(addr) = self.workers.reach(&self.model.workers_reach).first() {
                     self.copy_text(addr.to_string(), None, ottospace_core::clip::Verb::Copied, cx);
@@ -385,11 +401,40 @@ impl Workspace {
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
             }
+            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
+            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
+            ("machine-more" | "machine-keep", _) => {
+                let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
+                self.workers.removing = worker.filter(|_| kind == "machine-more");
+                return cx.notify();
+            }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
                     _ => Action::WorkerRemove { worker },
+                })
+            }
+            ("host-list" | "host-new" | "host-create", _) => {
+                let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
+                provider.cloned().map(|provider| match kind {
+                    "host-list" => Action::HostsRead { provider },
+                    "host-new" => Action::HostAsk { ask: Some(Ask::Create(provider)) },
+                    _ => Action::HostDo { ask: Ask::Create(provider) },
+                })
+            }
+            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                host.and_then(|host| {
+                    Some(match kind {
+                        "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
+                        "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
+                        "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
+                        "host-clone" => Action::HostClone { host },
+                        "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
+                        _ => Action::HostDo { ask: Ask::Connect(host) },
+                    })
                 })
             }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
@@ -462,6 +507,16 @@ impl Workspace {
                 self.open_row_menu(row, true, window, cx);
                 None
             }
+            // A chip of the bar over an agent's file, `<pane>:<field>`: its picker.
+            ("agent-front", _) => {
+                use ottospace_core::front::Field;
+                let (pane, key) = name.split_once(':').unwrap_or_default();
+                let field = [Field::Runner, Field::Model, Field::Effort].into_iter().find(|f| f.key() == key);
+                if let (Ok(pane), Some(field)) = (pane.parse(), field) {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Front(pane, field), true, window, cx);
+                }
+                None
+            }
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None
@@ -498,7 +553,12 @@ impl Workspace {
             }
             // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
             ("agent-edit", _) => {
-                self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
+                self.agent_draft(Action::AgentOpen { name: name.to_string(), memory: false }, window, cx);
+                None
+            }
+            // Its Memory: its memory's file in a viewer.
+            ("agent-memory", _) => {
+                self.agent_draft(Action::AgentOpen { name: name.to_string(), memory: true }, window, cx);
                 None
             }
             // A routine's ▶, by its row's place: Run now, the user's own act.
@@ -537,6 +597,14 @@ impl Workspace {
             }
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // Its ⋯, by its task: its menu, the keys on Discuss.
+            ("routine-runmenu", _) => {
+                if let Some(id) = number {
+                    let row = ottospace_core::list::ListRow::RoutineRun(id);
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
+                }
+                None
+            }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's File or Memory tab.
@@ -664,6 +732,11 @@ impl Workspace {
                 }
                 None
             }
+            ("chromium-relaunch", _) => {
+                self.relaunch(window, cx);
+                None
+            }
+            ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')
@@ -676,6 +749,9 @@ impl Workspace {
                     // A pane's tab: shown, or closed.
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
+                    ("local-allow" | "local-block" | "local-later", Some(pane)) => {
+                        self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
+                    }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     // A file pane's title: its menu, the keys on its first item.
                     ("title", Some(pane)) => {

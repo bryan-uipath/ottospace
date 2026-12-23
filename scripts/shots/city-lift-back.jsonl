@@ -1,0 +1,20 @@
+# The code city dragged down past its lowest in a tall pane, then 60 points back up: it follows
+# the pointer at once. The city's empty pane beside a terminal. 400 made-up files.
+{"tree":"repos/app","files":400}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"split","axis":"right","kind":"empty"}
+{"until":"city.picture"}
+{"settle":800}
+{"print":"city.lower"}
+{"print":"city.bounds"}
+{"drag":{"rect":"city.bounds"},"at":[0.5,0.7],"by":[0,200],"button":"middle"}
+{"drag":{"rect":"city.bounds"},"at":[0.5,0.7],"by":[0,200],"button":"middle"}
+{"settle":800}
+{"print":"city.view.lift"}
+{"shot":"lowest"}
+{"drag":{"rect":"city.bounds"},"at":[0.5,0.7],"by":[0,-60],"button":"middle"}
+{"settle":800}
+{"print":"city.view.lift"}
+{"shot":"back"}

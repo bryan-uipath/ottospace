@@ -9,6 +9,7 @@
 {"cmd":"type","pane":2,"text":"clear; echo right pane: notes\r"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
+{"cmd":"key","keys":"cmd-alt-n","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"settle":500}

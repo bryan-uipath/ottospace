@@ -4,7 +4,7 @@ name: duped
 # identical file. Linux, no build: it reads source only, so it needs no macOS runner.
 on:
   pull_request:
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   # The merge queue's commit, checked against the main it lands on.
   merge_group:
 

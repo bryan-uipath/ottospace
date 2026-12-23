@@ -23,7 +23,7 @@ impl Model {
             return;
         }
         let default = self.default_agent().to_string();
-        let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
+        let Some(task) = self.tasks.get_mut(id) else { return };
         task.later = Some(later);
         // Who runs it is said now: a default changed before its time does not change it.
         task.agent.get_or_insert(default);
@@ -37,7 +37,7 @@ impl Model {
     pub(crate) fn later_undo(&mut self) {
         let Some(id) = self.tasks.undo() else { return };
         let now = self.now;
-        let task = self.tasks.list.iter_mut().find(|task| task.id == id);
+        let task = self.tasks.get_mut(id);
         let passed = |later: &&mut Later| later.then == Then::Start && later.at().is_some_and(|at| at <= now);
         if let Some(later) = task.and_then(|task| task.later.as_mut()).filter(passed) {
             later.missed = true;
@@ -46,7 +46,7 @@ impl Model {
 
     /// Task `id`'s time is taken back: the person started it. Its arm goes; a snooze stays.
     pub(crate) fn later_drop(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.tasks.get_mut(id) {
             task.later = task.later.take().filter(|later| later.then == Then::Back);
         }
         if self.later.disarm(id) {
@@ -132,7 +132,7 @@ impl Model {
         }
         effects.push(self.save_later());
         for (id, due) in due {
-            let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { continue };
+            let Some(task) = self.tasks.get_mut(id) else { continue };
             let Some(later) = task.later.as_mut() else { continue };
             let Due::Start(runner) = due else {
                 later.missed = true;
@@ -140,6 +140,8 @@ impl Model {
             };
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
+            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
+            task.fresh = fresh.clone();
             self.later.started.push((id, runner));
             match fresh {
                 Some(fresh) => {
@@ -431,7 +433,7 @@ mod tests {
         tick(&mut m, 1_000);
         let id = filed(&mut m, "tidy the e2e helpers", 5_000, true);
         m.by_user = true;
-        m.start_sharing(id, true, true, &mut Vec::new());
+        m.start_sharing(id, true, true, None, &mut Vec::new());
         assert!(m.later.arms.is_empty() && m.tasks.get(id).is_some_and(|t| t.later.is_none()));
     }
 
@@ -539,7 +541,7 @@ mod tests {
         let mut m = Model::default();
         // In a terminal: no transcript says its turn.
         let shows = crate::transcript::View::Terminal;
-        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, effort: None, shows });
         tick(&mut m, 1_000);
         let first = filed(&mut m, "first", 5_000, true);
         let second = filed(&mut m, "second", 5_000, true);

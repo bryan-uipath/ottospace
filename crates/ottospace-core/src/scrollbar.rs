@@ -111,6 +111,14 @@ impl Extent {
         (self.at() >= within, max - self.at() >= within)
     }
 
+    /// How strong each edge's fade is, `(start, end)`, 0 to 1: it grows with what lies beyond, whole
+    /// at `EDGE_FADE`, so a view leaving its end (or a spring's bounce there) never flashes a row dim.
+    pub fn faded(&self, within: f32) -> (f32, f32) {
+        let (start, end) = self.beyond(within);
+        let grown = |on: bool, beyond: f32| if on { ((beyond - within) / EDGE_FADE).clamp(0., 1.) } else { 0. };
+        (grown(start, self.at()), grown(end, self.max_offset() - self.at()))
+    }
+
     /// The offset after a step from the keyboard. `line`: how far one line goes.
     pub fn stepped(&self, step: Step, line: f32) -> f32 {
         let to = match step {
@@ -196,6 +204,15 @@ mod tests {
         assert_eq!(extent(100., 400., 297.).beyond(LATEST), (true, false));
         assert_eq!(extent(100., 400., 295.).beyond(LATEST), (true, true));
         assert_eq!(extent(100., 102., 0.).beyond(LATEST), (false, false));
+    }
+
+    #[test]
+    fn a_fade_grows_with_the_distance_from_its_end() {
+        assert_eq!(extent(100., 400., 0.).faded(0.), (0., 1.));
+        assert_eq!(extent(100., 400., 1.).faded(0.), (0.05, 1.), "a point's bounce barely shows");
+        assert_eq!(extent(100., 400., 290.).faded(0.), (1., 0.5));
+        assert_eq!(extent(100., 400., 296.).faded(LATEST), (1., 0.), "from its threshold");
+        assert_eq!(extent(100., 40., 0.).faded(0.), (0., 0.));
     }
 
     #[test]

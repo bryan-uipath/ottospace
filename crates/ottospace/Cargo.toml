@@ -21,6 +21,8 @@ ottospace-core = { path = "../ottospace-core" }
 ottospace-remote = { path = "../ottospace-remote" }
 # Remote workers' link (`workers` flag): the listener's frames, handshakes and messages.
 ottospace-link = { path = "../ottospace-link" }
+# A worker's policy lines: which the pairing's summary may fold (`policy::folds`).
+ottospace-worker-core = { path = "../ottospace-worker-core" }
 # The main's static key in the Keychain (`workers/keys.rs`): the version the worker uses, in the lock already.
 security-framework = "3"
 ottospace-mac = { path = "../ottospace-mac" }
@@ -34,7 +36,7 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 # macos_14_0: live stream reconfiguration (resize to pane).
 screencapturekit = { version = "12", features = ["macos_14_0"] }
 # Same versions gpui uses, so our pixel buffers are its `SurfaceSource` type.
-core-video = "0.4"
+core-video = { version = "0.4", features = ["metal"] }
 core-foundation = "0.10"
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
 alacritty_terminal = "0.26"
@@ -84,15 +86,15 @@ pollster = "1.0"
 # The code city's own text (`city_text.rs`): shapes a line from the system font, whose outlines it
 # reads (its `ttf_parser`). MIT; pure Rust; in the lock already (GPUI's SVG stack), so no new crate.
 rustybuzz = "=0.20.1"
-# Chromium (CEF) for web panes (`web.rs`), with `--features web` alone: CMake and Ninja build its
+# Chromium (CEF) for web panes (`web.rs`): CMake and Ninja build its
 # C++ wrapper, `CEF_PATH` names its binaries, and it runs from the bundle `scripts/web-bundle`
 # makes. MIT OR Apache-2.0. 158.1: its sys crate 158.1.1 finds Cargo 1.100's build dir.
-cef = { version = "=158.1.0", default-features = false, optional = true }
-# A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`), with `--features web` alone.
+cef = { version = "=158.1.0", default-features = false }
+# A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`).
 # MIT OR Apache-2.0.
-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
-# A web page's frames copied on the GPU (`web::Copier`), with `--features web` alone. GPUI's version, in the lock already.
-metal = { version = "0.29", optional = true }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+# A web page's frames copied on the GPU (`web::Copier`). GPUI's version, in the lock already.
+metal = "0.29"
 base64 = "0.23"
 # A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
 url = "2"
@@ -110,14 +112,10 @@ rusqlite = { version = "0.44.0", default-features = false }
 # MIT OR Apache-2.0, no I/O.
 psl = "2.1.276"
 
-[features]
-web = ["dep:cef", "dep:tungstenite", "dep:metal", "core-video/metal"]
-
 # Chromium's child processes (renderer, GPU, utility): each helper app in the web bundle runs it.
 [[bin]]
 name = "ottospace-web-helper"
 path = "src/bin/web_helper.rs"
-required-features = ["web"]
 
 [dev-dependencies]
 serde_json = "1"

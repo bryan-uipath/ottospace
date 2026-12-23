@@ -23,6 +23,11 @@ pub(crate) enum Carried {
         code: Option<i32>,
         signal: Option<i32>,
     },
+    /// Not an event of the job's: said to a main that asked, never replayed.
+    Limits {
+        windows: Vec<msg::Window>,
+        whole: bool,
+    },
     /// Not carried yet (side questions, the account's `Limit`), or for the local log alone (`Race`).
     Dropped,
 }
@@ -56,6 +61,10 @@ pub(crate) fn carry(event: Event) -> Carried {
             E::SubtaskEnded { id, status: name(&status), summary: summary.text().into() }
         }
         Event::Note { text } => E::Note { text: text.text().into() },
+        // The link has no such event: a note, which a main of any version draws.
+        Event::Peer { name, text } => {
+            E::Note { text: format!("{}: {}", ottospace_core::chat_page::from_session(name.text()), text.text()) }
+        }
         Event::DeniedBy { tool, by } => E::DeniedBy { tool, by: name(&by) },
         Event::ModelFallback { from, to } => E::ModelFallback { from, to },
         Event::Permission { ticket, tool, station, label, detail, len: _, cut: _, claim: _, questions } => {
@@ -77,6 +86,11 @@ pub(crate) fn carry(event: Event) -> Carried {
                 ottospace_core::transcript::Outcome::Failed { kind } => format!("failed:{kind}"),
             },
         },
+        Event::Windows { windows, whole } => {
+            let window =
+                |w: ottospace_core::limits::Window| msg::Window { mins: w.mins, used: w.used, resets: w.resets };
+            return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
+        }
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }

@@ -108,12 +108,13 @@ fn scopes(id: &str, text: &str) -> Option<(Vec<Part>, tree_sitter::Tree)> {
 
 fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
     let mut parts = Vec::new();
-    let (mut hunk, mut pos) = (0, 0);
+    // Which change it is, by its place among them (`Patch::hunks`).
+    let (mut hunk, mut pos) = (0u32, 0);
     let mut editing = false;
-    for (i, row) in patch.rows.iter().enumerate() {
+    let mut changes = 0u32;
+    for row in &patch.rows {
         match row {
             Row::Hunk { new, .. } => {
-                hunk = i as u32;
                 pos = new.saturating_sub(1) as usize;
                 editing = false;
             }
@@ -125,6 +126,9 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
                 let added = *sign == Sign::Added;
                 let color = if added { theme::PICK } else { theme::ERROR };
                 let line = pos.min(lines - 1);
+                if !editing {
+                    (hunk, changes) = (changes, changes + 1);
+                }
                 if editing
                     && let Some(Part { color: last, end, .. }) = parts.last_mut()
                     && *last == color
@@ -215,7 +219,12 @@ fn read(
             .into_iter()
             .chain([rel])
             .collect();
-        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
+        if let Ok(patch) = crate::viewer::git_patch(
+            top.to_str()?,
+            &["-M", ancestor, head],
+            &rels,
+            crate::viewer::Show { space: true, whole: false },
+        ) {
             parts.extend(edits(patch, lines));
         }
     }
@@ -349,9 +358,7 @@ impl Workspace {
 
     fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
         self.city_step(at, CameraStep::Frame(view), window, cx);
-        if !crate::dial::calm() {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
-        }
+        self.city_ease_from(at, from);
     }
 }
 
@@ -740,10 +747,12 @@ mod tests {
     #[test]
     fn replacements_and_trailing_deletion_keep_their_hunk() {
         let patch = review::parse("@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -13 +13,0 @@\n-gone\n");
+        let changes = patch.hunks().len();
         let parts = edits(patch, 13);
+        assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
-            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(4))]
+            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]
         );
     }
 }

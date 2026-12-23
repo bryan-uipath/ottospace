@@ -132,7 +132,7 @@ This is the riskiest area. Agents write the same files constantly.
 
 - **The animation lives in the shell only, and the model has already moved.** The core sets
   `cursor` and `top` at once. The shell keeps `drawn_cursor: (x, y)` and `drawn_scroll: f32` and
-  eases them toward the model's values with a critically damped spring (Onivim's feel: about
+  eases them toward the model's values with a critically damped spring (about
   90 ms for the cursor, about 150 ms for the scroll). The next key acts on the model, never on
   the drawn position. A new target retargets from wherever the drawing is, so holding `j` glides
   continuously and never queues.

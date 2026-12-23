@@ -8,8 +8,8 @@ Built from Bryan's words in conversation (2026-11-12):
 > info about the annotations / open windows + grab the relevant ax tree stuff … someone sends me a
 > slack message -> hit a hot key -> circle it and ask can you help me research and prototype a fix
 
-It refines [quick-capture.md](1-initial-brainstorm/quick-capture.md). Not built here: starting an
-agent with the brief (see Next).
+It refines [quick-capture.md](1-initial-brainstorm/quick-capture.md). Starting an agent with the
+brief is built: ↵ in the capture's title starts it, told the brief's path.
 
 ## The flow
 

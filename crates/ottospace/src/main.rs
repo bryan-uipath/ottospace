@@ -36,11 +36,13 @@ use ottospace_core::edit::{self, Edit};
 use ottospace_core::features::Feature;
 use ottospace_core::fill;
 use ottospace_core::hosted::{self as hosting, Click};
+use ottospace_core::hosts::Ask;
 use ottospace_core::key_use::{Binding, Line};
 use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::marks::{Field, MarkInput, MarkOf, MarkRef, letter};
 use ottospace_core::model::reorder::ReorderItem;
+use ottospace_core::model::repo_dots::{Look, Looks};
 use ottospace_core::model::zones::RailFocus;
 use ottospace_core::model::{CONFIRM_UP, Glyph, Owner, Space, TabAt, repo_dots};
 use ottospace_core::notice::{self, Notice};
@@ -101,9 +103,7 @@ mod control;
 mod conversation;
 mod cookie_import;
 mod curtain;
-mod decisions;
 mod desktop;
-#[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
 mod dialog;
@@ -140,6 +140,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod local_access;
 mod machines;
 mod markdown;
 mod marks;
@@ -147,6 +148,7 @@ mod mcp;
 mod menus;
 mod model_files;
 mod models_read;
+mod motion;
 mod new_task;
 mod notices;
 mod overlays;
@@ -157,6 +159,8 @@ mod pass;
 mod pick;
 mod picture;
 mod pop_ups;
+mod pr_threads;
+mod profile_rules;
 mod progress;
 mod projects;
 mod prs;
@@ -166,6 +170,7 @@ mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
+mod review_post;
 mod routines;
 mod row_menu;
 mod running;
@@ -174,6 +179,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod side_rail;
 mod signal_pipe;
 mod skills;
 mod slide;
@@ -189,6 +195,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_times;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -196,12 +203,12 @@ mod trace;
 mod typing;
 mod typing_log;
 mod ui;
+mod unsaved;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
 mod watchdog;
 mod web;
-#[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
 mod whisper;
@@ -646,6 +653,8 @@ impl AssetSource for Assets {
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
+            "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
+            "icons/city-reset.svg" => Some(include_bytes!("../assets/icons/city-reset.svg")),
             "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
@@ -670,6 +679,7 @@ impl AssetSource for Assets {
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
             "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
+            "icons/go-forward.svg" => Some(include_bytes!("../assets/icons/go-forward.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -698,6 +708,8 @@ impl AssetSource for Assets {
 
 /// What an agent needs to drive ottospace. Compiled in, so the guide matches the binary.
 const SKILL_GUIDE: &str = include_str!("../skill/guide.md");
+/// Every socket request and the state's fields: for `ottospace ctl`, not for an agent with the MCP tools.
+const SOCKET_GUIDE: &str = include_str!("../skill/socket.md");
 const SKILL_STUB: &str = include_str!("../skill/SKILL.md");
 
 /// The return key's name (e.g. "F18") once it is registered. Unset: there is no return key.
@@ -720,17 +732,14 @@ fn listen_double_cmd() -> Option<String> {
     None
 }
 
-/// The return keys that work, as the status bar and ⌘/ name them: `⌘⌘ or F18`. None: none.
-/// With `ask` on, ⌘⌘ says anything instead (`say_keys`).
-fn return_keys(ask: bool) -> Option<String> {
-    let double = (DOUBLE_CMD.load(Relaxed) && !ask).then_some("⌘⌘");
-    let keys: Vec<&str> = double.into_iter().chain(RETURN_KEY.get().map(String::as_str)).collect();
-    (!keys.is_empty()).then(|| keys.join(" or "))
+/// The return key that works, as the status bar and ⌘/ name it: `F18`. None: none.
+fn return_keys() -> Option<String> {
+    RETURN_KEY.get().cloned()
 }
 
-/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for and `ask` is on.
-fn say_keys(ask: bool) -> Option<String> {
-    (ask && DOUBLE_CMD.load(Relaxed)).then(|| "⌘⌘".into())
+/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for.
+fn say_keys() -> Option<String> {
+    DOUBLE_CMD.load(Relaxed).then(|| "⌘⌘".into())
 }
 
 /// The window while it fills its display, in Accessibility's coordinates.
@@ -925,6 +934,7 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -947,15 +957,26 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
-    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
+    /// Where it is drawn this frame, and its trail's span: a test run's
+    /// `drawn_caret_rect` and `trail_rect`.
+    ViewerDrawn(PaneId),
+    ViewerTrail(PaneId),
+    /// The glow at the edge past which a viewer's caret was scrolled: a test run's `caret_glow_rect`.
+    ViewerGlow(PaneId),
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
-    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
+    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Only me; and all of that foot.
+    ThreadFoot(u8),
+    ThreadTyped,
+    /// A folded thread's chip.
+    ThreadChip(u32),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
     /// test run's `offer_rects`.
     OfferWords(PaneId),
@@ -1037,8 +1058,6 @@ actions!(
 // The Edit menu items for a text field.
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
-// What waits on the person, one question at a time (`decisions`).
-actions!(ottospace, [OpenDecisions]);
 // The quick note box.
 actions!(ottospace, [QuickNote]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
@@ -1125,7 +1144,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-}", NextTab, None),
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("ctrl--", GoBack, None),
-        // ⌃⇧-: macOS reports the shifted key, `_`.
+        // The first is the one shown. ⌃⇧= and ⌃⇧-: macOS reports the shifted keys, `+` and `_`.
+        KeyBinding::new("ctrl-=", GoForward, None),
+        KeyBinding::new("ctrl-+", GoForward, None),
         KeyBinding::new("ctrl-_", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
@@ -1177,8 +1198,8 @@ fn keymap() -> Vec<KeyBinding> {
 /// What a socket call files once its tags are read.
 enum Filing {
     /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs. `by`:
-    /// the task whose agent sent it.
-    Line { open: bool, body: Option<String>, by: Option<TaskId> },
+    /// the task whose agent sent it. `suggest`: its `machine`, checked once read, a chip on it.
+    Line { open: bool, body: Option<String>, by: Option<TaskId>, suggest: Option<String> },
     /// `task_add`: its `agent` and `skills` are checked against the names read.
     Task { title: String, priority: u8, state: State, tab: Option<u32>, assign: Assign },
 }
@@ -1200,12 +1221,22 @@ struct Workspace {
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
+    /// `quit_work` ran.
+    quit_done: bool,
+    /// The quit question on show is a Relaunch's.
+    relaunch: bool,
+    /// The quit agreed to was a Relaunch: the app opens again (`opens_again`).
+    reopens: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
     picture_frames: u64,
+    /// Frames the editor's glides and eased scrolls asked for (`viewer::Motion`).
+    editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
+    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
+    diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1313,7 +1344,7 @@ struct Workspace {
     drawn_seq: u64,
     settles: bool,
     /// Replies waiting for that frame: (since when, where the reply goes).
-    settling: Vec<(Instant, Sender<String>)>,
+    settling: Vec<(Instant, Sender<String>, Caller)>,
     /// Time building the pinned or overlay sidebar this frame.
     sidebar_build: Cell<(Option<Section>, u64)>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
@@ -1325,7 +1356,7 @@ struct Workspace {
     /// The window's origin and size at the last bounds change: a move is a mend too (`freeze`).
     origin: Option<(f32, f32, f32, f32)>,
     redraws: u64,
-    /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
+    /// Where ⌘⌘ has got to, and the double taps heard (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
     /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
@@ -1368,7 +1399,7 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
-    /// The seal, fold and land of the user's Done, while it plays.
+    /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
     ghosts: ghost::Ghosts,
@@ -1418,6 +1449,8 @@ struct Workspace {
     unsaved: Option<String>,
     /// The tasks as last written to disk, to write only what changes.
     stored: Vec<Task>,
+    /// What writing them costs the main thread.
+    task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
@@ -1433,6 +1466,7 @@ struct Workspace {
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
     kept_layout: layout_file::Kept,
+    unsaved_texts: unsaved::Unsaved,
     /// `keys.json` as last read and written.
     kept_keys: key_use::Kept,
     /// The modifiers the empty tab's list was last drawn with (`keycaps`): input, not model state.
@@ -1465,8 +1499,6 @@ struct Workspace {
     worktrees: (Sender<worktree::Made>, Receiver<worktree::Made>),
     /// The local day's start last told to the core (`LocalDay`).
     told_day: u64,
-    /// The Decisions card last drawn and its revision: what a key or click on it names.
-    drawn_decision: std::cell::Cell<Option<(ottospace_core::model::decisions::On, u32)>>,
     /// Done's removals of a task's own worktree, off the main thread.
     removals: (Sender<worktree::Removed>, Receiver<worktree::Removed>),
     /// The user's locks and unlocks of a worktree, off the main thread: why one failed.
@@ -1479,6 +1511,7 @@ struct Workspace {
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
+    pr_threads: pr_threads::Reader,
     /// Reads `projects_dir` while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
@@ -1526,13 +1559,13 @@ struct Workspace {
     city_drag: Option<city::CityDrag>,
     /// A test's `mouse` request holds the middle button: its moves are the middle button's drag.
     middle_held: bool,
-    /// A city's camera easing to the model's: its place, the view it eases from, since when, over how long.
-    city_ease: Cell<
-        Option<(ottospace_core::model::city::At, ottospace_core::scene::View, std::time::Instant, std::time::Duration)>,
-    >,
+    /// A city's camera easing to the model's.
+    city_ease: RefCell<Option<city::Ease>>,
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
-    city_glide: RefCell<Vec<(PaneId, std::time::Instant)>>,
+    city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
+    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
+    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -1551,6 +1584,8 @@ struct Workspace {
     typing_program: Option<typing::Program>,
     /// A test run's city under a terminal pane (`city_under`), and that pane's background opacity.
     city_under: Option<(PaneId, f32)>,
+    /// The usage limits as last drawn.
+    limits_said: Option<ottospace_core::limits::Shown>,
     status_fit: Cell<ottospace_core::status_bar::Fit>,
     status_said: Option<(u64, Option<u64>, bool)>,
     /// A timed On's time left as last drawn (`3h 12m`), to draw again when it changes.
@@ -1568,12 +1603,14 @@ struct Workspace {
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
+    /// When each local access card was first drawn (`local_access`).
+    local_seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
     /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
     /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
-    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>)>,
+    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>, Option<u64>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -1626,6 +1663,7 @@ struct Workspace {
     toast_panels: [float_panel::Panel; toast::PIECES],
     /// Ask's panel: what say anything hears, and the dispatcher's answer.
     ask: ask_panel::AskPanel,
+    side_rail: side_rail::SideRail,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
     /// While the window fills its display.
@@ -1840,48 +1878,7 @@ impl Workspace {
                 }
             }),
             cx.on_app_quit(|this, _| {
-                // A draft does not outlive the run: what was kept of it goes.
-                if let Some(draft) = this.model.capture.as_ref().map(|bar| bar.draft.clone()) {
-                    this.drop_capture(&draft, None);
-                }
-                // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
-                this.typing_log.borrow_mut().tick(Instant::now(), None, true);
-                event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
-                // The layout first, while its panes and terminals are all there.
-                this.store_layout(true);
-                this.store_key_use(true);
-                // A transcript's file gets its end now: lines were written as they came.
-                this.listen_quit();
-                this.curtain_quit();
-                remote::quit();
-                // Its agents end with it: none is left on a session, to hold it from the next run.
-                this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
-                this.drawer.native.clear();
-                this.drawer.stopping.clear();
-                // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.kept());
-                // Accessibility modes off before the windows move back: Chrome's animate with it on.
-                this.ax_mode_quit();
-                this.hosted.drain().for_each(|(_, hosted)| {
-                    hosted.give_back();
-                });
-                if this.control.is_some() {
-                    // The socket and the lock file `control::serve` made beside it.
-                    let _ = std::fs::remove_file(control::path());
-                    let _ = std::fs::remove_file(control::path().with_extension("lock"));
-                    // Its agents' pass files: they end with it.
-                    pass::sweep(&pass::folder());
-                }
-                running::remove();
-                caps_return::quit();
-                dock::quit();
-                whisper::quit();
-                if !chat_trace::drain(Duration::from_millis(100)) {
-                    eprintln!("chat trace did not drain on quit");
-                }
-                if !event_log::drain() {
-                    eprintln!("event log did not drain on quit");
-                }
+                this.quit_work();
                 async {}
             }),
         ];
@@ -1950,6 +1947,10 @@ impl Workspace {
                     cadence::Wait::For(ms) => woken_or(cx.background_executor().timer(Duration::from_millis(ms))).await,
                     cadence::Wait::Woken => ottospace_mac::wake::woken().await,
                 }
+                // Its quit done, nothing more is read or written while Chromium shuts down.
+                if this.read_with(cx, |this, _| this.quit_done).unwrap_or(true) {
+                    return;
+                }
                 let ticks = clock.step(loop_ms(), ottospace_mac::wake::take());
                 let load = this.update_in(cx, |this, window, cx| {
                     this.ticks += 1;
@@ -1960,6 +1961,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_unsaved(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2017,6 +2019,7 @@ impl Workspace {
                     }
                     this.comment_tick(window, cx);
                     this.ask_tick(window, cx);
+                    this.side_rail_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2065,6 +2068,17 @@ impl Workspace {
                             let said = this.status_meeting().map(|m| (m.id, m.in_min, m.join));
                             if said != this.status_said {
                                 this.status_said = said;
+                                cx.notify();
+                            }
+                            // The shown conversation's usage limits, while the window is in front (a test
+                            // run's never is). Drawn again as their minute, or what they say, changes.
+                            let front = window.is_window_active() || std::env::var_os("OTTOSPACE_E2E").is_some();
+                            if front && this.model.limits_wanted(now) {
+                                this.dispatch(Action::LimitsAsk { now }, Origin::System, window, cx);
+                            }
+                            let limits = this.model.limits_shown(now / 60_000 * 60_000);
+                            if limits != this.limits_said {
+                                this.limits_said = limits;
                                 cx.notify();
                             }
                             // A timed On's minute gone: the bar, and the open menu's rows, say it.
@@ -2143,6 +2157,7 @@ impl Workspace {
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
+                        this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
@@ -2244,10 +2259,7 @@ impl Workspace {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
         model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
-        // After the tasks: an agent's question whose task is there is not taken for an orphan.
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
-        let (decisions, trusted) = (config::load_decisions(), config::load_trust());
-        model.update(Action::RestoreDecisions { kept: decisions, trusted }.sent_by(Origin::System));
         model.update(Action::RestoreEvidence { kept: config::load_evidence() }.sent_by(Origin::System));
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
@@ -2288,9 +2300,14 @@ impl Workspace {
             viewers: HashMap::new(),
             saves: Vec::new(),
             web: web::Pages::default(),
+            quit_done: false,
+            relaunch: false,
+            reopens: false,
             file_prompts: 0,
             picture_frames: 0,
+            editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
+            diffs_held: Default::default(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2413,11 +2430,11 @@ impl Workspace {
             removals: std::sync::mpsc::channel(),
             locks: std::sync::mpsc::channel(),
             told_day: 0,
-            drawn_decision: std::cell::Cell::new(None),
             told: None,
             naming: Vec::new(),
             naming_busy: false,
             prs: prs::Reader::new(),
+            pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
@@ -2444,9 +2461,10 @@ impl Workspace {
             city_painter: city::Painter::new(),
             city_drag: None,
             middle_held: false,
-            city_ease: Cell::new(None),
+            city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
+            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -2458,6 +2476,7 @@ impl Workspace {
             typing_timed: None,
             typing_program: None,
             city_under: None,
+            limits_said: None,
             status_fit: Cell::default(),
             status_said: None,
             awake_said: None,
@@ -2468,6 +2487,7 @@ impl Workspace {
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             cookie_reader: cookie_import::Reader::new(),
+            local_seen: Default::default(),
             folder_picks: 0,
             filing: Vec::new(),
             ask_filing: Vec::new(),
@@ -2496,12 +2516,14 @@ impl Workspace {
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
+            side_rail: Default::default(),
             notice,
             settings_looked: settings_read,
             settings_read,
             keeping,
             unsaved: None,
             stored: Vec::new(),
+            task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
@@ -2509,6 +2531,7 @@ impl Workspace {
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
+            unsaved_texts: unsaved::Unsaved::new(),
             kept_keys: key_use::Kept::default(),
             caps_drawn: Cell::default(),
             hosting,
@@ -2546,9 +2569,13 @@ impl Workspace {
         };
         // Chromium for web panes starts with the app (`web::Pages::start`); a page's paint draws
         // the workspace again.
-        // With the cookie import on, session cookies outlive a quit (an imported sign-in's often are).
-        this.web.start(this.model.features.on(ottospace_core::features::Feature::CookieImport));
+        // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
+        this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
+            let (this, mut app) = (cx.weak_entity(), cx.to_async());
+            web::before_shutdown(move || {
+                let _ = this.update(&mut app, |this, _| this.quit_work());
+            });
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
                 loop {
@@ -2559,6 +2586,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.local_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -2655,7 +2683,7 @@ impl Workspace {
 
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
-    /// ⌃- / ⌃⇧-: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
+    /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
@@ -2663,7 +2691,67 @@ impl Workspace {
         self.dispatch(Action::SpaceHistory { steps }, self.input, window, cx);
     }
 
+    /// What a quit does for ottospace itself, once: before Chromium's shutdown, which may end the app
+    /// (`web::before_shutdown`), else as GPUI quits.
+    fn quit_work(&mut self) {
+        if std::mem::replace(&mut self.quit_done, true) {
+            return;
+        }
+        // A draft does not outlive the run: what was kept of it goes.
+        if let Some(draft) = self.model.capture.as_ref().map(|bar| bar.draft.clone()) {
+            self.drop_capture(&draft, None);
+        }
+        // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
+        self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
+        // The layout first, while its panes and terminals are all there.
+        self.store_layout(true);
+        self.unsaved_quit();
+        self.store_key_use(true);
+        // A transcript's file gets its end now: lines were written as they came.
+        self.listen_quit();
+        self.curtain_quit();
+        remote::quit();
+        // Its agents end with it: none is left on a session, to hold it from the next run.
+        self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
+        self.drawer.native.clear();
+        self.drawer.stopping.clear();
+        // After them: none can write the armed routines after this.
+        self.routines.quit(&self.model.routines.kept());
+        // Accessibility modes off before the windows move back: Chrome's animate with it on.
+        self.ax_mode_quit();
+        self.hosted.drain().for_each(|(_, hosted)| {
+            hosted.give_back();
+        });
+        if self.control.is_some() {
+            // The socket and the lock file `control::serve` made beside it.
+            let _ = std::fs::remove_file(control::path());
+            let _ = std::fs::remove_file(control::path().with_extension("lock"));
+            // Its agents' pass files: they end with it.
+            pass::sweep(&pass::folder());
+        }
+        running::remove();
+        caps_return::quit();
+        dock::quit();
+        whisper::quit();
+        if !chat_trace::drain(Duration::from_millis(100)) {
+            eprintln!("chat trace did not drain on quit");
+        }
+        if !event_log::drain() {
+            eprintln!("event log did not drain on quit");
+        }
+        self.opens_again();
+    }
+
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        if self.side_rail_box_window(window) {
+            return self.dispatch_in_main(action, origin, cx);
+        }
+        // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
+        // is not one that stopped.
+        if self.quit_done {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
@@ -2707,7 +2795,6 @@ impl Workspace {
             ottospace_core::model::finish::NEW_TASK_USERS,
             ottospace_core::model::worktrees::NEW_TASK_USERS,
             ottospace_core::tasks::CLEAR_USERS,
-            ottospace_core::model::decisions::USERS_ALONE,
         ];
         if let Some(why) =
             self.model.refusal(&action, origin).filter(|why| origin == Origin::Socket && said.contains(why))
@@ -2740,13 +2827,20 @@ impl Workspace {
             self.tick_now();
         }
         let name = trace::name(&action);
-        // An answer on the Decisions card: its seal plays over the pane while the next card takes keys.
-        let answering = matches!(action, Action::DecisionsAsk { .. }).then(|| self.model.decision_card()).flatten();
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
+        let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
+        let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let effects = self.model.update(action.sent_by(origin));
+        // A yes to the quit question lets go of the unsaved text it named, no other.
+        if effects.contains(&Effect::Quit) {
+            self.unsaved_texts.agreed = loses;
+            self.reopens = self.relaunch && agrees;
+        }
+        // The question gone, however it went: a later quit is no Relaunch.
+        self.relaunch &= self.model.confirm.as_ref().is_some_and(|confirm| confirm.quits());
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -2766,11 +2860,6 @@ impl Workspace {
             _ => None,
         });
         self.fly_after(boxed, entered, into);
-        if answering.is_some() && self.model.decision_card().is_some_and(|card| Some(card) != answering) {
-            if let Some(pane) = self.model.decisions.as_ref().map(|run| run.pane) {
-                self.card_seal_start(pane);
-            }
-        }
         self.seq += 1;
         let made: Vec<String> = effects.iter().map(|effect| trace::name(effect)).collect();
         let fields =
@@ -2806,6 +2895,35 @@ impl Workspace {
         self.tell_focus(cx);
         cx.notify();
         effects
+    }
+
+    /// Tasks `from` and `to`'s folders, if one repository holds both.
+    fn draft_dirs(&self, from: TaskId, to: TaskId) -> Option<[String; 2]> {
+        let one = |[a, b]: &[String; 2]| ottospace_sessions::search::same_repository(Path::new(a), Path::new(b));
+        self.model.draft_dirs(from, to).filter(one)
+    }
+
+    /// Drafts `given` for task `from`'s agent (`session_send`): the reply.
+    fn session_send(
+        &mut self,
+        from: TaskId,
+        given: ottospace_core::drafts::Given,
+        dirs: Option<[String; 2]>,
+        title: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let refused = match self.model.features.on(Feature::SessionSend) {
+            false => Some(Feature::SessionSend.off().to_string()),
+            true => self.model.draft_refusal(from, &given, dirs.as_ref()),
+        };
+        if let Some(why) = refused {
+            return control::error(&why);
+        }
+        let draft = Action::SessionSendDraft { from, given: Box::new(given), dirs, title, at: now_ms() };
+        self.dispatch(draft, Origin::Socket, window, cx);
+        let id = self.model.tasks.get(from).and_then(|t| t.drafts.iter().map(|d| d.id).max());
+        serde_json::json!({ "ok": true, "status": "pending", "draft": id }).to_string()
     }
 
     fn carry_out(&mut self, effects: &[Effect], window: &Window, cx: &mut Context<Self>) {
@@ -2852,7 +2970,7 @@ impl Workspace {
                         drop(self.dispatch(failed, Origin::System, window, cx));
                     }
                 }
-                Effect::ImagesDrop { images } => self.drop_images(images),
+                Effect::ImagesDrop { images } => self.drop_images(images, cx),
                 Effect::AgentAnswer { task, ticket, allow, message } => {
                     let answer = NativeInput::Answer { ticket: *ticket, allow: *allow, message: message.clone() };
                     drop(self.native_input(task, answer));
@@ -2867,6 +2985,7 @@ impl Workspace {
                         terminal.write_remote(text.clone().into_bytes());
                     }
                 }
+                Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -2897,7 +3016,7 @@ impl Workspace {
                 // Starts at its first picture (`render_city`); under Reduce Motion it is in place at once.
                 Effect::CityGlide(pane) => {
                     if !dial::calm() {
-                        self.city_glide.borrow_mut().push((*pane, std::time::Instant::now()));
+                        self.city_glide.borrow_mut().push((*pane, None));
                     }
                 }
                 Effect::HostOffer { pane, pid, window: id } => self.host_offer(*pane, *pid, *id, window, cx),
@@ -2925,6 +3044,11 @@ impl Workspace {
                         let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
                             let file = config::settings_file().map_err(std::io::Error::other);
                             file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
+                        } else if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostSignIn { pane, host, login } if pane == id => Some((host, *login)),
+                            _ => None,
+                        }) {
+                            self.sign_in_terminal(host, login, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
@@ -2949,6 +3073,9 @@ impl Workspace {
                             Mark::Close(pane.id),
                             Mark::ViewerMarked(pane.id),
                             Mark::ViewerCaret(pane.id),
+                            Mark::ViewerDrawn(pane.id),
+                            Mark::ViewerTrail(pane.id),
+                            Mark::ViewerGlow(pane.id),
                             Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)
@@ -2994,10 +3121,11 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
+                Effect::MoveMain { to } => self.move_main(*to, window, cx),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
-                Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
+                Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3005,6 +3133,11 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::SaveDesktopGrant { app, level } => {
+                    if let Err(why) = config::save_desktop_grant(app, *level) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3021,17 +3154,24 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
-                // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
+                // The user's Set it on an agent's proposal: read again at once, so the others waiting
+                // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
                     let written = serde_json::from_str(value)
                         .map_err(|err| err.to_string())
                         .and_then(|value| config::save_value(key, &value));
-                    if let Err(why) = written {
-                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    match written {
+                        Ok(()) => self.read_settings_now(true, window, cx),
+                        Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                     }
                 }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
+                Effect::SaveProfileRule { profile, change } => {
+                    if let Err(why) = config::save_profile_rule(profile, *change) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
@@ -3062,6 +3202,8 @@ impl Workspace {
                 Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
                 Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
                 Effect::CookieImportEnd => self.cookie_reader.end(),
+                Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
+                Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
@@ -3075,26 +3217,14 @@ impl Workspace {
                 }
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
+                Effect::WebPaints { pane } => {
+                    self.web.paints(*pane, self.web_seen(*pane));
+                }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
-                Effect::SaveDecision { decision } => {
-                    if let Err(err) = config::save_decision(decision) {
-                        self.error = Some(format!("decisions: {err}"));
-                    }
-                }
-                Effect::RemoveDecision { id } => {
-                    if let Err(err) = config::remove_decision(*id) {
-                        self.error = Some(format!("decisions: {err}"));
-                    }
-                }
                 Effect::SaveFocus { kept } => {
                     if let Err(err) = config::save_focus(kept) {
                         self.error = Some(format!("focus.json: {err}"));
-                    }
-                }
-                Effect::SaveTrust { trusted } => {
-                    if let Err(err) = config::save_trust(trusted) {
-                        self.error = Some(format!("decisions: {err}"));
                     }
                 }
                 Effect::SaveRepos { dirs } => {
@@ -3121,17 +3251,24 @@ impl Workspace {
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
+                Effect::HostsRead { provider, by } => self.workers.hosts.list(provider.clone(), by.clone()),
+                Effect::HostCreate { provider, by } => {
+                    self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
+                }
+                Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
+                Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
                 },
-                Effect::AddWorktree { repo, branch, path, root, fresh, restore } => {
+                Effect::AddWorktree { repo, branch, path, root, fresh, restore, from } => {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
                     let warm = self.model.features.on(Feature::WarmTarget);
-                    worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, warm, done);
+                    let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
+                    worktree::start(repo, branch, path, root, *fresh, *restore, from, warm, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::StopStray { group, started } => self.strays.stop(*group, *started),
@@ -3140,6 +3277,10 @@ impl Workspace {
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
                     agents.push(Action::RoutineVerdict { task: *task, text, report });
                 }
+                Effect::DraftStatus { draft, from, to, status } => event_log::event(
+                    "session_send",
+                    serde_json::json!({ "draft": draft, "from": from, "to": to, "status": status }),
+                ),
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
@@ -3198,7 +3339,7 @@ impl Workspace {
                     worktree::start_lock(repo.clone(), path.clone(), *lock, self.locks.0.clone())
                 }
                 Effect::Notice { text } => (self.error, self.refused) = (Some(text.clone()), Some(text.clone())),
-                Effect::Seal { task } => self.seal_start(*task),
+                Effect::Seal { task, closed } => self.seal_start(*task, *closed),
                 Effect::ListenWrite { .. }
                 | Effect::ListenOpen { .. }
                 | Effect::ListenPauseStreams { .. }
@@ -3261,18 +3402,49 @@ impl Workspace {
                     }
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
-                Effect::History { .. } | Effect::EditSettings { .. } | Effect::EditFile { .. } => {}
+                Effect::HostClone { host, remote } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
+                    }
+                }
+                Effect::HostSignCheck { host, ask } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.signed(host.clone(), *ask, provider.clone());
+                    }
+                }
+                Effect::History { .. }
+                | Effect::HostSignIn { .. }
+                | Effect::EditSettings { .. }
+                | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
-                Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::ViewFile { pane } => {
+                    self.diffs_held.remove(pane);
+                    self.forget_viewer(*pane)
+                }
+                Effect::DiffAgain { pane } => self.diff_again(*pane),
                 // A built-in's file as it runs now: never over one already there.
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
                     let _ = path.parent().map(std::fs::create_dir_all);
-                    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+                    // Private, as `memory_write` makes a memory file: a seed's mode is kept by later saves.
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let new = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
                     let _ = new.and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
+                }
+                Effect::AgentFront { path, sets } => {
+                    if let Err(why) = editing::agent_front(path, sets) {
+                        self.error = Some(format!("{path}: {why}"));
+                        // The core took the pick as written: what the folder says wins back.
+                        let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+                        agents.push(Action::SetSavedAgents { saved: tags::saved_agents(), dir });
+                    }
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
+                Effect::ThreadResolve { of, thread, resolved } => {
+                    self.pr_threads.resolve(of.clone(), thread.clone(), *resolved)
+                }
+                Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
@@ -3304,6 +3476,7 @@ impl Workspace {
                 }
                 // The user answered a program's ask to copy.
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
+                Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
@@ -3378,9 +3551,10 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
-        if let Some(saved) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+        if let Some((saved, memories)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
             let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
             self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
+            self.dispatch(Action::SetAgentMemories { memories }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -3402,16 +3576,18 @@ impl Workspace {
                 }
                 continue;
             }
-            if let Some(at) = self.ask_filing.iter().position(|(number, _)| *number == call) {
-                let (_, ask) = self.ask_filing.remove(at);
+            if let Some(at) = self.ask_filing.iter().position(|(number, ..)| *number == call) {
+                let (_, ask, route) = self.ask_filing.remove(at);
                 let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
                 let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
-                let before = self.model.tasks.list.len();
                 self.dispatch(filed, Origin::System, window, cx);
                 // The new task, for the ask it came from: its preamble names it.
-                let new = self.model.tasks.list.get(before).map(|task| task.id);
-                if let (Some(ask), Some(task)) = (ask, new) {
+                if let (Some(ask), Some(task)) = (ask, self.model.line_filed()) {
                     self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
+                }
+                // On the worker the user sent it to.
+                if let Some(route) = route {
+                    self.dispatch(Action::AskRouted { route }, Origin::System, window, cx);
                 }
                 cx.notify();
                 continue;
@@ -3424,8 +3600,21 @@ impl Workspace {
             // has none: only the user links a tab to a task.
             let mut opened = None;
             let refused = match filing {
-                Filing::Line { open, body, by } => {
+                Filing::Line { open, body, by, suggest } => {
+                    // A machine is only suggested: no client routes a task (plan rule 7). Checked
+                    // with the names just read, as the line is filed.
+                    let suggest = match suggest.map(|name| self.model.suggest_check(&line, &name, &known)) {
+                        Some(Err(why)) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                        checked => checked.and_then(Result::ok),
+                    };
                     self.dispatch(Action::TaskFromLine { line, known, open, body, by }, Origin::Socket, window, cx);
+                    // Where its agent would have it run: a chip the user picks, never a move.
+                    if let (Some(machine), Some(task)) = (suggest, self.model.line_filed()) {
+                        self.dispatch(Action::TaskSuggest { task, machine }, Origin::Socket, window, cx);
+                    }
                     opened = open.then(|| {
                         self.model.tasks.list.get(before).is_some_and(|t| self.model.tab_task() == Some(t.id))
                     });
@@ -3485,25 +3674,37 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>) {
+    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>, route: Option<u64>) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
         self.calls += 1;
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
-        self.ask_filing.push((self.calls, ask));
+        self.ask_filing.push((self.calls, ask, route));
     }
 
     /// The tasks as they are kept on disk.
     fn kept_tasks(&self) -> Vec<Task> {
-        self.model.tasks.list.clone()
+        self.model.tasks.all().cloned().collect()
+    }
+
+    /// `write_tasks`, timed: it runs after every action, on the main thread.
+    fn store_tasks(&mut self) {
+        let start = Instant::now();
+        let mut store = task_times::Store::default();
+        self.write_tasks(&mut store);
+        let now = Instant::now();
+        for (event, fields) in self.task_times.add(now, now - start, &store) {
+            event_log::event(event, fields);
+        }
     }
 
     /// Writes the tasks that changed since the last write, one file each. A task that could not
     /// be written counts as changed still, so the next change to anything tries it again.
-    fn store_tasks(&mut self) {
+    fn write_tasks(&mut self, store: &mut task_times::Store) {
         let kept = self.kept_tasks();
+        store.tasks = kept.len();
         if kept == self.stored || !self.keeping {
             return;
         }
@@ -3515,7 +3716,10 @@ impl Workspace {
                 stored.push(task);
                 continue;
             }
-            match config::save_task(&task) {
+            let start = Instant::now();
+            let saved = config::save_task(&task);
+            store.saved(start.elapsed());
+            match saved {
                 Ok(()) => stored.push(task),
                 Err(err) => {
                     failed = Some(format!("tasks: could not save task {}: {err}", task.id));
@@ -3576,23 +3780,14 @@ impl Workspace {
         }
     }
 
-    /// The user's modifier changes: a double ⌘ says anything (`ask`), else returns, as the return
-    /// key. Saying never brings ottospace forward.
+    /// The user's modifier changes: a double ⌘ says anything (Ask), from any app or ottospace's
+    /// own window. Saying never brings ottospace forward.
     fn modifier_changes(&mut self, changes: Vec<double_cmd::Flags>, window: &Window, cx: &mut Context<Self>) {
         let taps = self.cmd_taps.run(changes);
-        // In ottospace's own window ⌘⌘ only says: returning there does nothing.
-        if !self.on(Feature::Ask) && window.is_window_active() {
-            return;
-        }
         for _ in 0..taps {
             self.double_cmds += 1;
-            if self.on(Feature::Ask) {
-                self.key_used(Binding::SayAnything);
-                self.dictate_say(now_ms(), window, cx);
-            } else {
-                self.key_used(Binding::ReturnKey);
-                self.return_to_ottospace(window, cx);
-            }
+            self.key_used(Binding::SayAnything);
+            self.dictate_say(now_ms(), window, cx);
         }
     }
 
@@ -3616,6 +3811,7 @@ impl Workspace {
             || !self.filing.is_empty()
             || !self.ask_filing.is_empty()
             || self.model.ask_bar().is_some()
+            || self.side_rail_busy()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -3658,7 +3854,7 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told];
+        let instants = [layout, keys, told, self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -3853,12 +4049,15 @@ impl Workspace {
 
     /// Replies with the state. In a test run, not before a frame has drawn every action so far,
     /// so the bounds in the reply are of the new layout, never the one before it.
-    fn answer(&mut self, reply: Sender<String>, window: &Window, cx: &mut Context<Self>) {
+    /// `caller`: a task's agent's is without the text of terminals not its own (`withhold`).
+    fn answer(&mut self, reply: Sender<String>, caller: Caller, window: &Window, cx: &mut Context<Self>) {
         if self.settles && (self.drawn_seq < self.seq || self.toast.moves() || self.notice_changed()) {
-            self.settling.push((Instant::now(), reply));
+            self.settling.push((Instant::now(), reply, caller));
             cx.notify();
         } else {
-            let _ = reply.send(self.snapshot(window, cx));
+            let mut state = self.state(window, cx);
+            self.withhold(&mut state, caller);
+            let _ = reply.send(state.to_string());
         }
     }
 
@@ -3871,10 +4070,11 @@ impl Workspace {
         let drawn = self.drawn_seq >= self.seq && !self.toast.moves() && !self.notice_changed();
         let (due, waiting) = std::mem::take(&mut self.settling)
             .into_iter()
-            .partition(|(since, _)| drawn || now || since.elapsed() >= SETTLE_LIMIT);
+            .partition(|(since, ..)| drawn || now || since.elapsed() >= SETTLE_LIMIT);
         self.settling = waiting;
-        for (since, reply) in due {
+        for (since, reply, caller) in due {
             let mut state = self.state(window, cx);
+            self.withhold(&mut state, caller);
             if !drawn {
                 state["stale"] = serde_json::json!(true);
                 let fields = serde_json::json!({ "what": "settle", "seq": self.seq, "drawn": self.drawn_seq });
@@ -3882,6 +4082,27 @@ impl Workspace {
             }
             state["frame"]["waited_ms"] = serde_json::json!(since.elapsed().as_millis() as u64);
             let _ = reply.send(state.to_string());
+        }
+    }
+
+    /// Takes from a task's agent's `state` what `capture` refuses it: the text of terminals outside its
+    /// workspace, and of other conversations' terminal views. Each says `withheld`.
+    fn withhold(&self, state: &mut serde_json::Value, caller: Caller) {
+        if caller == Caller::Anyone {
+            return;
+        }
+        let blank = |terminal: &mut serde_json::Value| {
+            terminal["lines"] = serde_json::json!([]);
+            terminal["selection"] = serde_json::Value::Null;
+            terminal["styled"] = serde_json::Value::Null;
+            terminal["withheld"] = serde_json::json!(true);
+        };
+        for id in self.terminals.keys().filter(|id| self.model.pane_access(**id, caller).is_err()) {
+            state["terminals"].get_mut(id.to_string()).map(blank);
+        }
+        let own = |subject: &ottospace_core::talk::Subject| matches!(caller, Caller::Task(task) if subject.task() == Some(task));
+        for subject in self.drawer.agents.keys().filter(|subject| !own(subject)) {
+            state["drawer"]["agents"].get_mut(talk::key(subject)).map(blank);
         }
     }
 
@@ -3896,14 +4117,15 @@ impl Workspace {
                 let _ = reply.send(control::error(why));
                 continue;
             }
+            let caller = self.caller(pass.as_ref());
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
             if let Request::Key { keys, by, repeat } = &request {
                 let parsed: Result<Vec<Keystroke>, _> = keys.split_whitespace().map(Keystroke::parse).collect();
                 match parsed {
-                    Ok(keystrokes) if *repeat => self.hold(keystrokes, sender(by), reply, window, cx),
-                    Ok(keystrokes) => self.press(keystrokes, sender(by), reply, window, cx),
+                    Ok(keystrokes) if *repeat => self.hold(keystrokes, sender(by), caller, reply, window, cx),
+                    Ok(keystrokes) => self.press(keystrokes, sender(by), caller, reply, window, cx),
                     Err(err) => drop(reply.send(control::error(&err.to_string()))),
                 }
                 continue;
@@ -3993,7 +4215,7 @@ impl Workspace {
                 _ => None,
             };
             if let Some(events) = events {
-                self.inject(events, origin, reply, window, cx);
+                self.inject(events, origin, caller, reply, window, cx);
                 continue;
             }
             let mut failure: Option<String> = None;
@@ -4028,18 +4250,29 @@ impl Workspace {
                     }
                 }
                 Request::Type { pane, text } => {
-                    match pane.or(self.model.focused).and_then(|id| self.terminals.get(&id)) {
-                        Some(terminal) => terminal.write(text.into_bytes()),
+                    let id = pane.or(self.model.focused);
+                    match id.and_then(|id| Some((id, self.terminals.get(&id)?))) {
+                        Some((id, terminal)) => match self.model.pane_access(id, caller) {
+                            Ok(()) => terminal.write(text.into_bytes()),
+                            Err(why) => failure = Some(why),
+                        },
                         None => failure = Some("no terminal pane to type into".into()),
                     }
                     None
                 }
-                Request::Close { pane } => Some(Action::Close { pane }),
+                Request::Close { pane } => {
+                    let id = pane.or(self.model.focused).filter(|id| self.model.pane(*id).is_some());
+                    failure = id.and_then(|id| self.model.pane_access(id, caller).err());
+                    failure.is_none().then_some(Action::Close { pane })
+                }
                 Request::Focus { pane } => Some(Action::Focus { pane }),
                 Request::FocusDir { dir } => Some(Action::FocusDir { dir }),
                 Request::FocusCycle { delta } => Some(Action::FocusCycle { delta }),
                 Request::Resize { dir } => Some(Action::Resize { dir }),
-                Request::Swap { dir } => Some(Action::SwapDir { dir }),
+                Request::Swap { dir } => {
+                    failure = self.model.key_access(caller).err();
+                    failure.is_none().then_some(Action::SwapDir { dir })
+                }
                 Request::MovePane { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
                     failure = Some(format!("no pane {pane}"));
                     None
@@ -4048,7 +4281,13 @@ impl Workspace {
                     failure = Some(format!("no tab at place {tab} on the tab bar"));
                     None
                 }
-                Request::MovePane { pane, tab } => Some(Action::MovePane { pane, tab }),
+                // Its own pane into its own tab: another's brought in would be its to read and type into.
+                Request::MovePane { pane, tab } => {
+                    let from =
+                        pane.map_or_else(|| self.model.key_access(caller), |id| self.model.pane_access(id, caller));
+                    failure = from.and_then(|()| self.model.tab_access(Some(tab), caller)).err();
+                    failure.is_none().then_some(Action::MovePane { pane, tab })
+                }
                 Request::Equalize => Some(Action::Equalize),
                 Request::DropPane { source, target, .. } if source == target => {
                     failure = Some("a pane cannot be dropped on itself".into());
@@ -4060,7 +4299,11 @@ impl Workspace {
                     failure = Some(format!("no pane {source} or no pane {target}"));
                     None
                 }
-                Request::DropPane { source, target, zone } => Some(Action::DropPane { source, target, zone }),
+                Request::DropPane { source, target, zone } => {
+                    let access = |pane| self.model.pane_access(pane, caller);
+                    failure = access(source).and_then(|()| access(target)).err();
+                    failure.is_none().then_some(Action::DropPane { source, target, zone })
+                }
                 Request::Fit { pane } => {
                     failure = self.model.fit_refusal(pane);
                     failure.is_none().then_some(Action::Fit { pane })
@@ -4108,7 +4351,10 @@ impl Workspace {
                 Request::SelectSpace { index } => Some(Action::SpaceSelect { index }),
                 Request::HideSpace { index } => Some(Action::SpaceHide { index }),
                 Request::OpenSpace { space } => Some(Action::SpaceOpen { space }),
-                Request::CloseTab { index } => Some(Action::CloseTab { index }),
+                Request::CloseTab { index } => {
+                    failure = self.model.tab_access(index, caller).err();
+                    failure.is_none().then_some(Action::CloseTab { index })
+                }
                 Request::PickerQuery { query } => Some(Action::PickerQuery { query }),
                 Request::PickerMove { delta } => Some(Action::PickerMove { delta }),
                 Request::PickerChoose { .. } if self.model.picker.is_none() => {
@@ -4205,7 +4451,7 @@ impl Workspace {
                     failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
                     None
                 }
-                Request::TaskNew { line, open, body } => {
+                Request::TaskNew { line, open, body, machine } => {
                     // An agent's pass marks the task its agent's words; a dead one files nothing.
                     let by = match self.caller(pass.as_ref()) {
                         Caller::Anyone => None,
@@ -4216,7 +4462,7 @@ impl Workspace {
                         }
                     };
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-                    self.file_when_read(Filing::Line { open, body, by }, line, reply);
+                    self.file_when_read(Filing::Line { open, body, by, suggest: machine }, line, reply);
                     continue;
                 }
                 Request::TaskEvidence { id, path, kind, summary, subject, role, text } => {
@@ -4242,7 +4488,11 @@ impl Workspace {
                     None
                 }
                 Request::TaskAdd { title, priority, state, tab, agent, paths, skills } => {
-                    let assign = Assign { agent, paths, skills, resolved: Vec::new() };
+                    // `claude@high`: the agent and its effort.
+                    let split = agent.as_deref().map(ottospace_core::agents::split);
+                    let (agent, effort) =
+                        split.map(|(name, level)| (name.to_string(), level.map(String::from))).unzip();
+                    let assign = Assign { agent, effort: effort.flatten(), paths, skills, resolved: Vec::new() };
                     if assign.agent.is_none() && assign.skills.is_empty() {
                         // No name to check: nothing to read.
                         self.dispatch(
@@ -4291,6 +4541,14 @@ impl Workspace {
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
+                    continue;
+                }
+                Request::Machines => {
+                    let message = match self.model.machines_listed(now_ms(), &self.status_usage) {
+                        Ok(machines) => serde_json::json!({ "ok": true, "machines": machines }).to_string(),
+                        Err(why) => control::error(why),
+                    };
+                    let _ = reply.send(message);
                     continue;
                 }
                 Request::TaskPop => {
@@ -4352,17 +4610,10 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // HTML in a web pane on its `file:///` address, while Chromium runs, a
                         // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
                         // takes (`/a\b.html`: none); else its source.
-                        Ok(owner)
-                            if line.is_none()
-                                && ottospace_core::viewer::lang_of(&path)
-                                    == Some(ottospace_core::viewer::Lang::Html)
-                                && self.web.running()
-                                && ottospace_core::model::web::address(&path).is_some()
-                                && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
-                        {
+                        Ok(owner) if line.is_none() && self.draws_as_page(&path) => {
                             Some(Action::OpenPage { path, beside, owner, tab })
                         }
                         Ok(owner) => {
@@ -4422,6 +4673,17 @@ impl Workspace {
                 // A test run only: another app came to the front, as the shell would see it.
                 Request::AppActivated => {
                     self.curtain_front_lost(window, cx);
+                    None
+                }
+                // A test run only: the pointer near the side rail, or its drop.
+                Request::SideRail { at, now, drop } => {
+                    use ottospace_core::model::side_rail::Act;
+                    if let Some([x, y]) = at {
+                        self.dispatch(Action::SideRail(Act::Pointer { x, y, now }), Origin::System, window, cx);
+                    }
+                    if let Some(at) = drop {
+                        self.side_rail_dropped(at, window, cx);
+                    }
                     None
                 }
                 // A test run only: back from a hide, nothing activated.
@@ -4553,6 +4815,40 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::AgentMemory { note, key, scope } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("agent_memory requires a live task pass"));
+                        continue;
+                    };
+                    // Checked, then applied to the file as it reads now: the reply says if it landed.
+                    let save = ottospace_core::memory::Scope::read(scope.as_deref())
+                        .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
+                        .map_err(String::from)
+                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
+                    let (text, save) = match save {
+                        Ok(saved) => saved,
+                        Err(why) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                    };
+                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
+                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
+                    let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
+                    continue;
+                }
+                Request::CommentReply { comment, text } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("comment_reply requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.comment_unanswerable(task, comment, &text);
+                    if why.is_none() {
+                        self.dispatch(Action::CommentReply { task, comment, text }, Origin::Socket, window, cx);
+                    }
+                    let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
+                    continue;
+                }
                 Request::Handoff { id } => {
                     let message = match self.model.handoff_task(id, self.caller(pass.as_ref())) {
                         Err(why) => control::error(why),
@@ -4602,6 +4898,79 @@ impl Workspace {
                         let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
                         SEARCHING.store(false, Relaxed);
                     });
+                    continue;
+                }
+                Request::SessionSend { to, text, why } => {
+                    let Caller::Task(from) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_send requires a live task pass"));
+                        continue;
+                    };
+                    use ottospace_core::talk::Subject;
+                    let to = match to {
+                        control::SendTo::Task(to) => Subject::Task(to.task),
+                        control::SendTo::Session(to) => Subject::Session { runner: to.runner, id: to.session },
+                    };
+                    let given = ottospace_core::drafts::Given { to: self.model.draft_target(from, to), text, why };
+                    let Subject::Session { runner, id } = given.to.clone() else {
+                        let dirs = given.to.task().and_then(|to| self.draft_dirs(from, to));
+                        let _ = reply.send(self.session_send(from, given, dirs, None, window, cx));
+                        continue;
+                    };
+                    let dir = self.model.tasks.get(from).and_then(|t| t.dir()).cloned();
+                    let (true, Some(dir), Some(config)) =
+                        (self.model.features.on(Feature::SessionSend), dir, config::session_dirs())
+                    else {
+                        let _ = reply.send(self.session_send(from, given, None, None, window, cx));
+                        continue;
+                    };
+                    // One at a time, off the UI thread: it lists every session of the repository.
+                    static LOOKING: AtomicBool = AtomicBool::new(false);
+                    if LOOKING.swap(true, Relaxed) {
+                        let _ = reply.send(control::error("session_send: another is being looked up; ask again"));
+                        continue;
+                    }
+                    let look = cx.background_executor().spawn(async move {
+                        let found = session_place(&dir, &config, &runner, &id);
+                        LOOKING.store(false, Relaxed);
+                        found.map(|(cwd, title)| ([dir, cwd], title))
+                    });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let (dirs, title) = look.await.unzip();
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            // Its pass may have ended meanwhile, or a task taken the session.
+                            let message = match this.caller(pass.as_ref()) {
+                                Caller::Task(now) if now == from => {
+                                    let given = ottospace_core::drafts::Given {
+                                        to: this.model.draft_target(from, given.to),
+                                        ..given
+                                    };
+                                    let dirs = match given.to.task() {
+                                        Some(to) => this.draft_dirs(from, to),
+                                        None => dirs,
+                                    };
+                                    this.session_send(from, given, dirs, title.flatten(), window, cx)
+                                }
+                                _ => control::error("session_send requires a live task pass"),
+                            };
+                            let _ = reply.send(message);
+                        });
+                    })
+                    .detach();
+                    continue;
+                }
+                Request::SessionDrafts => {
+                    let message = match self.caller(pass.as_ref()) {
+                        _ if !self.model.features.on(Feature::SessionSend) => {
+                            control::error(Feature::SessionSend.off())
+                        }
+                        Caller::Task(from) => {
+                            let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
+                            let drafts = ottospace_core::drafts::listed(drafts);
+                            serde_json::json!({ "ok": true, "drafts": drafts }).to_string()
+                        }
+                        _ => control::error("session_drafts requires a live task pass"),
+                    };
+                    let _ = reply.send(message);
                     continue;
                 }
                 Request::TaskBrief { id, tab } => {
@@ -4704,8 +5073,19 @@ impl Workspace {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
                     continue;
                 }
-                Request::WebType { pane, node, text } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Type(node, text), pass, reply, window, cx);
+                Request::WebType { pane, node, text, replace } => {
+                    self.serve_web_act(
+                        pane,
+                        agent_mode::WebAct::Type { node, text, replace, shown: false },
+                        pass,
+                        reply,
+                        window,
+                        cx,
+                    );
+                    continue;
+                }
+                Request::WebSteps { pane, steps, timeout_ms } => {
+                    self.serve_web_steps(pane, steps, timeout_ms, pass, reply, window, cx);
                     continue;
                 }
                 Request::WebKey { pane, key } => {
@@ -4754,7 +5134,7 @@ impl Workspace {
                     None
                 }
                 Request::Sneak => {
-                    self.serve_sneak(reply, window, cx);
+                    self.serve_sneak(reply, caller, window, cx);
                     continue;
                 }
                 Request::SneakAppTree { window: frame, crop, content, tree } => {
@@ -4783,16 +5163,31 @@ impl Workspace {
                     continue;
                 }
                 Request::SettingsPropose { key, value, why } => {
+                    // Answered in the conversation that proposed it: no other has a place to ask.
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error(
+                            "settings_propose requires a live task pass: the user answers it in that task's conversation",
+                        ));
+                        continue;
+                    };
                     let (now, value) = (now_ms(), value.to_string());
                     // The file's value of `key` now: the same proposed makes no card.
                     let current =
                         ottospace_core::settings::value_of(&config::settings_text().unwrap_or_default(), &key);
-                    let refused = self.model.setting_asks.refusal(&key, &value, now);
+                    let refused = self.model.setting_refusal(task, &key, &value, now);
                     let asked = (key.clone(), value.clone());
                     // Sent all the same: a refused proposal counts against the hour.
-                    self.dispatch(Action::SettingPropose { key, value, why, current, now }, Origin::Socket, window, cx);
-                    // Pending only if the card waiting is this one: another key's says nothing of it.
-                    let pending = (self.model.setting_asks.pending.as_ref())
+                    self.dispatch(
+                        Action::SettingPropose { task, key, value, why, current, now },
+                        Origin::Socket,
+                        window,
+                        cx,
+                    );
+                    // Pending only if the one waiting is this one.
+                    let pending = self
+                        .model
+                        .setting_asks
+                        .of(task)
                         .filter(|p| refused.is_none() && (&p.key, &p.value) == (&asked.0, &asked.1));
                     let message = match (&refused, pending) {
                         (Some(why), _) => control::error(why),
@@ -4824,123 +5219,8 @@ impl Workspace {
                     let _ = reply.send(self.serve_note(task));
                     continue;
                 }
-                Request::DecisionFile {
-                    source,
-                    key,
-                    summary,
-                    question,
-                    options,
-                    recommend,
-                    why,
-                    evidence,
-                    suggest,
-                    claims,
-                    expires,
-                    task,
-                } => {
-                    use ottospace_core::filed::Filing;
-                    let filing = Filing {
-                        source,
-                        key,
-                        summary,
-                        question,
-                        options,
-                        recommend,
-                        why,
-                        evidence,
-                        suggest,
-                        claims,
-                        expires,
-                        task,
-                    };
-                    let now = now_ms();
-                    // The model's time first: what expired by now is closed before the caps are counted.
-                    self.dispatch(Action::Tick { now }, Origin::Socket, window, cx);
-                    let said = self.error.clone();
-                    let _ = reply.send(match self.model.filing_refusal(&filing, now) {
-                        // Sent all the same: a refused filing counts against the source's hour.
-                        Some(why) => {
-                            self.dispatch(Action::DecisionFile { filing: Box::new(filing), now }, Origin::Socket, window, cx);
-                            control::error(&why)
-                        }
-                        None => {
-                            let (source, key) = (filing.source, filing.key.clone());
-                            self.dispatch(Action::DecisionFile { filing: Box::new(filing), now }, Origin::Socket, window, cx);
-                            let unwritten = self.error.clone().filter(|error| Some(error) != said.as_ref());
-                            match self.model.filed.find(source, &key) {
-                                Some(_) if unwritten.is_some() => control::error(&format!(
-                                    "filed, but not kept on disk: {}",
-                                    unwritten.unwrap_or_default()
-                                )),
-                                Some(d) => serde_json::json!({
-                                    "ok": true, "id": d.id, "revision": d.revision, "status": d.status, "triage": d.triage
-                                })
-                                .to_string(),
-                                None => control::error("not filed"),
-                            }
-                        }
-                    });
-                    continue;
-                }
-                Request::DecisionWithdraw { source, key } => {
-                    let open = self.model.filed.find(source, &key).is_some_and(|d| d.open());
-                    if !open {
-                        failure = Some(format!("no open decision of {} {key:?}", source.name()));
-                        None
-                    } else {
-                        Some(Action::DecisionWithdraw { source, key, now: now_ms() })
-                    }
-                }
                 Request::WeekFocus => {
                     let _ = reply.send(self.serve_focus());
-                    continue;
-                }
-                Request::FocusSet { week, areas, provenance } => {
-                    let now = now_ms();
-                    let week = week.unwrap_or_else(|| self.model.focus.week.clone());
-                    self.dispatch(Action::Tick { now }, Origin::Socket, window, cx);
-                    let _ = reply.send(match self.model.focus_refusal(&week, &areas, now) {
-                        // Sent all the same: a refused proposal counts against the hour.
-                        Some(why) => {
-                            self.dispatch(
-                                Action::FocusPropose { week, areas, provenance, now },
-                                Origin::Socket,
-                                window,
-                                cx,
-                            );
-                            control::error(&why)
-                        }
-                        None => {
-                            let kept: Vec<_> = areas.iter().map(ottospace_core::focus::Area::kept).collect();
-                            self.dispatch(
-                                Action::FocusPropose { week, areas, provenance, now },
-                                Origin::Socket,
-                                window,
-                                cx,
-                            );
-                            let pending = self.model.focus.pending.as_ref().filter(|p| p.areas == kept);
-                            let status = match (pending, self.model.focus.areas() == kept.as_slice()) {
-                                (Some(_), _) => "pending",
-                                (None, true) => "same",
-                                (None, false) => "declined",
-                            };
-                            let revision = pending.map(|p| p.revision);
-                            serde_json::json!({ "ok": true, "status": status, "revision": revision }).to_string()
-                        }
-                    });
-                    continue;
-                }
-                Request::Decision { id } => {
-                    self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
-                    let _ = reply.send(match self.model.filed.get(id) {
-                        Some(d) => {
-                            let mut decision = serde_json::json!(d);
-                            decision["untrusted"] = true.into();
-                            decision["warning"] = ottospace_core::filed::WARNING.into();
-                            serde_json::json!({ "ok": true, "decision": decision }).to_string()
-                        }
-                        None => control::error(&format!("no decision {id}")),
-                    });
                     continue;
                 }
                 Request::CalendarCall { in_call } => Some(Action::CallSeen { in_call, at: now_ms() }),
@@ -5204,7 +5484,7 @@ impl Workspace {
             }
             match failure {
                 Some(message) => drop(reply.send(control::error(&message))),
-                None => self.answer(reply, window, cx),
+                None => self.answer(reply, caller, window, cx),
             }
         }
     }
@@ -5223,6 +5503,7 @@ impl Workspace {
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            row["state"] = serde_json::json!(task.shown());
             // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {
@@ -5246,17 +5527,16 @@ impl Workspace {
     fn repos_bar(&self) -> Vec<serde_json::Value> {
         let marks = self.marks.borrow();
         let drawn = |mark: Mark| marks.get(&mark).copied().map(rect);
-        let (mut index, now) = (0, now_ms());
+        let (mut index, looks) = (0, self.model.repo_looks(now_ms()));
         let group = |(n, repo): (usize, &Repo)| {
             let row = |checkout: Checkout| {
-                let dot = self.model.checkout_dot(&checkout.path, now);
+                let Look { dot, done, .. } = looks.rows[index];
                 // Its pull request by numbers and kinds: no title, name or link.
                 let pr = self.model.checkout_pr(&checkout.path).map(ottospace_core::prs::Pr::summary);
                 let mut row = serde_json::json!(checkout);
                 row["pr"] = serde_json::json!(pr);
                 row["merged"] = serde_json::json!(self.model.checkout_merged(&checkout.path).map(|pr| pr.number));
                 // Ready to delete (`worktree_done`): × in its dot's place.
-                let done = self.model.worktree_done(&checkout.path);
                 row["done"] = done.into();
                 let drawn = drawn(Mark::Checkout(index));
                 // A folded row draws no dot, nor one with ×: no pulse plays on it.
@@ -5270,7 +5550,7 @@ impl Workspace {
             let at = marks.get(&Mark::Repo(n)).copied();
             let (header, folded) = (at.map(rect), self.model.repo_folded(repo));
             // Its name's dot while folded: null while unfolded or every checkout is idle.
-            let dot = self.model.repo_dot(repo).map(|dot| dot.activity);
+            let dot = looks.names[n].map(|dot| dot.activity);
             // Test runs only: its name's box and shaped width (`cut_text`).
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
@@ -5354,6 +5634,7 @@ impl Workspace {
                 claude: named.claude,
                 codex: named.codex,
                 default: live.default_agent.clone(),
+                effort: live.default_effort.clone(),
                 shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
             };
             self.dispatch(agents, Origin::System, window, cx);
@@ -5472,6 +5753,12 @@ impl Workspace {
         .detach();
     }
 
+    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or a task's agent's while the
+    /// user is in a pane not its own.
+    fn client_key_refusal(&self, key: &Keystroke, caller: Caller) -> Option<String> {
+        self.key_refusal(key).map(str::to_string).or_else(|| self.model.key_access(caller).err())
+    }
+
     /// Why a client's key is not pressed: under the user's labels it types a label or leaves,
     /// and nothing else (its ⌘ shortcut would end the mode, and the user's next letter reach a
     /// terminal); under the quit question it answers (↵, Q, Esc), and nothing else.
@@ -5487,7 +5774,11 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = match () {
+                _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
+                _ if confirm.review.is_some() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ => CONFIRM_UP,
+            };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -5500,7 +5791,7 @@ impl Workspace {
                 return Some(why);
             }
         }
-        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        // A file the user edits: what changes or saves it is theirs alone, typing too.
         if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
             let m = key.modifiers;
             let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
@@ -5527,6 +5818,7 @@ impl Workspace {
         &self,
         keystrokes: Vec<Keystroke>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5541,7 +5833,7 @@ impl Workspace {
             for keystroke in keystrokes {
                 let was = labelled(cx);
                 if client {
-                    refused = this.read_with(cx, |this, _| this.key_refusal(&keystroke)).unwrap_or(None);
+                    refused = this.read_with(cx, |this, _| this.client_key_refusal(&keystroke, caller)).unwrap_or(None);
                 }
                 if refused.is_some() {
                     break;
@@ -5567,8 +5859,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.swap_origin(before.unwrap_or(Origin::User));
                 match refused {
-                    Some(why) => drop(reply.send(control::error(why))),
-                    None => this.answer(reply, window, cx),
+                    Some(why) => drop(reply.send(control::error(&why))),
+                    None => this.answer(reply, caller, window, cx),
                 }
             });
         });
@@ -5583,6 +5875,7 @@ impl Workspace {
         &self,
         keystrokes: Vec<Keystroke>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5596,7 +5889,7 @@ impl Workspace {
             for key in keystrokes {
                 let was = this.read_with(cx, |this, _| this.model.sneak.is_some()).unwrap_or(false);
                 if origin == Origin::Socket {
-                    refused = this.read_with(cx, |this, _| this.key_refusal(&key).map(String::from)).unwrap_or(None);
+                    refused = this.read_with(cx, |this, _| this.client_key_refusal(&key, caller)).unwrap_or(None);
                 }
                 // A frame first, as between a press and its repeat: the keys go to what it drew.
                 if refused.is_some() || cx.update(|window, cx| window.draw(cx).clear()).is_err() {
@@ -5624,7 +5917,7 @@ impl Workspace {
             let _ = this.update(cx, |this, _| drop(this.swap_origin(before.unwrap_or(Origin::User))));
             match refused {
                 Some(why) => drop(reply.send(control::error(&why))),
-                None => drop(this.update_in(cx, |this, window, cx| this.answer(reply, window, cx))),
+                None => drop(this.update_in(cx, |this, window, cx| this.answer(reply, caller, window, cx))),
             }
         })
         .detach();
@@ -5660,7 +5953,7 @@ impl Workspace {
                 }
                 let (kind, clicks, off) = (MouseKind::Up, 1, false);
                 let up = Mouse { kind, x: -1.0, y: -1.0, clicks, cmd: off, ctrl: off, alt: off, shift: off };
-                this.inject(vec![up], Origin::Socket, std::sync::mpsc::channel().0, window, cx);
+                this.inject(vec![up], Origin::Socket, Caller::Anyone, std::sync::mpsc::channel().0, window, cx);
             });
         })
     }
@@ -5674,6 +5967,7 @@ impl Workspace {
         &self,
         events: Vec<Mouse>,
         origin: Origin,
+        caller: Caller,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -5709,7 +6003,7 @@ impl Workspace {
                 this.swap_origin(before.unwrap_or(Origin::User));
             });
             match made {
-                true => drop(this.update_in(cx, |this, window, cx| this.answer(reply, window, cx))),
+                true => drop(this.update_in(cx, |this, window, cx| this.answer(reply, caller, window, cx))),
                 false => drop(reply.send(control::error("the pointer event could not be made"))),
             }
         })
@@ -5898,6 +6192,8 @@ impl Workspace {
             "terminals": terminals,
             // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
             "page_stops": self.page_stops(),
+            // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
+            "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -5916,6 +6212,7 @@ impl Workspace {
             // Test runs only: the clone dialog (its rows, the destination line, what it says) and the clone on its way.
             "clone": std::env::var_os("OTTOSPACE_E2E").map(|_| self.clone_json()),
             "cookie_import": std::env::var_os("OTTOSPACE_E2E").map(|_| self.cookie_import_json()),
+            "profile_rules": std::env::var_os("OTTOSPACE_E2E").map(|_| self.profile_rules_json()),
             // The text field that has the keyboard (the new-task box's line or the picker's
             // filter), or null: its text, cursor and selection.
             "field": self.field_snapshot(),
@@ -5956,7 +6253,7 @@ impl Workspace {
             // space on show (`elsewhere`); null while it is closed.
             "compose_target": self.model.compose.as_ref().and_then(|_| self.model.compose_space()).map(|of| serde_json::json!({
                 "space": of,
-                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree).
+                // Null where ↵ makes a new workspace (Home, a session's space, a new worktree or workspace).
                 "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.
@@ -6014,10 +6311,6 @@ impl Workspace {
             // The Changes section (`changes`): `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
             "changes_bar": self.changes_bar(),
-            // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
-            // triage, status, revision, times and counts of options and evidence. Never its words:
-            // `decision` gives those, labelled untrusted.
-            "filed": self.model.filed.shown(self.model.now()),
             // The week's focus: the week, and of the areas set only how many and who set them.
             // Their names: the `week_focus` request.
             "week_focus": self.focus_state(),
@@ -6062,6 +6355,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
                 // "New window" asks by recipe: `open` with arguments, `tell` an Apple Event, its
@@ -6077,30 +6371,32 @@ impl Workspace {
                 "city_fade_frames": self.city_fade_frames(),
                 // Frames a city's first picture rising painted: none at rest or under Reduce Motion.
                 "city_rise_frames": self.city_rise_frames(),
+                // Rises started: one per folder a place shows, none under Reduce Motion.
+                "city_rises": self.city_rises(),
                 // Frames an agent's icon in the code city asked for as it glided: none at rest or under Reduce Motion.
                 "city_agent_frames": self.city_agent_frames(),
-                // Frames a busy agent's pulse in the code city asked for: none once its calls end, none under Reduce Motion.
-                "city_pulse_frames": self.city_pulse_frames(),
-                // Frames a needs-you radar's ping in the code city asked for: none while it rests, none under Reduce Motion.
-                "city_radar_frames": self.city_radar_frames(),
-                "city_station_frames": self.city_station_frames(),
+                // The marks Core Animation moves over the code cities now, with no frame of ours: none under Reduce Motion.
+                "city_motions": self.city_motions(),
                 // Frames a read's flash, a search's sweep or its result's light in the code city asked for: none once they end, none under Reduce Motion.
                 "city_glimmer_frames": self.city_glimmer_frames(),
                 // Frames a city's camera asked for easing back after a reset: none at rest, none under Reduce Motion.
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
+                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
+                // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
+                "editor_frames": self.editor_frames.get(),
                 // Frames the toast asked for as it came or went: none under Reduce Motion.
                 "toast_frames": self.toast.frames,
                 // Frames drawn while the calendar band's loading bar slides: none once a read lands.
                 "band_frames": self.timeline.band_frames.get(),
                 // Frames that drew the Calendar section's day: none at rest, its now line moves on the minute.
                 "calendar_frames": self.timeline.day_frames.get(),
-                // The frames the seal of a Done asked for, and those with its sparks: none under Reduce Motion.
+                // The frames the seal of a Done asked for, and those with its confetti: none under Reduce Motion.
                 "seal_frames": self.seals.frames,
                 // Frames the centred new-task box's grow or fade asked for: none at rest or under Reduce Motion.
                 "fly_frames": self.fly.frames,
@@ -6109,7 +6405,7 @@ impl Workspace {
                 "overlay_frames": self.slides.frames,
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
-                "seal_spark_frames": self.seals.spark_frames,
+                "seal_confetti_frames": self.seals.confetti_frames,
                 // Frames the ghost cursors asked for as they glided: none at rest, none under Reduce Motion.
                 "ghost_frames": self.ghosts.frames.get(),
                 // Commits that pulsed a checkout's dot, and the frames the pulses asked for: none
@@ -6122,13 +6418,15 @@ impl Workspace {
                 // How often GPUI's own handlers were kicked to draw again (`stall`): after a change
                 // of the displays, or frames that stopped.
                 "redraws": self.redraws,
-                // ⌘⌘ double taps that returned (`modifier_flags`).
+                // ⌘⌘ double taps heard (`modifier_flags`).
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
+                // Test runs only: the times a drop would have moved ottospace's window.
+                "main_moves": self.side_rail.main_moves,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -6165,7 +6463,9 @@ impl Workspace {
                     "compose-start",
                     "picker:#",
                     "picker:>",
+                    "picker:%",
                     "picker:@",
+                    "picker:!",
                     "picker:~",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
@@ -6209,6 +6509,8 @@ impl Workspace {
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
+            // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
+            "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -6296,7 +6598,7 @@ impl Workspace {
             "calendar": self.calendar_snapshot(),
             // The status bar's segments: the place (`text`, `rect`), whether a meeting shows (its
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
-            // steps they were shortened (`shrink`, 0 to 3).
+            // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
@@ -7128,6 +7430,10 @@ impl Workspace {
             self.clone_key(event, window, cx);
             return;
         }
+        if self.model.profile_rules.is_some() {
+            self.profile_rules_key(event, window, cx);
+            return;
+        }
         if self.model.cookie_import.is_some() {
             self.cookie_import_key(event, window, cx);
             return;
@@ -7158,11 +7464,6 @@ impl Workspace {
         }
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
-        }
-        // The Decisions card has the keyboard: its numbers answer, S skips, L puts off, Esc closes.
-        if self.model.keyboard_decision() && self.decision_key(event, window, cx) {
-            cx.stop_propagation();
-            return;
         }
         if self.model.keyboard_explorer().is_some() && self.explorer_key(event, window, cx) {
             cx.stop_propagation();
@@ -7388,7 +7689,7 @@ impl Workspace {
     }
 
     /// Web pane `id`'s profile menu (AppKit's): the default, each profile made, New Profile…
-    /// (a name asked). Shown after this update: AppKit's loops take the events meanwhile.
+    /// (a name asked), Agent Permissions…. Shown after this update: AppKit's loops take the events meanwhile.
     fn web_profile_menu(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         use ottospace_mac::context_menu::{Entry, ask_name, pop_up};
         // A test run shows none: AppKit's menu would take the keyboard and wait for a hand.
@@ -7403,12 +7704,13 @@ impl Workspace {
         let names = self.web.profiles().into_iter().chain(current.clone()).collect::<std::collections::BTreeSet<_>>();
         let names: Vec<String> = names.into_iter().collect();
         const NEW: i32 = 100_000;
+        const RULES: i32 = NEW + 1;
         let item =
             |id: i32, title: &str, checked: bool| Entry::Item { id, title: title.into(), enabled: true, checked };
         let mut entries = vec![item(0, "default", current.is_none())];
         entries
             .extend(names.iter().enumerate().map(|(i, name)| item(i as i32 + 1, name, current.as_ref() == Some(name))));
-        entries.extend([Entry::Separator, item(NEW, "New Profile…", false)]);
+        entries.extend([Entry::Separator, item(NEW, "New Profile…", false), item(RULES, "Agent Permissions…", false)]);
         let by = self.input;
         cx.spawn_in(window, async move |this, cx| {
             // The window's view as it is now (it may have closed since the click).
@@ -7418,6 +7720,13 @@ impl Workspace {
             let profile = match chosen {
                 None => return,
                 Some(0) => None,
+                // What agents may do in the profile it is in now.
+                Some(RULES) => {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.dispatch(Action::ProfileRulesOpen { pane: id }, by, window, cx);
+                    });
+                    return;
+                }
                 Some(NEW) => {
                     // Asked again, saying why, until a name it keeps or Cancel.
                     let mut info = "Its own logins and cookies, by name: letters, digits, - and _.";
@@ -7773,7 +8082,6 @@ impl Workspace {
     /// ⌘J: the next task that needs you.
     fn next_task(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::Tick { now: now_ms() }, self.input, window, cx);
-        // Decisions first under its flag (`Model::next_needs_you`).
         self.dispatch(self.model.next_needs_you(), self.input, window, cx);
     }
 
@@ -8448,7 +8756,7 @@ impl Workspace {
 
     /// The bar's header, the same for every section: its name, + where the section can add
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
-    fn bar_header(&self, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
         // What + adds, and its sneak id. Apps and Marks have nothing to add from here.
         let add = match section {
@@ -8472,7 +8780,7 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
             .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
-            .children((section == Section::Repos).then(|| self.repos_clean_button(cx)).flatten())
+            .children((section == Section::Repos).then(|| self.repos_clean_button(looks, cx)).flatten())
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
@@ -8486,8 +8794,8 @@ impl Workspace {
 
     /// Repos' header, while any worktree is ready to delete (`done_worktrees`): `3 done`, which
     /// asks to delete them all (Delete Done Worktrees…). None: nothing drawn.
-    fn repos_clean_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let n = self.model.done_worktrees().len();
+    fn repos_clean_button(&self, looks: &Looks, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let n = looks.rows.iter().filter(|look| look.done).count();
         let tip = format!(
             "Delete the {n} done worktree{}…: merged at their commit, or their task done",
             if n == 1 { "" } else { "s" }
@@ -8675,6 +8983,15 @@ impl Workspace {
         }
     }
 
+    /// The review threads of each pull request whose diff is open (`pr_threads`), to the core.
+    fn tick_pr_threads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.pr_threads.ask(self.model.prs_viewed());
+        for action in self.pr_threads.take() {
+            self.dispatch(action, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
         if self.model.sidebar() != Some(Section::Repos) {
@@ -8768,9 +9085,11 @@ impl Workspace {
     /// Secondary bar: the open section's list. Closable.
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
-        let header = self.bar_header(section, cx);
+        // What each Repos row says, found once for the frame.
+        let looks = if section == Section::Repos { self.model.repo_looks(now_ms()) } else { Looks::default() };
+        let header = self.bar_header(section, &looks, cx);
         let body = ui::reveal_scope(&self.list_focus, || match section {
-            Section::Repos => self.render_repos(cx).into_any_element(),
+            Section::Repos => self.render_repos(&looks, cx).into_any_element(),
             Section::Tasks => self.render_tasks(cx).into_any_element(),
             Section::Marks => self.render_marks(cx).into_any_element(),
             Section::Calendar => self.render_calendar(cx).into_any_element(),
@@ -8878,16 +9197,23 @@ impl Workspace {
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
                 let same =
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
-                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
+                let space = self.viewers.get(&pane.id).and_then(viewer::FileView::space_said);
+                let said = match (same, space) {
+                    // With no other change: what is hidden is all there is.
+                    (true, Some(space)) => format!("{space}, no others"),
+                    (true, None) => "no change".into(),
+                    (false, Some(space)) => format!("diff · {space}"),
+                    (false, None) => "diff".into(),
+                };
+                format!("{} · {said}", viewer::name_and_dir(path).0)
             }
-            // Unsaved changes (`editor`): a dot after its name.
+            // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
                 format!("{} ●", viewer::name_and_dir(path).0)
             }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
-            Kind::Decision => ottospace_core::model::decisions::NAME.into(),
             // The host alone (`example.com`): titles are in the state, and a URL may carry a token.
             // A local file: its name, as a viewer's (`index.html`).
             Kind::Web { url, .. } => ottospace_core::model::web::file_name(url).unwrap_or_else(|| {
@@ -9458,19 +9784,19 @@ impl Workspace {
 
     /// Repositories, each with its worktrees under it. A click opens a terminal there: it fills
     /// the focused pane if that is empty, else splits it (right, or down with shift).
-    fn render_repos(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_repos(&self, looks: &Looks, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // One checkout, on one line: its dot (what happens there), its branch, cut short before
         // the marks at its end; the path is in the tooltip.
-        let (now, pulsing) = (now_ms(), Rc::new(Cell::new(false)));
+        let pulsing = Rc::new(Cell::new(false));
         let row = move |this: &Self,
                         index: usize,
                         at: usize,
-                        checkout: Checkout,
+                        (checkout, look): (Checkout, Look),
                         pulsing: &Cell<bool>,
                         cx: &mut Context<Self>| {
             let selected = this.model.list == Some(at);
             // The task working there: its badge; a click selects it, and a word opens a terminal anyway.
-            let task = this.model.repo_task(&checkout.path);
+            let Look { task, dot, done } = look;
             let terminal = task.map(|_| {
                 let path = checkout.path.clone();
                 let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
@@ -9485,10 +9811,8 @@ impl Workspace {
                 ))
             });
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
-            let dot = this.model.checkout_dot(&checkout.path, now);
             let badge = dot.task.or(task).and_then(|id| this.task_badge_plain(id, 16.));
             // Ready to delete: × in the dot's place, so no pulse.
-            let done = this.model.worktree_done(&checkout.path);
             let pulse = dot.pulse.is_some() && !done && !pulsing.replace(true);
             if pulse {
                 this.repo_pulse_frames.set(this.repo_pulse_frames.get() + 1);
@@ -9580,7 +9904,9 @@ impl Workspace {
                 index += checkouts.len();
                 continue;
             }
-            let heading = self.repo_heading(n, at, repo, folded, checkouts.len(), cx).children(line(&repo.path));
+            let heading = self
+                .repo_heading((n, at), repo, (folded, looks.names[n]), checkouts.len(), cx)
+                .children(line(&repo.path));
             items.push(heading.into_any_element());
             at += 1;
             let typing =
@@ -9593,9 +9919,9 @@ impl Workspace {
             let mut group = Vec::new();
             for checkout in checkouts {
                 if !folded {
-                    let pulsing = pulsing.clone();
+                    let (pulsing, look) = (pulsing.clone(), looks.rows[index]);
                     group.push(self.virtual_row(Some(at), Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
-                        row(this, index, at, checkout, &pulsing, cx)
+                        row(this, index, at, (checkout, look), &pulsing, cx)
                     }));
                     at += 1;
                 }
@@ -9835,10 +10161,9 @@ impl Workspace {
     /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
-        n: usize,
-        at: usize,
+        (n, at): (usize, usize),
         repo: &Repo,
-        folded: bool,
+        (folded, dot): (bool, Option<repo_dots::Dot>),
         count: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -9869,7 +10194,7 @@ impl Workspace {
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
         };
         // Folded: one dot for its checkouts, none while all are idle.
-        let dot = self.model.repo_dot(repo).map(|dot| self.activity_dot(dot));
+        let dot = dot.map(|dot| self.activity_dot(dot));
         // Its name drags it to another place: one the settings name as itself.
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
@@ -9972,8 +10297,9 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit: the user's editor on its file, beside it (⌃G). None on a picture.
-        let edit = self.model.viewer_editable(id).then(|| {
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
             div()
                 .id(("edit", id))
                 .flex_none()
@@ -10204,7 +10530,11 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
-            self.web_body(id, url, cx)
+            let body = self.web_body(id, url, cx);
+            match self.render_local_ask(id, cx) {
+                Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                None => body,
+            }
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
@@ -10364,7 +10694,6 @@ impl Workspace {
                 Kind::Empty if let Some(body) = self.offer_body(id, cx) => body,
                 // A slot that waits says what for, and what it offers.
                 Kind::Slot { .. } if let Some(body) = self.slot_body(id, cx) => body,
-                Kind::Decision => self.decision_body(cx),
                 // Its tab's city, as an empty place's, without the hints over it.
                 Kind::City => {
                     let floor = home::Floor::Pane(id);
@@ -10593,6 +10922,7 @@ impl Workspace {
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let back = self.render_back(cx);
+        let forward = self.render_forward(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -10604,9 +10934,7 @@ impl Workspace {
             let small = compact && !on;
             // A workspace's × closes it, Undo offered; another space's hides it.
             let closes = matches!(of, Owner::Workbook { .. });
-            // Decisions' one tab has no strip: its row reads as the tab, "Decisions · 1 of 2".
-            let decisions_tab = self.model.tabs.iter().find(|tab| of == Owner::Decisions && tab.space == of);
-            let title = decisions_tab.map_or_else(|| self.model.space_title(&of), |tab| tab.title.clone());
+            let title = self.model.space_title(&of);
             // The header of a workspace whose conversation is closed: its click opens it (`space_click`).
             let reopens = on && header_reopens;
             let tip: SharedString = if reopens {
@@ -10822,8 +11150,6 @@ Open the conversation (⌘⇧R)"
                     let line = div().absolute().top_0().left_0().right_0().h(px(2.)).bg(rgb(colour));
                     d.bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(line)
                 })
-                // Decisions: how far through its cards, over its line.
-                .children((of == Owner::Decisions).then(|| self.decisions_progress()).flatten())
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
                 .child(mark(&self.marks, Mark::Space(place)))
                 .children(heard)
@@ -10965,6 +11291,7 @@ Open the conversation (⌘⇧R)"
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
+                    .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
@@ -11017,10 +11344,10 @@ Open the conversation (⌘⇧R)"
     }
 
     /// The task whose checkout the header shows: the selected space's front one (a joined task's
-    /// own worktree), else a task's space's own. Decisions' card changes: none, as before.
+    /// own worktree), else a task's space's own.
     fn header_task(&self) -> Option<TaskId> {
         let space = self.model.space();
-        self.model.tab_task().filter(|_| *space != Owner::Decisions).or(space.task())
+        self.model.tab_task().or(space.task())
     }
 
     /// The checkout the header shows: `header_task`'s conversation's (`chat_checkout`); else the
@@ -11304,7 +11631,7 @@ Open the conversation (⌘⇧R)"
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = theme::accent(self.model.mode());
         // Name the return key only if it works: a wrong hint strands the user in the app.
-        let app_hint = match return_keys(self.on(Feature::Ask)) {
+        let app_hint = match return_keys() {
             Some(keys) => format!("{keys} returns"),
             None => "click to return".to_string(),
         };
@@ -11339,7 +11666,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · esc cancels"),
+                Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
         };
@@ -11354,7 +11681,11 @@ Open the conversation (⌘⇧R)"
         });
         // "Copied 3 lines", from anywhere: the status bar says each copy and paste.
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
-        let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
+        // Past a diff's last change: the file the same keys go to.
+        let past = self.model.viewer_past().map(|(forward, path)| {
+            format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
+        });
+        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
@@ -11391,6 +11722,8 @@ Open the conversation (⌘⇧R)"
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            // Its conversation's usage limits.
+            .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
             .child(
                 div()
@@ -11424,9 +11757,11 @@ Open the conversation (⌘⇧R)"
             // The Mac's load, what's next, and who's working.
             .children(segments.usage)
             .children(segments.meeting)
+            .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
+            .child(segments.apps)
     }
 }
 
@@ -11668,7 +12003,6 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::File { .. } => "File".into(),
         Kind::Explorer { .. } => "Explorer".into(),
         Kind::Review { .. } => "Review".into(),
-        Kind::Decision => ottospace_core::model::decisions::NAME.into(),
         Kind::Web { .. } => "Web".into(),
         Kind::WebTools { .. } => "DevTools".into(),
         Kind::Page { .. } => "Page".into(),
@@ -12218,13 +12552,7 @@ impl Workspace {
             }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
-                let open = Action::FocusEditOpen { from: ottospace_core::model::focus::Seed::Current };
-                drop(this.dispatch(open, this.input, window, cx))
-            }))
-            // Tasks ▸ Decisions and the palette: the cards waiting, else the next task, at the time now.
-            .on_action(cx.listener(|this, _: &OpenDecisions, window, cx| {
-                this.dispatch(Action::Tick { now: now_ms() }, this.input, window, cx);
-                drop(this.dispatch(Action::DecisionsOpen, this.input, window, cx))
+                drop(this.dispatch(Action::FocusEditOpen, this.input, window, cx))
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.dispatch(Action::Split { axis: Axis::Right, kind: Kind::Terminal }, this.input, window, cx);
@@ -12245,7 +12573,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.ask_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.ask_quit(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowKeys, window, cx| {
                 this.dispatch(Action::ToggleKeys, this.input, window, cx);
             }))
@@ -12386,6 +12716,7 @@ impl Render for Workspace {
         let start = Instant::now();
         self.sidebar_build.set((None, 0));
         self.renders += 1;
+        self.city_glide_waits();
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
             let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
@@ -12400,15 +12731,15 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden, unless a task records it
-        // (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
+        // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
-                let painting = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, painting, keyboard == Some(p.id)))
+                // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12435,17 +12766,27 @@ impl Render for Workspace {
         }
         // A held page's responses checked where they came from; its requests kept for `web_network`.
         let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        let webs = webs.map(|p| (p.id, self.model.web_guard(p.id).is_some(), self.model.web_records(p.id)));
+        let webs = webs.map(|p| web::Recorded {
+            pane: p.id,
+            on: self.model.web_guard(p.id).is_some(),
+            record: self.model.web_records(p.id),
+            bodies: self.model.web_bodies(p.id),
+        });
         self.web.records(webs.collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
+        // Not while it slides closed, its cover still drawn.
+        if !chat_shown && self.slides.ghost != Some(overlays::Kept::Talk) {
+            self.drawer.page.borrow_mut().uncovered();
+        }
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
         let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
         let size = Some(body).filter(|(w, h)| *w > 0 && *h > 0);
-        self.web.chat_sync(web::ChatHost::Talk, self.chat_page_on(), chat_shown, size);
+        let open = self.chat_page_on() && !chat_page::page_held();
+        self.web.chat_sync(web::ChatHost::Talk, open, chat_shown, size);
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();
@@ -12482,8 +12823,7 @@ impl Render for Workspace {
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
-        let seal = self.render_seal(window, cx);
-        let card_seal = self.render_card_seal(window);
+        let seal = self.render_seal(window);
         let fly = self.render_fly(window, cx);
         self.bars.begin();
         self.move_toast(window);
@@ -12514,6 +12854,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip
@@ -12524,6 +12865,9 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::ThreadFoot(_)
+                    | Mark::ThreadTyped
+                    | Mark::ThreadChip(_)
                     | Mark::Conflict(..)
                     | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
@@ -12582,10 +12926,7 @@ impl Render for Workspace {
         } else {
             drawer
         };
-        let (drawer, grows) = self.slides.drawer_width(to, pulled, crate::dial::calm());
-        if grows {
-            window.request_animation_frame();
-        }
+        let drawer = self.slides.drawer_width(to, pulled, window);
         self.drawer.width = drawer;
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
@@ -12750,16 +13091,20 @@ impl Render for Workspace {
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
             .children(self.render_ask(cx))
+            // The side rail, in a test run (outside one, its panel).
+            .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
             .children(self.render_slot_dialog(cx))
+            .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
             .children(self.model.sneak.as_ref().map(sneak::labels))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.model.cookie_import.as_ref().map(|dialog| self.render_cookie_import(dialog, cx)))
+            .children(self.model.profile_rules.as_ref().map(|dialog| self.render_profile_rules(dialog, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
             .children(self.render_quick_look(window, cx))
@@ -12771,7 +13116,6 @@ impl Render for Workspace {
             .children(self.render_curtain_lift())
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
-            .children(card_seal)
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root
@@ -12854,6 +13198,22 @@ fn session_search(
     .to_string()
 }
 
+/// The folder and title of `runner`'s session `id`, if it is one of the repository that holds `dir`.
+fn session_place(
+    dir: &str,
+    config: &ottospace_sessions::ConfigDirs,
+    runner: &str,
+    id: &str,
+) -> Option<(String, Option<String>)> {
+    use ottospace_sessions::search;
+    let home = PathBuf::from(config::user_home());
+    let checkouts = search::dirs_of(Path::new(dir), Some(&home)).ok()?;
+    let reader =
+        ottospace_core::runner::RunnerId::named(runner).and_then(|id| ottospace_sessions::reader(id, config))?;
+    let (cwd, title) = search::session_in(reader.as_ref(), &checkouts, id).ok()??;
+    Some((cwd.to_str()?.to_string(), title))
+}
+
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,
 /// as JSON. Names, counts and times only; see `docs/ai/sessions.md`.
 fn sessions(dir: Option<&String>) -> ! {
@@ -12927,10 +13287,15 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "sessions") {
         sessions(args.get(2));
     }
-    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it.
+    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it, `--socket`
+    // the control socket's reference.
     if args.get(1).is_some_and(|a| a == "skill") {
-        let stub = args.get(2).is_some_and(|a| a == "--stub");
-        print!("{}", if stub { SKILL_STUB } else { SKILL_GUIDE });
+        let text = match args.get(2).map(String::as_str) {
+            Some("--stub") => SKILL_STUB,
+            Some("--socket") => SOCKET_GUIDE,
+            _ => SKILL_GUIDE,
+        };
+        print!("{text}");
         return;
     }
     // Hidden: the made-up full-screen program a timed run types into (`typing`).
@@ -12941,7 +13306,7 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "city-replay") {
         city_replay::main(&args[2..]);
     }
-    // Hidden: Apple's recogniser in a child of its own, one per transcript (`speech_helper`).
+    // Hidden: Apple's recogniser in a child of its own, one per start (`speech_helper`).
     if args.get(1).is_some_and(|a| a == "speech-helper") {
         speech_helper::main(&args[2..]);
     }
@@ -13188,12 +13553,13 @@ mod tests {
         assert!(parsed.is_ok(), "{who} a request the app refuses: {json}: {:?}", parsed.err());
     }
 
-    /// Every `ottospace ctl '<json>'` line in the agent guide must be a request the app accepts,
-    /// so the guide cannot drift from the socket protocol.
+    /// Every `ottospace ctl '<json>'` line in the socket's reference and the agent guide must be a
+    /// request the app accepts, so neither can drift from the socket protocol.
     #[test]
-    fn every_request_in_the_agent_guide_parses() {
-        let examples: Vec<&str> = SKILL_GUIDE
-            .lines()
+    fn every_request_in_the_guides_parses() {
+        let examples: Vec<&str> = [SOCKET_GUIDE, SKILL_GUIDE]
+            .into_iter()
+            .flat_map(str::lines)
             .filter_map(|line| line.trim().strip_prefix("ottospace ctl '"))
             .filter_map(|rest| rest.split_once('\'').map(|(json, _)| json))
             .collect();
@@ -13203,12 +13569,12 @@ mod tests {
         }
     }
 
-    /// Every request the app accepts must have an example in the guide. But `capture_start`,
+    /// Every request the app accepts must have an example in the socket's reference. But `capture_start`,
     /// `repo_add` and `sneak_app_tree`: they answer only in a test run, and an agent must not learn
     /// them (see `AGENTS.md`).
     #[test]
-    fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 36] = [
+    fn the_socket_reference_covers_every_request() {
+        const TESTS_ONLY: [&str; 37] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13244,32 +13610,16 @@ mod tests {
             "displays_set",
             "auth_answer",
             "app_activated",
+            "side_rail",
             "ask_bar",
         ];
         // As a word: `pane_record_start` is not `record_start`.
-        let word = |name: &str| {
-            SKILL_GUIDE
-                .match_indices(name)
-                .any(|(at, _)| !SKILL_GUIDE[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        let word = |text: &str, name: &str| {
+            text.match_indices(name).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
         };
-        assert!(TESTS_ONLY.iter().all(|name| !word(name)));
+        assert!(TESTS_ONLY.iter().all(|name| !word(SOCKET_GUIDE, name) && !word(SKILL_GUIDE, name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
-            assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
-        }
-    }
-
-    /// The TypeScript client (`sdk/`) writes one line per method to this file, as it sends it. Each
-    /// must parse, and every request must be there: a new `Request` variant with no client method
-    /// fails here, and so does a field the client names wrongly.
-    #[test]
-    fn the_sdk_fixture_holds_every_request() {
-        let fixture = include_str!("../../../sdk/test/requests.jsonl");
-        for json in fixture.lines() {
-            assert_parses(json, "the SDK sends");
-        }
-        for name in request_names() {
-            let sent = fixture.lines().any(|line| line.starts_with(&format!(r#"{{"cmd":"{name}""#)));
-            assert!(sent, "the SDK has no method for `{name}`: add one to sdk/src/client.ts (see sdk/README.md)");
+            assert!(SOCKET_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the reference has no example of `{name}`");
         }
     }
 
@@ -13303,4 +13653,23 @@ mod tests {
         let drawn: Vec<Section> = SECTIONS.iter().map(|(section, ..)| *section).collect();
         assert_eq!(drawn, ottospace_core::model::zones::SECTIONS);
     }
+}
+
+/// Applies `op` to agent `agent`'s memory file as it reads now, the user's edits kept, and writes
+/// it whole in its place (a link: the file it points to). The text written.
+fn memory_write(path: &Path, agent: &str, op: &ottospace_core::memory::Op) -> Result<String, String> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let most = ottospace_core::memory::FILE_MAX as u64 * 2;
+    let text = match path.exists() {
+        true => collect::read_plain(&path, most)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("over 64 KB or not UTF-8: trim it")?,
+        false => String::new(),
+    };
+    let text = ottospace_core::memory::apply(&text, agent, op)?;
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
+        return Err("no folder".into());
+    };
+    config::write_private(dir, name, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text)
 }

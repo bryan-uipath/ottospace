@@ -1,0 +1,39 @@
+# An agent's message in both transcripts (`session_send` flag): in its sender's with its status, in
+# its recipient's once delivered; and the recipient's reply, its card saying what it answers.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"cmd":"task_new","line":"Retry policy >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASSB"}
+{"remove":"agent-record/pass"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there.","why":"Your retry policy is about to retry 401; that causes this loop."}
+{"settle":800}
+{"shot":"sender-waiting"}
+{"settle":500}
+{"click":"chat-draft:1:1:send"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"until":"drawer.native.chats.2.replies","len":3}
+{"settle":800}
+{"shot":"recipient"}
+{"cmd":"session_send","pass":"{PASSB}","to":{"task":1},"text":"Thanks: 401 is off the retry list now.","why":"It asked for that."}
+{"settle":500}
+{"shot":"reply-waiting"}
+{"click":"chat-draft:2:2:send"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"until":"drawer.native.chats.1.replies","len":3}
+{"settle":800}
+{"shot":"sender-replied"}

@@ -8,7 +8,7 @@ name: Windows
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   workflow_dispatch:
 
 permissions:
@@ -84,6 +84,29 @@ jobs:
           Start-Sleep -Seconds 8
           Shot first-run
           Stop-Process -Id $f.Id -ErrorAction SilentlyContinue
+          # Each pairing screen, from a made-up pairing (`Pairing::fixture`, a test run's): no Mac.
+          # Paired: beside the demo's running worker, its folders shown.
+          $env:OTTOSPACE_E2E = "1"
+          $sh = "Let the Mac approve shell commands. They run as you, with your account's access."
+          $code = "Pairing code: 4F7KQ2M-ZX8HC3D-9RTVW6Y\n  no folders\n  $sh\n  apps: none\n  network: on\n  offline limit: 30 min"
+          $digits = "$code\nMain: studio-mac\nDigits: 482913"
+          $screens = [ordered]@{
+            "pair-code" = "$code\nWaiting: 192.0.2.10:7879 refused the connection: on the Mac, check this network under Trusted networks, then Pair a worker… (its port opens then)"
+            "pair-compare" = $digits
+            "pair-allowed" = "$digits\n=allowed"
+            "pair-failed" = "$code\n=failed no answer from 192.0.2.10:7879: is this PC on the Mac's network or tailnet? Else a firewall (the Mac's, or this PC's) blocks the port"
+            "pair-done" = "$digits\n=paired studio-mac"
+          }
+          foreach ($name in $screens.Keys) {
+            $env:OTTOSPACE_HOME = if ($name -eq "pair-done") { $home_ } else { Join-Path $env:RUNNER_TEMP "ow-fresh" }
+            $env:OTTOSPACE_WORKER_WINDOW_PAIRING = $screens[$name]
+            $s = Start-Process -FilePath target\debug\ottospace-worker-window.exe -PassThru
+            Start-Sleep -Seconds 6
+            if ($s.HasExited) { throw "the window exited before its $name screenshot: $($s.ExitCode)" }
+            Shot $name
+            Stop-Process -Id $s.Id -ErrorAction SilentlyContinue
+          }
+          Remove-Item Env:OTTOSPACE_WORKER_WINDOW_PAIRING, Env:OTTOSPACE_E2E
           New-Item -ItemType File -Force "$demo.done" | Out-Null
           if (-not $test.WaitForExit(120000)) { Stop-Process -Id $test.Id -Force }
           if ($early) { throw "the window exited before its screenshot: $($w.ExitCode)" }
@@ -93,7 +116,7 @@ jobs:
         with:
           name: worker-window
           path: shots
-      # The download (docs/development.md, "The worker on Windows"): both programs side by side,
+      # The download (DEVELOPMENT.md, "The worker on Windows"): both programs side by side,
       # the window finds the worker beside it. Unsigned. The C runtime linked in: a PC without the
       # Visual C++ Redistributable runs them too (`--target`: the flag not on build scripts and macros).
       - name: Package
@@ -140,7 +163,7 @@ jobs:
           TAG: worker-windows-latest
         run: |
           set -euo pipefail
-          notes="The remote worker for Windows, built from main at $GITHUB_SHA: unzip, run ottospace-worker-window.exe. Unsigned. See docs/development.md (The worker on Windows)."
+          notes="The remote worker for Windows, built from main at $GITHUB_SHA: unzip, run ottospace-worker-window.exe. Unsigned. See DEVELOPMENT.md (The worker on Windows)."
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Only a commit ahead of the published one (or a re-run of it) replaces it; after a
             # rewrite of main, only main's tip.

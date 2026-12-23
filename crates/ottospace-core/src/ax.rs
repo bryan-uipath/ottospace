@@ -19,6 +19,10 @@ impl Frame {
         Self { x, y, w, h }
     }
 
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
     pub fn intersects(&self, other: &Frame) -> bool {
         self.x < other.x + other.w
             && other.x < self.x + self.w
@@ -132,7 +136,7 @@ impl Pick {
 }
 
 /// `text` for a match in any case: lower case, a final sigma as any other (`ΟΣ` in `ΟΣΑ`).
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     text.to_lowercase().replace('ς', "σ")
 }
 
@@ -165,9 +169,14 @@ pub fn pick(tree: Tree, pick: &Pick, limits: Limits) -> Result<Tree, String> {
     for i in path {
         root = std::mem::take(&mut root.children[i]);
     }
-    let (mut truncated, mut count) = (tree.truncated, 0);
+    Ok(cut(root, limits, tree.truncated))
+}
+
+/// `root`'s tree cut to `limits` (its depth 0), of a tree read as `truncated` says.
+pub fn cut(mut root: Node, limits: Limits, mut truncated: Truncated) -> Tree {
+    let mut count = 0;
     trim(&mut root, 0, limits, &mut count, &mut truncated);
-    Ok(Tree { root, count, truncated })
+    Tree { root, count, truncated }
 }
 
 /// `node` and its children cut to `limits`: depth from where the walk began, nodes in reading order.
@@ -713,12 +722,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<Tree>(&json).unwrap(), tree);
     }
 
-    /// `ax_overlay.targets` in the state. The TypeScript client (`sdk/src/parse.ts`) is tested
-    /// against the same file, so its types cannot drift from this shape.
+    /// `ax_overlay.targets` in the state: its shape, pinned by a fixture.
     #[test]
-    fn a_labelled_target_serializes_as_the_sdk_fixture_says() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../sdk/test/ax-overlay.json")).unwrap();
+    fn a_labelled_target_serializes_as_the_fixture_says() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/ax-overlay.json")).unwrap();
         let app = Source::App { pane: 4, path: vec![0, 2], role: "AXButton".into(), at: Frame::default() };
         let targets = vec![
             Labelled {

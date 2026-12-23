@@ -2,6 +2,7 @@
 //! is, and the path under a ⌘-click in a terminal. Pure: the shell reads and watches the file,
 //! and never puts its text in the state. Design: `docs/ai/file-viewer.md`.
 
+use crate::insets::Insets;
 use serde::{Deserialize, Serialize};
 
 use crate::model::PaneId;
@@ -11,10 +12,13 @@ use crate::vim::Keys;
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// The longest path a viewer opens.
 pub const MAX_PATH: usize = 4096;
-/// The most bytes of a picture read: a photo is larger than any text the viewer reads.
-pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-/// The most pixels a picture decodes to, every frame of an animation together: 160 MB of colour.
+/// The most bytes of a picture read: whatever evidence takes, its viewer opens.
+pub const MAX_IMAGE_BYTES: u64 = crate::evidence::MAX_BYTES;
+/// The most pixels kept decoded of a picture, every frame of an animation together: 160 MB of
+/// colour. A longer animation is decoded as it plays.
 pub const MAX_PIXELS: u64 = 40_000_000;
+/// The most pixels in a frame of an animation decoded as it plays (a 4K one is 8.3 million).
+pub const MAX_FRAME_PIXELS: u64 = 10_000_000;
 /// How near or far a picture may be zoomed: a pixel at most this many points, at least this share.
 pub const MAX_ZOOM: f32 = 32.;
 pub const MIN_ZOOM: f32 = 0.05;
@@ -200,10 +204,11 @@ pub enum Read {
     Reading,
     /// Read and drawn: its lines.
     Shown { lines: u32 },
-    /// A picture decoded and drawn: its size in pixels, its frames (one unless it plays) and its
-    /// file's bytes.
+    /// A picture decoded and drawn: its size in pixels, its frames (one unless it plays; at
+    /// least this many of a long animation, decoded as it plays) and its file's bytes.
     Picture { width: u32, height: u32, frames: u32, bytes: u64 },
-    /// A picture whose pixels, every frame together, are past `MAX_PIXELS`: not decoded.
+    /// A picture past `MAX_PIXELS`, or a long animation whose frames are past
+    /// `MAX_FRAME_PIXELS`: not decoded.
     TooManyPixels { width: u32, height: u32, frames: u32 },
     /// A picture its decoder could not read: broken, or not what its name says.
     Broken,
@@ -254,8 +259,18 @@ pub struct Viewer {
     pub playing: Option<bool>,
     /// Shows the file's change since the last commit, not the file (`review`): `top` is a row.
     pub diff: bool,
+    /// The change picked in the city it opens at, by its place among them; else the first.
     #[serde(skip)]
     pub start_hunk: Option<u32>,
+    /// It opens at its last change: `[c` came from the file after.
+    #[serde(skip)]
+    pub start_last: bool,
+    /// The first row of the change `]c` or `[c` went to, drawn marked: until a move, or a read without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<u32>,
+    /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
+    #[serde(skip)]
+    pub past: Option<bool>,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]
@@ -272,21 +287,41 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
-    /// The editor's caret and selection in the file's text (`editor`, code and text read, no
+    /// The editor's caret and selection in the file's text (code and text read, no
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
-    /// Its file's real path, as the shell found it, links followed (`editor`): every pane on one
+    /// Vim's keys in it (`editor.vim`, with a caret): its mode, in the state `vim.mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vim: Option<crate::vim_edit::Vim>,
+    /// Its file's real path, as the shell found it, links followed: every pane on one
     /// file shares its text (`Model::buffers`).
     #[serde(skip)]
     pub(crate) file: Option<String>,
-    /// Its file's text differs from the file as last read or saved (`editor`): its title has a dot.
+    /// Its file's text differs from the file as last read or saved: its title has a dot.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dirty: bool,
     /// The file and its unsaved text disagree: the foot asks Keep mine or Take theirs. The file's,
     /// on each pane of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<crate::caret::Conflict>,
+    /// What opens between its lines, as the shell measured them: `top`, `most` and `page` count
+    /// their rows too.
+    #[serde(skip_serializing_if = "Insets::is_empty")]
+    pub insets: Insets,
+    /// The thread in focus (`model::threads`), and the caret's place then: moved, it is no more.
+    #[serde(serialize_with = "thread", skip_serializing_if = "Option::is_none")]
+    pub(crate) thread: Option<(u32, usize)>,
+    /// `z` typed where vim's keys are not: `a`, `M` or `R` folds.
+    #[serde(skip)]
+    pub(crate) fold: bool,
+    /// The comment just kept here: once its inset is laid out, the view moves to show its words.
+    #[serde(skip)]
+    pub(crate) reveal: Option<u32>,
+}
+
+fn thread<S: serde::Serializer>(thread: &Option<(u32, usize)>, s: S) -> Result<S::Ok, S::Error> {
+    thread.map(|(id, _)| id).serialize(s)
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
@@ -383,6 +418,17 @@ impl Viewer {
         view
     }
 
+    /// The change `]c` went to, while its first row is on show.
+    pub(crate) fn change_shown(&self) -> Option<u32> {
+        let on = |at: &u32| (self.top..=self.top.saturating_add(self.page)).contains(&self.insets.shown(*at));
+        self.change.filter(on)
+    }
+
+    /// The row a diff's keys start from: the change gone to, else the first on show.
+    pub(crate) fn here(&self) -> u32 {
+        self.change_shown().unwrap_or(self.insets.row(self.top))
+    }
+
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not
     /// fit the page laid out; past the end once read, the last line. `None`: no mark, the view stays.
     pub fn mark(&mut self, at: Option<Lines>) {
@@ -392,20 +438,48 @@ impl Viewer {
             _ => Some(at),
         };
         if let Some(at) = at {
-            let room = if self.page == 0 { CONTEXT } else { self.page.saturating_sub(at.last - at.first + 1) };
-            self.top = at.first.saturating_sub(1 + CONTEXT.min(room));
+            let [first, last] = [at.first, at.last].map(|line| self.insets.shown(line.saturating_sub(1)));
+            let room = if self.page == 0 { CONTEXT } else { self.page.saturating_sub(last - first + 1) };
+            self.top = first.saturating_sub(CONTEXT.min(room));
             self.top = self.most.map_or(self.top, |most| self.top.min(most));
         }
         self.marked = at;
     }
 
-    /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.
-    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
-        let page = self.page.max(1);
-        let top = if row < self.top {
-            row
-        } else if row >= self.top.saturating_add(page) {
-            row + 1 - page
+    /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
+    /// last line rests clear of the bottom edge. `clear`: as `follow`'s (a key's
+    /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow(row, clear);
+        match self.most {
+            Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
+                self.top = most;
+                Some(most)
+            }
+            _ => moved,
+        }
+    }
+
+    /// Rows on show clear of the foot.
+    pub(crate) fn clear(&self) -> u32 {
+        self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// Drops what is typed of a command.
+    pub(crate) fn drop_typed(&mut self) {
+        (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);
+        self.vim.as_mut().map(crate::vim_edit::Vim::clear);
+    }
+
+    /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
+    /// top and its bottom edge. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
+        let (row, page) = (self.insets.shown(row), self.page.max(1));
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = if row < self.top.saturating_add(above) {
+            row.saturating_sub(above)
+        } else if row.saturating_add(below) >= self.top.saturating_add(page) {
+            row.saturating_add(1 + below) - page
         } else {
             self.top
         };
@@ -416,6 +490,9 @@ impl Viewer {
         })
     }
 }
+
+/// Rows at a view's end that the comment foot covers.
+pub const FOOT_ROWS: u32 = 3;
 
 /// Lines shown above a marked range when the view goes to it.
 pub const CONTEXT: u32 = 3;

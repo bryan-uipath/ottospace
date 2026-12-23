@@ -5,7 +5,9 @@
 //! `system/compact_boundary`. Permission prompts and interrupts go by `control_request` and
 //! `control_response` lines, whose shape the docs do not print: UNVERIFIED, see the design note.
 
+use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
+use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
 use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_sessions::claude::describe;
@@ -19,8 +21,9 @@ use crate::{
 };
 
 /// Flags every session gets. Streams in and out, partial text, and permission prompts to us.
-/// `--verbose` is required for stream-json output in print mode.
-const FLAGS: [&str; 9] = [
+/// `--verbose` is required for stream-json output in print mode. `--replay-user-messages`: without
+/// it another session's message (`SendMessage`) starts a turn or joins one with no line that says so.
+const FLAGS: [&str; 10] = [
     "-p",
     "--input-format",
     "stream-json",
@@ -28,6 +31,7 @@ const FLAGS: [&str; 9] = [
     "stream-json",
     "--verbose",
     "--include-partial-messages",
+    "--replay-user-messages",
     "--permission-prompt-tool",
     "stdio",
 ];
@@ -82,17 +86,21 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
 const MODELS: &str = "ottospace-models";
 
 /// The models an `initialize` answer lists: each `resolvedModel` not under `overflow` (older ones),
-/// in order, once; not `default`'s (it repeats one). `None`: another line.
-pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+/// in order, once; not `default`'s (it repeats one); with its `supportedEffortLevels` where it
+/// `supportsEffort`. `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<Found>> {
     let record: Value = serde_json::from_str(line).ok()?;
     let response = record.get("response").filter(|_| record["type"] == "control_response")?;
     (response["request_id"] == MODELS).then_some(())?;
     let listed = response["response"]["models"].as_array().into_iter().flatten();
     let offered = listed.filter(|m| m["overflow"] != true && m["value"] != "default");
-    let mut models: Vec<String> = Vec::new();
-    for id in offered.filter_map(|m| m["resolvedModel"].as_str()) {
-        if !models.iter().any(|seen| seen == id) {
-            models.push(id.to_string());
+    let mut models: Vec<Found> = Vec::new();
+    for m in offered {
+        let Some(id) = m["resolvedModel"].as_str() else { continue };
+        let levels = m["supportedEffortLevels"].as_array().filter(|_| m["supportsEffort"] == true);
+        let efforts = levels.into_iter().flatten().filter_map(|level| level.as_str().map(String::from)).collect();
+        if !models.iter().any(|seen| seen.id == id) {
+            models.push(Found { id: id.to_string(), efforts });
         }
     }
     Some(models)
@@ -148,6 +156,8 @@ pub struct Claude {
     sides: Vec<u64>,
     /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
     models: Vec<String>,
+    /// The usage read sent and not answered yet, by its request id.
+    limits: Option<String>,
     /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
     tally: Tally,
 }
@@ -343,6 +353,17 @@ impl Claude {
                 }
             }
             Some("user") => {
+                // A replayed message: the user's own is on show already, another session's is not.
+                // One with a `senderTaskId` is a sub-agent of this session handing back: its call says so.
+                let origin = &record["origin"];
+                if main
+                    && origin["kind"] == "peer"
+                    && origin["senderTaskId"].is_null()
+                    && let Some(body) = origin["body"].as_str()
+                {
+                    let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
+                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT) });
+                }
                 for block in record["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result"
                         && let Some(id) = opaque(&block["tool_use_id"])
@@ -390,13 +411,21 @@ impl Claude {
                 };
                 emit.push(Event::TurnFinished { outcome });
             }
-            Some("rate_limit_event") => emit.push(Event::Limit { resets: limit_resets(&record["rate_limit_info"]) }),
+            Some("rate_limit_event") => {
+                let info = &record["rate_limit_info"];
+                emit.push(Event::Limit { resets: limit_resets(info) });
+                let windows = windows(&info["unifiedWindows"], 100.);
+                if !windows.is_empty() {
+                    emit.push(Event::Windows { windows, whole: false });
+                }
+            }
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
+            Some("control_response") if self.limits_read(&record["response"], emit) => {}
             Some("control_response") if self.model_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
@@ -416,6 +445,22 @@ impl Claude {
         let named = record["request_id"].as_str()?;
         // The whole id as we wrote it: `btw-01` is not `btw-1`.
         self.sides.iter().copied().find(|id| named == format!("{SIDE}{id}"))
+    }
+
+    /// The answer to `ReadLimits`: its windows, or none if they are not its to say (a token of
+    /// `claude setup-token`: `rate_limits_available` false). One that failed says nothing: the
+    /// next read may not. False: not one.
+    fn limits_read(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        if self.limits.is_none() || response["request_id"].as_str() != self.limits.as_deref() {
+            return false;
+        }
+        self.limits = None;
+        let answer = &response["response"];
+        let windows = windows(&answer["rate_limits"], 1.);
+        if !windows.is_empty() || answer["rate_limits_available"] == false {
+            emit.push(Event::Windows { windows, whole: true });
+        }
+        true
     }
 
     /// The answer to a model change of ours: its model, as the next turn's `init` will say it.
@@ -595,6 +640,26 @@ fn limit_resets(info: &Value) -> Option<u64> {
     window.or(whole)?.checked_mul(1000)
 }
 
+/// The plan's windows, as a turn says them (`utilization` 0 to 1, `resetsAt` in seconds) or
+/// `get_usage` does (0 to 100, `resets_at` a UTC time); `scale` makes it percent. Seen in 2.1.356.
+fn windows(of: &Value, scale: f64) -> Vec<Window> {
+    let window = |(key, mins): (&str, u64)| {
+        let w = &of[key];
+        let used = w["utilization"].as_f64()?;
+        let resets = match w["resetsAt"].as_u64() {
+            Some(at) => at.checked_mul(1000),
+            None => w["resets_at"].as_str().and_then(utc),
+        };
+        Window::new(mins, used * scale, resets)
+    };
+    [("five_hour", 300), ("seven_day", 10_080)].into_iter().filter_map(window).collect()
+}
+
+/// `2026-12-23T18:30:00+00:00` in ms since 1970.
+fn utc(text: &str) -> Option<u64> {
+    ottospace_sessions::jsonl::parse_time(&format!("{}Z", text.strip_suffix("+00:00").or(text.strip_suffix('Z'))?))
+}
+
 /// A record no rule reads: an `Error` if it looks like one (`is_error`, an `error` field, or
 /// "error" in its kind), so a failure is never silent; else `Unknown`.
 fn unread(record: &Value, kind: String) -> Event {
@@ -764,6 +829,13 @@ impl Wire for Claude {
                 self.models.push(id.clone());
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "set_model", "model": model}})
             }
+            // `skip_behaviors`: the plan's windows alone, answered beside a turn.
+            Input::ReadLimits => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.limits = Some(id.clone());
+                json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_usage", "skip_behaviors": true}})
+            }
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
             }
@@ -797,10 +869,11 @@ mod tests {
         let sent: Value = serde_json::from_str(&ask.lines[0]).unwrap();
         assert_eq!(sent["request"]["subtype"], "initialize");
         // As 2.1.354 answered, cut down.
+        let levels = ["low", "medium", "high", "xhigh", "max"];
         let models = json!([
             {"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)"},
-            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"},
-            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "supportsEffort": true, "supportedEffortLevels": levels},
+            {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2", "supportsEffort": false, "supportedEffortLevels": levels},
             {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6"},
             {"value": "haiku", "resolvedModel": "claude-haiku-5-5"},
             {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5", "overflow": true},
@@ -812,7 +885,10 @@ mod tests {
             .to_string()
         };
         let want = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"];
-        assert_eq!((ask.read)(&answer(MODELS)), Some(want.map(String::from).to_vec()));
+        let read = (ask.read)(&answer(MODELS)).unwrap();
+        assert_eq!(read.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), want);
+        // Levels only where it says it takes effort.
+        assert_eq!((read[0].efforts.clone(), read[1].efforts.clone()), (levels.map(String::from).to_vec(), vec![]));
         assert_eq!(models_of(&answer("other")), None);
         assert_eq!(models_of(r#"{"type":"system","subtype":"hook_started"}"#), None);
         assert_eq!(models_of("not json"), None);
@@ -827,7 +903,7 @@ mod tests {
         assert_eq!(
             args,
             format!(
-                "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
+                "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages \
                  --permission-prompt-tool stdio --model claude-opus-5-5 --session-id {UUID}"
             )
         );
@@ -1004,6 +1080,39 @@ mod tests {
         assert_eq!((&reply["response"]["subtype"], &reply["response"]["request_id"]), (&json!("error"), &json!("h1")));
     }
 
+    /// The same windows, as a turn says them and as `get_usage` answers; a token's account says none.
+    #[test]
+    fn the_plans_windows_are_read_from_a_turn_and_from_a_usage_read() {
+        let mut claude = Claude::new();
+        let window = |mins, used, resets| Window { mins, used, resets: Some(resets) };
+        let info = json!({"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": 0.15, "resetsAt": 1_798_050_600, "status": "allowed"},
+            "seven_day": {"utilization": 0.77, "resetsAt": 1_798_326_000, "status": "allowed_warning"}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let both = vec![window(300, 15, 1_798_050_600_000), window(10_080, 77, 1_798_326_000_000)];
+        assert_eq!(said, [Event::Limit { resets: None }, Event::Windows { windows: both, whole: false }]);
+        let info = json!({"unifiedWindows": {"five_hour": {"utilization": 0.92, "resetsAt": null}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let windows = vec![Window { mins: 300, used: 92, resets: None }];
+        assert_eq!(said[1], Event::Windows { windows, whole: false }, "its scale is not its reset's to say");
+
+        let mut ask = |answer: Value| {
+            let line: Value = serde_json::from_str(&claude.write(Input::ReadLimits).unwrap()[0]).unwrap();
+            assert_eq!(line["request"], json!({"subtype": "get_usage", "skip_behaviors": true}));
+            let response = json!({"subtype": "success", "request_id": line["request_id"], "response": answer});
+            claude.read(&json!({"type": "control_response", "response": response}).to_string()).events
+        };
+        let five = json!({"utilization": 10, "resets_at": "2026-12-23T18:30:00+00:00"});
+        let windows = vec![window(300, 10, 1_798_050_600_000)];
+        assert_eq!(
+            ask(json!({"rate_limits": {"five_hour": five, "seven_day": null}})),
+            [Event::Windows { windows, whole: true }]
+        );
+        assert_eq!(ask(json!({"rate_limits_available": true, "rate_limits": null})), [], "it failed: read again");
+        let none = json!({"rate_limits_available": false, "rate_limits": null});
+        assert_eq!(ask(none), [Event::Windows { windows: Vec::new(), whole: true }]);
+    }
+
     /// A `rate_limit_event` says when the window that refuses resets; one that allows, none.
     #[test]
     fn a_rate_limit_event_says_when_the_refusing_window_resets() {
@@ -1176,6 +1285,25 @@ mod tests {
         assert_eq!(claude.read(output), Output { events: vec![Event::TurnStarted], replies: vec![] });
     }
 
+    /// Another session's message, as `--replay-user-messages` gives it (2.1.355): its name and
+    /// words. The user's own, replayed, is on show already: nothing.
+    #[test]
+    fn a_peers_message_is_read_and_the_users_replay_is_not() {
+        let mut claude = Claude::new();
+        let own = json!({"type": "user", "isReplay": true, "message": {"content": [{"type": "text", "text": "hi"}]}});
+        assert_eq!(claude.read(&own.to_string()).events, []);
+        let peer = json!({"type": "user", "isReplay": true, "isSynthetic": true, "message": {"content": "wrapped"},
+            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
+        let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
+        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
+        let (mut own, mut inner) = (peer.clone(), peer);
+        own["origin"]["senderTaskId"] = json!("a3b");
+        inner["parent_tool_use_id"] = json!("toolu_9");
+        assert_eq!(claude.read(&own.to_string()).events, []);
+        assert_eq!(claude.read(&inner.to_string()).events, []);
+    }
+
     /// Race 2 of #525: a message written after a turn that a steer went into, before another turn
     /// started, is noted with the next line read. Never after a turn with no steer.
     #[test]
@@ -1275,7 +1403,18 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Limit", "Usage", "TurnFinished"],
+            [
+                "Started",
+                "TurnStarted",
+                "Usage",
+                "TextDelta",
+                "Text",
+                "Usage",
+                "Limit",
+                "Windows",
+                "Usage",
+                "TurnFinished"
+            ],
             "{shown:#?}"
         );
         assert_eq!(outputs(&events), [1], "its one message's output token, said once");

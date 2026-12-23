@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "selected": 0,
+  "tabs": [
+    {
+      "title": "tides",
+      "panes": [
+        {
+          "id": 1,
+          "kind": {
+            "type": "file",
+            "path": "{ROOT}/code/tides.rs"
+          }
+        }
+      ],
+      "layout": {
+        "leaf": 1
+      },
+      "focused": 1,
+      "space": 1
+    }
+  ],
+  "spaces": [
+    {
+      "kind": "workspace"
+    },
+    {
+      "kind": "workbook",
+      "workbook": "9f3a61c2d4e5b708",
+      "name": "Tides",
+      "tab": 0,
+      "comments": [
+        {
+          "id": 1,
+          "path": "{ROOT}/code/tides.rs",
+          "shown": "{ROOT}/code/tides.rs",
+          "diff": false,
+          "rows": [
+            9,
+            9
+          ],
+          "said": [
+            "What if a tide is at now exactly?",
+            "It was skipped: `>` leaves it out. I made it `>=`, and added a test for it.",
+            "Good. Say so in the doc comment too."
+          ],
+          "sent": 2,
+          "agents": [
+            1
+          ],
+          "to": "agent",
+          "quote": [
+            "    tides.iter().find(|tide| tide.at > now)"
+          ],
+          "lines": [
+            10,
+            10
+          ]
+        },
+        {
+          "id": 2,
+          "path": "{ROOT}/code/tides.rs",
+          "shown": "{ROOT}/code/tides.rs",
+          "diff": false,
+          "rows": [
+            13,
+            13
+          ],
+          "said": [
+            "Check the harbour's own table before I merge."
+          ],
+          "sent": 0,
+          "agents": [],
+          "to": "me",
+          "quote": [
+            "    tides.iter().max_by(|a, b| a.metres.total_cmp(&b.metres))"
+          ],
+          "lines": [
+            14,
+            14
+          ]
+        }
+      ]
+    }
+  ],
+  "last_comment": 2
+}

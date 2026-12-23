@@ -4,6 +4,7 @@
 //                                        the colours, and the samples see-through (not drawn)
 //   pair <before.png|-> <after.png> <out.png> <left label> <right label>
 //                                        the two side by side, labelled; `-`: after alone
+//   pill <text> <out.png> <points>       a key caption: the text, white, on a dark rounded pill
 ObjC.import('AppKit');
 
 function stats(path) {
@@ -61,8 +62,38 @@ function pair(before, after, out, leftLabel, rightLabel) {
   return out;
 }
 
+function pill(text, out, size) {
+  var font = $.NSFont.systemFontOfSizeWeight(size, 0.3);
+  var attrs = $.NSDictionary.dictionaryWithObjectsForKeys(
+    $([font, $.NSColor.colorWithWhiteAlpha(1, 0.96)]), $([$.NSFontAttributeName, $.NSForegroundColorAttributeName]));
+  var said = $(text).sizeWithAttributes(attrs);
+  var padX = size * 0.8, padY = size * 0.35;
+  var w = Math.ceil(said.width + 2 * padX), h = Math.ceil(said.height + 2 * padY);
+  var canvas = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+    null, w, h, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+  var context = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(canvas);
+  $.NSGraphicsContext.saveGraphicsState;
+  $.NSGraphicsContext.setCurrentContext(context);
+  // Lighter than a dark theme's page, with a faint rim: seen on dark and light alike.
+  var line = Math.max(1, size / 16);
+  var shape = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
+    $.NSMakeRect(line / 2, line / 2, w - line, h - line), (h - line) / 2, (h - line) / 2);
+  $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.2, 0.22, 0.27, 0.94).setFill;
+  shape.fill;
+  $.NSColor.colorWithWhiteAlpha(1, 0.4).setStroke;
+  shape.setLineWidth(line);
+  shape.stroke;
+  $(text).drawAtPointWithAttributes($.NSMakePoint(padX, padY), attrs);
+  context.flushGraphics;
+  $.NSGraphicsContext.restoreGraphicsState;
+  var png = canvas.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+  if (!png.writeToFileAtomically(out, true)) throw new Error('could not write ' + out);
+  return out;
+}
+
 function run(argv) {
   if (argv[0] === 'stats') return stats(argv[1]);
   if (argv[0] === 'pair') return pair(argv[1], argv[2], argv[3], argv[4], argv[5]);
-  throw new Error('usage: stats <png> | pair <before|-> <after> <out> <left> <right>');
+  if (argv[0] === 'pill') return pill(argv[1], argv[2], Number(argv[3]));
+  throw new Error('usage: stats <png> | pair <before|-> <after> <out> <left> <right> | pill <text> <out> <points>');
 }

@@ -26,6 +26,11 @@ impl Rng {
         (self.next() % n.max(1) as u64) as usize
     }
 
+    /// A number from `from` up to `to`.
+    pub(crate) fn within(&mut self, from: f32, to: f32) -> f32 {
+        from + (to - from) * (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
     /// True one time in `n`.
     pub(crate) fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0
@@ -151,11 +156,18 @@ pub(crate) fn shrink<T: Clone>(mut steps: Vec<T>, fails: impl Fn(&[T]) -> bool) 
     }
 }
 
-/// How many sequences run at once: `OTTOSPACE_PROP_WORKERS` (1 up to every core), else every core.
+/// How many sequences run at once: `OTTOSPACE_PROP_WORKERS` (1 up to every core), else every core in
+/// CI and a quarter of them elsewhere, so a local run leaves the machine usable.
 pub(crate) fn workers() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let asked = std::env::var("OTTOSPACE_PROP_WORKERS").ok().and_then(|n| n.parse::<usize>().ok());
-    asked.filter(|n| *n > 0).map_or(cores, |n| n.min(cores))
+    workers_of(cores, asked, std::env::var_os("CI").is_some())
+}
+
+/// `workers`, of what the machine and the environment say.
+fn workers_of(cores: usize, asked: Option<usize>, ci: bool) -> usize {
+    let default = if ci { cores } else { cores.div_ceil(4) };
+    asked.filter(|n| *n > 0).map_or(default, |n| n.min(cores))
 }
 
 /// Runs `one(seed)` for `count` seeds from `first`, on `workers()` threads. The failure of the lowest
@@ -184,6 +196,15 @@ pub(crate) fn each_seed<F: Send>(first: u64, count: u64, one: impl Fn(u64) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_run_takes_a_quarter_of_the_cores() {
+        assert_eq!((workers_of(14, None, false), workers_of(1, None, false)), (4, 1));
+        assert_eq!(workers_of(14, None, true), 14, "CI takes every core");
+        // What is asked for wins, up to every core; 0 asks for nothing.
+        assert_eq!((workers_of(14, Some(9), false), workers_of(14, Some(99), false)), (9, 14));
+        assert_eq!(workers_of(14, Some(0), false), 4);
+    }
 
     #[test]
     fn a_seed_that_panics_fails_the_run() {

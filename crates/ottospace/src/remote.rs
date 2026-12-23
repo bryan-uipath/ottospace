@@ -325,6 +325,7 @@ fn refused(why: Refused) -> Reply {
         Refused::Empty => said(400, "no text"),
         Refused::Terminal => said(409, "its conversation runs in a terminal: type there"),
         Refused::NoAgent => said(409, "its agent cannot start here: its session is at work elsewhere"),
+        Refused::NoWorktree => said(409, "its new worktree cannot be made: change where it starts on the Mac"),
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),
@@ -348,8 +349,8 @@ impl Workspace {
         let settings = config::live();
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
-        // Wanted by a listener's says, or by Ask's (`ask_warm`).
-        say::sweep(self.remote.running.is_some() || self.on(Feature::Ask), self.remote.running.is_some());
+        // Wanted by Ask's says (`ask_warm`) and a listener's.
+        say::sweep(true, self.remote.running.is_some());
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {
