@@ -1,6 +1,6 @@
 # Review: Review Changes (the palette, for the checkout on show) lists a checkout's
 # change from its base: by folder, a test beside its code, the lock folded last, +n −m each; ↵ opens
-# a file's diff from that base beside, ticked.
+# a file's diff from that base beside; Space marks a file done.
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\nuse std::collections::BTreeMap;\n\npub struct Store {\n    notes: BTreeMap<u32, String>,\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { notes: BTreeMap::new(), next: 1 }\n    }\n\n    pub fn add(&mut self, text: &str) -> u32 {\n        let id = self.next;\n        self.notes.insert(id, text.to_string());\n        self.next += 1;\n        id\n    }\n\n    pub fn remove(&mut self, id: u32) -> bool {\n        self.notes.remove(&id).is_some()\n    }\n}\n"}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/docs/notes.md", "text": "# Notes\n\nA made-up store.\n"}
@@ -22,7 +22,10 @@
 {"settle": 300}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "list"}
-{"cmd": "key", "keys": "down down enter", "as": "user"}
+{"cmd": "key", "keys": "space down space", "as": "user"}
+{"settle": 400}
+{"shot": "done"}
+{"cmd": "key", "keys": "down enter", "as": "user"}
 {"until": "viewers.3.body", "is": "diff"}
 {"cmd": "key", "keys": "] f", "as": "user"}
 {"settle": 500}

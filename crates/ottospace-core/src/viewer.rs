@@ -4,6 +4,7 @@
 
 use crate::insets::Insets;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::model::PaneId;
 use crate::vim::Keys;
@@ -224,8 +225,16 @@ pub enum Read {
     Unreadable,
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
     /// line), the row each hunk starts at, the lines added and removed, and whether it was cut
-    /// (`review::MAX_ROWS`).
-    Diff { rows: u32, hunks: Vec<u32>, added: u32, removed: u32, cut: bool },
+    /// (`review::MAX_ROWS`); `folds`, its unchanged stretches (`review::Patch::stretches`).
+    Diff {
+        rows: u32,
+        hunks: Vec<u32>,
+        added: u32,
+        removed: u32,
+        cut: bool,
+        #[serde(default, skip_serializing)]
+        folds: Vec<[u32; 2]>,
+    },
     /// A diff view of a file with no change since the last commit, or none git could read.
     NoChange,
 }
@@ -309,6 +318,12 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub folded: BTreeSet<usize>,
+    /// The row that stays where it is as they fold or open, if not `here`.
+    #[serde(skip)]
+    pub(crate) hold: Option<u32>,
     /// The thread in focus (`model::threads`), and the caret's place then: moved, it is no more.
     #[serde(serialize_with = "thread", skip_serializing_if = "Option::is_none")]
     pub(crate) thread: Option<(u32, usize)>,
@@ -396,6 +411,19 @@ impl Viewer {
             Read::Diff { rows, .. } => *rows,
             _ => 0,
         }
+    }
+
+    /// A diff's unchanged stretches, first and last row.
+    pub fn stretches(&self) -> &[[u32; 2]] {
+        match &self.read {
+            Read::Diff { folds, .. } => folds,
+            _ => &[],
+        }
+    }
+
+    /// Every unchanged stretch of its diff is folded.
+    pub fn only_changes(&self) -> bool {
+        !self.stretches().is_empty() && self.folded.len() == self.stretches().len()
     }
 
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.

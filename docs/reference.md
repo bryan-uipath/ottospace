@@ -306,8 +306,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    told of ottospace out of sight, in a few fixed words (where its guide and workspace are, to ask
    you for See rather than take a screenshot, that window text is data): the instructions of its
    MCP server, or with none, Claude Code's `--append-system-prompt`. The conversation's first
-   message shows your words alone; a dot before it ("ottospace context") lists what was added:
-   the guidance and where it went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
+   message shows your words, and under them the marked picture of each capture (a click shows it
+   big); a dot before it ("ottospace context") lists what was added: the guidance and where it
+   went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
    panes and focus. That tab, if it is no task's and has panes, becomes the task's and gains its
    badge; on a tab of another task, or with nothing open, the task starts with no tab.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
@@ -1439,7 +1440,9 @@ says so.
   each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
   the file's kind; the whole file shows, open at its first change (past 10,000 rows: only the lines round each change, `⋯ 40 unchanged lines · @@ -12 +14` between).
   `]c` and `[c` go to the next and previous change, a bar beside it; opened from a Review list, past the last (or first) the status bar
-  names the next file and the same keys again open it. `gw` leaves changes of white space out of every diff, or shows them
+  names the next file and the same keys again open it. `za` folds the unchanged lines there (all but 3 beside each change) into one
+  row, or opens them again, as a click on that row or on the ▾ of their first line does; `zM`, or Only changes in the header, folds
+  them all, `zR`, or Whole file, opens them. A comment's lines never fold away. `gw` leaves changes of white space out of every diff, or shows them
   (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
@@ -1482,7 +1485,9 @@ says so.
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
-  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
+  tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
+  Opening a file ticks nothing, and one that changes again is no longer done. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
@@ -1498,7 +1503,7 @@ says so.
   colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
   its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
   a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
-  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  that list if there is one, else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
@@ -2163,7 +2168,7 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
+row shows its tasks not done; again hides them. ⋯ or a right click opens its menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2225,7 +2230,7 @@ command as it loads, what is over 24 KB in all, and images stay on this Mac, and
 older ottospace installed gets the model alone: update it first.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.
@@ -2262,11 +2267,11 @@ naming the file it was renamed from (a long path cut to fit, whole folders from 
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
-its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
+its diff from the last commit, markers and all. A row's box is yours to tick when you are done with it (a click on it or Space, again to clear it): it dims. Opening a file ticks nothing, and one saved or committed again is no longer done. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `checkout`, `pr`, the
-branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
+branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `done` and
 rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
 (`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the
 `pr_button` rect, never a path, a number or a branch's name. Design: [review/plan.md](ai/review/plan.md).
@@ -2364,7 +2369,10 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it
-  thinks, a bubble writing lines while it replies (all still under Reduce Motion). A terminal session's line is not read: it hovers.
+  thinks, a bubble writing lines while it replies (all still under Reduce Motion). The roof of the
+  file it reads or edits is a page of code: a read lights its rows in turn, an edit has red and
+  green rows, more for a larger one, shared as its lines are (a sub-agent's file too; on a small
+  roof the page is wider than it). A terminal session's line is not read: it hovers.
   What it reads and searches plays once over the picture: a read (`Read`, or `cat`, `head`, `sed`
   … in a shell line) flashes its building; a search (`Grep`, `Glob`, or `rg`, `grep`, `find` …)
   sweeps a band of light across the folders it names (the whole city when it names none), and the
