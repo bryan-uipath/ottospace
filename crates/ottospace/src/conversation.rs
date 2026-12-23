@@ -1140,7 +1140,7 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        // No page to draw them (Chromium off): only the cities' follows.
         let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
@@ -3458,7 +3458,7 @@ impl Workspace {
         true
     }
 
-    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it
     /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
     pub(crate) fn draws_as_page(&self, path: &str) -> bool {
         ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)

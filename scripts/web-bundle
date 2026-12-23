@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds ottospace with web panes (`--features web`) and lays out <target dir>/web/ottospace.app:
+# Builds ottospace and lays out <target dir>/web/ottospace.app:
 # the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
-# A dev build; `--release` a release one (`scripts/package.sh`).
+# A dev build; `--release` a release one (`scripts/package.sh`); `--cef` only gets CEF, for a cargo build of your own.
 # Needs CMake and Ninja (`brew install cmake ninja`). CEF 158's binaries: CEF_PATH, or downloaded
 # once (~135 MB, checked) into ~/.cache/ottospace/cef-158.
 set -euo pipefail
@@ -46,10 +46,11 @@ if [ "$cef" != "$(pwd -P)/target/cef" ] && [ "$(readlink target/cef)" != "$cef" 
   rm -rf target/cef
   ln -s "$cef" target/cef
 fi
+[ "${1:-}" != --cef ] || exit 0
 
 profile=debug
 [ "${1:-}" = --release ] && profile=release
-cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --features web --bin ottospace \
+cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --bin ottospace \
   --bin ottospace-web-helper
 # The Linux worker, static, that Machines installs on an agent (`workers/hosts.rs`); a dev build's is found in the target dir.
 if [ $profile = release ]; then

@@ -42,7 +42,6 @@ pub(crate) static PAGE_PUMP: AtomicU64 = AtomicU64::new(0);
 pub(crate) static PAGE_BEGIN: AtomicU64 = AtomicU64::new(0);
 
 /// Stamps `at` now. Any thread.
-#[cfg_attr(not(feature = "web"), allow(dead_code))] // Only web panes stamp.
 pub(crate) fn stamp(at: &AtomicU64) {
     at.store(base().elapsed().as_millis() as u64 + 1, Relaxed);
 }

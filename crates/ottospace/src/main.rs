@@ -104,7 +104,6 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod desktop;
-#[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
 mod dialog;
@@ -208,7 +207,6 @@ mod viewer_picture;
 mod warm_target;
 mod watchdog;
 mod web;
-#[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
 mod whisper;
@@ -4548,7 +4546,7 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // HTML in a web pane on its `file:///` address, while Chromium runs, a
                         // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
                         // takes (`/a\b.html`: none); else its source.
                         Ok(owner) if line.is_none() && self.draws_as_page(&path) => {

@@ -73,9 +73,9 @@ pub enum Kind {
     /// A checkout's change from its base, as a list (`review`): its rows are the model's
     /// `reviews`, by pane.
     Review { root: String },
-    /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
-    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
-    /// never in the state (it may carry a token): `{"type":"web"}`.
+    /// A web page (`web_panes`), drawn by Chromium. Never made from an action's kind: only the
+    /// user's ⌘-click on a link. Its URL is never in the state (it may carry a token):
+    /// `{"type":"web"}`.
     Web {
         #[serde(skip_serializing)]
         url: String,
@@ -2348,7 +2348,7 @@ pub enum Action {
     },
     /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
-    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    /// The shell's answer to a client's `open_file` of an `.html` file, while Chromium runs.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
@@ -3341,7 +3341,7 @@ pub enum Action {
         scope: crate::skills::Scope,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
-    /// shell's answer to their ▤, in a build that draws pages).
+    /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
         page: web::Page,
     },
