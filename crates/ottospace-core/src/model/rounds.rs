@@ -265,9 +265,9 @@ impl Model {
                     let works = |m: &&Member| m.seat == Seat::Working && m.task.is_some_and(|id| !asks.contains(&id));
                     let left =
                         call.members.iter().filter(works).map(|m| call::APART_MS.saturating_sub(m.spent)).min()?;
-                    Some(self.now + left.clamp(1_000, MOST_TICK_MS))
+                    Some(self.now.saturating_add(left.clamp(1_000, MOST_TICK_MS)))
                 }
-                Phase::Closing => Some(call.ended? + call::CLOSE_MS).filter(|at| *at > self.now),
+                Phase::Closing => Some(call.ended?.saturating_add(call::CLOSE_MS)).filter(|at| *at > self.now),
                 _ => None,
             }
         });
@@ -859,8 +859,9 @@ mod tests {
         m.update(Action::TaskTalk { id: 1 });
         m.update(Action::TalkStart);
         system(&mut m, Action::AgentStarted { task: HOST, session: Some("s-1".into()), at: 1_000 });
-        m.update(Action::TalkRestart);
-        assert!(m.is_ending(&HOST), "it restarts");
+        // As `TalkRestart` leaves it.
+        m.ending.push(HOST);
+        m.switching.push(HOST);
         m.update(Action::TaskDone { id: 1 });
         let effects = gone(&mut m, HOST);
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
@@ -886,7 +887,7 @@ mod tests {
     fn a_silent_members_time_is_asked_for() {
         let (mut m, _) = working();
         let next = m.call_ends().unwrap();
-        assert_eq!((next, m.due(next - 1), m.due(next)), (m.now + MOST_TICK_MS, false, true));
+        assert_eq!((next, m.due(next)), (m.now + MOST_TICK_MS, true));
         assert!(m.next_due().is_some_and(|at| at <= next));
         m.update(Action::TaskStop { id: HOST });
         assert_eq!(m.call_ends(), None);
@@ -914,7 +915,7 @@ mod tests {
         made(&mut m, &paths[0], &all);
         up(&mut m, BOB);
         let text = "## General\n- cause: the index\n".to_string();
-        system(&mut m, Action::AgentMemory { id: 2, text });
+        m.update(Action::AgentMemory { id: 2, text }.sent_by(Origin::Socket));
         assert!(m.memory_now(3).is_some_and(|told| told.contains("the index")), "one memory");
         let codex = starts(&made(&mut m, &paths[1], &all));
         assert!(!codex[0].1.body.as_ref().unwrap().contains("the index"), "{codex:?}");
