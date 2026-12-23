@@ -1,1 +1,1 @@
-{"repos": [], "restore_layout": false, "sessions": false, "tasks_view": "state"}
+{"repos": ["{ROOT}/repos/app"], "conversation_view": "native", "restore_layout": false, "features": {"session_send": true}}
