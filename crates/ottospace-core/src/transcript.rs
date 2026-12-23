@@ -1120,8 +1120,9 @@ pub const MAX_KINDS: usize = 8;
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
-    pub fn preview(text: &str, images: Vec<Pasted>) -> Self {
-        let mut t = Transcript { preview: true, ..Default::default() };
+    /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
+    pub fn preview(text: &str, images: Vec<Pasted>, after: u64) -> Self {
+        let mut t = Transcript { preview: true, revision: after, ..Default::default() };
         t.push(Entry::User { text: Text::new(text), images });
         t.push(Entry::Notice(Notice::Paused));
         t

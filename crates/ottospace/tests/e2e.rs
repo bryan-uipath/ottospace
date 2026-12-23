@@ -3468,6 +3468,52 @@ fn a_remote_device_reads_pull_requests_as_the_repos_section_read_them() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A deferred task's chips, at its conversation's foot: the user picks its agent and its repository,
+/// kept on the task; a client's click opens no menu.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_deferred_tasks_agent_and_repository_are_picked_at_its_foot() {
+    let home = user_folder("deferred", "{}\n");
+    deferred_picks(&Otto::launch_with("deferred", &[("OTTOSPACE_HOME", home.to_str().unwrap())]));
+}
+
+/// The same on the conversation's page, which draws the chips and their menu.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_picks_a_deferred_tasks_agent_and_repository() {
+    let home = user_folder("deferred-page", "{}\n");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let otto = Otto::launch_with("deferred-page", &env);
+    deferred_picks(&otto);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"], true, "drawn by the page");
+}
+
+fn deferred_picks(otto: &Otto) {
+    let root = support::temp(&format!("ottospace-e2e-deferred-repos-{}", std::process::id()));
+    for name in ["app", "web"] {
+        fake_repo(&root.join(name));
+        otto.call(json!({"cmd": "repo_add", "path": root.canonicalize().unwrap().join(name)}));
+    }
+    otto.call(json!({"cmd": "task_new", "line": "tidy the helpers >app @claude"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let chip = |name: &str| at(otto.wait_for("the chip drawn", |o| o.control_opt(name)), 0.5, 0.5);
+    otto.click(chip("talk:start-agent"), 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client opens no menu");
+    let pick = |name: &str, label: &str| {
+        let open = otto.user_click(chip(name));
+        let items = open["row_menu"]["items"].as_array().unwrap_or_else(|| panic!("no menu: {open}")).clone();
+        let row = items.iter().position(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {items:?}"));
+        otto.user_click(chip(&format!("row-menu:{row}")))
+    };
+    pick("talk:start-agent", "codex");
+    let reply = pick("talk:start-repo", "web");
+    let task = &reply["state"]["tasks"]["list"][0];
+    let repo = task["repo"].as_str().unwrap_or_default();
+    assert!(task["agent"] == "codex" && repo.ends_with("/web"), "{task}");
+    assert!(task["session"].is_null() && otto.control_opt("talk:talk-start").is_some(), "nothing started");
+}
+
 /// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
 /// and Edit as new task puts the line back in the box. Not before a start failed.
 #[test]

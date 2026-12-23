@@ -166,6 +166,7 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* Short of room the model is cut, never the mode after it. */
 .cfoot .chip.model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch { cursor: pointer; }
+.cfoot .chip.pick { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
 .cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }
 .cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

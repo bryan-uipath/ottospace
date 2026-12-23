@@ -3,6 +3,7 @@
 //! set. Model and tool text is in the view: it goes to the page alone, never to the socket's state.
 //! Design: `docs/ai/web-conversation.md`.
 
+use crate::model::start_picks::StartPick;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -806,6 +807,19 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         let foot = if m.effort_now(subject) { "Goes on at it now" } else { "From its next start" };
         return Some(MenuView { head: "Effort", rows: rows.collect(), selected: menu.selected, foot });
     }
+    if let crate::row_menu::MenuOf::Start(id, pick) = menu.row
+        && *subject == crate::talk::Subject::Task(id)
+    {
+        let row = |row: crate::model::start_picks::StartRow| MenuRow {
+            name: row.name,
+            on: row.on,
+            next: false,
+            colour: None,
+            handover: false,
+        };
+        let rows = m.start_rows(id, pick).into_iter().take(items.len()).map(row).collect();
+        return Some(MenuView { head: pick.title(), rows, selected: menu.selected, foot: "When it starts" });
+    }
     if menu.row != crate::row_menu::MenuOf::Model(subject.clone()) {
         return None;
     }
@@ -1438,6 +1452,8 @@ pub struct Foot {
     pub switch: bool,
     /// The effort's chip beside it (`effort_chip`): a click opens its picker.
     pub effort: Option<String>,
+    /// A task not started: what its start uses, each chip opening its menu.
+    pub picks: Vec<StartChip>,
     /// The permission mode's chip; `bypass`: it acts unasked (the warning colour).
     pub mode: Option<String>,
     pub bypass: bool,
@@ -1482,6 +1498,17 @@ pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
     });
     let details = menu.rows.iter().map(|row| row.detail.clone()).collect();
     Some(Mentions { rows: rows.collect(), details, selected: menu.selected })
+}
+
+/// A chip of a task not started (`Model::start_picks`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StartChip {
+    /// Its control after `talk:`, and what its press posts (`StartPick::control`).
+    pub id: &'static str,
+    pub label: String,
+    /// Its menu's heading: the chip is lit while that menu is open.
+    pub title: &'static str,
+    pub tip: &'static str,
 }
 
 /// The new-task box as its page draws it: the field, its chips, and a row of its tools and dropdowns.
@@ -2218,6 +2245,8 @@ pub enum Ask {
     Model,
     /// The effort's chip: its picker.
     Effort,
+    /// A chip of a task not started: its menu.
+    StartPick(StartPick),
     Start,
     /// The offer line's link: `offer-restart`.
     Offer(&'static str),
@@ -2410,6 +2439,7 @@ impl Ask {
             | Ask::Comment
             | Ask::Model
             | Ask::Effort
+            | Ask::StartPick(_)
             | Ask::Start
             | Ask::Offer(_)
             | Ask::Keys
@@ -2606,6 +2636,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
+        }
+        Some(kind) if let Some(pick) = StartPick::ALL.into_iter().find(|pick| pick.control() == kind) => {
+            let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
+            if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
         Some(kind @ ("open" | "more" | "worktree" | "tool" | "chip")) => {
             let task = view.foot.as_ref().and_then(|foot| foot.task.as_ref()).ok_or("no new-task box")?;
@@ -2975,6 +3009,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
+        _ if foot.picks.iter().any(|chip| chip.id == name) => true,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
             queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
         }
@@ -3629,6 +3664,14 @@ mod tests {
         assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
+        assert!(asked(json!({"t": "start-agent"})).is_err(), "started: nothing to pick");
+        let mut waits = view.clone();
+        if let Some(foot) = &mut waits.foot {
+            foot.picks = vec![StartChip { id: "start-agent", label: "claude".into(), title: "Agent", tip: "" }];
+        }
+        let picked = |t: &str| ask(&json!({"t": t, "key": "1"}).to_string(), &waits, "1");
+        assert_eq!(picked("start-agent"), Ok(Ask::StartPick(StartPick::Agent)));
+        assert!(picked("start-repo").is_err(), "not offered");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
         let copied =
