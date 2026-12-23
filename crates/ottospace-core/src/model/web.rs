@@ -278,9 +278,14 @@ impl Model {
 
     /// `web_tools` of `pane`, focused or not (its ⋯'s Open DevTools).
     pub(crate) fn web_tools_of(&mut self, pane: PaneId, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
-        match self.pane(pane).map(|p| &p.kind) {
-            Some(Kind::WebTools { of }) => self.focus(*of, effects),
+        match self.pane(pane).map(|p| p.kind.clone()) {
+            Some(Kind::WebTools { of }) => {
+                (self.list, self.rail_focus) = (None, None);
+                self.focus(of, effects);
+            }
             Some(Kind::Web { url, .. }) if !url.is_empty() => {
+                // A pane takes the keyboard: the list and the rail give it up (`link_open`).
+                (self.list, self.rail_focus) = (None, None);
                 let tools = Kind::WebTools { of: pane };
                 match self.panes.iter().find(|p| p.kind == tools).map(|p| p.id) {
                     Some(open) => self.focus(open, effects),
@@ -843,6 +848,13 @@ mod tests {
             let panes = m.panes.len();
             m.update(Action::Focus { pane: page });
             assert_eq!((choose(&mut m), m.panes.len()), (open, panes), "no second");
+            // The sidebar's list had the keys, DevTools focused under it or not: they are DevTools'.
+            for from in [page, open] {
+                m.update(Action::Focus { pane: from });
+                m.update(Action::FocusList);
+                assert!(m.list.is_some());
+                assert_eq!((choose(&mut m), m.keyboard_web()), (open, Some(open)), "from {from}");
+            }
             m.update(Action::WebAt { pane: page, url: "about:blank".into() }.sent_by(Origin::System));
             assert_eq!(m.menu_items(&row), [Item::CookieImport]);
         }
