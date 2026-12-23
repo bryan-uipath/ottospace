@@ -381,7 +381,8 @@ mod tests {
         std::fs::write(app.join("a"), "ours\n").unwrap();
         git(&app, &["commit", "-qam", "ours"]);
         let mut merge = super::git(&app, &[]);
-        merge.args(["merge", "-q", "other"]);
+        // A name, or a machine with none fails before the conflict.
+        merge.args(["-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "other"]);
         assert!(!merge.output().unwrap().status.success());
         assert!(snapshot(&app, Whose::User).unwrap_err().contains("conflicts"));
         // A repository inside it: git would take its commit alone.
