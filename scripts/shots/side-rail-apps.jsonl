@@ -1,5 +1,5 @@
 # Pinned apps on the side rail (`side_rail` flag, `rail_apps`): their own icons, the one not installed
-# its first letter; and the words of one under the pointer.
+# its first letter; the words of one under the pointer; and the grid of every app.
 {"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications"}}
 {"write":"home/settings.json","text":"{\"rail_apps\": [\"Calendar\", \"Mail\", \"Notes\", \"Example\"]}"}
 {"cmd":"split"}
@@ -13,3 +13,9 @@
 {"hover":"side-rail:app-1"}
 {"settle":300}
 {"shot":"tooltip"}
+{"click":"side-rail:grid"}
+{"until":"side_rail.grid","is":true}
+{"settle":1500}
+{"hover":"side-rail:grid-6"}
+{"settle":300}
+{"shot":"grid"}

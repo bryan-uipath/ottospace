@@ -62,6 +62,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.installed.apps = apps;
                 this.tell_installed();
+                // The side rail's grid is as tall as its apps.
+                ottospace_mac::wake::post();
                 cx.notify();
             });
         })
