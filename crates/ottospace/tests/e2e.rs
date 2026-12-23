@@ -7190,8 +7190,15 @@ fn a_pane_opened_or_closed_slides_its_edge_once() {
     ended(&otto, 1);
     otto.call(json!({"cmd": "split", "axis": "down"}));
     ended(&otto, 2);
-    otto.user_key("cmd-t");
-    otto.user_key("cmd-1");
+    // Another workspace's tab, with one pane fewer, and back.
+    let active =
+        |reply: &Value| reply["tabs"].as_array().and_then(|tabs| tabs.iter().position(|t| t["active"] == true));
+    let here = active(&otto.call(json!({"cmd": "state"})));
+    otto.call(json!({"cmd": "new_tab"}));
+    otto.drawn();
+    assert_ne!(active(&otto.call(json!({"cmd": "state"}))), here);
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.drawn();
     assert_eq!(otto.motions("pane_slide").len(), 4, "another tab slides nothing");
     otto.call(json!({"cmd": "close", "pane": 1}));
     ended(&otto, 3);
