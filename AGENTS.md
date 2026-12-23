@@ -625,7 +625,7 @@ Design note: `docs/ai/attention/plan.md`.
   trails `main` by docs commits.
 - `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
-  own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`)
+  own concurrency group; it saves no cache. A label-gated workflow (`build-web`, `bench`, `e2e`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
@@ -641,17 +641,14 @@ Design note: `docs/ai/attention/plan.md`.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.
 - Not in CI: rustfmt on
   `ottospace-mac` (not formatted yet), clippy `-D warnings` (main has warnings).
-- `.github/workflows/build.yml`, on pushes to `main` and on pull requests that carry the label
-  `pr-build` (without it the jobs are skipped): `scripts/test-osi.sh`,
-  and `scripts/package.sh` (release binary, `.app` zip, `BUILD`, `SHA256SUMS`) uploaded as a workflow
-  artifact. On `main` a third job, the only one with a write token, replaces the assets of the
-  `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
-  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc; on `main`, signed again after it with the release certificate, `scripts/ci-sign`, its secrets the `release-signing` environment's (`main` and `v*` tags only): its zip,
-  its DMG, `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web` (the DMG
-  apart, in `-web-dmg`: `osi install pr` downloads the first whole), kept 5 days. On
-  `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
-  not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
+  `pr-build-web` (`osi install pr <n>` adds it; without it the jobs are skipped): `scripts/package.sh`
+  (the app in release, signed ad hoc; on `main`, signed again after it with the release certificate,
+  `scripts/ci-sign`, its secrets the `release-signing` environment's (`main` and `v*` tags only): its
+  zip, its DMG, `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web` (the DMG
+  apart, in `-web-dmg`: `osi install pr` downloads the first whole), kept 5 days. On `main` also
+  `scripts/test-osi.sh`, and then the only job with a write token replaces the web files of the
+  `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`) and moves its tag. Not a required check.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
 - `.github/workflows/scripts.yml`, on pull requests that change what `scripts/test-osi.sh` reads
   (`install.sh`, `scripts/osi`, `scripts/test-osi.sh`, `scripts/package.sh`): `scripts/test-osi.sh`;
@@ -691,8 +688,8 @@ Design note: `docs/ai/attention/plan.md`.
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo and
   github-actions, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
-- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
-  named as `main-latest`'s: the zip, the DMG, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
+- `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` (the files named as
+  `main-latest`'s: the zip, the DMG, `osi`, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -791,7 +788,7 @@ Design note: `docs/ai/attention/plan.md`.
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
   old build is still running (`crates/ottospace/src/running.rs`).
-- Each build carries `scripts/osi` (the tarball; beside the web zip); an install replaces the installed `osi` with it
+- Each build carries `scripts/osi` (beside the zip); an install replaces the installed `osi` with it
   when its `OSI_VERSION` is higher. **Bump `OSI_VERSION` in `scripts/osi` on every change to it**,
   or installs will not deliver the change.
 - Test with `scripts/test-osi.sh`: fixture builds, a temp `HOME`, no network. Never run
@@ -838,13 +835,12 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 
 ## App bundle
 
-- `scripts/bundle.sh` builds `target/release/bundle/ottospace.app`. Ship only the `ottospace` binary in it, never `ottospace-canary`.
-- `scripts/web-bundle` builds a dev bundle with web panes (`--features web`): Chromium's framework
+- `scripts/web-bundle` builds the app, a dev build with web panes (`--features web`): Chromium's framework
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`; the script links it at `target/cef`, the one path
   cargo builds against (`.cargo/config.toml`). `--release` builds what
-  `build-web.yml` and `release.yml` zip.
-- `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh --web` publishes
+  `build-web.yml` and `release.yml` zip. Never ship `ottospace-canary` in it.
+- `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh` publishes
   (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
   and run `scripts/dmg/background.sh`.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.

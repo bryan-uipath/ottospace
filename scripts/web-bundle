@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds ottospace with web panes (`--features web`) and lays out <target dir>/web/ottospace.app:
 # the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
-# A dev build; `--release` a release one (`scripts/package.sh --web`).
+# A dev build; `--release` a release one (`scripts/package.sh`).
 # Needs CMake and Ninja (`brew install cmake ninja`). CEF 158's binaries: CEF_PATH, or downloaded
 # once (~135 MB, checked) into ~/.cache/ottospace/cef-158.
 set -euo pipefail
@@ -51,12 +51,12 @@ profile=debug
 [ "${1:-}" = --release ] && profile=release
 cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --features web --bin ottospace \
   --bin ottospace-web-helper
-# As bundle.sh: the Linux worker Machines installs on an agent; a dev build's is found in the target dir.
+# The Linux worker, static, that Machines installs on an agent (`workers/hosts.rs`); a dev build's is found in the target dir.
 if [ $profile = release ]; then
   rustup target add x86_64-unknown-linux-musl >&2
   cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
 fi
-# As bundle.sh: the package id ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
+# The package id ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
 # Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
@@ -65,7 +65,7 @@ app="$target/web/ottospace.app"
 # A dev bundle newer than all it is made of stays: a test run in this checkout may be using it.
 stamp="$target/web/dev-of" made=1
 [ "$profile $cef" = "debug $(cat "$stamp" 2>/dev/null)" ] || made=0
-for from in "$target/debug/ottospace" "$target/debug/ottospace-web-helper" scripts/web-bundle scripts/bundle.sh \
+for from in "$target/debug/ottospace" "$target/debug/ottospace-web-helper" scripts/web-bundle \
   Cargo.toml crates/ottospace/assets/ottospace.icns; do
   [ $made = 1 ] && [ "$stamp" -nt "$from" ] || made=0
 done
@@ -76,10 +76,18 @@ fi
 rm -rf "$app" "$stamp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 
-# The main app's keys, as scripts/bundle.sh's: its icon, and the usage strings macOS needs before
-# it asks (without NSMicrophoneUsageDescription a mic request ends the app).
+# The main app's keys: its icon, and the usage strings macOS needs before it asks (without
+# NSMicrophoneUsageDescription a mic request ends the app). Accessibility and Screen Recording have
+# no usage key. These cover programs run in terminal panes too.
 main_keys() {
-  sed -n '/<key>CFBundleIconFile</p; /UsageDescription</p' scripts/bundle.sh
+  cat <<'KEYS'
+  <key>CFBundleIconFile</key><string>ottospace</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program in an ottospace terminal wants to control another app.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Documents folder.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, and a transcript you start hears your voice, on this Mac only. Programs in ottospace terminals ask through it too.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Downloads folder.</string>
+KEYS
 }
 
 # An Info.plist: $1 the executable, $2 1 for a helper.
