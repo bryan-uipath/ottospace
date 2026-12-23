@@ -2364,7 +2364,10 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it
-  thinks, a bubble writing lines while it replies (all still under Reduce Motion). A terminal session's line is not read: it hovers.
+  thinks, a bubble writing lines while it replies (all still under Reduce Motion). The roof of the
+  file it reads or edits is a page of code: a read lights its rows in turn, an edit has red and
+  green rows, more for a larger one, shared as its lines are (a sub-agent's file too; on a small
+  roof the page is wider than it). A terminal session's line is not read: it hovers.
   What it reads and searches plays once over the picture: a read (`Read`, or `cat`, `head`, `sed`
   … in a shell line) flashes its building; a search (`Grep`, `Glob`, or `rg`, `grep`, `find` …)
   sweeps a band of light across the folders it names (the whole city when it names none), and the
