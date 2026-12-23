@@ -43,7 +43,9 @@ impl Model {
     pub(crate) fn set_displays(&mut self, mut displays: Vec<Display>, main: Option<String>) {
         displays
             .sort_by(|a, b| (a.frame.x, a.frame.y).partial_cmp(&(b.frame.x, b.frame.y)).unwrap_or(a.uid.cmp(&b.uid)));
-        (self.displays, self.main_display) = (displays, main);
+        let was = std::mem::replace(&mut self.main_display, main);
+        self.displays = displays;
+        self.side_rail_follow(was.as_deref());
     }
 }
 
