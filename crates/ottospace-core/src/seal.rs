@@ -75,11 +75,15 @@ fn piece(n: usize, x: f32) -> Piece {
     Piece { dx, dy: 120. * x * x - up, turn, alpha: keys(x, &[(0., 0.), (0.08, 1.), (0.6, 1.), (1., 0.)]) }
 }
 
+/// How long it plays, in milliseconds (`frame`'s arguments).
+pub fn lasts(done: bool, calm: bool) -> f32 {
+    if done && !calm { END_MS } else { MARK_MS }
+}
+
 /// The frame `t` ms after the click; `None` once over: at rest, nothing to draw. `done`: a
 /// Done's, with the ground and the confetti; an answer's is the ✓ alone.
 pub fn frame(t: f32, done: bool, calm: bool) -> Option<Frame> {
-    let end = if done && !calm { END_MS } else { MARK_MS };
-    if !(0. ..end).contains(&t) {
+    if !(0. ..lasts(done, calm)).contains(&t) {
         return None;
     }
     let alpha = part(t, 0., 60.).min(1. - part(t, HELD_MS, MARK_MS));

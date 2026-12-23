@@ -22,8 +22,11 @@ moved. Each animation had its own clock, so nothing could say.
    one that draws elsewhere.
 4. `stop(Why::..)` if it cannot play. Dropped or replaced while it plays, it says `cut` itself.
 
+`fades()`: under Reduce Motion it plays too, for one that then only fades (Done's ✓).
+
 What slides in and back out is a `Slide`, not a `Clock`: `frame(anim, shown, why_not, ms, window)` each
-frame, with whether it should be in. Sent back midway it goes on from where it is, noted as `turn`.
+frame, with whether it should be in. Sent back midway it goes on from where it is, noted as `turn`. A value that eases
+to a new place, as long each way, is an `Ease`: `go` when that changes, `frame(to, window)`.
 
 ## Reading a report
 
