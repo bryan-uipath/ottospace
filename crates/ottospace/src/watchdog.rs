@@ -3,11 +3,16 @@
 //! (`ottospace_mac::thread::on_main`) and logs `main_stalled` when a ping waits `STALLED`,
 //! `main_resumed` when it runs. A ping waiting `SAMPLE_AT` starts `/usr/bin/sample` (function
 //! names only), so it sees the stall itself, not its end; kept as `<home>/stall-<secs>.txt` (the
-//! newest `KEEP`) only if that wait became a stall, then `stall_sampled`. Each hour, `main_waits`
+//! newest `KEEP`) only if that wait became a stall, then `stall_sampled`. `sample` takes a while to
+//! start, often past the hold: so from `SAMPLE_AT` each look also reads the main thread's stack
+//! itself (`Hold`), kept as `<home>/stall-stacks-<ms>-<pid>.txt` if it stalled. Each hour, `main_waits`
 //! counts the pings that waited past each of `WAITS`: the hitches under a stall. It looks every
 //! `FAST` while the window shows (`shown`), every `SLOW` while it does not: an idle, hidden app
 //! wakes its main thread 4 times a second, not 20.
 
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -31,6 +36,12 @@ const KEPT_GAP: Duration = Duration::from_secs(10);
 const OUTCOME_WAIT: Duration = Duration::from_secs(10);
 /// Stall samples kept, the newest.
 const KEEP: usize = 5;
+/// Stacks read of one hold: 30 s of looks.
+const STACKS: usize = 600;
+/// A stall's file is written again each this many looks: one that never ends is force-quit.
+const AGAIN: usize = 20;
+/// Files of a hold's stacks kept, the newest: hours of a bad spell (tens of KB each).
+const KEEP_STACKS: usize = 100;
 /// The waits `main_waits` counts past, in ms: a few frames, a felt hitch, a stall.
 const WAITS: [u64; 4] = [50, 100, 250, 750];
 /// How often `main_waits` is written.
@@ -113,16 +124,70 @@ impl Waits {
     }
 }
 
+/// A held main thread's stacks: how long its ping had waited, and the code addresses.
+type Stacks = Vec<(Duration, Vec<u64>)>;
+
+/// The main thread's stacks while one ping waits.
+#[derive(Default)]
+struct Hold {
+    stacks: Stacks,
+    /// Its file, once it is a stall.
+    name: Option<String>,
+}
+
+/// Each different stack in turn, with when it was seen (`450-700 ms, 6 looks`), then its functions,
+/// innermost first. `name`: a function's, by address.
+fn stacks_text(stacks: &[(Duration, Vec<u64>)], name: impl Fn(u64) -> String) -> String {
+    // Looked up once each: the app's symbols are many, and the stacks mostly the same.
+    let mut names: HashMap<u64, String> = HashMap::new();
+    let mut named: Vec<(u128, Vec<String>)> = Vec::new();
+    for (at, stack) in stacks {
+        let mut said: Vec<String> =
+            stack.iter().map(|at| names.entry(*at).or_insert_with(|| name(*at)).clone()).collect();
+        // A function that called another still has itself in `lr`: not a call of itself.
+        said.dedup();
+        named.push((at.as_millis(), said));
+    }
+    let mut text = String::from("The main thread's stacks while it was held, innermost first.\n");
+    for same in named.chunk_by(|a, b| a.1 == b.1) {
+        let (Some((from, names)), Some((to, _))) = (same.first(), same.last()) else { continue };
+        text += &format!("\n{from}-{to} ms, {} looks\n", same.len());
+        names.iter().for_each(|name| text += &format!("  {name}\n"));
+    }
+    text
+}
+
+/// Writes a hold's stacks, off the watchdog's thread: a slow disk must not blind it.
+fn write_stacks((name, stacks): (String, Stacks)) -> std::io::Result<()> {
+    let Some(home) = config::get().home.as_ref() else { return Ok(()) };
+    let text = stacks_text(&stacks, ottospace_mac::thread::function_at);
+    // In place, not by a draft: a force-quit would leave the draft, which nothing removes.
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create(true).truncate(true).mode(0o600).open(home.join(&name))?.write_all(text.as_bytes())?;
+    prune(home, &name, "stall-stacks-", KEEP_STACKS);
+    Ok(())
+}
+
 impl Watch {
+    /// Of the time since the last look, what the process itself was held: `every` was due.
+    fn paused(&self, now: Instant, every: Duration) -> Duration {
+        let gap = self.last.map_or(Duration::ZERO, |last| now - last);
+        if gap >= LATE { gap.saturating_sub(every) } else { Duration::ZERO }
+    }
+
+    /// How long the waiting ping has at a look not yet taken (`step`), once past `SAMPLE_AT`.
+    fn held(&self, now: Instant, every: Duration) -> Option<Duration> {
+        let waited = now.saturating_duration_since(self.sent? + self.paused(now, every));
+        (self.warm && waited >= SAMPLE_AT).then_some(waited)
+    }
+
     /// Each look, at `now`, `every` after the last was due; `answered`: when the waiting ping ran,
     /// if it has since the last look.
     pub(crate) fn step(&mut self, now: Instant, answered: Option<Instant>, every: Duration) -> Vec<Verdict> {
-        let gap = self.last.map_or(Duration::ZERO, |last| now - last);
+        let paused = self.paused(now, every);
         self.last = Some(now);
-        if gap >= LATE
-            && let Some(sent) = self.sent.as_mut()
-        {
-            *sent += gap.saturating_sub(every);
+        if let Some(sent) = self.sent.as_mut() {
+            *sent += paused;
         }
         let mut said = Vec::new();
         if let Some(at) = answered {
@@ -161,11 +226,18 @@ impl Watch {
 static ANSWERED: AtomicU64 = AtomicU64::new(0);
 static BASE: OnceLock<Instant> = OnceLock::new();
 
-/// Starts the watchdog.
+/// Starts the watchdog. Called on the main thread, the one it watches.
 pub(crate) fn arm() {
     let base = *BASE.get_or_init(Instant::now);
+    let main = ottospace_mac::thread::Watched::this();
+    // As `sample`: none in a test run.
+    let stacks = std::env::var_os("OTTOSPACE_E2E").is_none() && config::get().home.is_some();
     let spawned = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
+        // Ahead of a build's threads: it must not wait its turn while it holds the main thread.
+        ottospace_mac::thread::user_initiated();
         let (mut watch, mut streak) = (Watch::default(), event_log::Streak::default());
+        let mut hold = Hold::default();
+        let writer = stacks.then(|| event_log::writer::Writer::start("stall stacks", 8, write_stacks));
         // The sampled ping, when its sample started, when the last kept one did.
         let (mut sampled, mut started, mut kept): (Option<u64>, Option<Instant>, Option<Instant>) = (None, None, None);
         loop {
@@ -176,6 +248,19 @@ pub(crate) fn arm() {
                 0 => None,
                 ns => Some(base + Duration::from_nanos(ns - 1)),
             };
+            let mut write = false;
+            // Before anything slower. Answered meanwhile, it runs on: nothing is read.
+            if stacks
+                && answered.is_none()
+                && hold.stacks.len() < STACKS
+                && let Some(waited) = watch.held(now, every)
+            {
+                let stack = main.stack(|| ANSWERED.load(Ordering::SeqCst) == 0);
+                if !stack.is_empty() {
+                    hold.stacks.push((waited, stack));
+                    write = hold.stacks.len().is_multiple_of(AGAIN);
+                }
+            }
             // The ping this look's `Sample`, `Stalled` or answer is of.
             let of = watch.ping;
             let free = !SAMPLING.load(Ordering::SeqCst)
@@ -187,6 +272,8 @@ pub(crate) fn arm() {
                     Verdict::Sample if free && sample(Outcome::Pending) => (sampled, started) = (Some(of), Some(now)),
                     Verdict::Sample => {}
                     Verdict::Stalled(waited) => {
+                        hold.name = Some(format!("stall-stacks-{}-{}.txt", crate::now_ms(), std::process::id()));
+                        write = true;
                         // Its sample is kept; none yet (a hitch's ran): one now, late.
                         if sampled == Some(of) {
                             OUTCOME.store(Outcome::Stall as u8, Ordering::SeqCst);
@@ -199,11 +286,18 @@ pub(crate) fn arm() {
                         event_log::event("main_stalled", json!({ "ms": waited.as_millis() as u64, "n": n }));
                     }
                     Verdict::Resumed(waited) => {
+                        write = true;
                         if let Some(n) = streak.redrawn() {
                             event_log::event("main_resumed", json!({ "ms": waited.as_millis() as u64, "n": n }));
                         }
                     }
                 }
+            }
+            if let (true, Some(writer), Some(name), false) = (write, &writer, &hold.name, hold.stacks.is_empty()) {
+                writer.push((name.clone(), hold.stacks.clone()));
+            }
+            if answered.is_some() {
+                hold = Hold::default();
             }
             // The sampled ping ran before it stalled: a hitch, its sample dropped.
             if answered.is_some() && sampled == Some(of) {
@@ -300,26 +394,31 @@ fn keep(home: &Path, file: &Path, pid: u32) -> bool {
     if std::fs::rename(file, home.join(&name)).is_err() {
         return false;
     }
-    let names =
-        std::fs::read_dir(home).into_iter().flatten().filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    for old in old_samples(names.collect(), &name) {
-        let _ = std::fs::remove_file(home.join(old));
-    }
+    prune(home, &name, "stall-", KEEP);
     true
 }
 
-/// Of the files `names`, the stall samples but `new` past the newest `KEEP` - 1 (names sort by time).
-fn old_samples(names: Vec<String>, new: &str) -> Vec<String> {
+/// `old_files` of `home`, removed.
+fn prune(home: &Path, new: &str, prefix: &str, keep: usize) {
+    let names =
+        std::fs::read_dir(home).into_iter().flatten().filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    for old in old_files(names.collect(), new, prefix, keep) {
+        let _ = std::fs::remove_file(home.join(old));
+    }
+}
+
+/// Of the files `names`, those `<prefix><time>-<pid>.txt` but `new` past the newest `keep` - 1 (names sort by time).
+fn old_files(names: Vec<String>, new: &str, prefix: &str, keep: usize) -> Vec<String> {
     let mut samples: Vec<String> = names
         .into_iter()
         .filter(|name| name != new)
         .filter(|name| {
-            let stamp = name.strip_prefix("stall-").and_then(|rest| rest.strip_suffix(".txt"));
+            let stamp = name.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(".txt"));
             stamp.is_some_and(|stamp| stamp.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
         })
         .collect();
     samples.sort_by(|a, b| b.cmp(a));
-    samples.split_off((KEEP - 1).min(samples.len()))
+    samples.split_off((keep - 1).min(samples.len()))
 }
 
 #[cfg(test)]
@@ -438,16 +537,42 @@ mod tests {
         assert_eq!(watch.waits.hour(start + HOUR + ms(10)), None, "a new hour begins");
     }
 
+    /// A stack is read only past `SAMPLE_AT`, until the ping runs.
+    #[test]
+    fn a_ping_is_held_past_sample_at() {
+        let start = Instant::now();
+        let mut watch = warm(start);
+        let sent = start + ms(250);
+        assert_eq!(watch.held(sent + ms(249), FAST), None);
+        assert_eq!(watch.held(sent + ms(900), FAST), Some(ms(900)));
+        watch.step(sent + ms(950), Some(sent + ms(940)), FAST);
+        assert_eq!(watch.held(sent + ms(960), FAST), None, "a new ping");
+        // The process itself held 30 s: that time is no wait, as in `step`.
+        let sent = sent + ms(950);
+        watch.step(sent + ms(100), None, FAST);
+        assert_eq!(watch.held(sent + ms(30_100), FAST), None);
+    }
+
+    /// The same stack at looks in a row is said once, with its span.
+    #[test]
+    fn a_holds_stacks_are_said_in_turn() {
+        let stacks = [(ms(250), vec![1, 2]), (ms(300), vec![1, 2]), (ms(350), vec![3, 3, 2]), (ms(400), vec![1, 2])];
+        let text = stacks_text(&stacks, |at| format!("f{at}"));
+        let said =
+            "250-300 ms, 2 looks\n  f1\n  f2\n\n350-350 ms, 1 looks\n  f3\n  f2\n\n400-400 ms, 1 looks\n  f1\n  f2\n";
+        assert_eq!(text.split_once("\n\n").map(|(_, rest)| rest), Some(said));
+    }
+
     /// The new sample and the newest others, `KEEP` in all, stay; one in flight, the old
     /// `stall.txt` and other files are not samples.
     #[test]
     fn only_the_newest_samples_are_kept() {
         let mut names: Vec<String> =
             (1_000_000_000..1_000_000_006u64).map(|secs| format!("stall-{secs}-7.txt")).collect();
-        names.extend(["stall-sampling-7.txt", "stall.txt", "log"].map(str::to_string));
+        names.extend(["stall-sampling-7.txt", "stall-stacks-1-7.txt", "stall.txt", "log"].map(str::to_string));
         // Kept after the clock went back: older by its name, still kept.
         names.push("stall-900000000-7.txt".into());
-        let old = old_samples(names, "stall-900000000-7.txt");
+        let old = old_files(names, "stall-900000000-7.txt", "stall-", KEEP);
         assert_eq!(old, ["stall-1000000001-7.txt", "stall-1000000000-7.txt"]);
     }
 

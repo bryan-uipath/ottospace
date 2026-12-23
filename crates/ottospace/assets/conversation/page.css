@@ -276,7 +276,7 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 /* The box's lower part (tools, dropdowns, hint) sits a shade darker under a hairline: where you
    type stands apart from what you set. */

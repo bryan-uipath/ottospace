@@ -179,6 +179,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod side_rail;
 mod signal_pipe;
 mod skills;
 mod slide;
@@ -194,6 +195,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_times;
 mod terminal;
 mod text_runs;
 mod toast;
@@ -651,6 +653,8 @@ impl AssetSource for Assets {
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
+            "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
+            "icons/city-reset.svg" => Some(include_bytes!("../assets/icons/city-reset.svg")),
             "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
@@ -930,6 +934,7 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -1218,6 +1223,10 @@ struct Workspace {
     web: web::Pages,
     /// `quit_work` ran.
     quit_done: bool,
+    /// The quit question on show is a Relaunch's.
+    relaunch: bool,
+    /// The quit agreed to was a Relaunch: the app opens again (`opens_again`).
+    reopens: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1440,6 +1449,8 @@ struct Workspace {
     unsaved: Option<String>,
     /// The tasks as last written to disk, to write only what changes.
     stored: Vec<Task>,
+    /// What writing them costs the main thread.
+    task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
     /// The row of the bar the pointer is on, if it has a menu: its … shows.
@@ -1573,6 +1584,8 @@ struct Workspace {
     typing_program: Option<typing::Program>,
     /// A test run's city under a terminal pane (`city_under`), and that pane's background opacity.
     city_under: Option<(PaneId, f32)>,
+    /// The usage limits as last drawn.
+    limits_said: Option<ottospace_core::limits::Shown>,
     status_fit: Cell<ottospace_core::status_bar::Fit>,
     status_said: Option<(u64, Option<u64>, bool)>,
     /// A timed On's time left as last drawn (`3h 12m`), to draw again when it changes.
@@ -1650,6 +1663,7 @@ struct Workspace {
     toast_panels: [float_panel::Panel; toast::PIECES],
     /// Ask's panel: what say anything hears, and the dispatcher's answer.
     ask: ask_panel::AskPanel,
+    side_rail: side_rail::SideRail,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
     /// While the window fills its display.
@@ -2005,6 +2019,7 @@ impl Workspace {
                     }
                     this.comment_tick(window, cx);
                     this.ask_tick(window, cx);
+                    this.side_rail_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2053,6 +2068,17 @@ impl Workspace {
                             let said = this.status_meeting().map(|m| (m.id, m.in_min, m.join));
                             if said != this.status_said {
                                 this.status_said = said;
+                                cx.notify();
+                            }
+                            // The shown conversation's usage limits, while the window is in front (a test
+                            // run's never is). Drawn again as their minute, or what they say, changes.
+                            let front = window.is_window_active() || std::env::var_os("OTTOSPACE_E2E").is_some();
+                            if front && this.model.limits_wanted(now) {
+                                this.dispatch(Action::LimitsAsk { now }, Origin::System, window, cx);
+                            }
+                            let limits = this.model.limits_shown(now / 60_000 * 60_000);
+                            if limits != this.limits_said {
+                                this.limits_said = limits;
                                 cx.notify();
                             }
                             // A timed On's minute gone: the bar, and the open menu's rows, say it.
@@ -2275,6 +2301,8 @@ impl Workspace {
             saves: Vec::new(),
             web: web::Pages::default(),
             quit_done: false,
+            relaunch: false,
+            reopens: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
@@ -2448,6 +2476,7 @@ impl Workspace {
             typing_timed: None,
             typing_program: None,
             city_under: None,
+            limits_said: None,
             status_fit: Cell::default(),
             status_said: None,
             awake_said: None,
@@ -2487,12 +2516,14 @@ impl Workspace {
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
+            side_rail: Default::default(),
             notice,
             settings_looked: settings_read,
             settings_read,
             keeping,
             unsaved: None,
             stored: Vec::new(),
+            task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
@@ -2672,7 +2703,7 @@ impl Workspace {
         }
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
-        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len() }));
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
@@ -2709,9 +2740,13 @@ impl Workspace {
         if !event_log::drain() {
             eprintln!("event log did not drain on quit");
         }
+        self.opens_again();
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        if self.side_rail_box_window(window) {
+            return self.dispatch_in_main(action, origin, cx);
+        }
         // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
         // is not one that stopped.
         if self.quit_done {
@@ -2797,11 +2832,15 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
+        let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let effects = self.model.update(action.sent_by(origin));
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
             self.unsaved_texts.agreed = loses;
+            self.reopens = self.relaunch && agrees;
         }
+        // The question gone, however it went: a later quit is no Relaunch.
+        self.relaunch &= self.model.confirm.as_ref().is_some_and(|confirm| confirm.quits());
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -2946,6 +2985,7 @@ impl Workspace {
                         terminal.write_remote(text.clone().into_bytes());
                     }
                 }
+                Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -3081,6 +3121,7 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
+                Effect::MoveMain { to } => self.move_main(*to, window, cx),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
@@ -3651,10 +3692,22 @@ impl Workspace {
         self.model.tasks.all().cloned().collect()
     }
 
+    /// `write_tasks`, timed: it runs after every action, on the main thread.
+    fn store_tasks(&mut self) {
+        let start = Instant::now();
+        let mut store = task_times::Store::default();
+        self.write_tasks(&mut store);
+        let now = Instant::now();
+        for (event, fields) in self.task_times.add(now, now - start, &store) {
+            event_log::event(event, fields);
+        }
+    }
+
     /// Writes the tasks that changed since the last write, one file each. A task that could not
     /// be written counts as changed still, so the next change to anything tries it again.
-    fn store_tasks(&mut self) {
+    fn write_tasks(&mut self, store: &mut task_times::Store) {
         let kept = self.kept_tasks();
+        store.tasks = kept.len();
         if kept == self.stored || !self.keeping {
             return;
         }
@@ -3666,7 +3719,10 @@ impl Workspace {
                 stored.push(task);
                 continue;
             }
-            match config::save_task(&task) {
+            let start = Instant::now();
+            let saved = config::save_task(&task);
+            store.saved(start.elapsed());
+            match saved {
                 Ok(()) => stored.push(task),
                 Err(err) => {
                     failed = Some(format!("tasks: could not save task {}: {err}", task.id));
@@ -3758,6 +3814,7 @@ impl Workspace {
             || !self.filing.is_empty()
             || !self.ask_filing.is_empty()
             || self.model.ask_bar().is_some()
+            || self.side_rail_busy()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -4619,6 +4676,17 @@ impl Workspace {
                 // A test run only: another app came to the front, as the shell would see it.
                 Request::AppActivated => {
                     self.curtain_front_lost(window, cx);
+                    None
+                }
+                // A test run only: the pointer near the side rail, or its drop.
+                Request::SideRail { at, now, drop } => {
+                    use ottospace_core::model::side_rail::Act;
+                    if let Some([x, y]) = at {
+                        self.dispatch(Action::SideRail(Act::Pointer { x, y, now }), Origin::System, window, cx);
+                    }
+                    if let Some(at) = drop {
+                        self.side_rail_dropped(at, window, cx);
+                    }
                     None
                 }
                 // A test run only: back from a hide, nothing activated.
@@ -6363,6 +6431,8 @@ impl Workspace {
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
+                // Test runs only: the times a drop would have moved ottospace's window.
+                "main_moves": self.side_rail.main_moves,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -6399,6 +6469,7 @@ impl Workspace {
                     "compose-start",
                     "picker:#",
                     "picker:>",
+                    "picker:%",
                     "picker:@",
                     "picker:!",
                     "picker:~",
@@ -6444,6 +6515,8 @@ impl Workspace {
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
+            // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
+            "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -6531,7 +6604,7 @@ impl Workspace {
             "calendar": self.calendar_snapshot(),
             // The status bar's segments: the place (`text`, `rect`), whether a meeting shows (its
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
-            // steps they were shortened (`shrink`, 0 to 3).
+            // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
@@ -11651,6 +11724,8 @@ Open the conversation (⌘⇧R)"
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            // Its conversation's usage limits.
+            .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
             .child(
                 div()
@@ -12500,7 +12575,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.ask_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.ask_quit(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowKeys, window, cx| {
                 this.dispatch(Action::ToggleKeys, this.input, window, cx);
             }))
@@ -12779,6 +12856,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip
@@ -13015,6 +13093,8 @@ impl Render for Workspace {
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
             .children(self.render_ask(cx))
+            // The side rail, in a test run (outside one, its panel).
+            .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
@@ -13496,7 +13576,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 36] = [
+        const TESTS_ONLY: [&str; 37] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13532,6 +13612,7 @@ mod tests {
             "displays_set",
             "auth_answer",
             "app_activated",
+            "side_rail",
             "ask_bar",
         ];
         // As a word: `pane_record_start` is not `record_start`.

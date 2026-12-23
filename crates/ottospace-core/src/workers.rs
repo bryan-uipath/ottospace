@@ -483,16 +483,22 @@ pub struct Choice {
     pub reason: String,
 }
 
+impl Worker {
+    /// Whether it shares a folder named `alias`, whatever the case.
+    pub fn shares(&self, alias: &str) -> bool {
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias))
+    }
+}
+
 /// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
-    let granted = |alias: &str| worker.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias));
     match ask.alias {
         // A runner the worker cannot confine is refused, whatever its `Hello` claims.
         _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
         _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
         None => Some("needs a repository".into()),
-        Some(alias) if !granted(alias) => Some(format!("has no {alias}")),
+        Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
 }
