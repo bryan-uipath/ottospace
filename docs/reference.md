@@ -640,7 +640,8 @@ go, at a glance.
 - **Status**: one sentence, what it does now (`Shell · cargo test`) and for how long, or the
   last thing and when; hover it for turns and time.
 - **Lights**, one for each tool station, stretched to the header's right edge: Files, Shell,
-  Network, MCP, Apps, Agents, Skills, Memory, Hooks, each with its icon. Grey until used; then the
+  Network, MCP, Apps, Agents, Skills, Memory, Hooks, each with its icon (Files: a book, a pencil while
+  it edits, a lens while it searches). Grey until used; then the
   station's colour, brighter and filled while a call there runs, with a bar under it for its use
   (older uses count less: half after ten minutes). A red dot: a call there failed since your last
   message. Hover a light for its name and counts. Files is the agent's file tools only; Shell

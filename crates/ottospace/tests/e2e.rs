@@ -31494,7 +31494,7 @@ fn a_quick_read_holds_its_building_then_lets_go() {
         let lit = city["lit"].as_array().is_some_and(|l| l.len() == 1);
         let after = running("files") == Some(json!(0)) && running("shell") == Some(json!(1));
         let agent = &city["agents"][0];
-        // Its call as the sidebar says it: the shell's glyph at its corner, its line drawn under it.
+        // Its call as the sidebar says it: the shell's icon at its corner, its line drawn under it.
         let call = agent["station"] == json!("shell") && agent["caption"].is_array();
         (after && lit && call && agent["cone"] == json!(true)).then(Instant::now)
     };

@@ -10,9 +10,9 @@ use gpui::{
     AnyView, Bounds, Context, Div, Hsla, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, point,
     prelude::*, px, relative, rgb, size,
 };
-use ottospace_core::activity::{Dial, Level, Pulse, Station};
+use ottospace_core::activity::{Dial, FileAct, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
-use ottospace_core::transcript::{FACES, Face, Work};
+use ottospace_core::transcript::{FACES, Face};
 use ottospace_core::{Action, theme};
 
 use crate::{Tooltip, Workspace};
@@ -50,13 +50,20 @@ const LIGHTS: [(Station, &str); 9] = [
     (Station::Hooks, "hooks"),
 ];
 
-/// The icon of a call at `station`, as its light shows it; a file's by what the call does to it.
-pub(crate) fn tool(station: Station, work: Option<Work>) -> Option<&'static str> {
-    match (station, work) {
-        (Station::Files, Some(Work::Edit { .. })) => Some("edit"),
-        (Station::Files, Some(Work::Search)) => Some("search"),
+/// The icon of a call at `station`, as its light shows it; a file's by what the call does (a plain
+/// page: not known, as a terminal session's sub-agent's).
+pub(crate) fn tool(station: Station, act: Option<FileAct>) -> Option<&'static str> {
+    match (station, act) {
+        (Station::Files, None) => Some("file"),
+        (Station::Files, Some(FileAct::Edit)) => Some("edit"),
+        (Station::Files, Some(FileAct::Search)) => Some("search"),
         _ => LIGHTS.iter().find(|(of, _)| *of == station).map(|(_, tool)| *tool),
     }
+}
+
+/// Every tool's icon, once.
+pub(crate) fn tools() -> impl Iterator<Item = &'static str> {
+    LIGHTS.iter().map(|(_, tool)| *tool).chain(["file", "edit", "search"])
 }
 
 /// Where `tool`'s icon is (`main`'s assets).
@@ -339,6 +346,8 @@ impl Workspace {
             .when(!tip.is_empty(), |d| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))));
         let lights = LIGHTS.iter().filter_map(|(station, tool)| {
             let spot = dial.spot(*station)?;
+            // No file call runs: the book.
+            let tool = spot.act.and_then(|act| self::tool(*station, Some(act))).unwrap_or(tool);
             let hue = theme::station(*station);
             let used = spot.calls > 0;
             let ink =
@@ -539,16 +548,13 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    /// The conversation's page has its own copy of each tool's icon: the same drawing.
+    /// The page has every tool's icon, and one for each station and act it names.
     #[test]
-    fn the_pages_tool_icons_are_the_apps() {
-        let page = include_str!("../assets/conversation/page.html").replace("currentColor", "#000");
-        let files = [Work::Edit { added: 1, removed: 0 }, Work::Search].map(|work| tool(Station::Files, Some(work)));
-        for tool in LIGHTS.iter().map(|(_, tool)| *tool).chain(files.into_iter().flatten()) {
-            let svg = gpui::AssetSource::load(&crate::Assets, &tool_icon(tool)).unwrap().expect(tool);
-            let svg = std::str::from_utf8(&svg).unwrap();
-            let drawn = &svg[svg.find('>').unwrap() + 1..svg.rfind("</svg>").unwrap()];
-            assert!(page.contains(&format!(">{drawn}</symbol>")), "{tool}");
+    fn the_page_draws_the_apps_tool_icons() {
+        let icons = crate::chat_page::tool_icons();
+        assert_eq!(icons.matches("<symbol ").count(), tools().count());
+        for id in ["read", "edit", "search", "shell", "web", "mcp", "apps", "agent", "skill", "memory", "hooks"] {
+            assert!(icons.contains(&format!(r#"id="i-{id}""#)), "{id}");
         }
     }
 }

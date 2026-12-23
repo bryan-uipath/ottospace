@@ -21,7 +21,7 @@ use gpui::{
     point, prelude::*, px, rgb,
 };
 use ottospace_core::Action;
-use ottospace_core::activity::Station;
+use ottospace_core::activity::{FileAct, Station};
 use ottospace_core::atlas::{self, Atlas};
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_filter;
@@ -963,8 +963,9 @@ struct Floating {
     busy: bool,
     /// The sub-agents it runs: their icons under it or over their files (`SUBS` at most, then `+n`).
     subagents: usize,
-    /// The call it runs: its station's glyph at the icon's corner, its line (the sidebar's) under it.
+    /// The call it runs: its icon (by `act`, on files) at the agent's corner, its line (the sidebar's) under it.
     station: Option<ottospace_core::activity::Station>,
+    act: Option<FileAct>,
     line: Option<String>,
     /// A session followed by its file, caught up (`Agent::followed`).
     followed: bool,
@@ -993,6 +994,7 @@ struct FloatSub {
     at: Option<String>,
     work: Option<Work>,
     station: Option<Station>,
+    act: Option<FileAct>,
 }
 
 /// An agent's icon as a paint drew it: its centre and glide (window points), its box, whether its cone shines on a building, its place in a fan (`k` of `n`).
@@ -1006,7 +1008,7 @@ struct Icon {
     fan: (usize, usize),
     pulsing: bool,
     subagents: usize,
-    /// Its call's station (its glyph drawn at its corner where it fits), and where its call's
+    /// Its call's station (its icon drawn at its corner where it fits), and where its call's
     /// line was drawn (never its words).
     station: Option<ottospace_core::activity::Station>,
     caption: Option<Bounds<Pixels>>,
@@ -2106,12 +2108,14 @@ impl Workspace {
                     at: placed(Some(&plan), &folder, sub.at, &[]),
                     work: sub.work,
                     station: sub.station,
+                    act: sub.act,
                 });
                 let unknown = (agent.subs.len()..subagents).map(|n| FloatSub {
                     key: format!("#{n}"),
                     at: None,
                     work: None,
                     station: None,
+                    act: None,
                 });
                 let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
@@ -2131,6 +2135,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2156,6 +2161,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2181,6 +2187,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2206,10 +2213,7 @@ impl Workspace {
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let worked = own
-            .chain(subs)
-            .filter(|(.., work)| *work != Work::Search)
-            .map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
@@ -4479,7 +4483,7 @@ fn agents(
         }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some());
         // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
-        // building (a small pool of its colour on it), else in a row under it; its station's glyph
+        // building (a small pool of its colour on it), else in a row under it; its call's icon
         // inside. One that moves glides as its agent does. Past `SUBS`, or unknown, `+n`.
         // Beside its building's beam end, past the icons fanned there and the sub-agents before
         // it, so none covers another. The row: those at no building, as many as its own width
@@ -4532,11 +4536,11 @@ fn agents(
             if let Some((roof, pool)) = &foot {
                 shine(window, at, SUB_ICON / 2., (*roof, pool), colour, !paged(*block));
             }
-            let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.work));
+            let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.act));
             discs.push(Box::new(move |window, cx| {
                 glass(window, small, 1.5, colour);
                 if let Some((station, tool)) = sub.station.zip(tool) {
-                    paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, station);
+                    paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, hue(station));
                 }
             }));
             let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
@@ -4556,16 +4560,16 @@ fn agents(
             let _ = more.paint(at, px(14.), window, cx);
         }
         // The call it runs: its icon on the icon's corner, in its colour, as on the dial.
-        let tool = agent.station.and_then(|station| crate::dial::tool(station, agent.work));
-        let dot = Bounds::centered_at(point(rect.right(), rect.top()), gpui::size(px(STATION), px(STATION)));
+        let dot = Bounds::centered_at(rect.top_right() + point(px(-2.), px(2.)), gpui::size(px(STATION), px(STATION)));
         // Inside the picture, as the icon is: else not drawn.
         let room = bounds.contains(&dot.origin) && bounds.contains(&dot.bottom_right());
-        if let Some((station, tool)) = agent.station.zip(tool).filter(|_| room) {
-            let hue = Hsla::from(rgb(theme::station(station)));
+        let tool = agent.station.filter(|_| room).and_then(|station| crate::dial::tool(station, agent.act));
+        if let Some((station, tool)) = agent.station.zip(tool) {
+            let hue = hue(station);
             discs.push(Box::new(move |window, cx| {
                 let disc = fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.));
                 window.paint_quad(disc.border_widths(px(1.)).border_color(hue));
-                paint_tool(window, cx, dot.center(), STATION * 0.72, tool, station);
+                paint_tool(window, cx, dot.center(), STATION * 0.72, tool, hue);
             }));
         }
         if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1) {
@@ -4700,10 +4704,9 @@ fn shine(
     crate::dial::stroke(window, ring, colour.opacity(0.7));
 }
 
-/// `tool`'s icon, `side` wide round `at`, in its station's colour.
-fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32, tool: &str, station: Station) {
+/// `tool`'s icon, `side` wide round `at`.
+fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32, tool: &str, hue: Hsla) {
     let bounds = Bounds::centered_at(at, gpui::size(px(side), px(side)));
-    let hue = Hsla::from(rgb(theme::station(station)));
     let _ = window.paint_svg(bounds, crate::dial::tool_icon(tool), Default::default(), hue, cx);
 }
 

@@ -632,6 +632,7 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
             "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
             "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
             "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),

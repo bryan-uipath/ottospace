@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use crate::activity::{Activity, Dial, Is, Pulse, Station};
+use crate::activity::{Activity, Dial, FileAct, Is, Pulse, Station};
 use crate::ask::{Chosen, Form, FormShape, Question};
 use crate::diff::{Diff, DiffShape};
 use crate::gist::{self, Gist};
@@ -1121,6 +1121,8 @@ impl Face {
 pub struct SubAgent<'a> {
     pub id: &'a str,
     pub station: Option<Station>,
+    /// What that call does, if on files (none: not known).
+    pub act: Option<FileAct>,
     pub at: Option<&'a str>,
     pub work: Option<Work>,
 }
@@ -1132,8 +1134,6 @@ pub enum Work {
     Read { now: bool },
     /// Lines, as its card counts them.
     Edit { added: usize, removed: usize },
-    /// At what it searches, not a file: no rows.
-    Search,
 }
 
 /// The most running shell calls whose lines are kept.
@@ -1309,6 +1309,11 @@ impl Transcript {
         self.activity.running_station()
     }
 
+    /// What that call does, if on files.
+    pub fn calling_act(&self) -> Option<FileAct> {
+        self.activity.running_act()
+    }
+
     /// A call of its agent runs now.
     pub fn calling(&self) -> bool {
         self.activity.running_label().is_some()
@@ -1330,7 +1335,7 @@ impl Transcript {
                 let station = newest.map(|(_, station, _)| station);
                 let at = newest.filter(|(_, station, _)| *station == Station::Files).map(|(.., label)| label);
                 let work = at.and_then(|at| self.work(at, now, |by| by == Some(&face.id)));
-                SubAgent { id: &face.id, station, at, work }
+                SubAgent { id: &face.id, station, act: self.activity.act_of(Some(&face.id)), at, work }
             })
             .collect()
     }
@@ -1349,7 +1354,6 @@ impl Transcript {
                         let held = ended.is_some_and(|at| now < at + crate::activity::HOLD_MS);
                         Some(Work::Read { now: *state == Call::Running || held })
                     }
-                    (None, "Grep" | "Glob") => Some(Work::Search),
                     _ => None,
                 }
             }
@@ -1432,6 +1436,11 @@ impl Transcript {
     pub fn own_call(&self) -> Option<(Station, &str, Option<&str>)> {
         let (id, station, label) = self.activity.newest_of(None)?;
         Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
+    }
+
+    /// What `own_call`'s does, if on files.
+    pub fn own_act(&self) -> Option<FileAct> {
+        self.activity.act_of(None)
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
@@ -1701,7 +1710,7 @@ impl Transcript {
             },
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
-                self.activity.start_of(&id, parent.as_deref(), station, &label, at);
+                self.activity.start_of(&id, parent.as_deref(), &tool, station, &label, at);
                 self.spent.start(&id, parent.as_deref(), station, &label, self.time(at));
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
@@ -3040,9 +3049,6 @@ mod tests {
         t.fold(Event::ToolEnd { id: "s".into(), failed: true, output: None }, 3);
         assert_eq!(t.work("a.rs", 9, any), Some(Work::Read { now: true }));
         assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), None);
-        let mut searches = Transcript::default();
-        searches.fold(start("g", None, "Grep", None), 1);
-        assert_eq!(searches.work("a.rs", 9, any), Some(Work::Search));
         // A patch of several files: the first's lines alone, the file it is labelled by.
         let mut patch = edit().unwrap();
         patch.files.push(crate::diff::File { removed: 90, ..patch.files[0].clone() });

@@ -70,8 +70,8 @@ function link(url, props, ...kids) {
 }
 
 // Static icons, built as SVG nodes (the CSP allows no markup from strings). A string is a
-// path; `c` a circle (cx, cy, r); `r` a rect (x, y, w, h, rx). Tool and PR icons are the
-// conversation page's (assets/conversation/page.html).
+// path; `c` a circle (cx, cy, r); `r` a rect (x, y, w, h, rx). The PR icons are the
+// conversation page's (assets/conversation/page.html); the tools' are plainer ones of its own.
 const ICONS = {
   menu: ['M2.5 5.5h11M2.5 10.5h7'], back: ['M10 3L5 8l5 5'], chev: ['M6 3l5 5-5 5'], more: ['M3.5 8h0M8 8h0M12.5 8h0'],
   up: ['M8 13V3M3.5 7.5L8 3l4.5 4.5'], stop: [{ r: [4.5, 4.5, 7, 7, 1] }], check: ['M3 8.5l3 3 7-7'],
