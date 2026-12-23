@@ -2,7 +2,7 @@
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
-use ottospace_core::hosts::Ask;
+use ottospace_core::hosts::{Ask, Login};
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
@@ -553,7 +553,8 @@ impl Workspace {
                     }))
                     .into_any_element()
             };
-            let unsigned = worker.is_some() && hosts.signed.get(&host.id).is_some_and(|s| s.yes == Some(false));
+            let login = self.model.host_login(&host.id);
+            let unsigned = hosts.signed.get(&host.id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
             let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
             // ⋯, then Delete to confirm, as a worker's Remove.
             let more = self.model.host_may(&delete);
@@ -607,6 +608,11 @@ impl Workspace {
                 }
                 (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
                 (None, false) => match (worker, unfit) {
+                    (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
+                        "Set up: a task tagged %{} runs there. Sign in to GitHub for your private repositories: \
+                         tasks there can then use it as you.",
+                        w.name
+                    )),
                     (Some(w), _) => Some(format!("Set up: a task tagged %{} runs there.", w.name)),
                     // Its state says it already.
                     (None, Some("not running")) => None,
@@ -619,9 +625,14 @@ impl Workspace {
                 let clone = Action::HostClone { host: host.id.clone() };
                 acts.push(button("host-clone", ghost_label("Clone…"), clone, cx));
             }
-            if unsigned && self.model.host_signs_in(&host.id) {
-                let look = ui::Button::Primary("Sign in to Claude…".into());
-                acts.push(button("host-sign-in", look, Action::HostSignIn { host: host.id.clone() }, cx));
+            if let Some(login) = login {
+                let label = format!("{}…", login.title());
+                // No task runs without Claude; GitHub is only for private repositories.
+                let look = match login {
+                    Login::Claude => ui::Button::Primary(label.into()),
+                    Login::GitHub => ui::Button::Ghost(ui::Face::Label(label.into())),
+                };
+                acts.push(button("host-sign-in", look, Action::HostSignIn { host: host.id.clone(), login }, cx));
             }
             if !acts.is_empty() && !asked && !ending && under.is_none() {
                 rows.push(

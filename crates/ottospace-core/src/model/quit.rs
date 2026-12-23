@@ -115,9 +115,21 @@ impl Model {
         }
     }
 
-    /// The agents quitting stops, by their row's name: drawn in a terminal or natively.
+    /// The conversation a row stands for: a call's member shows as its task.
+    fn shown_as(&self, subject: &Subject) -> Subject {
+        subject.task().map_or_else(|| subject.clone(), |id| Subject::Task(self.tasks.host(id)))
+    }
+
+    /// The agents quitting stops, by their row's name: drawn in a terminal or natively. A call's
+    /// are one row, its task's.
     pub fn quit_agents(&self) -> Vec<String> {
-        self.agents.iter().map(|subject| self.row_named(subject)).collect()
+        let mut shown: Vec<Subject> = Vec::new();
+        for subject in self.agents.iter().map(|subject| self.shown_as(subject)) {
+            if !shown.contains(&subject) {
+                shown.push(subject);
+            }
+        }
+        shown.iter().map(|subject| self.row_named(subject)).collect()
     }
 
     /// The drafts quitting now loses, one row each, wherever they are: the conversation on show
@@ -128,7 +140,8 @@ impl Model {
         let mut row =
             |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None, pane: None });
         for chat in &self.chats {
-            let (subject, place) = (&chat.subject, self.row_named(&chat.subject));
+            // Named as its task, a member's opens its own conversation: its words are there.
+            let (subject, place) = (&chat.subject, self.row_named(&self.shown_as(&chat.subject)));
             // The editor's row stands for the message it holds.
             // A message waiting on its agent's start is unsent too.
             let message = words(chat.draft.text()) || chat.queued.is_some();
@@ -170,7 +183,9 @@ impl Model {
         }
         // A workspace's comments: one row, by its name.
         let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
-        for comment in &self.diff_comments {
+        // The user's own too: nothing else keeps them.
+        let unsent = |c: &&super::diff_comments::DiffComment| c.waits() || c.to == super::threads::Audience::Me;
+        for comment in self.diff_comments.iter().filter(unsent) {
             if !spaces.contains(&&comment.space) {
                 spaces.push(&comment.space);
             }

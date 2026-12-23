@@ -365,7 +365,7 @@ const TOOLS: [Tool; 45] = [
     },
     Tool {
         name: "settings_propose",
-        about: "Propose a setting in Decisions. Only the user can apply it.",
+        about: "Propose a setting. Only the user sets it, in this conversation.",
         cmd: Some("settings_propose"),
         args: &[
             ("key", "string", "From settings.proposable", true),

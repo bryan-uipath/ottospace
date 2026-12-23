@@ -24,6 +24,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
 .call.proof .plead.pass { color: var(--ok); }
 .call.proof .plead.fail { color: var(--err); }
+.call.still { cursor: default; }
 .call .dur.lit { color: var(--fg); }
 .call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -43,12 +44,23 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .amsg-w { flex: 1; min-width: 80px; }
 .amsg-s { margin-left: auto; flex: none; }
 .amsg-q { margin-top: 8px; font-size: 12px; color: var(--fg-2); }
-.amsg-a { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+/* What waits for the user, docked over the composer: part of the drawer at most; long words scroll in a box of their own. */
+/* It gives way before the composer does: a brief open under it, a tall draft. */
+#asks { flex: 0 1 auto; min-height: 72px; max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
+#asks:empty { display: none; }
+#asks .amsg { flex: none; background: var(--raised); }
+#asks .amsg-t { max-height: clamp(60px, 22vh, 160px); overflow-y: auto; }
+@media (max-width: 360px), (max-height: 480px) {
+  #asks .amsg-t { max-height: none; }
+  #asks .amsg-in { max-height: max(60px, calc(50vh - 130px)); overflow-y: auto; }
+}
+.amsg-a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; }
 .you .lbl { display: block; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--subtle); margin-bottom: 2px; }
-.you .shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
-.you .shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
-.you .shot:hover { opacity: .85; }
-.you .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
+.shots { display: flex; flex-wrap: wrap; gap: 6px; }
+.you .shots { margin-top: 6px; white-space: normal; }
+.shot { display: block; border: 1px solid var(--border-2); border-radius: 6px; object-fit: cover; cursor: zoom-in; }
+.shot:hover { opacity: .85; }
+.shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .uses { display: grid; grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 0 12px; font: 12px var(--sans); color: var(--muted); }
 .uses .ic { width: 14px; height: 14px; color: var(--brand-hi); }
@@ -58,6 +70,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .uses .step.acts { color: var(--fg-2); border-color: var(--border-2); }
 .uses .pane { font: 11px var(--mono); color: var(--subtle); white-space: nowrap; }
 .uses .why { grid-column: 2 / -1; color: var(--err); overflow-wrap: anywhere; }
+.uses .looks { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .uses.refused .ic { color: var(--err); }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
@@ -251,7 +264,7 @@ body.calm * { transition: none !important; }
    the city or panes (`.composer`'s `--raised`): a tint let the text under it through. */
 html.box, html.box body { height: auto; overflow: hidden; background: transparent; }
 body.box .drawer { position: static; background: transparent; }
-body.box .drawer::after, body.box .head, body.box .scroll, body.box .latest { display: none; }
+body.box .drawer::after, body.box .head, body.box .scroll, body.box #asks, body.box .latest { display: none; }
 body.box .foot { padding: 0; }
 body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55); }
 .boxline { padding: 8px 12px 0; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--brand-hi); }

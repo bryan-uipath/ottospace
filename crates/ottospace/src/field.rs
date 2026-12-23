@@ -245,7 +245,9 @@ impl Workspace {
         let renaming = self.model.field().is_some_and(|(of, _)| {
             matches!(of, "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment")
         });
-        renaming && self.drawn_of("mark").borrow().bounds.contains(&position)
+        // A comment's: who sees it, under its field.
+        let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));
+        renaming && (typed || self.drawn_of("mark").borrow().bounds.contains(&position))
     }
 
     /// The Edit menu's Cut, Select All, Undo and Redo, and their keys when no handler took them.
@@ -384,6 +386,7 @@ impl Workspace {
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
                     "talk" | "btw" => ROWS,
+                    "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" if self.model.bar_draft().is_none() => ROWS,
                     _ => 1,
                 },
@@ -611,7 +614,7 @@ struct FieldElement {
 }
 
 /// The most lines the conversation's composer shows; past them, those around the cursor.
-const ROWS: usize = 8;
+pub(crate) const ROWS: usize = 8;
 
 impl IntoElement for FieldElement {
     type Element = Self;

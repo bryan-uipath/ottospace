@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Window;
 use ottospace_core::PaneId;
+use ottospace_core::model::overlay::{slide, travel};
 use ottospace_core::motion::{Anim, Log, Moment, Phase, Why};
 
 thread_local! {
@@ -45,6 +46,8 @@ pub(crate) struct Clock {
     anim: Anim,
     pane: Option<PaneId>,
     over: Duration,
+    /// It plays under Reduce Motion too (`fades`).
+    fades: bool,
     /// When it starts. `None`: it waits at its start.
     since: Option<Instant>,
     started: bool,
@@ -54,14 +57,29 @@ pub(crate) struct Clock {
 impl Clock {
     /// Waiting at its start until `begin`. `over`: how long it lasts.
     pub(crate) fn new(anim: Anim, pane: Option<PaneId>, over: Duration) -> Self {
-        Self { anim, pane, over, since: None, started: false, done: false }
+        Self { anim, pane, over, fades: false, since: None, started: false, done: false }
+    }
+
+    /// Under Reduce Motion it plays as well: nothing in it moves then, it only fades.
+    pub(crate) fn fades(mut self) -> Self {
+        self.fades = true;
+        self
     }
 
     /// From its start at `at`, which may be yet to come: moved before its first frame, it has not
     /// restarted.
     pub(crate) fn begin(&mut self, at: Instant) {
+        self.again(at, Phase::Restart);
+    }
+
+    /// Sent the other way at `at`, from where what it moves is: that takes as long again.
+    pub(crate) fn turn(&mut self, at: Instant) {
+        self.again(at, Phase::Turn);
+    }
+
+    fn again(&mut self, at: Instant, phase: Phase) {
         if self.playing() {
-            note(self.anim, self.pane, Phase::Restart, None);
+            note(self.anim, self.pane, phase, None);
         }
         (self.since, self.done) = (Some(at), false);
     }
@@ -71,7 +89,7 @@ impl Clock {
         if self.done {
             return None;
         }
-        if calm {
+        if calm && !self.fades {
             self.stop(Why::ReduceMotion);
             return None;
         }
@@ -84,9 +102,16 @@ impl Clock {
         if share < 1. {
             return Some(share);
         }
-        (self.started, self.done) = (false, true);
-        note(self.anim, self.pane, Phase::End, None);
+        self.end();
         None
+    }
+
+    /// Played out: at its length, or sooner where that is only the most it may take.
+    pub(crate) fn end(&mut self) {
+        if self.playing() {
+            note(self.anim, self.pane, Phase::End, None);
+        }
+        (self.started, self.done) = (false, true);
     }
 
     /// `step` now, and the window's next frame until it is over; none while nothing has begun it.
@@ -124,6 +149,98 @@ impl Drop for Clock {
     fn drop(&mut self) {
         if self.playing() {
             note(self.anim, self.pane, Phase::Cut, None);
+        }
+    }
+}
+
+/// What slides in and back out, or zooms so, out of sight at first: turned midway, it goes back
+/// from where it is.
+#[derive(Default)]
+pub(crate) struct Slide {
+    /// Where it was (milliseconds in), and since when it moves. `None`: at rest.
+    from: f32,
+    since: Option<Instant>,
+    opening: bool,
+}
+
+impl Slide {
+    /// Whether it is in, or on its way in.
+    pub(crate) fn open(&self) -> bool {
+        self.opening
+    }
+
+    /// Its share in at `now` (0 out of sight, 1 at rest), and whether it still moves. A close plays
+    /// the opening backwards. `at_once`: why it does not play. `ms`: how long the whole slide lasts.
+    fn step(&mut self, anim: Anim, now: Instant, shown: bool, at_once: Option<Why>, ms: f32) -> (f32, bool) {
+        let at = self.since.map_or(self.from, |since| {
+            travel(self.from, now.saturating_duration_since(since).as_secs_f32() * 1000., self.opening, ms)
+        });
+        let rest = |shown| if shown { ms } else { 0. };
+        let (mut moved, turned) = (self.since.is_some(), shown != self.opening);
+        // It got there with no frame since: over, not turned midway.
+        if moved && turned && at == rest(self.opening) {
+            note(anim, None, Phase::End, None);
+            moved = false;
+        }
+        let rest = rest(shown);
+        self.opening = shown;
+        if at_once.is_some() || at == rest {
+            (self.from, self.since) = (rest, None);
+            if moved || turned {
+                note(anim, None, if at_once.is_some() { Phase::GaveUp } else { Phase::End }, at_once);
+            }
+        } else if turned {
+            (self.from, self.since) = (at, Some(now));
+            note(anim, None, if moved { Phase::Turn } else { Phase::Start }, None);
+        }
+        let moves = self.since.is_some();
+        (slide(if moves { at } else { rest }, ms), moves)
+    }
+
+    /// `step` now, and the window's next frame while it moves.
+    pub(crate) fn frame(
+        &mut self,
+        anim: Anim,
+        shown: bool,
+        at_once: Option<Why>,
+        ms: f32,
+        window: &Window,
+    ) -> (f32, bool) {
+        let (share, moves) = self.step(anim, Instant::now(), shown, at_once, ms);
+        if moves {
+            window.request_animation_frame();
+        }
+        (share, moves)
+    }
+}
+
+/// A value easing to where it should be, from where it was drawn when that last changed: as long
+/// each way, sent back midway too.
+#[derive(Default)]
+pub(crate) struct Ease(Option<(f32, Clock)>);
+
+impl Ease {
+    /// It goes from `from` now, for `ms`.
+    pub(crate) fn go(&mut self, anim: Anim, from: f32, ms: f32) {
+        self.go_at(Instant::now(), anim, from, ms);
+    }
+
+    fn go_at(&mut self, now: Instant, anim: Anim, from: f32, ms: f32) {
+        // One over with no frame since ended: it is not turned.
+        let playing = self.0.take().and_then(|(_, mut clock)| clock.step(now, false).is_some().then_some(clock));
+        let mut clock = playing.unwrap_or_else(|| Clock::new(anim, None, Duration::from_secs_f32(ms / 1000.)));
+        clock.turn(now);
+        self.0 = Some((from, clock));
+    }
+
+    /// Where it is this frame on its way to `to`, and whether it still moves: then it asks for the next.
+    pub(crate) fn frame(&mut self, to: f32, window: &Window) -> (f32, bool) {
+        match self.0.as_mut().and_then(|(from, clock)| Some((*from, clock.frame(window)?))) {
+            Some((from, share)) => (from + (to - from) * slide(share, 1.), true),
+            None => {
+                self.0 = None;
+                (to, false)
+            }
         }
     }
 }
@@ -178,6 +295,59 @@ mod tests {
         assert_eq!(phases(), [(Phase::GaveUp, Some(Why::ReduceMotion))]);
     }
 
+    #[test]
+    fn a_slide_plays_once_each_way_and_turns_from_where_it_is() {
+        let (t, ms) = (Instant::now(), |n| Duration::from_millis(n));
+        let mut slide = Slide::default();
+        let mut step = |at, shown| slide.step(Anim::Zoom, t + ms(at), shown, None, 200.);
+        assert_eq!(step(0, false), (0., false));
+        assert_eq!(step(0, true), (0., true));
+        let half = step(100, true).0;
+        // Sent back: from where it was, and as long back.
+        assert_eq!(step(100, false), (half, true));
+        assert_eq!(step(200, false), (0., false));
+        assert_eq!(step(900, false), (0., false));
+        step(1000, true);
+        assert_eq!((step(1200, true), step(5000, true)), ((1., false), (1., false)));
+        // Closed, and opened again only after it was over, no frame between.
+        step(6000, false);
+        assert_eq!(step(7000, true), (0., true));
+        use Phase::{End, Start, Turn};
+        let noted: Vec<Phase> = phases().iter().map(|(phase, _)| *phase).collect();
+        assert_eq!(noted, [Start, Turn, End, Start, End, Start, End, Start]);
+    }
+
+    #[test]
+    fn an_ease_sent_back_turns_and_one_over_unseen_starts_again() {
+        let (t, mut ease) = (Instant::now(), Ease::default());
+        let step = |ease: &mut Ease, at| ease.0.as_mut().and_then(|(_, clock)| clock.step(at, false));
+        ease.go_at(t, Anim::Toast, 0., 400.);
+        assert_eq!(step(&mut ease, t), Some(0.));
+        ease.go_at(t + OVER / 2, Anim::Toast, 0.5, 400.);
+        assert_eq!(step(&mut ease, t + OVER), Some(0.5), "as long back");
+        ease.go_at(t + OVER * 3, Anim::Toast, 0.5, 400.);
+        assert_eq!(step(&mut ease, t + OVER * 3), Some(0.));
+        use Phase::{End, Start, Turn};
+        assert_eq!(phases().iter().map(|(phase, _)| *phase).collect::<Vec<_>>(), [Start, Turn, End, Start]);
+    }
+
+    #[test]
+    fn a_slide_that_may_not_play_is_there_at_once() {
+        let (t, mut slide) = (Instant::now(), Slide::default());
+        let calm = Some(Why::ReduceMotion);
+        assert_eq!(slide.step(Anim::LeftSlide, t, true, calm, 200.), (1., false));
+        assert_eq!(slide.step(Anim::LeftSlide, t + OVER, true, calm, 200.), (1., false));
+        assert_eq!(phases(), [(Phase::GaveUp, calm)], "said once");
+    }
+
+    #[test]
+    fn one_that_only_fades_plays_under_reduce_motion() {
+        let (t, mut clock) = (Instant::now(), clock().fades());
+        clock.begin(t);
+        assert_eq!((clock.step(t + OVER / 2, true), clock.step(t + OVER, true)), (Some(0.5), None));
+        assert_eq!(phases(), [(Phase::Start, None), (Phase::End, None)]);
+    }
+
     /// The files that ask for animation frames themselves, and how often: from before the clock.
     /// Only ever lowered: a new animation plays on `Clock`.
     const OWN_CLOCKS: &[(&str, usize)] = &[
@@ -185,13 +355,9 @@ mod tests {
         ("city/roof.rs", 1),
         ("fly.rs", 1),
         ("ghost.rs", 1),
-        ("main.rs", 4),
-        ("notices.rs", 1),
-        ("overlays.rs", 1),
+        ("main.rs", 3),
         ("scrollbar.rs", 1),
-        ("seal.rs", 1),
         ("viewer.rs", 2),
-        ("zoom.rs", 1),
     ];
 
     #[test]

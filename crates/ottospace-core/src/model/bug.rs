@@ -73,7 +73,7 @@ impl Model {
         let blank = report.blanked();
         effects.push(Effect::BugFiled { word: report.word, dir, blank, brief: Box::new(brief) });
         let Some(root) = root.filter(|_| !later) else {
-            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            if let Some(task) = self.tasks.get_mut(id) {
                 task.bug_saved = true;
             }
             return effects.push(Effect::Notice { text: bug::SAVED.into() });
@@ -144,7 +144,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.
@@ -310,6 +310,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(m.bug_worktree(path) && !m.bug_worktree("/elsewhere"));
@@ -364,6 +365,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })));

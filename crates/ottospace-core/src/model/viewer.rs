@@ -4,7 +4,9 @@
 
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::features::Feature;
+use crate::insets::{Inset, Insets};
 use crate::layout::Axis;
+use crate::marks::MarkInput;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 
@@ -50,9 +52,13 @@ impl Model {
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
+        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key)) {
+            return true;
+        }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
         if let Some(view) = view.filter(|view| view.caret.is_some()) {
             return key == "ctrl-g"
+                || Self::vim_takes(view, key)
                 || crate::caret::edit_key(key).is_some()
                 || Self::caret_takes(view, key)
                 || (scrolls(key) && view.pending.takes(key))
@@ -68,6 +74,7 @@ impl Model {
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
+                || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
                 || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
@@ -78,7 +85,8 @@ impl Model {
         match view.bracket {
             Some(forward) => Some(if forward { "]" } else { "[" }.into()),
             None if view.delete => Some("d".into()),
-            None => view.pending.pending(),
+            None if view.fold => Some("z".into()),
+            None => view.vim.as_ref().and_then(crate::vim_edit::Vim::pending).or_else(|| view.pending.pending()),
         }
     }
 
@@ -376,10 +384,17 @@ impl Model {
         if key == "tab" && view.routine.is_some() {
             return self.viewer_tab(Some(id), None, effects);
         }
+        if self.thread_key(id, key, effects) {
+            return;
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
         // Editable: its editing keys and the caret's; of the rest only ⌃ moves, pages and Esc.
         if view.caret.is_some() {
+            if self.vim_key(id, key, effects) || self.viewers.get(&id).is_some_and(|v| Self::vim_blocks(v, key)) {
+                return;
+            }
             if let Some(edit) = crate::caret::edit_key(key) {
                 return self.viewer_edit_key(id, edit, effects);
             }
@@ -394,6 +409,17 @@ impl Model {
             }
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.selectable() && view.caret.is_none() {
+            match (std::mem::take(&mut view.fold), key) {
+                (false, "z") => {
+                    view.drop_typed();
+                    view.fold = true;
+                    return;
+                }
+                (true, "a" | "M" | "R") => return self.threads_fold(id, (key != "a").then_some(key == "M")),
+                _ => {}
+            }
+        }
         if view.diff || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
@@ -402,13 +428,14 @@ impl Model {
                 }
                 // The next or previous comment, selected.
                 (Some(forward), "n") => {
-                    effects.extend(self.comment_step(id, forward));
+                    effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
                 // The next hunk below the top, or the last above it, at the top.
                 (Some(forward), "c") if view.diff => {
                     let at = match &view.read {
-                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.top, forward),
+                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.insets.row(view.top), forward)
+                            .map(|at| view.insets.shown(at)),
                         _ => None,
                     };
                     if let Some(at) =
@@ -458,8 +485,17 @@ impl Model {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
                 let (was, page) = (view.top, view.page);
-                let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
-                let top = last.map_or(top, |last| top.min((last as u32).max(view.top)));
+                let most = view.most.unwrap_or(lines);
+                let top = match (motion, count) {
+                    // `50G`: the file's line, wherever it shows.
+                    (vim::Motion::Top | vim::Motion::Bottom, Some(n)) => {
+                        view.insets.shown(n.saturating_sub(1)).min(most)
+                    }
+                    _ => vim::moved(motion, count, view.top, most, view.page),
+                };
+                // The last row the text and its insets take.
+                let end = |last: usize| (last as u32).saturating_add(view.insets.rows());
+                let top = last.map_or(top, |last| top.min(end(last).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
@@ -468,15 +504,27 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
-                    let line = doc.buffer.line_of(caret.head) as i64 + top as i64 - was as i64;
-                    let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
-                    let line = line.clamp(top.min(last) as i64, last as i64) as usize;
+                    // By rows on show; in an inset, the nearest line on show the way it goes.
+                    let end = doc.buffer.lines() as u32 - 1;
+                    let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
+                    let was_at = view.insets.shown(doc.buffer.line_of(caret.head) as u32);
+                    let at = was_at as i64 + top as i64 - was as i64;
+                    let at = at.clamp(rows[0] as i64, rows[1] as i64) as u32;
+                    let near = view.insets.line_near(at, rows, end, top >= was);
+                    // Only an inset's words show: the caret waits at the line over them.
+                    let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {
-                        view.caret = Some(caret.paged(&doc.buffer, line));
+                        let paged = caret.paged(&doc.buffer, line);
+                        // Visual keeps its anchor: a page grows the selection.
+                        view.caret = Some(match view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) {
+                            true => crate::caret::Caret::span(caret.anchor, paged.head, paged.goal),
+                            false => paged,
+                        });
                     }
                     // Paged onto the last line: the room under it on show too.
-                    let end = doc.buffer.lines() as u32 - 1;
-                    if let Some(top) = view.follow_to_end(line as u32, end) {
+                    if near.is_some()
+                        && let Some(top) = view.follow_to_end(line as u32, end, [0, 0])
+                    {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }
@@ -489,9 +537,64 @@ impl Model {
     }
 
     /// The shell drew viewer `pane`: where it is, and how far it goes.
-    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32) {
-        if let Some(view) = self.viewers.get_mut(&pane) {
-            (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32, effects: &mut Vec<Effect>) {
+        let (typed, on) = (self.typed_comment(pane).map(|typed| typed.id), self.viewer_on(pane));
+        let [lead, _] = self.viewer_clear(pane);
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+        // A comment just kept, its inset laid out: its words on show, the view moving as little as
+        // it can; one taller than the view, from its line, the caret on show; typed in, its field.
+        let reveal = view.reveal;
+        let Some([first, last]) = reveal.and_then(|id| view.insets.span(id)) else { return };
+        if last >= most.saturating_add(page) {
+            return;
+        }
+        view.reveal = None;
+        let caret = on.filter(|_| view.caret.is_some()).map(|row| view.insets.shown(row).saturating_sub(lead));
+        let from = if typed == reveal { u32::MAX } else { caret.map_or(first - 1, |row| row.min(first - 1)) };
+        let to = (last + 1).saturating_sub(view.clear()).min(from).min(most);
+        if to > view.top {
+            view.top = to;
+            effects.push(Effect::ViewerScroll { pane, top: to });
+        }
+    }
+
+    /// What opens between viewer `pane`'s lines now, as the shell measured it: what is at the
+    /// top stays there.
+    pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
+        let typed = self.typed_comment(pane).map(|typed| typed.id);
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let insets = Insets::new(insets, view.rows());
+        let was = view.insets.rows();
+        view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
+        view.top = view.insets.moved(view.top, &insets);
+        view.top = view.most.map_or(view.top, |most| view.top.min(most));
+        view.insets = insets;
+        // Typed in, its field grew: still on show.
+        if view.insets.rows() > was && typed.is_some_and(|id| view.insets.span(id).is_some()) {
+            view.reveal = typed;
+        }
+    }
+
+    /// A comment's field was typed in: on show again, had the view been scrolled off it.
+    pub(super) fn comment_typed(&mut self, effects: &mut Vec<Effect>) {
+        let Some(MarkInput::Comment { pane, .. }) = self.mark_input else { return };
+        let Some(typed) = self.typed_comment(pane) else { return };
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let Some([first, last]) = view.insets.span(typed.id) else { return };
+        let low = (last + 1).saturating_sub(view.clear());
+        // The field and who sees it are its last rows.
+        let to = if view.top < low {
+            low
+        } else if last < view.top + 2 {
+            low.max(first - 1)
+        } else {
+            return;
+        };
+        let to = view.most.map_or(to, |most| to.min(most));
+        if to != view.top {
+            view.top = to;
+            effects.push(Effect::ViewerScroll { pane, top: to });
         }
     }
 
@@ -523,7 +626,7 @@ impl Model {
             if let (Some(row), Read::Diff { hunks, .. }) = (view.start_hunk.take(), &read)
                 && hunks.contains(&row)
             {
-                view.top = row;
+                view.top = view.insets.shown(row);
             }
             view.read = read;
         }
@@ -609,10 +712,11 @@ impl Model {
         for (id, view) in &mut self.viewers {
             view.opener = view.opener.filter(|opener| panes.contains(opener));
             if keyboard != Some(*id) {
-                (view.pending, view.bracket, view.delete) = (vim::Keys::default(), None, false);
+                view.drop_typed();
             }
         }
         self.settle_carets();
+        self.settle_vim();
     }
 
     /// A restored viewer: its file, at its line, read again.

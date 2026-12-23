@@ -2,7 +2,7 @@
 
 use super::{Action, Effect, Model};
 use crate::compose::Draft;
-use crate::hosts::{Ask as HostAsk, HostId, Stage, Step};
+use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step};
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{
@@ -120,7 +120,7 @@ impl Model {
                     None => {}
                 }
             }
-            Action::HostSignIn { host } => self.sign_in(host, effects),
+            Action::HostSignIn { host, login } => self.sign_in(host, login, effects),
             Action::HostClone { host } => {
                 if self.host_clones(&host) {
                     self.leave(effects);
@@ -142,14 +142,19 @@ impl Model {
                     }
                 });
             }
-            Action::HostSigned { host, ask, signed } => {
+            Action::HostSigned { host, ask, claude, github } => {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
-                let last = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask);
-                let Some((last, signed)) = last.zip(signed) else { return };
+                let Some(last) = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask) else { return };
+                let was = *last;
+                (last.claude, last.github) = (claude.or(was.claude), github.or(was.github));
                 // Its terminal is gone: the user hears that it worked.
-                if last.yes.replace(signed) == Some(false) && signed {
-                    effects.push(Effect::Told { text: "Claude is signed in there: tasks can run".into() });
+                let mut told = |text: &str| effects.push(Effect::Told { text: text.into() });
+                if (was.claude, claude) == (Some(false), Some(true)) {
+                    told("Claude is signed in there: tasks can run");
+                }
+                if (was.github, github) == (Some(Gh::Out), Some(Gh::In)) {
+                    told("GitHub is signed in there: your private repositories clone too");
                 }
             }
             Action::HostStepped { host, step } => {
@@ -338,7 +343,7 @@ impl Model {
     /// each one's `Start` goes out again, or it is followed again, under the same job id. One the
     /// user stopped is not: its worker's lease ends it.
     fn resume_jobs(&mut self, effects: &mut Vec<Effect>) {
-        let kept: Vec<TaskId> = (self.tasks.list.iter())
+        let kept: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.undone() && t.job.as_ref().is_some_and(crate::workers::Job::resumes))
             .filter(|t| t.machine.is_some_and(|m| self.workers.iter().any(|w| w.id == m)))
             .map(|t| t.id)
@@ -511,7 +516,8 @@ impl Model {
             if w.offline_limit > 0 && self.now >= since.saturating_add(w.offline_limit));
         let job = |t: &crate::tasks::Task| t.job.as_ref().is_some_and(workers::Job::resumes);
         let unsent = |t: &crate::tasks::Task| job(t) && t.job.as_ref().is_some_and(|j| j.stage.not_there());
-        let tasks = self.worker_tasks(w.id);
+        // A call's members too: what they do there would be lost.
+        let tasks: Vec<_> = self.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).collect();
         let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
         tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
     }
@@ -526,9 +532,19 @@ impl Model {
         }
     }
 
-    /// Whether the user can sign Claude in on `host` now: set up, running, not being deleted, no other
+    /// The sign-in `host`'s row offers, one at a time: Claude's first, as no task runs without it.
+    pub fn host_login(&self, host: &HostId) -> Option<Login> {
+        let signed = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host))?;
+        match (signed.claude, signed.github) {
+            (Some(false), _) => Some(Login::Claude),
+            (Some(true), Some(Gh::Out)) => Some(Login::GitHub),
+            _ => None,
+        }
+    }
+
+    /// Whether the user can sign in on `host` now: set up, running, not being deleted, no other
     /// sign-in open.
-    pub fn host_signs_in(&self, host: &HostId) -> bool {
+    fn host_signs_in(&self, host: &HostId) -> bool {
         self.hosts.signing.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
@@ -559,11 +575,11 @@ impl Model {
     }
 
     /// A terminal at the sign-in on `host`: one at a time.
-    fn sign_in(&mut self, host: HostId, effects: &mut Vec<Effect>) {
-        if self.host_signs_in(&host) {
-            let pane = self.home_terminal("Sign in to Claude", effects);
+    fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
+        if self.host_login(&host) == Some(login) {
+            let pane = self.home_terminal(login.title(), effects);
             self.hosts.signing = Some((pane, host.clone()));
-            effects.push(Effect::HostSignIn { pane, host });
+            effects.push(Effect::HostSignIn { pane, host, login });
         }
     }
 
@@ -595,7 +611,7 @@ impl Model {
         }
         self.workers.retain(|w| w.id != worker);
         self.machines_open.retain(|w| *w != worker);
-        let unstarted: Vec<TaskId> = (self.tasks.list.iter())
+        let unstarted: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.machine == Some(worker))
             .map(|t| t.id)
             .filter(|id| !self.task_started(*id))
@@ -1390,6 +1406,9 @@ mod tests {
         assert!(may(&m), "its lease ended it");
         m.tasks.list.iter_mut().filter_map(|t| t.job.as_mut()).for_each(|j| j.stage = workers::JobState::Unsent);
         assert!(!may(&m), "it goes out once the link is back");
+        m.tasks.members = std::mem::take(&mut m.tasks.list);
+        assert!(!may(&m), "a call's member there too");
+        m.tasks.list = std::mem::take(&mut m.tasks.members);
         m.workers[0].link = Link::Up;
         m.tasks.set_job(task, None);
         m.agents.clear();
@@ -1427,7 +1446,7 @@ mod tests {
     /// at it, and its close asks again.
     #[test]
     fn a_machine_set_up_is_signed_in_through_a_terminal() {
-        use crate::hosts::Host;
+        use crate::hosts::{Host, SignedIn};
         let mut m = Model::default();
         let ssh = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
         m.update(Action::SettingsRead { text: ssh.into(), written: false });
@@ -1438,22 +1457,22 @@ mod tests {
         let host = Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
         let read = Action::HostsRead { provider: "lab".into() };
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
-        let sign = Action::HostSignIn { host: id.clone() };
+        let sign = Action::HostSignIn { host: id.clone(), login: Login::Claude };
         let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
-        let answer = |ask, signed| Action::HostSigned { host: id.clone(), ask, signed };
+        let answer = |ask, claude| Action::HostSigned { host: id.clone(), ask, claude, github: Some(Gh::Out) };
         user(&mut m, read.clone());
         assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         user(&mut m, read);
         assert_eq!(shell(&mut m, said), check(1), "asked at each list");
         shell(&mut m, answer(1, Some(false)));
-        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.yes);
-        assert_eq!(yes(&m), Some(false));
+        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.claude);
+        assert_eq!((yes(&m), m.host_login(&id)), (Some(false), Some(Login::Claude)), "GitHub's waits");
         assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
         let opened = user(&mut m, sign.clone());
         let (pane, _) = m.hosts.signing.clone().unwrap();
         assert!(opened.contains(&Effect::Opened(pane)));
-        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone() }), "{opened:?}");
+        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Claude }), "{opened:?}");
         user(&mut m, sign);
         assert_eq!(m.panes.iter().filter(|p| p.kind == crate::model::Kind::Terminal).count(), 1, "one terminal");
         // Its text (a link, a code) is in no file, nor its tab.
@@ -1467,8 +1486,26 @@ mod tests {
         shell(&mut m, answer(1, Some(false)));
         shell(&mut m, answer(2, None));
         assert_eq!(yes(&m), Some(true), "not an older ask's answer, nor none");
+        // Then its gh, the same way.
+        assert_eq!(m.host_login(&id), Some(Login::GitHub));
+        let opened = user(&mut m, Action::HostSignIn { host: id.clone(), login: Login::GitHub });
+        let (pane, _) = m.hosts.signing.clone().unwrap();
+        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::GitHub }), "{opened:?}");
+        assert_eq!(m.host_login(&id), None, "one terminal");
+        shell(&mut m, Action::Close { pane: Some(pane) });
+        let github = |github| Action::HostSigned { host: id.clone(), ask: 3, claude: Some(true), github };
+        assert!(shell(&mut m, github(None)).is_empty());
+        assert_eq!(m.host_login(&id), Some(Login::GitHub), "not asked: still offered");
+        assert!(shell(&mut m, github(Some(Gh::Absent))).is_empty());
+        assert_eq!(m.host_login(&id), None, "no gh to sign in");
+        shell(&mut m, github(Some(Gh::Out)));
+        assert!(matches!(shell(&mut m, github(Some(Gh::In)))[..], [Effect::Told { .. }]));
+        assert_eq!(m.host_login(&id), None);
+        // A worker too old to say of Claude.
+        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, claude: None, github: Some(Gh::Out) });
+        assert_eq!(m.host_login(&id), None, "Claude's first");
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
-        shell(&mut m, answer(2, Some(false)));
+        shell(&mut m, answer(3, Some(false)));
         assert_eq!(yes(&m), None, "another machine's now");
     }
 

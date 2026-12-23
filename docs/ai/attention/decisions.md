@@ -1,5 +1,8 @@
 # Decisions: the slices
 
+**Superseded (2026-12-22): built, then removed.** The owner answers inline, with the context there: a
+question, a message or a setting waits in its task's conversation, and ⌘J goes to the next. Kept as a record.
+
 A plan, 2026-11-19, for proposal 1 of [plan.md](plan.md) (#305), which the owner picked to build
 first. Slice 1 is built behind the flag `decisions` (Experimental, off); the rest is planned.
 

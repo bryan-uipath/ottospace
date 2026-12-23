@@ -131,7 +131,6 @@ impl Model {
             | Kind::File { .. }
             | Kind::Explorer { .. }
             | Kind::Review { .. }
-            | Kind::Decision
             | Kind::Web { .. }
             | Kind::WebTools { .. }
             | Kind::Page { .. }
