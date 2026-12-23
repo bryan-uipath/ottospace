@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
+use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::workbook::WorkbookId;
 
@@ -118,6 +119,9 @@ pub enum Item {
     DesktopApp(u16),
     /// A level of an app's menu: what it grants agents on the desktop.
     Grant(crate::agent_mode::Level),
+    /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
+    /// row at its place closes the menu).
+    Start(u16, u64),
 }
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
@@ -202,6 +206,7 @@ impl Item {
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
             Item::Grant(_) => "grant",
+            Item::Start(..) => "start",
         }
     }
 
@@ -260,6 +265,7 @@ impl Item {
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
             Item::Grant(level) => level.label(),
+            Item::Start(..) => "Start with",
         }
     }
 }
@@ -286,6 +292,8 @@ pub enum MenuOf {
     Model(crate::talk::Subject),
     /// A task conversation's effort, beside its model: open only while that conversation shows.
     Effort(crate::talk::Subject),
+    /// A task not started: its agent, repository or worktree, at its conversation's foot, while it shows.
+    Start(crate::tasks::TaskId, StartPick),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -445,6 +453,12 @@ impl Model {
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
                 let count = if levels == 0 { 0 } else { levels + 1 };
                 return (0..count as u8).map(Item::Effort).collect();
+            }
+            MenuOf::Start(id, pick) => {
+                let of = crate::talk::Subject::Task(*id);
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of);
+                let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
+                return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -618,6 +632,14 @@ impl Model {
                 };
                 format!("{}P{level}{note}", if on { "✓ " } else { "" })
             }
+            // Its name, the task's own checked: `✓ codex`.
+            Item::Start(at, _) => {
+                let MenuOf::Start(id, pick) = &menu.row else { return String::new() };
+                let Some(row) = self.start_rows(*id, *pick).into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
+                format!("{}{}", if row.on { "✓ " } else { "" }, row.name)
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -632,7 +654,12 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
+            MenuOf::Model(_)
+            | MenuOf::Effort(_)
+            | MenuOf::Start(..)
+            | MenuOf::Snooze(_)
+            | MenuOf::Back
+            | MenuOf::Awake => true,
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
@@ -824,7 +851,9 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) | (MenuOf::Start(..), Item::Start(..)) => {
+                return Some(Action::RowMenuClose);
+            }
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -871,6 +900,12 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::Start(id, pick), selected, .. }) = &menu {
+            if let Some(at) = index.or(*selected) {
+                self.start_pick(*id, *pick, at, effects);
+            }
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))

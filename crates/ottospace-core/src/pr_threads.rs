@@ -184,9 +184,17 @@ pub fn parse(text: &str) -> Result<Page, String> {
     Ok(Page { head: pr.head_ref_oid, mine: pr.viewer_did_author, threads: threads.collect(), next })
 }
 
+/// Whether row `at` of a diff is in one of GitHub's hunks: at most 3 lines from a change.
+pub fn near(all: &[Row], at: usize) -> bool {
+    all.get(at.saturating_sub(3)..all.len().min(at + 4)).is_some_and(|rows| rows.iter().any(Row::changed))
+}
+
 /// The lines a comment on `rows` of a diff is posted on: the new side's, a removed one's the old.
-/// None: not lines of one hunk, as GitHub asks.
+/// None: not lines of one hunk, as GitHub asks (`near`).
 pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
+    if !(first as usize..=last as usize).all(|at| near(all, at)) {
+        return None;
+    }
     let on = |row: &Row| match row {
         Row::Line { old, new, .. } => new.map(|n| (Side::Right, n)).or(old.map(|n| (Side::Left, n))),
         Row::Hunk { .. } => None,
@@ -231,8 +239,9 @@ pub fn rows_of([first, last]: Lines, rows: &[Row]) -> Option<[u32; 2]> {
         rows.iter().position(on).map(|at| at as u32)
     };
     let last = row(last)?;
-    // GitHub's start may be stale, even past the end (seen: 584 to 512): then its last line alone.
-    let first = row(first).filter(|first| *first <= last).unwrap_or(last);
+    // GitHub's start may be stale, even past the end (seen: 584 to 512): or lines no hunk holds: then its last line alone.
+    let held = |first: &u32| *first <= last && (*first..last).all(|at| near(rows, at as usize));
+    let first = row(first).filter(held).unwrap_or(last);
     Some([first, last])
 }
 

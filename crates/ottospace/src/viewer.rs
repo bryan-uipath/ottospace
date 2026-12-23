@@ -580,7 +580,7 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    match git_diff(&top, &["HEAD"], &[&rel], path, space) {
+    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -621,6 +621,10 @@ pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
 /// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
 fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
+    read_base(path, base, roots, Show { space, whole: true })
+}
+
+fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (Read, Option<Loaded>) {
     let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
     let Some(top) = top else { return (Read::Unreadable, None) };
     let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
@@ -654,7 +658,7 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            match git_diff(&top, revs, &rels, path, space) {
+            match git_diff(&top, revs, &rels, path, show) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
                     (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
@@ -677,20 +681,30 @@ fn head_commit(top: &str) -> Option<String> {
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
-    match read_base_diff(path, base, roots, true) {
+    match read_base(path, base, roots, Show { space: true, whole: false }) {
         (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
         (Read::Binary | Read::NoChange, _) => Ok(None),
         (read, _) => Err(read),
     }
 }
 
-/// `git diff` of `rels` between `revs`; not `space`: without its changes of white space (`-w`).
-pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], space: bool) -> Result<review::Patch, Read> {
+/// What a diff shows: its changes of white space (else `-w`), and the whole file (else the 3 lines
+/// around each change).
+#[derive(Clone, Copy)]
+pub(super) struct Show {
+    pub(super) space: bool,
+    pub(super) whole: bool,
+}
+
+/// `git diff` of `rels` between `revs`.
+pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> Result<review::Patch, Read> {
     // A fixed argv; the paths literal pathspecs, never patterns.
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]);
-    diff.args((!space).then_some("-w")).args(revs).arg("--").args(rels);
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    // More lines than any file read has.
+    diff.arg(if show.whole { "-U1000000" } else { "-U3" });
+    diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
@@ -710,8 +724,15 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], space: bool) ->
 
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, space: bool) -> (Read, Option<Loaded>) {
-    let patch = match git_patch(top, revs, rels, space) {
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> (Read, Option<Loaded>) {
+    let patch = match git_patch(top, revs, rels, show) {
+        // Too long to show whole: around its changes.
+        Err(Read::TooLarge { .. }) if show.whole => git_patch(top, revs, rels, Show { whole: false, ..show }),
+        Ok(patch) if show.whole && patch.cut => git_patch(top, revs, rels, Show { whole: false, ..show }),
+        Ok(patch) if show.whole => Ok(patch.whole()),
+        read => read,
+    };
+    let patch = match patch {
         Ok(patch) => patch,
         Err(read) => return (read, None),
     };
@@ -787,7 +808,14 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
     let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
     match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
         Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
-        None => anchor_alone(&c.quote, texts),
+        // Alone among the lines of its hunks: the whole file has many a `}`.
+        None => {
+            let held = |(at, text): (usize, &String)| match patch {
+                Some(patch) if !ottospace_core::pr_threads::near(&patch.rows, at) => String::new(),
+                _ => text.clone(),
+            };
+            anchor_alone(&c.quote, &texts.iter().enumerate().map(held).collect::<Vec<_>>())
+        }
     }
 }
 
@@ -803,7 +831,10 @@ fn comment_within(c: &DiffComment, whole: &review::Patch, rows: [u32; 2], few: &
     let lines = lines(to[0]).zip(lines(to[1]));
     let said = c.quote.is_empty()
         || lines.is_some_and(|(a, b)| quoted_at(&c.quote, [a, b], few, &diff_texts(&few.rows)).is_some());
-    said.then_some(to)
+    // Written on a line added, it is on a change: not where that reads as unchanged.
+    let changed = |(quote, row): (&String, &review::Row)| !quote.starts_with('+') || row.changed();
+    let kept = few.rows.get(to[0] as usize..=to[1] as usize)?;
+    (said && c.quote.iter().zip(kept).all(changed)).then_some(to)
 }
 
 /// Whether a comment or a pull request's thread of viewer `pane` is on a line of `whole` that `few`, the
@@ -825,7 +856,15 @@ fn commented_space(
     let at_head = model.viewer_pr_threads(pane).filter(|(of, _)| whole.head.as_ref() == Some(&of.head));
     let Some((_, threads)) = at_head else { return false };
     let place = |thread| ottospace_core::pr_threads::place(thread, &whole.rows);
-    let left_out = |rows| few.is_none_or(|few| review::within(&whole.rows, rows, &few.rows).is_none());
+    // As many changed lines there as here: one of white space alone reads as unchanged.
+    let count = |all: &review::Patch, [first, last]: [u32; 2]| {
+        all.rows[first as usize..=last as usize].iter().filter(|row| row.changed()).count()
+    };
+    let left_out = |rows| {
+        few.is_none_or(|few| {
+            review::within(&whole.rows, rows, &few.rows).is_none_or(|to| count(whole, rows) != count(few, to))
+        })
+    };
     threads.into_iter().filter_map(place).any(left_out)
 }
 
@@ -1929,13 +1968,23 @@ impl Workspace {
             }
             Some(Body::Diff(patch, marks)) => {
                 let spare = if self.model.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
-                let list =
-                    diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id), self.insets_drawn(id), spare)
-                        .with_decoration(self.threads_over(id, cx))
-                        .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
-                        .size_full()
-                        .font_family(crate::terminal::font_family())
-                        .text_xs();
+                let list = {
+                    let change = self.model.viewer(id).and_then(|view| view.change);
+                    diff_rows(
+                        id,
+                        patch.clone(),
+                        marks.clone(),
+                        self.row_notes(id),
+                        self.insets_drawn(id),
+                        spare,
+                        change,
+                    )
+                }
+                .with_decoration(self.threads_over(id, cx))
+                .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
+                .size_full()
+                .font_family(crate::terminal::font_family())
+                .text_xs();
                 list.into_any_element()
             }
             _ => return self.viewer_loading(view),
@@ -2455,17 +2504,19 @@ impl Workspace {
             Body::Diff(patch, _) => Some(patch),
             _ => None,
         };
+        let whole = match &view.space {
+            Some(Space::Hidden(hidden)) => diff_texts(&hidden.whole.rows),
+            _ => Vec::new(),
+        };
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
             .filter(|c| c.github.is_none())
             .map(|c| {
                 // White space hidden: where the whole diff has it, as `commented_space` looks.
                 let rows = match (&view.space, patch) {
-                    (Some(Space::Hidden(hidden)), Some(few)) => {
-                        comment_at(c, &diff_texts(&hidden.whole.rows), Some(&hidden.whole)).map_or_else(
-                            || comment_at(c, &texts, Some(few)),
-                            |rows| comment_within(c, &hidden.whole, rows, few),
-                        )
-                    }
+                    (Some(Space::Hidden(hidden)), Some(few)) => comment_at(c, &whole, Some(&hidden.whole)).map_or_else(
+                        || comment_at(c, &texts, Some(few)),
+                        |rows| comment_within(c, &hidden.whole, rows, few),
+                    ),
                     _ => comment_at(c, &texts, patch.map(|patch| &**patch)),
                 };
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
@@ -3481,8 +3532,14 @@ fn diff_rows(
     notes: RowNotes,
     insets: Rc<InsetsDrawn>,
     spare: usize,
+    change: Option<u32>,
 ) -> gpui::UniformList {
     let width = px(diff_numbers(&patch));
+    // The change `]c` went to: a bar beside its rows.
+    let current = change.map_or(0..0, |at| {
+        let (at, rows) = (at as usize, patch.rows.iter().skip(at as usize));
+        at..at + rows.take_while(|row| row.changed()).count()
+    });
     // A cut patch ends with a row that says so.
     let count = patch.rows.len() + usize::from(patch.cut) + spare + insets.rows();
     uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
@@ -3568,7 +3625,10 @@ fn diff_rows(
                 },
                 at,
             );
-            insets.line(at as u32, div().min_w(gpui::relative(1.)).px(px(SIDE)).child(row))
+            let bar = current
+                .contains(&at)
+                .then(|| div().absolute().left_0().top_0().w(px(2.)).h(px(LINE)).bg(rgb(theme::PRIMARY)));
+            insets.line(at as u32, div().relative().min_w(gpui::relative(1.)).px(px(SIDE)).children(bar).child(row))
         })
     })
 }

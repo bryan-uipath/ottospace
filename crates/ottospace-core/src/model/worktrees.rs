@@ -107,9 +107,6 @@ pub(crate) fn subagent_path(path: &str) -> bool {
     parts.windows(3).any(|w| w[0] == ".claude" && w[1] == "worktrees" && w[2].starts_with("agent-"))
 }
 
-/// A task filed for later with a new worktree whose repository or worktrees folder is gone.
-const NO_FRESH: &str = "No new worktree can be made for it · start it again to use its checkout";
-
 impl Model {
     /// The listed checkout `dir` is in or below: a repository's own folder or a worktree, the longest.
     pub fn checkout_at(&self, dir: &str) -> Option<&str> {
@@ -270,19 +267,19 @@ impl Model {
     /// The task works in `new` now. Its workspace's default follows it from `was` (its worktree
     /// until now) when it is the workspace's only task; with others there, it stays as it is.
     fn moved(&mut self, id: TaskId, was: &str, new: String) {
-        self.default_follows(id, was, &new);
+        self.default_follows(id, was, Some(new.clone()));
         if let Some(task) = self.tasks.get_mut(id) {
             task.worktree = Some(new);
         }
     }
 
     /// A task's workspace's default follows it from `was` to `new` when it is the workspace's
-    /// only task; with others there, it stays as it is.
-    fn default_follows(&mut self, id: TaskId, was: &str, new: &str) {
+    /// only task; with others there, it stays as it is. `new` none: no default.
+    pub(super) fn default_follows(&mut self, id: TaskId, was: &str, new: Option<String>) {
         let of = self.task_space(id);
         let book = self.space_book(&of).filter(|book| book.worktree.as_deref() == Some(was)).map(|book| book.id);
         if let Some(book) = book.filter(|_| self.members(&of) == [id]) {
-            self.workbooks.set_worktree(book, Some(new.to_string()));
+            self.workbooks.set_worktree(book, new);
         }
     }
 
@@ -378,6 +375,10 @@ impl Model {
     /// checkout" joins it). Git makes the worktree (`Effect::AddWorktree`), the workspace's default
     /// follows, and its agent starts there (`worktree_made`). A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.fresh = Some(crate::later::Fresh { repo: new.repo.clone(), seed: new.seed });
+        }
         if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
         }
@@ -389,14 +390,19 @@ impl Model {
     /// A task's start at its time (`later`) in a new worktree of `fresh.repo`, a listed repository:
     /// as `start_in_worktree`, never shown. False: it cannot start now.
     pub(crate) fn start_fresh(&mut self, id: TaskId, fresh: &crate::later::Fresh, effects: &mut Vec<Effect>) -> bool {
-        let Some(root) = self.repo_dirs.worktrees.clone() else { return false };
-        if !self.fresh_ok(fresh) || self.agent_start(&super::Subject::Task(id)).is_none() {
+        let Some(new) = self.worktree_of(fresh) else { return false };
+        if self.agent_start(&super::Subject::Task(id)).is_none() {
             return false;
         }
-        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
-        let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
         self.make_worktree_for(id, new, effects);
         true
+    }
+
+    /// `fresh`'s worktree, on a branch free now. None: it cannot be made (`fresh_ok`).
+    pub(crate) fn worktree_of(&self, fresh: &crate::later::Fresh) -> Option<NewWorktree> {
+        let root = self.repo_dirs.worktrees.clone().filter(|_| self.fresh_ok(fresh))?;
+        let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
+        Some(NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed })
     }
 
     /// `fresh`'s worktree can be made now: a worktrees folder, its repository listed.
@@ -404,14 +410,15 @@ impl Model {
         self.repo_dirs.worktrees.is_some() && self.repos.iter().any(|repo| repo.path == fresh.repo)
     }
 
-    /// Asks git for task `id`'s new worktree, in a new workspace of its own; its agent starts there
+    /// Asks git for task `id`'s new worktree, in a workspace of its own (made if it has none); its agent starts there
     /// once made (`worktree_made`).
-    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+    pub(crate) fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
-        // Filed for later, its row may have opened its space, or it is in another's: kept.
+        // It has its workspace, or is in another's: never a second. Its conversation opened alone has a
+        // space with no workspace, so no folder for its terminals: made, in the same space.
         let own = Owner::Task { id };
-        if self.task_space(id) != own || self.workbooks.bound_to(id).is_some() {
+        if self.workbooks.bound_to(id).is_some() || self.task_space(id) != own {
             return self.ask_worktree(id, new, effects);
         }
         // Named for the task, not its branch (`brisk-otter`).
@@ -428,30 +435,8 @@ impl Model {
         self.ask_worktree(id, new, effects);
     }
 
-    /// The user's start of a task filed for later with a new worktree (`Task::fresh`, or its time's):
-    /// git makes it first, its agent starts there (`worktree_made`). None can be made: said, and
-    /// nothing starts; the next start is in its checkout. True: nothing to start now.
-    pub(super) fn fresh_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
-        let subject = super::Subject::Task(id);
-        let Some(task) = self.tasks.get(id).filter(|task| task.session.is_none()) else { return false };
-        let timed = || task.later.as_ref().and_then(|later| later.worktree.clone());
-        let Some(fresh) = task.fresh.clone().or_else(timed) else { return false };
-        if self.on_worker(&subject) || self.talk_live(&subject) || self.agent_start(&subject).is_none() {
-            return false;
-        }
-        self.later_drop(id, effects);
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            task.fresh = None;
-        }
-        if !self.start_fresh(id, &fresh, effects) {
-            effects.push(Effect::Notice { text: NO_FRESH.into() });
-            return true;
-        }
-        false
-    }
-
-    /// Asks git for `new`, task `id`'s: its agent starts there once made (`worktree_made`).
-    fn ask_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+    /// Asks git for `new`, task `id`'s.
+    pub(crate) fn ask_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         let NewWorktree { repo, branch, root, seed } = new;
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
         let (asked, refused) = (path.clone(), Vec::new());
@@ -475,10 +460,10 @@ impl Model {
         let Some(task) = self.tasks.there(id) else { return };
         let (was, brief) = (task.dir().cloned(), task.materials_dir().map(str::to_string));
         if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
-            self.default_follows(id, &was, &path);
+            self.default_follows(id, &was, Some(path.clone()));
         }
         if let Some(task) = self.tasks.get_mut(id) {
-            (task.repo, task.folder, task.bug_saved) = (Some(path), None, false);
+            (task.repo, task.folder, task.bug_saved, task.fresh) = (Some(path), None, false, None);
         }
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.

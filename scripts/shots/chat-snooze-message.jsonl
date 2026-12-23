@@ -1,0 +1,21 @@
+# Snoozed for 3 hours, then a message to it: the snooze ends, it is under Running, not Later.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk:talk-snooze"}
+{"settle":300}
+{"click":"row-menu:2"}
+{"section":"tasks"}
+{"settle":300}
+{"shot":"snoozed"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn"}
+{"section":"tasks"}
+{"settle":500}
+{"shot":"messaged"}
