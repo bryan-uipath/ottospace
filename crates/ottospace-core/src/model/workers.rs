@@ -1731,6 +1731,43 @@ mod tests {
         assert_eq!(m.machine_for(&m.draft("build the .exe >app")).machine, None);
     }
 
+    /// The box's machine picker: this Mac, or a paired worker, with the repository it needs; said when
+    /// it cannot have the task.
+    #[test]
+    fn the_box_picks_the_machine_and_says_when_it_cannot_take_the_task() {
+        let mut m = paired();
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: Vec::new(),
+        };
+        m.repos = vec![repo("app"), repo("web")];
+        m.repo_dirs.worktrees = Some("/trees".into());
+        m.update(Action::OpenCompose { text: "build it".into() });
+        let label = |m: &Model, mark| m.compose_shown().into_iter().find(|s| s.mark == mark).map(|s| s.label);
+        assert_eq!(label(&m, '%').as_deref(), Some("this Mac"));
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        assert_eq!(label(&m, '>').as_deref(), Some("web, new worktree"));
+        // Never a client's to choose.
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) }.sent_by(Origin::Socket));
+        assert_eq!(label(&m, '%').as_deref(), Some("this Mac"));
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(label(&m, '%').as_deref(), Some("on atlas"));
+        assert_eq!(m.compose_machine_note().as_deref(), Some("atlas has no web: it runs on this Mac"));
+        // The folders it shares, no effort, no worktree of this Mac's.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let menu = m.picker_menu().expect("its folders");
+        let app = menu.rows.iter().position(|row| row.name == "app").expect("app");
+        assert_eq!(m.picker_heading(&menu, app).as_deref(), Some("Folders on atlas"));
+        m.update(Action::ComposeAccept { index: app });
+        assert_eq!((m.compose_machine_note(), m.compose_worktree(), label(&m, '!')), (None, None, None));
+        assert_eq!(label(&m, '>').as_deref(), Some("app"));
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref(), &task.fresh), (Some(WorkerId(9)), Some("app"), &None));
+    }
+
     /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,
     /// and the task keeps the alias.
     #[test]

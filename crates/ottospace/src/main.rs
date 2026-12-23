@@ -3113,6 +3113,8 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // Attach a file, from the box's + menu: only the user's choice asks.
+                Effect::ComposeFiles => self.pick_files(window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -6399,6 +6401,13 @@ impl Workspace {
                     "picker:@",
                     "picker:!",
                     "picker:~",
+                    "picker:%",
+                    "picker:&",
+                    "picker:…",
+                    "compose-comment",
+                    "attached-off:0",
+                    "attached-off:1",
+                    "attached-off:2",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();

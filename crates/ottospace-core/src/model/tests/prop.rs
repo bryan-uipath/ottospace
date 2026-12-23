@@ -1967,9 +1967,12 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker {
-        mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('!'), Some('~'), Some('/')]),
+    // The pickers, the box's own menus (+, its attachments, "…"), and no list's mark.
+    |g| {
+        let marks = ['#', '>', '@', '!', '~', '%', '+', '&', '…', '/'];
+        Action::ComposePicker { mark: if g.rng.one_in(8) { None } else { Some(g.rng.pick(&marks)) } }
     },
+    |g| Action::ComposeMore { marks: ['>', '!', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -1993,8 +1996,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '!', '~']);
-        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max"];
+        let mark = g.rng.pick(&['>', '@', '#', '!', '~', '%']);
+        let names =
+            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -5129,7 +5133,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(m.compose_hint().is_none() || m.compose_sheet, "the tags' sheet shows unasked");
     // A picker's list and the tag's dropdown never both; a list only of a picker the box shows.
     ensure!(m.picker_menu().is_none() || m.dropdown().is_none(), "a picker's list and the dropdown at once");
-    ensure!(m.picker_menu().is_none_or(|menu| m.compose_pickers().contains(&menu.mark)), "a list of no picker");
+    ensure!(m.picker_menu().is_none_or(|menu| m.picker_offered(menu.mark)), "a list of no picker");
     // A draft waits in its recipient's queue exactly while it is `queued`; its id is its alone.
     let mut ids = std::collections::BTreeSet::new();
     for draft in m.every_draft() {
@@ -9188,10 +9192,20 @@ impl Run {
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
                     ensure!(
-                        user && matches!(action, Action::ComposePen) && m.compose_pen,
+                        user && m.compose_pen
+                            && matches!(
+                                action,
+                                Action::ComposePen
+                                    | Action::ComposeAccept { .. }
+                                    | Action::ComposeComplete
+                                    | Action::ComposeEnter
+                                    | Action::ComposeSubmit { .. }
+                            ),
                         "{origin:?}'s {action:?} started the pen"
                     )
                 }
+                // So is the file panel, from the box's + menu.
+                Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
