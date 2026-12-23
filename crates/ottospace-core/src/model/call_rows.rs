@@ -7,9 +7,13 @@ use serde::Serialize;
 use super::{Effect, Kind, Model, PaneId, web};
 use crate::ax_web::same_address;
 use crate::layout::Axis;
+use crate::sessions::Found;
 use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
 use crate::transcript::{Call, Entry, Item, clean, cut};
+
+/// A message's other end has no conversation to open here.
+pub const NOT_HERE: &str = "That session is not one of your repositories', or is hidden";
 
 pub(crate) const USERS_ALONE: &str = "only the user goes where a call's row leads";
 
@@ -50,6 +54,11 @@ pub enum Go {
     Pane(Opened),
     /// The task it filed: its conversation.
     Task(TaskId),
+    /// The session a message is to or from: its task's conversation, else its own. `found`: as the
+    /// shell read it, for one no list has.
+    Session { runner: String, id: String, found: Option<Box<Found>> },
+    /// Whoever sent message `msg`: the shell reads the session files for it, then goes to that `Session`.
+    Sender { name: String, msg: String },
     /// The setting it proposed, as JSON text: nowhere, its question is at the foot (`foot_rows`).
     Setting { key: String, value: String },
 }
@@ -159,6 +168,8 @@ impl Model {
                 let said = if waits { "waiting for you" } else { "settled" };
                 Link { mark: "◇", label: format!("Proposed {key}"), said, lit: false, goes: false }
             }
+            // A message's (`message_go`): no call's.
+            Go::Session { .. } | Go::Sender { .. } => return None,
         })
     }
 
@@ -167,7 +178,46 @@ impl Model {
         match go {
             Go::Pane(opened) => self.reopen(opened, effects),
             Go::Task(id) if self.tasks.live(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
-            Go::Task(_) | Go::Setting { .. } => {}
+            Go::Session { runner, id, found } => self.session_go(runner, id, found, effects),
+            Go::Task(_) | Go::Setting { .. } | Go::Sender { .. } => {}
+        }
+    }
+
+    /// Where a click on a message between agents goes: who sent it, or in its sender's
+    /// conversation, whom it is to. `None`: no message, or one that leads nowhere.
+    pub fn message_go(&self, subject: &Subject, item: &Item) -> Option<Go> {
+        let task = |id: TaskId| self.tasks.live(id).map(|task| Go::Task(task.id));
+        match &item.entry {
+            Entry::User { text, .. } => task(crate::drafts::received(text.text())?.from),
+            Entry::Peer { name, msg, .. } => Some(Go::Sender { name: name.text().into(), msg: msg.clone()? }),
+            Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == crate::drafts::TOOL => {
+                match &crate::chat_page::drafted(self, subject, output)?.given.to {
+                    Subject::Task(id) => task(*id),
+                    Subject::Session { runner, id } => {
+                        Some(Go::Session { runner: runner.clone(), id: id.clone(), found: None })
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The conversation of session `id`: its task's, if one has it.
+    fn session_go(&mut self, runner: String, id: String, found: Option<Box<Found>>, effects: &mut Vec<Effect>) {
+        if let Some(task) = self.tasks.adopter(&runner, &id).map(|task| task.id) {
+            return self.talk_to(Subject::Task(task), false, effects);
+        }
+        // The Tasks section was never open, or the session is new: listed from now on.
+        if let Some(found) = found.filter(|found| (&found.runner, &found.id) == (&runner, &id))
+            && !self.found.iter().any(|s| (&s.runner, &s.id) == (&runner, &id))
+        {
+            let found = self.found.drain(..).chain([*found]).collect();
+            self.found = crate::sessions::kept(found);
+        }
+        let subject = Subject::Session { runner: runner.clone(), id: id.clone() };
+        self.act(super::Action::SessionOpen { runner, id }, effects);
+        if self.talk.as_ref().is_none_or(|talk| talk.task != subject) {
+            effects.push(Effect::Notice { text: NOT_HERE.into() });
         }
     }
 
@@ -338,6 +388,47 @@ mod tests {
         assert_eq!(super::go(&call("task_new", "{}", &headed)), Some(Go::Task(id)));
         m.update(Action::TaskDismiss { id });
         assert_eq!(m.call_link(&Subject::Task(id), &filed, None), None, "dismissed: an ordinary call");
+    }
+
+    /// Another session's message leads to its sender: its task's conversation, else its own, listed
+    /// or not; the user's click alone. One with no id leads nowhere.
+    #[test]
+    fn a_messages_heading_opens_its_senders_conversation() {
+        let mut m = Model::in_workspace();
+        for title in ["fix zoom", "review it"] {
+            m.update(Action::TaskAdd {
+                title: title.into(),
+                priority: 3,
+                state: State::Running,
+                tab: None,
+                assign: Default::default(),
+            });
+        }
+        let (of, sender) = (m.tasks.list[0].id, m.tasks.list[1].id);
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s-task".into(), state: None };
+        m.tasks.get_mut(sender).expect("the task").session = Some(link);
+        let mut t = crate::transcript::Transcript::default();
+        for msg in [Some("m-1".to_string()), None] {
+            t.fold(crate::transcript::Event::Peer { name: Text::new("oak-d0"), text: Text::new("hi"), msg }, 1);
+        }
+        let rows: Vec<_> = t.items().map(|item| m.message_go(&Subject::Task(of), item)).collect();
+        assert_eq!(rows, [Some(Go::Sender { name: "oak-d0".into(), msg: "m-1".into() }), None]);
+
+        let to = |id: &str, found: Option<Found>| Action::CallGo {
+            go: Go::Session { runner: "claude".into(), id: id.into(), found: found.map(Box::new) },
+        };
+        let on_show = |m: &Model| m.talk.as_ref().map(|talk| talk.task.clone());
+        m.update(to("s-task", None).sent_by(Origin::Socket));
+        assert_eq!(on_show(&m), None, "a client's opens nothing");
+        m.update(to("s-task", None));
+        assert_eq!(on_show(&m), Some(Subject::Task(sender)));
+        // A terminal's session no list has: said, unless the shell read it.
+        let nowhere = Effect::Notice { text: NOT_HERE.into() };
+        assert!(m.update(to("s-own", None)).contains(&nowhere));
+        assert_eq!(on_show(&m), Some(Subject::Task(sender)));
+        let found = crate::model::tests::session("claude", "s-own", "/code/app", false, 1);
+        assert!(!m.update(to("s-own", Some(found))).contains(&nowhere));
+        assert_eq!(on_show(&m), Some(Subject::Session { runner: "claude".into(), id: "s-own".into() }));
     }
 
     /// While it waits, its question is at the foot, not at its place; answered, a row says settled.

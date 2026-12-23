@@ -576,7 +576,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: pasted(images) }
         }
-        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
+        Entry::Peer { name, text, msg } => Row::Message(peer_row(item, name, text, msg.is_some())),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1145,6 +1145,9 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MessageRow {
     pub id: u64,
+    pub born: u64,
+    /// A click on `who` opens that conversation (`Model::message_go`).
+    pub goes: bool,
     /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
     pub who: String,
     /// `#rrggbb`.
@@ -1323,10 +1326,11 @@ pub fn from_session(name: &str) -> String {
 }
 
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
-fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
     let who = from_session(name.text());
     let colour = format!("#{:06x}", crate::theme::identity(None));
-    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+    let (id, born) = (item.id, item.born);
+    MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
 }
 
 /// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
@@ -1371,22 +1375,32 @@ pub fn pictures(item: &Item, captured: Option<&(u64, Vec<Picture>)>) -> Vec<Pict
 /// draft is forgotten (`drafts::trim`), refused or not made yet is an ordinary call.
 pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Option<MessageRow> {
     use crate::drafts;
+    let (id, born, goes) = (item.id, item.born, m.message_go(subject, item).is_some());
     match &item.entry {
         Entry::User { text, .. } => {
             let read = drafts::received(text.text())?;
             let who = format!("From task {} “{}”", read.from, clean(&read.name));
             let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
-            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+            Some(MessageRow { id, born, goes, who, colour, reply, text: clean(&read.text), status: None })
         }
-        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
+        Entry::Peer { name, text, .. } => Some(peer_row(item, name, text, goes)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
-            let id = drafts::reply_id(output.text())?;
-            let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
+            let draft = drafted(m, subject, output)?;
             let (who, colour, reply, text) = draft_words(m, draft);
-            Some(MessageRow { id: item.id, who, colour, reply, text, status: Some(draft.status.said()) })
+            Some(MessageRow { id, born, goes, who, colour, reply, text, status: Some(draft.status.said()) })
         }
         _ => None,
     }
+}
+
+/// The draft of `subject`'s agent that its `session_send` call's reply names.
+pub(crate) fn drafted<'a>(
+    m: &'a crate::model::Model,
+    subject: &crate::talk::Subject,
+    reply: &transcript::Text,
+) -> Option<&'a crate::drafts::Draft> {
+    let id = crate::drafts::reply_id(reply.text())?;
+    m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))
 }
 
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
@@ -2553,9 +2567,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
-    // A closed group's rows are in the view, not on show.
+    // A closed group's rows are in the view, not on show. A message that leads somewhere is one too.
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
+            Row::Message(message) if message.goes => vec![(message.id, message.born)],
             Row::Call(call) => vec![(call.id, call.born)],
             Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
             _ => Vec::new(),
@@ -4073,7 +4088,16 @@ mod tests {
         // An agent's message's own control, for its own row alone.
         let mut view = view;
         let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
-        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        view.rows.push(Row::Message(MessageRow {
+            id: 900,
+            born: 0,
+            goes: true,
+            who,
+            colour,
+            reply: None,
+            text,
+            status: None,
+        }));
         let of = |id: u64| {
             ask(
                 &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),
@@ -4082,6 +4106,13 @@ mod tests {
             )
         };
         assert!(of(900).is_ok() && of(ids[1]).is_err());
+        // Its heading's click, while it leads somewhere.
+        let click = json!({"t": "row", "id": 900, "key": "1", "rev": 1}).to_string();
+        assert_eq!(ask(&click, &view, "1"), Ok(Ask::Row(900)));
+        if let Some(Row::Message(message)) = view.rows.last_mut() {
+            message.goes = false;
+        }
+        assert!(ask(&click, &view, "1").is_err());
     }
 
     /// The page's press on a waiting row: only a button it draws, by kind and number; one that

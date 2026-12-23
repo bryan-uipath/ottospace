@@ -12,6 +12,7 @@ use gpui::{
     Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
+use ottospace_core::model::call_rows::Go;
 use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::model::start_picks::StartPick;
@@ -56,6 +57,9 @@ pub struct Drawer {
     reading: Option<std::sync::mpsc::Receiver<Vec<agents::Started>>>,
     /// Reads of one session each under way, for resumes that wait on them (`SessionRead`).
     session_reads: Vec<(String, String, std::sync::mpsc::Receiver<Action>)>,
+    /// The session that sent a message the user clicked, being looked for; and the conversation
+    /// and tab on show then. A newer click replaces it.
+    sender: Option<(Option<Subject>, usize, std::sync::mpsc::Receiver<Option<Go>>)>,
     /// Native conversations' agents, and what the drawer keeps of each one's look (`conversation`).
     pub native: HashMap<Subject, crate::conversation::Native>,
     pub looks: HashMap<Subject, crate::conversation::Look>,
@@ -328,6 +332,44 @@ impl Workspace {
         None
     }
 
+    /// Looks on a thread of its own for the session that sent message `msg`: `sync_sender` goes there.
+    pub(crate) fn seek_sender(&mut self, name: String, msg: String) {
+        let links = self.model.tasks.list.iter().filter_map(|task| task.session.as_ref());
+        let ours: Vec<_> = links.map(|link| (link.runner.clone(), link.id.clone())).collect();
+        let (send, found) = std::sync::mpsc::channel();
+        let talk = self.model.talk.as_ref().map(|talk| talk.task.clone());
+        self.drawer.sender = Some((talk, self.model.active, found));
+        std::thread::spawn(move || {
+            let go = crate::sessions::sender(&name, &msg).map(|(runner, id)| {
+                // A task's needs no listing.
+                let ours = ours.contains(&(runner.clone(), id.clone()));
+                let found = (!ours).then(|| crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0);
+                Go::Session { runner, id, found: found.flatten().map(Box::new) }
+            });
+            let _ = send.send(go);
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// The end of the user's click on a message: its sender's conversation, unless they went on meanwhile.
+    fn sync_sender(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use std::sync::mpsc::TryRecvError;
+        let Some((talk, tab, found)) = &self.drawer.sender else { return };
+        let go = match found.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+            Ok(go) => go,
+        };
+        let here = *tab == self.model.active && *talk == self.model.talk.as_ref().map(|talk| talk.task.clone());
+        self.drawer.sender = None;
+        match go {
+            _ if !here => {}
+            Some(go) => drop(self.dispatch(Action::CallGo { go }, Origin::User, window, cx)),
+            None => self.error = Some("The session that sent this was not found".into()),
+        }
+        cx.notify();
+    }
+
     /// An adopted session's agent is its task's now: its terminal goes on under the task.
     /// A pass was minted for its first subject only: it names no other.
     pub(crate) fn move_agent(&mut self, from: &Subject, to: &Subject) {
@@ -407,6 +449,7 @@ impl Workspace {
         for action in read {
             self.dispatch(action, Origin::System, window, cx);
         }
+        self.sync_sender(window, cx);
         self.sync_native(window, cx);
         self.sync_editor(window, cx);
         if redraw {

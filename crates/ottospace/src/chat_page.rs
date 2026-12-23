@@ -1065,7 +1065,7 @@ impl Workspace {
             (item.id, item.rev, opened).hash(&mut hasher);
             // A message says where it is now, and its ends' names and colour as they are.
             if let Some(message) = chat_page::message_row(&self.model, subject, item) {
-                (message.who, message.colour, message.status).hash(&mut hasher);
+                (message.who, message.colour, message.status, message.goes).hash(&mut hasher);
             }
             // A call's row says how what it leads to stands.
             self.model.call_link(subject, item, None).hash(&mut hasher);

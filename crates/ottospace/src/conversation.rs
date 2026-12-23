@@ -386,7 +386,9 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             let kept = if keep { kept_images(images) } else { Vec::new() };
             vec![Event::UserText { text: text.clone(), images: kept }]
         }
-        What::Peer { name, text } => vec![Event::Peer { name: name.clone(), text: text.clone() }],
+        What::Peer { name, text, msg } => {
+            vec![Event::Peer { name: name.clone(), text: text.clone(), msg: msg.clone() }]
+        }
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
@@ -2497,9 +2499,20 @@ impl Workspace {
     pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
         use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
-        // One that leads nowhere now (its task dismissed) is an ordinary call.
-        let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
-        let Some(mut go) = item.and_then(go) else { return false };
+        // A message between agents: its other end. A call that leads nowhere now (its task
+        // dismissed) is an ordinary one.
+        let to = item.and_then(|item| {
+            let call = || self.model.call_link(subject, item, None).and_then(|_| go(item));
+            self.model.message_go(subject, item).or_else(call)
+        });
+        let Some(mut go) = to else { return false };
+        // A client's is refused below, before any file is read.
+        if let Go::Sender { name, msg } = &go
+            && self.input == Origin::User
+        {
+            self.seek_sender(name.clone(), msg.clone());
+            return true;
+        }
         // No pane left on it: the file is read again.
         if let Go::Pane(opened) = &mut go
             && self.model.opened_pane(opened).is_none()
@@ -3644,7 +3657,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Wakes { slot, at, reason } => Event::Wakes { slot, at, reason: text(&reason) },
         Said::WakeOver { slot } => Event::WakeOver { slot },
         Said::Note { text: t } => Event::Note { text: text(&t) },
-        Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
+        Said::Peer { name, text: t, msg } => Event::Peer { name: text(&name), text: text(&t), msg },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },
         Said::AutoDenied { tool, label, reason, detail } => {

@@ -931,7 +931,7 @@ mod tests {
         assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
         // Another session's own `SendMessage`, mid-reply: its card, and never the user's words.
         let words = crate::transcript::Text::new;
-        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>") });
+        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>"), msg: None });
         let peer = rows(&m, b).pop().unwrap();
         assert_eq!((peer.who.as_str(), peer.status), ("From another session “bright-beacon”", None));
         assert_eq!(peer.text, "add <set-arguments>");
