@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Editor: moving through a diff (mockup)</title>
+<style>
+  :root { --bg:#111114; --floor:#1b1b20; --raised:#18181b; --sel:#27272a; --border2:#3f3f46; --text:#fafafa; --muted:#9f9fa9;
+    --dim:#5c5c66; --primary:#00b8db; --pink:#e5488f; --add:#3fb950; --del:#f0616d; --row:20px;
+    --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
+  .page { max-width:1180px; margin:0 auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:12px; margin:0 0 4px; } p { color:var(--muted); margin:0 0 14px; }
+  kbd { font:11px var(--mono); background:var(--sel); border-radius:3px; padding:1px 5px; color:var(--text); }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; align-items:start; }
+  .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; }
+  .bar { height:32px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; white-space:nowrap; }
+  .bar b { color:var(--text); font-weight:500; } .bar .sp { flex:1; } .bar > * { flex:none; }
+  #foot { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .plus { color:var(--add); } .minus { color:var(--del); }
+  .tabs span { padding:2px 8px; border-radius:4px; cursor:pointer; } .tabs .on { background:var(--sel); color:var(--text); }
+  .mode { background:var(--pink); color:#fff; border-radius:3px; padding:0 6px; font-size:11px; line-height:16px; font-weight:600; }
+  .doc { height:600px; overflow:hidden auto; position:relative; padding:6px 0 300px; }
+  .doc.flip { animation:flip .14s ease-out; } @keyframes flip { from { opacity:.35; } }
+  .ln { height:var(--row); display:flex; overflow:hidden; font:12.5px/20px var(--mono); white-space:pre; position:relative; }
+  .no { width:46px; padding-right:8px; margin-right:12px; border-right:1px solid #26262c; text-align:right; color:var(--dim); flex:none; }
+  .ln.chg::before { content:""; position:absolute; left:45px; top:0; bottom:0; width:3px; background:var(--c); opacity:.55; }
+  .ln.chg.here::before, .gap.here .ln::before { opacity:1; }
+  .ln.chg { background:color-mix(in srgb, var(--c) 7%, transparent); }
+  .ln mark { color:inherit; background:color-mix(in srgb, var(--c) 32%, transparent); border-radius:2px; }
+  .ln.cur .no { color:var(--text); } .car { background:var(--text); color:#000 !important; }
+  .kw{color:#c792ea}.st{color:#a5d6a7}.fn{color:#82aaff}.cm{color:#6b7280}
+  .chip { margin-left:16px; font:11px/16px var(--ui); height:16px; margin-top:2px; padding:0 7px; border-radius:8px; background:var(--sel); color:var(--o); cursor:pointer; }
+  /* The other side's lines: the page opens onto the floor under it, as for a comment. */
+  .gap { overflow:hidden; position:relative; background:var(--floor); transition:height .22s cubic-bezier(.2,.9,.3,1); cursor:pointer; }
+  .gap::before, .gap::after { content:""; position:absolute; left:0; right:0; pointer-events:none; z-index:1; }
+  .gap::before { top:0; height:10px; background:linear-gradient(#000a,#0004 35%,transparent); }
+  .gap::after { bottom:0; height:7px; background:linear-gradient(transparent,#0007); }
+  .gap .in { padding:6px 0; } .gap .ln.chg { background:none; } .gap .ln > span { opacity:.8; }
+  .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
+  .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
+  .win { container-type:inline-size; }
+  @container (max-width:560px) { .k { display:none; } }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
+  @media (prefers-reduced-motion:reduce) { .gap { transition:none; } .doc.flip { animation:none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Moving through a diff</h1>
+  <p>Click the editor, then use the keys. The page is one side of the change, whole; the other side's lines lie under it. Made-up code.</p>
+  <div class="cols">
+    <div class="win" tabindex="0" id="win">
+      <div class="bar"><b id="name"></b><span id="sum"></span><span class="sp"></span>
+        <span class="tabs"><span id="after">After</span><span id="before">Before</span></span></div>
+      <div class="doc" id="doc"></div>
+      <div class="bar"><span id="foot"></span><span class="sp"></span><span class="mode">NORMAL</span></div>
+    </div>
+    <div class="side">
+      <h2>Between changes</h2>
+      <table>
+        <tr><td><kbd>]c</kbd> <kbd>[c</kbd></td><td>next, previous change (<kbd>2]c</kbd> two on)</td></tr>
+        <tr><td>at the last</td><td><kbd>]c</kbd> names the next file; again goes there</td></tr>
+        <tr><td><kbd>]f</kbd> <kbd>[f</kbd></td><td>next, previous changed file</td></tr>
+      </table>
+      <h2>Before and after</h2>
+      <table>
+        <tr><td><kbd>gb</kbd></td><td>flip the page; your line stays where it is on screen</td></tr>
+        <tr><td><kbd>za</kbd></td><td>open or close the lines under this change (or click)</td></tr>
+        <tr><td><kbd>zM</kbd> <kbd>zR</kbd></td><td>close all, open all</td></tr>
+      </table>
+      <h2>In the text</h2>
+      <table>
+        <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>move; pass over the lines under it</td></tr>
+        <tr><td><kbd>gg</kbd> <kbd>G</kbd></td><td>top, end</td></tr>
+        <tr><td><kbd>⌃D</kbd> <kbd>⌃U</kbd></td><td>half a page</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+// A diff as text: ' ' both sides, '-' before only, '+' after only.
+const FILES = [
+{ name:'src/retry.rs', text:` use std::collections::HashMap;
++use std::time::Duration;
+ 
+ /// Retries a request until it lands.
+ pub struct Retry {
+     limit: u32,
+     seen: HashMap<String, u32>,
+ }
+ 
+ impl Retry {
+     pub fn new(limit: u32) -> Self {
+         Retry { limit, seen: HashMap::new() }
+     }
+ 
+     pub fn again(&mut self, key: &str) -> bool {
+         let tries = self.seen.entry(key.into()).or_insert(0);
+         *tries += 1;
+-        *tries < self.limit
++        *tries <= self.limit
+     }
+ 
+-    pub fn wait(&self, tries: u32) -> u64 {
+-        // Doubles each time.
+-        100 * 2u64.pow(tries)
++    pub fn wait(&self, tries: u32) -> Duration {
++        // Doubles each time, up to ten seconds.
++        let ms = 100 * 2u64.pow(tries.min(7));
++        Duration::from_millis(ms.min(10_000))
+     }
+ 
+     pub fn forget(&mut self, key: &str) {
+         self.seen.remove(key);
+     }
+ }
+ 
+ /// What a call gave back.
+ pub enum Reply {
+     Landed(String),
+     Busy,
+     Gone,
+ }
+ 
+-/// Reads a reply's code by hand.
+-pub fn code(reply: &Reply) -> u16 {
+-    if let Reply::Landed(_) = reply {
+-        return 200;
+-    }
+-    if let Reply::Busy = reply {
+-        return 429;
+-    }
+-    410
+-}
+-
+ impl Reply {
+     pub fn landed(&self) -> bool {
+         matches!(self, Reply::Landed(_))
+     }
++
++    pub fn code(&self) -> u16 {
++        match self {
++            Reply::Landed(_) => 200,
++            Reply::Busy => 429,
++            Reply::Gone => 410,
++        }
++    }
+ }
+ 
+ /// One try, and what is said of it.
+ pub fn once(retry: &mut Retry, key: &str, reply: Reply) -> Option<String> {
+     match reply {
+         Reply::Landed(body) => Some(body),
+         Reply::Busy if retry.again(key) => None,
+-        _ => Some("gave up".into()),
++        Reply::Busy => Some("still busy".into()),
++        Reply::Gone => Some("gone".into()),
+     }
+ }
+` },
+{ name:'src/clock.rs', text:` //! A made-up clock.
+ 
+ pub struct Clock {
+     now: u64,
+ }
+ 
+ impl Clock {
+-    pub fn tick(&mut self) {
+-        self.now += 1;
++    pub fn tick(&mut self, by: u64) {
++        self.now += by;
+     }
+ 
+     pub fn now(&self) -> u64 {
+         self.now
+     }
+ }
+` } ];
+const BIG = 6;  // more lines than this start closed: a chip says how many
+const $ = id => document.getElementById(id), doc = $('doc'), win = $('win');
+
+// Each file: rows with their number on each side, and its changes.
+for (const f of FILES) {
+  let a = 0, b = 0, c = null; f.rows = []; f.changes = [];
+  for (const l of f.text.replace(/\n$/, '').split('\n')) {
+    const k = l[0], t = l.slice(1);
+    if (k === ' ') c = null;
+    else if (!c) f.changes.push(c = { at:f.changes.length, '-':[], '+':[], shut:{} });
+    const r = { k, t, c, before:k !== '+' ? ++b : 0, after:k !== '-' ? ++a : 0 };
+    f.rows.push(r); if (c) c[k].push(r);
+  }
+  for (const c of f.changes) {
+    c.shut = { after:c['-'].length > BIG, before:c['+'].length > BIG };
+    // The words changed: what is left between two paired lines' shared start and end.
+    if (c['-'].length && c['+'].length) c['-'].forEach((x, i) => {
+      const y = c['+'][i]; if (!y) return;
+      let s = 0, e = 0; const n = Math.min(x.t.length, y.t.length);
+      while (s < n && x.t[s] === y.t[s]) s++;
+      while (e < n - s && x.t.at(-1 - e) === y.t.at(-1 - e)) e++;
+      if (s + e > n * .3) { x.m = [s, x.t.length - e]; y.m = [s, y.t.length - e]; }
+    });
+  }
+}
+let F = 0, side = 'after', cur = 0, col = 0, keys = '', said = '', armed = 0, anim = 0;
+const file = () => FILES[F], own = () => side === 'after' ? '+' : '-', other = () => side === 'after' ? '-' : '+';
+const page = () => file().rows.filter(r => r[side]);
+const gapH = c => c.shut[side] ? 0 : c[other()].length * 20 + 12;
+
+function paint(t, m, at) {
+  const cls = Array(t.length).fill('');
+  for (const [re, k] of [[/\b(pub|fn|let|mut|use|impl|struct|enum|match|if|return|self|Self)\b/g, 'kw'], [/\b[a-z_]\w*(?=\()/g, 'fn'], [/"[^"]*"/g, 'st'], [/\/\/.*/g, 'cm']])
+    for (const x of t.matchAll(re)) cls.fill(k, x.index, x.index + x[0].length);
+  let h = '', i = 0; const mk = i => !!m && i >= m[0] && i < m[1];
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  while (i < t.length) {
+    let j = i + 1; if (i !== at) while (j < t.length && j !== at && cls[j] === cls[i] && mk(j) === mk(i)) j++;
+    let s = `<span class="${cls[i]}${i === at ? ' car' : ''}">${esc(t.slice(i, j))}</span>`;
+    h += mk(i) ? `<mark>${s}</mark>` : s; i = j;
+  }
+  return at >= t.length ? h + '<span class="car"> </span>' : h;
+}
+const colour = k => k === '+' ? 'var(--add)' : 'var(--del)';
+const lineHtml = (r, on, at, here, chip = '') => `<div class="ln${r.c ? ' chg' : ''}${on ? ' cur' : ''}${here ? ' here' : ''}" style="--c:${colour(r.k)}"><span class="no">${r.k === ' ' ? r[side] : r.before || r.after}</span><span>${paint(r.t, r.m, on ? at : -1)}</span>${chip}</div>`;
+
+// The change the caret is on, or whose hidden lines lie beside it.
+function here() {
+  const p = page(), r = p[cur]; if (r.c) return r.c;
+  return file().changes.find(c => !c[own()].length && seat(c) === cur) || null;
+}
+// The page's line a change is at: its own first line, else the one after its hidden lines.
+function seat(c) {
+  const p = page(), mine = c[own()][0]; if (mine) return p.indexOf(mine);
+  const rows = file().rows, i = rows.indexOf(c[other()].at(-1));
+  const next = rows.slice(i + 1).find(r => r[side]); return next ? p.indexOf(next) : p.length - 1;
+}
+function draw(open) {
+  const p = page(), h = here(), f = file(); col = Math.max(0, col);
+  let html = '', n = 0;
+  const gap = c => c[other()].length ? `<div class="gap${c === h ? ' here' : ''}" data-c="${c.at}" style="height:${gapH(c)}px"><div class="in">${c[other()].map(r => lineHtml(r, false, -1, false)).join('')}</div></div>` : '';
+  // Removed lines lie over what took their place; on the before page, added ones lie under it.
+  for (const r of f.rows) {
+    const c = r.c, first = c && r === (c['-'][0] || c['+'][0]);
+    if (first && side === 'after') html += gap(c);
+    if (r[side]) {
+      const i = n++, shut = f.changes.find(c => c.shut[side] && c[other()].length && seat(c) === i);
+      const chip = shut ? `<span class="chip" data-c="${shut.at}" style="--o:${colour(other())}">${other() === '-' ? '−' : '+'}${shut[other()].length} lines</span>` : '';
+      html += lineHtml(r, i === cur, Math.min(col, Math.max(0, r.t.length - 1)), c && c === h, chip);
+    }
+    if (side === 'before' && c && r === (c['+'].at(-1) || c['-'].at(-1))) html += gap(c);
+  }
+  doc.innerHTML = html;
+  if (open) { // its height goes on from what it was
+    const g = doc.querySelector(`.gap[data-c="${open.at}"]`), to = gapH(open);
+    if (g) { g.style.height = (to ? 0 : open[other()].length * 20 + 12) + 'px'; g.offsetHeight; g.style.height = to + 'px'; }
+  }
+  const add = f.rows.filter(r => r.k === '+').length, del = f.rows.filter(r => r.k === '-').length;
+  $('name').textContent = f.name; $('sum').innerHTML = `<span class="plus">+${add}</span> <span class="minus">−${del}</span>`;
+  $('after').className = side === 'after' ? 'on' : ''; $('before').className = side === 'before' ? 'on' : '';
+  const k = h ? `<b>Change ${h.at + 1} of ${f.changes.length}</b>` : `${f.changes.length} changes`;
+  $('foot').innerHTML = said || `${k} <span class="k">&nbsp; <kbd>]c</kbd> next &nbsp; <kbd>gb</kbd> ${side === 'after' ? 'before' : 'after'}${h && h[other()].length ? ` &nbsp; <kbd>za</kbd> ${h.shut[side] ? 'open' : 'close'} ${other() === '-' ? 'removed' : 'added'} lines` : ''}</span>`;
+}
+// Where the caret's row is in the document, by the heights to come (a gap may be on its way).
+function topOf(i) {
+  let y = 6, n = 0;
+  for (const r of file().rows) {
+    const c = r.c;
+    if (side === 'after' && c && r === (c['-'][0] || c['+'][0]) && c['-'].length) y += gapH(c);
+    if (r[side]) { if (n++ === i) return y; y += 20; }
+    if (side === 'before' && c && c['+'].length && r === c['+'].at(-1)) y += gapH(c);
+  }
+  return y;
+}
+function scrollTo(y) {
+  cancelAnimationFrame(anim); const from = doc.scrollTop; y = Math.max(0, y);
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) { doc.scrollTop = y; return; }
+  const t0 = performance.now(), step = t => { const u = Math.min(1, Math.max(0, t - t0) / 200); doc.scrollTop = from + (y - from) * (1 - (1 - u) ** 3); if (u < 1) anim = requestAnimationFrame(step); };
+  anim = requestAnimationFrame(step);
+}
+function show(whole) { // a motion brings the caret back two rows clear of the edge; a jump shows its change whole
+  const y = topOf(cur), h = doc.clientHeight, s = doc.scrollTop;
+  if (whole) { const c = here(), up = c && side === 'after' ? gapH(c) : 0, room = y - up; if (room < s + 40 || y + 200 > s + h) scrollTo(room - h * .28); return; }
+  if (y < s + 40) scrollTo(y - 40); else if (y + 60 > s + h) scrollTo(y + 60 - h);
+}
+function go(i) { cur = Math.max(0, Math.min(page().length - 1, i)); draw(); show(); }
+function change(n) {
+  const cs = file().changes, seats = cs.map(seat), h = here(); let i;
+  if (n > 0) { i = h ? h.at + n : seats.findIndex(s => s > cur) + n - 1; if (!h && !seats.some(s => s > cur)) i = cs.length; }
+  else { const before = seats.filter(s => s < cur).length; i = (h ? h.at : before) + n; }
+  if (i < 0 || i >= cs.length) {
+    const to = F + Math.sign(n), next = FILES[to];
+    if (armed === n && next) { armed = 0; return open(to, n > 0 ? 0 : -1); }
+    const key = n > 0 ? ']c' : '[c'; said = next ? `<b>${n > 0 ? 'Last' : 'First'} change.</b> <kbd>${key}</kbd> again: ${next.name}` : `<b>${n > 0 ? 'Last change of the last file' : 'First change of the first file'}</b>`;
+    armed = n; return draw();
+  }
+  cur = seat(cs[i]); col = 0; armed = 0; draw(); show(true);
+}
+function open(i, at) { F = i; const cs = file().changes; cur = seat(cs.at(at)); col = 0; doc.scrollTop = 0; draw(); show(true); }
+function flip() {
+  const y = topOf(cur) - doc.scrollTop, r = page()[cur], h = here();
+  side = side === 'after' ? 'before' : 'after';
+  cur = h ? seat(h) : page().indexOf(r); cancelAnimationFrame(anim);
+  draw(); doc.scrollTop = topOf(cur) - y; // the caret's line stays where it was on screen
+  doc.classList.remove('flip'); doc.offsetWidth; doc.classList.add('flip');
+}
+function fold(c) { if (!c || !c[other()].length) return; const y = topOf(cur) - doc.scrollTop; c.shut[side] = !c.shut[side]; draw(c); if (y < 0) doc.scrollTop = topOf(cur) - y; else if (c === here()) show(true); }
+function all(shut) { for (const c of file().changes) c.shut[side] = shut; draw(); show(); }
+function press(k) {
+  const was = keys; keys += k; const m = keys.match(/^(\d*)(.*)$/), n = +m[1] || 1, s = m[2];
+  const done = f => { keys = ''; said = ''; if (!/^[\][]c$/.test(s)) armed = 0; f(); };
+  const map = { j:() => go(cur + n), k:() => go(cur - n), ArrowDown:() => go(cur + n), ArrowUp:() => go(cur - n), G:() => go(m[1] ? n - 1 : 1e9), gg:() => go(0),
+    h:() => { col = Math.max(0, col - n); draw(); }, l:() => { col = Math.min(page()[cur].t.length - 1, col + n); draw(); },
+    ']c':() => change(n), '[c':() => change(-n), ']f':() => F + 1 < FILES.length && open(F + 1, 0), '[f':() => F && open(F - 1, 0),
+    gb:flip, za:() => fold(here()), zM:() => all(true), zR:() => all(false), '^d':() => go(cur + 14), '^u':() => go(cur - 14) };
+  if (map[s]) done(map[s]); else if (s && !/^[gz\][]$/.test(s)) { keys = ''; if (was) press(k); }
+}
+win.addEventListener('keydown', e => {
+  if (e.metaKey || e.altKey || ['Shift', 'Control', 'Tab'].includes(e.key)) return;
+  if (e.ctrlKey && !'du'.includes(e.key)) return;
+  e.preventDefault(); if (e.key === 'Escape') { keys = said = ''; armed = 0; draw(); return; }
+  press(e.ctrlKey ? '^' + e.key : e.key);
+});
+doc.addEventListener('click', e => { const c = e.target.closest('[data-c]'); if (c) fold(file().changes[+c.dataset.c]); });
+$('after').onclick = () => side === 'before' && flip(); $('before').onclick = () => side === 'after' && flip();
+draw(); win.focus({ preventScroll:true });
+</script>
+</body>
+</html>
