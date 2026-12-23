@@ -115,7 +115,7 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
             }
             Row::Line { sign, new, .. } => {
                 let added = *sign == Sign::Added;
-                let color = if added { theme::PICK } else { theme::ERROR };
+                let color = if added { theme::ADDED } else { theme::REMOVED };
                 let line = pos.min(lines - 1);
                 if !editing {
                     (hunk, changes) = (changes, changes + 1);
@@ -409,7 +409,7 @@ pub(super) fn paint(
     let mut remaining = [0usize; 2];
     for p in &roof.parts {
         if p.hunk.is_some() {
-            remaining[usize::from(p.color == theme::PICK)] += 1;
+            remaining[usize::from(p.color == theme::ADDED)] += 1;
         }
     }
     let mut prev = [0.025; 2];
@@ -418,7 +418,7 @@ pub(super) fn paint(
     let mut tiles = Vec::new();
 
     for part in &roof.parts {
-        let lane = if part.hunk.is_some() { usize::from(part.color == theme::PICK) } else { part.depth };
+        let lane = if part.hunk.is_some() { usize::from(part.color == theme::ADDED) } else { part.depth };
         let x = |n: usize| 0.025 + 0.95 * n as f32 / roof.lines as f32;
         let y = |n: usize| {
             if part.hunk.is_some() {
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
-            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]
+            vec![(theme::REMOVED, 1, 2, Some(0)), (theme::ADDED, 1, 3, Some(0)), (theme::REMOVED, 12, 13, Some(1))]
         );
     }
 }

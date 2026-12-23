@@ -82,16 +82,17 @@ pub fn within(marks: &[Mark], shown: &str) -> Vec<Mark> {
 /// A token's colour, from the theme's hues.
 pub fn colour(token: Token) -> theme::Token {
     match token {
-        Token::Keyword => theme::VISUAL,
-        Token::Type => theme::INSPECT,
-        Token::String | Token::Added => theme::PICK,
-        Token::Number => theme::APP,
-        Token::Comment => theme::MUTED,
-        Token::Key => theme::PRIMARY,
-        Token::Function => theme::SNEAK,
-        Token::Punctuation => theme::CODE_PUNCTUATION,
-        Token::Removed => theme::ERROR,
-        Token::Hunk => theme::MARK,
+        Token::Keyword => theme::SYNTAX_KEYWORD,
+        Token::Type => theme::SYNTAX_TYPE,
+        Token::String => theme::SYNTAX_STRING,
+        Token::Added => theme::ADDED,
+        Token::Number => theme::SYNTAX_NUMBER,
+        Token::Comment => theme::SYNTAX_COMMENT,
+        Token::Key => theme::SYNTAX_KEY,
+        Token::Function => theme::SYNTAX_FUNCTION,
+        Token::Punctuation => theme::SYNTAX_PUNCTUATION,
+        Token::Removed => theme::REMOVED,
+        Token::Hunk => theme::SYNTAX_HUNK,
     }
 }
 

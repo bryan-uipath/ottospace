@@ -214,8 +214,8 @@ impl Drop for Fresh {
 /// The badge's colour and word.
 fn badge(risk: Risk) -> (theme::Token, &'static str) {
     match risk {
-        Risk::Read => (theme::PICK, "reads"),
-        Risk::Change => (theme::SNEAK, "changes"),
+        Risk::Read => (theme::DONE, "reads"),
+        Risk::Change => (theme::WARNING, "changes"),
         Risk::Delete => (theme::ERROR, "deletes"),
     }
 }

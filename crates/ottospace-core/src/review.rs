@@ -906,7 +906,7 @@ index 1111111..2222222 100644
             [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
         let hex = |token| crate::theme::Theme::DARK.hex(token);
         let others: Vec<u32> =
-            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::SNEAK)]).collect();
+            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::NEEDS_YOU)]).collect();
         for ours in [ADDED, MODIFIED, REMOVED] {
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }

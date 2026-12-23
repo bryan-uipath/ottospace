@@ -1000,7 +1000,7 @@ impl Workspace {
                 .font_weight(gpui::FontWeight::SEMIBOLD);
             let clock = calendar::clock(now, zone_offset(now));
             out = out.child(line.child(mark(&self.marks, Mark::DayNow))).child(dot.bg(rgb(theme::PRIMARY))).child(
-                label.text_color(rgb(theme::BACKGROUND)).child(clock).child(mark(&self.marks, Mark::DayNowLabel)),
+                label.text_color(rgb(theme::ON_ACCENT)).child(clock).child(mark(&self.marks, Mark::DayNowLabel)),
             );
         }
         out.into_any_element()
@@ -1147,7 +1147,7 @@ impl Workspace {
             calendar::RailMark::Near => (6., false),
             calendar::RailMark::Alert => (10., true),
         };
-        let mark = div().absolute().top(px(8.)).right(px(12.)).size(px(size)).rounded_full().bg(rgb(theme::SNEAK));
+        let mark = div().absolute().top(px(8.)).right(px(12.)).size(px(size)).rounded_full().bg(rgb(theme::MEETING));
         Some(mark.when(ring, |d| d.border_2().border_color(rgb(theme::BACKGROUND))))
     }
 }

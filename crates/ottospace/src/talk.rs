@@ -816,9 +816,9 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
     use ottospace_core::prs::Look;
     let (path, colour) = match (glyph, look) {
         (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
-        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
+        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::WARNING),
         (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
-        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
+        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::DONE),
         (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
         (Glyph::Routine, _) => ("icons/routines.svg", theme::TEXT),
         (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
@@ -970,7 +970,7 @@ impl Workspace {
             return Some(chips.children(self.effort_button(subject, cx)));
         }
         let line = self.agent_line(subject);
-        let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
+        let color = if line.bypass { theme::WARNING } else { theme::MUTED };
         let dir = self.agent_dir(subject);
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let worktree = dir.as_deref().and_then(|dir| self.model.worktree_at(dir));

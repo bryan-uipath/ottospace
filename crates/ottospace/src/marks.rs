@@ -545,7 +545,7 @@ impl Workspace {
                     this.remove_mark(id, window, cx);
                 }));
             // A dot while its pane or tab is open; the same room when it is not, so rows line up.
-            let dot = div().flex_none().size(px(6.)).rounded_full().when(row.open, |d| d.bg(rgb(theme::PICK)));
+            let dot = div().flex_none().size(px(6.)).rounded_full().when(row.open, |d| d.bg(rgb(theme::DONE)));
             let line = div()
                 .w_full()
                 .flex()

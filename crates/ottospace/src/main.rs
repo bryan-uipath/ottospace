@@ -9846,7 +9846,7 @@ impl Workspace {
             .cursor_pointer()
             .text_xs()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(glyph)))
+            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::NEEDS_YOU)).child(glyph)))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(words))
             .children(count.map(|count| muted().flex_none().child(count)))
             .child(self.controls.mark(format!("task-pending:{id}:{at}")))
@@ -10138,13 +10138,13 @@ impl Workspace {
         let (summary, card) = (pr.summary(), pr.card());
         let number = format!("#{}", summary.number);
         let (sign, color) = match summary.look {
-            Look::Ready => (Some("✓"), theme::PICK),
-            Look::Pending => (Some("●"), theme::SNEAK),
+            Look::Ready => (Some("✓"), theme::DONE),
+            Look::Pending => (Some("●"), theme::WARNING),
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
-        let state = if summary.draft { theme::MUTED } else { theme::PICK };
+        let state = if summary.draft { theme::MUTED } else { theme::DONE };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let icon = iconed.then_some(icon);
         let path = path.to_string();
@@ -10361,9 +10361,10 @@ impl Workspace {
         };
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
-        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::WARNING)));
         // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
-        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
+        let flag =
+            self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::WARNING)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
