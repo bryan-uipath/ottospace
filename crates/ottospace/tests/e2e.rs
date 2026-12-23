@@ -28029,6 +28029,9 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     assert_eq!(otto.user_key("y y")["copied"], "// STARTx\n");
     assert_ne!(view(&otto.user_key("p"), 2)["read"]["lines"], lines, "a line more");
     assert_eq!(view(&otto.user_key("u g g"), 2)["read"]["lines"], lines);
+    // A text object: the word there.
+    assert_eq!(otto.user_key("w y i w")["copied"], "STARTx");
+    otto.user_key("0");
     // `/` typed, then ↵: the next match.
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
     let reply = otto.user_key("enter");

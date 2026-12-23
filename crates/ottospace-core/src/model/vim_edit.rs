@@ -7,6 +7,7 @@ use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
 use crate::viewer::Viewer;
 use crate::vim_edit::{self, Command, Enter, Mode};
+use crate::vim_object;
 use crate::vim_op::{self, Op, Over, Region};
 
 impl Model {
@@ -122,6 +123,25 @@ impl Model {
                 self.threads_fold(id, all);
                 return true;
             }
+            Command::Select { object, around, count } => {
+                let taken = vim_object::object(
+                    buffer,
+                    Some(was.anchor),
+                    vim.mode == Mode::VisualLine,
+                    was.head,
+                    object,
+                    around,
+                    count,
+                );
+                let Some(taken) = taken.filter(|taken| !taken.region.range.is_empty()) else { return true };
+                let Region { range, lines } = taken.region;
+                // `vi{` over lines of their own: those lines, so `d` leaves no empty one.
+                let pair = matches!(object, vim_object::Object::Pair(..));
+                let lines =
+                    lines || pair && taken.exclusive && buffer.line_start(buffer.line_of(range.start)) == range.start;
+                vim.mode = if lines { Mode::VisualLine } else { Mode::Visual };
+                vim_edit::inclusive(buffer, &Caret::span(range.start, range.end, None))
+            }
             Command::OtherEnd => Caret::span(was.head, was.anchor, None),
             Command::Operate { op, over, count } => {
                 self.vim_operate(id, op, &over, count, effects);
@@ -207,7 +227,7 @@ impl Model {
                 let to = match over {
                     Over::Motion(motion) => vim_edit::moved(buffer, at, None, *motion, count).0.min(at),
                     Over::Lines => at,
-                    Over::Search { .. } | Over::Selection { .. } => region.range.start,
+                    Over::Search { .. } | Over::Object { .. } | Over::Selection { .. } => region.range.start,
                 };
                 effects.push(Effect::Yanked { pane: id, text: register.text.clone() });
                 if let Some(vim) = view.vim.as_mut() {
@@ -670,12 +690,64 @@ mod tests {
             ("|a\r\nb", "G d d p", "a\r\n|b"),
             ("\u{600}(a|)b\n", "d % P", "\u{600}(a|)b\n"),
             ("|abc\r\n", "d d p", "\r\n|abc\r\n"),
-            // No text object yet: nothing done, never its last letter's command.
-            ("|a b\n", "y w d a p v i p escape", "|a b\n"),
+            // No such object yet: nothing done, never its last letter's command.
+            ("|a b\n", "y w d a s v i t escape", "|a b\n"),
             ("a|bc\r\nd\r\n", "Y p", "abc\r\n|abc\r\nd\r\n"),
         ] {
             assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
         }
+    }
+
+    /// As `/usr/bin/vim` 9.1 leaves each.
+    #[test]
+    fn text_objects_are_what_vims_are() {
+        for (from, pressed, to) in [
+            ("a b|c d\n", "c i w Z escape", "a |Z d\n"),
+            ("a b|c d\n", "d a w", "a |d\n"),
+            // The last word: the blanks before it.
+            ("a b|c\n", "d a w", "|a\n"),
+            ("a |b.c d\n", "d i W", "a | d\n"),
+            ("a| b c\n", "2 d a w", "|a\n"),
+            ("f(a, |g(b))\n", "d i (", "f(|)\n"),
+            ("f(a, g(|b))\n", "2 d i b", "f(|)\n"),
+            ("f(a, g(|b))\n", "d a )", "f(a, g|)\n"),
+            // Outside any: the next.
+            ("|f(a)\n", "c i ( Z escape", "f(|Z)\n"),
+            ("|a\n", "d i (", "|a\n"),
+            ("f {\n  |a\n  b\n}\n", "d i {", "f {\n|}\n"),
+            ("f {\n  |a\n  b\n}\n", "v i { d", "f {\n|}\n"),
+            ("f {\n  |a\n}\n", "d a B", "f| \n"),
+            ("a[|1] <b>\n", "d i [ f < d i >", "a[] <|>\n"),
+            ("x = \"a |b\" + c\n", "d i \"", "x = \"|\" + c\n"),
+            ("x = \"a |b\" + c\n", "d a \"", "x = |+ c\n"),
+            ("|x = 'a\\'b'\n", "d i '", "x = '|'\n"),
+            ("{|é}\n", "d i {", "{|}\n"),
+            ("\"\u{301}|x\"\n", "d i \"", "\"\u{301}|\"\n"),
+            ("f(\n  |x\n  )\n", "d i (", "f(\n  |)\n"),
+            ("x = |\"\"\n", "v i \" d", "x =| \n"),
+            ("x = \"a|b\" c\n", "v i \" i \" d", "x = | c\n"),
+            ("x = \"a|b\" \"cd\" c\n", "v a \" a \" d", "x = |c\n"),
+            // Of characters, though it ends on an empty line.
+            ("|foo\n\nbar baz\n", "v 2 i w e d", "| baz\n"),
+            ("a\n|b\n\nc\n", "d a p", "|c\n"),
+            ("a\n|b\n\nc\n", "d i p", "|\nc\n"),
+            ("|a\n\nb\n\nc\n", "v i p i p d", "|b\n\nc\n"),
+            ("a |bc de\n", "v i w a w d", "a| \n"),
+            ("f(a, g(b|c))\n", "v i ( i ( d", "f(|)\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+        // Its time grows with the line, not with its square.
+        let (mut m, id) = opened(&format!("{}{{x}}\n", " ".repeat(1 << 18)), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &["d", "i", "{", "d", "i", "w", "d", "a", "p"]);
+        assert!(start.elapsed().as_secs() < 5);
+        assert!(text(&m, id).trim().is_empty(), "the brackets gone, the blanks left");
+        let (mut m, id) = opened("a b\n", true);
+        keys(&mut m, &["2", "d", "i"]);
+        assert_eq!(m.viewer_pending().as_deref(), Some("2di"));
+        keys(&mut m, &["escape", "x"]);
+        assert_eq!(text(&m, id), " b\n");
     }
 
     #[test]

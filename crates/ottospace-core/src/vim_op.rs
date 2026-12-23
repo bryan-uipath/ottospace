@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret;
 use crate::vim_edit::{self, Motion};
+use crate::vim_object::{self, Object};
 
 /// `d`, `c`, `y`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,11 @@ pub enum Over {
         text: String,
         forward: bool,
     },
+    /// `diw`, `ya(`: a text object, with what is round it if `around`.
+    Object {
+        object: Object,
+        around: bool,
+    },
     /// `dd`: whole lines.
     Lines,
     /// Visual's selection; `lines`: every line it touches (`D`, `Y`, `C`).
@@ -72,7 +78,7 @@ pub fn lines(buffer: &Buffer, a: usize, b: usize) -> Region {
 }
 
 /// Where line `line`'s text ends, before its break.
-fn line_end(buffer: &Buffer, line: usize) -> usize {
+pub(crate) fn line_end(buffer: &Buffer, line: usize) -> usize {
     buffer.line_start(line) + buffer.line(line).len()
 }
 
@@ -96,6 +102,11 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Over::Search { text, forward } => {
             let to = vim_edit::find(buffer, at, text, *forward, count)?;
             return Some(exclusive(buffer, chars(at, to), op));
+        }
+        Over::Object { object, around } => {
+            let taken = vim_object::object(buffer, None, false, at, *object, *around, count)?;
+            let end = if taken.exclusive { exclusive } else { whole };
+            return Some(if taken.region.lines { taken.region } else { end(buffer, taken.region, op) });
         }
         Over::Motion(motion) => *motion,
     };
