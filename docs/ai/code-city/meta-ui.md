@@ -100,10 +100,17 @@ Three readings of green, red and grey:
 - **Kind**: feature, fix, other. Free: the city reads it already.
 - **Checks**: passed, failed, not run. Needs GitHub.
 
-Picked by the owner (2026-12-23): behind the city, as hazy synthwave mountains, the org's or repository's icon as the
-sun on the horizon ([mockup](commits/mountains.html)). A peak a commit, as tall as the lines it changed; the far ridge
-is the months before. In the city's picture, so buildings hide it and nothing moves at rest. Open: which reading of the
-colours, and where the icon comes from (a file in the repository, else GitHub's avatar, read once and kept).
+Picked by the owner (2026-12-23), seen with `city_synthwave` on: bars that stand as a hazy mountain range behind the
+city, the repository's or org's icon alone lit over them, no sun ([mockup](commits/mountains.html)). A bar a commit, as
+tall as the lines it changed; the dim range behind is the months before. In the city's picture, so buildings hide it
+and nothing moves at rest.
+
+Open:
+
+- Which colours. Recommended: Lines.
+- Real commits are spikier than the mockup's. Heights on a log scale, over a smoothed range.
+- The icon: a file in the repository, else GitHub's avatar, read once and kept.
+- An agent at no file hovers where the icon is. It moves aside, or the new agent look ends the hovering.
 
 ## Order
 
