@@ -18429,7 +18429,9 @@ mod tests {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
+                    cores: Vec::new(),
                     memory: 1,
+                    ram: None,
                     disk: None,
                     on_battery: false,
                     jobs: 0,

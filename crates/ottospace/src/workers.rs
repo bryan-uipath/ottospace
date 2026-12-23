@@ -764,7 +764,9 @@ impl Workspace {
             self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
+                cores: v.cores,
                 memory: v.memory.min(100),
+                ram: Some(v.ram),
                 disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
@@ -1225,12 +1227,14 @@ impl Workspace {
                 let run_here: Vec<u32> =
                     self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
-                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                let up = w.vitals.as_ref().filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
                     "name": w.name,
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
+                    "cores": up.map(|v| crate::status_bar::heats(&v.cores)),
                     "memory": up.map(|v| v.memory),
+                    "ram": up.and_then(|v| v.ram).map(|(used, total)| serde_json::json!({"used": used, "total": total})),
                     "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),

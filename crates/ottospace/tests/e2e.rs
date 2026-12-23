@@ -14149,11 +14149,13 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window() {
-    let usage = r#"{"cpu":23,"gpu":8,"memory":91,"disk":[412000000000,994000000000]}"#;
+    let usage = r#"{"cpu":23,"cores":[95,70,12,0],"gpu":8,"memory":91,"ram":[35218731827,38654705664],
+        "disk":[412000000000,994000000000]}"#;
     let bar = |o: &Otto| o.drawn()["status_bar"].clone();
     let otto = Otto::launch_with("usage", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
     let shown = otto.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
-    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 91% · 412 GB free", "{shown}");
+    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 32.8/36 GB · 412 GB free", "{shown}");
+    assert_eq!(shown["usage"]["cores"], json!(["pegged", "busy", "working", "idle"]), "a dot each: {shown}");
     let (load, agents) = (rect(&shown["usage"]["rect"]), rect(&shown["agents"]["rect"]));
     assert!(load[0] + load[2] <= agents[0], "left of the agents: {shown}");
     assert_eq!(shown["shrink"], 0, "{shown}");
@@ -33968,6 +33970,13 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
     let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
     assert!(total > 0 && free <= total, "{disk}");
+    // And its cores, a dot each, and its memory: this Mac's, as the worker runs here.
+    let row = otto.drawn()["machines"]["workers"][0].clone();
+    assert!(row["cores"].as_array().is_some_and(|c| !c.is_empty()), "{row}");
+    assert!(
+        row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
+        "{row}"
+    );
 }
 
 /// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:

@@ -169,10 +169,11 @@ Design note: `docs/ai/attention/plan.md`.
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
   An E2E run that names none lists none, and never starts an app.
-- `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `disk` `[free, total]` in
-  bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
+- `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `cores` each core's, `ram` `[used, total]`
+  and `disk` `[free, total]` in bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
-  (its `text` and `rect`) is null while none shows.
+  (its `text`, `rect` and `cores`, each dot in a word: `idle`, `working`, `busy`, `pegged`; null left out) is null while
+  none shows.
 - `OTTOSPACE_INTERFACES` (made-up JSON: `[{"name":"en0","ip":"192.0.2.10","kind":"Wi-Fi"}]`) are the
   network interfaces the Machines pane lists and workers' listener binds, read only under
   `OTTOSPACE_E2E`; a test run that names none has none (loopback alone), and never reads the Mac's.
