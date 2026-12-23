@@ -116,8 +116,8 @@ sends requests as the signed-in user. So it is never implied by act.
   profile and site; ×, or a minute with no answer, fails the request and keeps nothing. No task answers: the core
   takes the user's word alone. A page a task holds, not where the user took it, is asked only within its
   profile's `reach`: past it the request fails unasked, and an Allow kept from before is checked only as 4b does, once
-  the request was sent. A page Chromium counts as hidden (a pane not on show, a task's `web_open` behind)
-  asks only once shown: until then its request waits.
+  the request was sent. A hidden page (not on show, no agent using it:
+  "Live behind" in `agent-mode.md`) asks only once shown or used: until then its request waits.
   Within it a task's script on an allowed site reaches those servers too, as `web_go` could.
   Every other permission prompt (notifications, geolocation, clipboard reads, MIDI) also hung; with no card
   yet, each is refused at once.

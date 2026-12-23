@@ -385,6 +385,12 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
+        /// When, as the shell said: which look a picture is of (`Transcript::pictured`).
+        #[serde(skip)]
+        at: u64,
+        /// A look's picture, kept as a message's image is; drawn only.
+        #[serde(skip)]
+        picture: Option<Pasted>,
     },
     /// Its process ended. `replied`: anything came back from it since it started; `details`:
     /// its stderr's end can be shown.
@@ -569,6 +575,15 @@ impl Entry {
         }
     }
 
+    /// The images its row shows: a message's, or a look's picture.
+    pub fn images(&self) -> &[Pasted] {
+        match self {
+            Entry::User { images, .. } => images,
+            Entry::Notice(Notice::AppUsed { picture, .. }) => picture.as_slice(),
+            _ => &[],
+        }
+    }
+
     /// A call's time: how long it took, ms, or with `true` how long it has run by `now`. `None`:
     /// not a call, or a time unknown (a file with no record times, a call cut by a quit).
     pub fn took(&self, now: u64) -> Option<(u64, bool)> {
@@ -739,7 +754,21 @@ pub struct Uses {
     pub pane: crate::model::PaneId,
     pub steps: Vec<Step>,
     pub refused: Option<String>,
+    /// Its looks' pictures, oldest first.
+    pub looks: Vec<LookPicture>,
 }
+
+/// A look's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LookPicture {
+    pub id: u64,
+    pub born: u64,
+    #[serde(skip)]
+    pub image: Pasted,
+}
+
+/// The most looks' pictures a transcript keeps: a new one lets the oldest go.
+pub const MAX_LOOKS: usize = 20;
 
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -780,7 +809,8 @@ pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
 pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
-        let Entry::Notice(Notice::AppUsed { what, app, pane, refused }) = &item.entry else { continue };
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
+        let look = picture.iter().map(|image| LookPicture { id: item.id, born: item.born, image: image.clone() });
         let app = match app.as_str() {
             crate::agent_mode::WEB_PAGE => "Web page",
             crate::agent_mode::NO_NAME => "App",
@@ -792,13 +822,21 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
         };
         if let Some(run) = out.last_mut().filter(joins) {
             run.items.end = n + 1;
+            run.looks.extend(look);
             match run.steps.last_mut().filter(|last| last.words == step.words) {
                 Some(last) => last.times += 1,
                 None => run.steps.push(step),
             }
             continue;
         }
-        out.push(Uses { items: n..n + 1, app: app.into(), pane: *pane, steps: vec![step], refused: refused.clone() });
+        out.push(Uses {
+            items: n..n + 1,
+            app: app.into(),
+            pane: *pane,
+            steps: vec![step],
+            refused: refused.clone(),
+            looks: look.collect(),
+        });
     }
     out
 }
@@ -1085,12 +1123,9 @@ impl Transcript {
         self.items.iter()
     }
 
-    /// The images its messages show: their files are kept while it holds them.
+    /// The images its rows show: their files are kept while it holds them.
     pub fn images(&self) -> impl Iterator<Item = &Pasted> {
-        self.items.iter().flat_map(|item| match &item.entry {
-            Entry::User { images, .. } => images.as_slice(),
-            _ => &[],
-        })
+        self.items.iter().flat_map(|item| item.entry.images())
     }
 
     /// The newest of its entries' revisions (`Item::rev`).
@@ -1427,6 +1462,37 @@ impl Transcript {
     pub(crate) fn app_used(&mut self, notice: Notice, label: &str, failed: bool, at: u64) {
         self.push(Entry::Notice(notice));
         self.activity.app(label, failed, at);
+    }
+
+    /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
+    /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
+    pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
+        use crate::agent_mode::AppUse::Look;
+        let rev = self.revision + 1;
+        let mut looks = Vec::new();
+        let mut found = false;
+        for item in &mut self.items {
+            let Entry::Notice(Notice::AppUsed { what: Look, pane: of, refused: None, at: when, picture, .. }) =
+                &mut item.entry
+            else {
+                continue;
+            };
+            if !found && (*of, *when) == (pane, at) && picture.is_none() {
+                (*picture, item.rev, found) = (Some(image.clone()), rev, true);
+            }
+            if picture.is_some() {
+                looks.push((picture, &mut item.rev));
+            }
+        }
+        if !found {
+            return false;
+        }
+        let over = looks.len().saturating_sub(MAX_LOOKS);
+        for (picture, was) in looks.into_iter().take(over) {
+            (*picture, *was) = (None, rev);
+        }
+        self.revision = rev;
+        self.images().any(|kept| *kept == image)
     }
 
     /// Opens the first card's whole payload: Allow is possible from now on.
@@ -2119,7 +2185,7 @@ mod tests {
         use crate::agent_mode::AppUse::{self, Click, Look, Read};
         let used = |what: AppUse, pane, refused: Option<&str>| {
             let (app, refused) = ("a web page".into(), refused.map(String::from));
-            Entry::Notice(Notice::AppUsed { what, app, pane, refused })
+            Entry::Notice(Notice::AppUsed { what, app, pane, refused, at: 0, picture: None })
         };
         let said = Entry::Assistant { text: Text::new("said"), streaming: false };
         let entries = [
@@ -2164,13 +2230,45 @@ mod tests {
         let mut items = run("cccctcc");
         for n in [1, 3, 6] {
             let app = crate::agent_mode::WEB_PAGE.into();
-            items[n].entry = Entry::Notice(Notice::AppUsed { what: Click, app, pane: 3, refused: None });
+            items[n].entry =
+                Entry::Notice(Notice::AppUsed { what: Click, app, pane: 3, refused: None, at: 0, picture: None });
         }
         let items = drawn(items.iter().collect());
         assert_eq!(items.iter().map(|item| item.id).collect::<Vec<_>>(), [0, 2, 1, 3, 4, 5, 6]);
         assert_eq!(groups(&items, |_| false).into_iter().map(|group| group.items).collect::<Vec<_>>(), [0..2]);
         let said: Vec<_> = uses(&items).into_iter().map(|run| (run.items, run.steps[0].said())).collect();
         assert_eq!(said, [(2..4, "Clicked ×2".into()), (6..7, "Clicked".into())]);
+    }
+
+    #[test]
+    fn a_looks_picture_is_on_its_own_look_and_the_oldest_go_past_the_most() {
+        use crate::agent_mode::AppUse::{Look, Read};
+        let image = |n: u64| Pasted::new(&format!("{n:016x}"), "png").expect("a name");
+        let mut t = Transcript::default();
+        let used = |t: &mut Transcript, what, at, refused: Option<&str>| {
+            let (app, refused) = ("Mail".into(), refused.map(String::from));
+            t.app_used(Notice::AppUsed { what, app, pane: 3, refused, at, picture: None }, "looked", false, at);
+        };
+        used(&mut t, Look, 1, None);
+        used(&mut t, Read, 2, None);
+        used(&mut t, Look, 3, None);
+        used(&mut t, Look, 4, Some("off"));
+        // The second look's came first: each on its own; none for a read, a refusal or another pane.
+        assert!(t.pictured(3, 3, image(3)) && t.pictured(3, 1, image(1)));
+        assert!(![(3, 2), (3, 4), (4, 1), (3, 1)].into_iter().any(|(pane, at)| t.pictured(pane, at, image(9))));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let runs = uses(&t.items().collect::<Vec<_>>());
+        let looks: Vec<_> = runs[0].looks.iter().map(|look| (look.id, look.image.clone())).collect();
+        assert_eq!(looks, [(ids[0], image(1)), (ids[2], image(3))]);
+        for at in 10..10 + MAX_LOOKS as u64 {
+            used(&mut t, Look, at, None);
+            assert!(t.pictured(3, at, image(at)));
+        }
+        assert_eq!(t.images().count(), MAX_LOOKS);
+        assert_eq!(t.images().next(), Some(&image(10)), "the two oldest went");
+        // A late one, older than the most kept: let go at once, and said so (its file goes).
+        assert!(!t.pictured(3, 1, image(1)));
+        assert_eq!(t.images().count(), MAX_LOOKS);
     }
 
     #[test]

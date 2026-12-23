@@ -22,7 +22,7 @@ impl Model {
     /// What ⌘C copies: the focused viewer's selection, while not empty.
     pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
         let id = self.keyboard_viewer()?;
-        let range = self.viewer(id)?.caret.as_ref()?.selection();
+        let range = self.viewer_selection(id)?;
         let text = self.doc(id)?.buffer.text().get(range)?;
         (!text.is_empty()).then_some((id, text))
     }
@@ -63,12 +63,21 @@ impl Model {
             return false;
         }
         let Some(was) = view.caret.clone() else { return false };
-        let now = match caret::key_move(key) {
-            Some((to, extend)) => was.moved(buffer, to, extend),
+        let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+        let mut now = match caret::key_move(key) {
+            // In Visual every move grows the selection.
+            Some((to, extend)) => was.moved(buffer, to, extend || visual),
             None if key == "cmd-a" => Caret::all(buffer),
             // Esc: the selection collapses to the caret.
             None => Caret::at(was.head),
         };
+        // ⇧→ from Normal: Visual, as many characters (⇧→ on `f`: `f` alone); ⌘A: every line.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode == crate::vim_edit::Mode::Normal)
+            && now.anchor != now.head
+        {
+            now = crate::vim_edit::inclusive(buffer, &now);
+            vim.mode = if key == "cmd-a" { crate::vim_edit::Mode::VisualLine } else { crate::vim_edit::Mode::Visual };
+        }
         let line = buffer.line_of(now.head) as u32;
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
@@ -84,14 +93,30 @@ impl Model {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
+        // A click ends Visual mode; a drag from it selects again (`settle_vim`).
+        if let (Pointer::Down { shift: false, .. }, Some(vim)) = (pointer, view.vim.as_mut())
+            && vim.mode.visual()
+        {
+            vim.mode = crate::vim_edit::Mode::Normal;
+        }
         // Past the line's end: its end; past the last line: the last.
         let line = (line as usize).min(buffer.lines() - 1);
         let at = buffer.line_start(line) + (column as usize).min(buffer.line(line).len());
-        view.caret = Some(match pointer {
+        let mut now = match pointer {
             Pointer::Down { clicks, shift } => was.click(buffer, at, clicks, shift),
             Pointer::Drag => was.dragged(buffer, at),
             Pointer::Up => was.released(),
-        });
+        };
+        // Out of Insert a new selection (a drag, a double click) is Visual's, as many characters.
+        let fresh = matches!(pointer, Pointer::Drag | Pointer::Down { shift: false, .. });
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode != crate::vim_edit::Mode::Insert)
+            && fresh
+            && now.anchor != now.head
+        {
+            now = crate::vim_edit::inclusive(buffer, &now);
+            vim.mode = crate::vim_edit::Mode::Visual;
+        }
+        view.caret = Some(now);
     }
 
     /// After every step: a caret only for a view that takes one, while `editor` is on; a file's

@@ -1,0 +1,4 @@
+{
+  "features": { "editor": true },
+  "editor": { "vim": true }
+}
