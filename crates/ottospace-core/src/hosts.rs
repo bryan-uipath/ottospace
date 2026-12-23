@@ -90,6 +90,39 @@ pub struct Listing {
     pub why: Option<String>,
 }
 
+/// What the user signs in to on a machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Login {
+    Claude,
+    /// That machine's `gh`: its private repositories' clones, and what a task there does with it.
+    GitHub,
+}
+
+impl Login {
+    pub fn title(self) -> &'static str {
+        match self {
+            Login::Claude => "Sign in to Claude",
+            Login::GitHub => "Sign in to GitHub",
+        }
+    }
+}
+
+/// A machine's `gh`, as it says without asking GitHub: a token revoked there still counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gh {
+    In,
+    Out,
+    Absent,
+}
+
+/// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignedIn {
+    pub ask: u64,
+    pub claude: Option<bool>,
+    pub github: Option<Gh>,
+}
+
 /// The providers' machines as the Machines pane shows them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hosts {
@@ -106,6 +139,14 @@ pub struct Hosts {
     pub deleting: Option<HostId>,
     /// How that deletion's command ended: the list read now says whether the machine is gone.
     pub ended: Option<Result<(), String>>,
+    /// What is signed in on one set up, by its last ask: an older one's answer is not taken.
+    pub signed: BTreeMap<HostId, SignedIn>,
+    /// How many asks so far.
+    pub sign_asks: u64,
+    /// The terminal the user signs in through, and where.
+    pub signing: Option<(crate::model::PaneId, HostId)>,
+    /// The one a repository is being cloned on.
+    pub cloning: Option<HostId>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
 }
@@ -128,6 +169,7 @@ impl Hosts {
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
+        self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
         // Its command ended, and no list is coming to say it is gone.
         if self.ended.is_some() && self.deleting.as_ref().is_some_and(|id| !self.of.contains_key(&id.provider)) {
             (self.deleting, self.ended) = (None, None);

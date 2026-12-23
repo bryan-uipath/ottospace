@@ -1,5 +1,5 @@
 //! Messages an agent drafts for another task's agent (`session_send`, flag `session_send`): each
-//! waits for the user's ↵ on its card in Decisions. Design: `docs/ai/session-send.md`.
+//! waits for the user: its row in its sender's conversation. Design: `docs/ai/session-send.md`.
 
 use serde::{Deserialize, Serialize};
 
@@ -64,14 +64,6 @@ impl Status {
             Status::Copied => "Copied by you",
         }
     }
-}
-
-/// What the user does with the draft on show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice {
-    Send,
-    Decline,
-    Copy,
 }
 
 /// What an agent gives: to whom, its words, and why the recipient needs them.

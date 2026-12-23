@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
-use ottospace_core::hosts::{self, Ask, Host, HostId, Stage};
+use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
 
@@ -27,6 +27,8 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// A clone: its worker gives up at 30 minutes, and says so.
+const CLONES: Duration = Duration::from_secs(31 * 60);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -48,12 +50,23 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
+/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`: `github:in`,
+/// `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
+/// that does not know `--no-refresh` renews none.
+const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
+const SIGN_IN: &str = r#""$b" login claude"#;
+/// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
+const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
+const CLONE: &str = r#""$b" clone"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
     Listed(String, Box<Provider>, Result<Vec<Host>, String>),
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
+    Cloned(HostId, Result<(), String>),
+    /// Whether Claude, then its `gh`, are signed in there, if it said.
+    Signed(HostId, u64, Option<bool>, Option<Gh>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -123,6 +136,48 @@ impl Machines {
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// `repo` (`owner/name`) cloned on `host` by its worker, which then shares it.
+    pub(crate) fn clone_on(&self, host: HostId, repo: String, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
+            // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
+            let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+            let done = ssh(&provider, &host, &alive, CLONE);
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
+            let done = done.map(drop).map_err(|why| match why.contains("usage: ottospace-worker") {
+                true => "its worker is an older one: Set up again… first".into(),
+                // Its program's name says nothing here.
+                false => why.strip_prefix("ottospace-worker: ").unwrap_or(&why).to_string(),
+            });
+            let _ = tx.send(News::Cloned(host, done));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// Asks a machine set up whether Claude and its `gh` are signed in there.
+    pub(crate) fn signed(&self, host: HostId, ask: u64, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
+            let said = said.unwrap_or_default();
+            let answer = |mark| said.lines().find_map(|l| l.trim().strip_prefix(mark));
+            let claude = match answer("signed-in:") {
+                Some("yes") => Some(true),
+                Some("no") => Some(false),
+                _ => None,
+            };
+            let github = match answer("github:") {
+                Some("in") => Some(Gh::In),
+                Some("out") => Some(Gh::Out),
+                Some("none") => Some(Gh::Absent),
+                _ => None,
+            };
+            let _ = tx.send(News::Signed(host, ask, claude, github));
             ottospace_mac::wake::post();
         });
     }
@@ -208,6 +263,31 @@ fn command(argv: &[String]) -> Result<Command, String> {
 /// The provider's SSH command, running `script` on `host`.
 fn ssh(provider: &Provider, host: &HostId, options: &[&str], script: &str) -> Result<Command, String> {
     command(&provider.ssh_argv(&host.id, options, &format!("{THERE}{script}")))
+}
+
+/// `ssh`, by itself: `check` first, as signed out it might open a browser to sign in, uninvited; signed
+/// out since, `CI` says nobody is there to answer.
+fn unattended(provider: &Provider, host: &HostId, options: &[&str], script: &str) -> Result<Command, String> {
+    if let Some(check) = &provider.check {
+        run(command(check)?, &[], TIMEOUT)?;
+    }
+    let mut ssh = ssh(provider, host, options, script)?;
+    ssh.env("CI", "1");
+    Ok(ssh)
+}
+
+/// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
+pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Result<Vec<String>, String> {
+    let script = match login {
+        Login::Claude => SIGN_IN,
+        Login::GitHub => SIGN_IN_GITHUB,
+    };
+    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
+    let name = argv.first_mut().ok_or("no command")?;
+    let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
+    *name = program.to_string_lossy().into_owned();
+    argv.insert(0, program.parent().unwrap_or(Path::new("/bin")).to_string_lossy().into_owned());
+    Ok(argv)
 }
 
 /// The Linux worker this build carries: in the app's Resources; a dev build's, where
@@ -304,10 +384,21 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
+    run_with(command, input, within, most, false)
+}
+
+/// `hold`: its stdin stays open until it ends.
+fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
     let mut child = Group::spawn(command)?;
+    let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
         let input = input.to_vec();
-        std::thread::spawn(move || drop(stdin.write_all(&input)));
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+            if hold {
+                let _ = held.recv();
+            }
+        });
     }
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
@@ -328,6 +419,7 @@ fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Resu
             None => return Err(format!("no answer in {} seconds", within.as_secs())),
         }
     };
+    drop(ended);
     let said = |rx: Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let out = said(out);
     match status.success() {

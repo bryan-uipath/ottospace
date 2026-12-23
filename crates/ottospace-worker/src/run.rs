@@ -1392,6 +1392,9 @@ impl Worker<'_> {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));
                         }
+                        if next.only_adds(&self.policy) {
+                            self.approvals.rebase(next.rev);
+                        }
                         self.policy = next;
                         self.hello_changed();
                         self.policy_changed();
@@ -1460,6 +1463,14 @@ pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     let status =
         Command::new(program).args(["auth", "login"]).env(var, &dir).status().map_err(|e| format!("{program}: {e}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }
+}
+
+/// `signed-in claude`: whether a job started now finds a sign-in, as a job looks for it.
+pub(crate) fn signed_in(home: &Home, name: &str) -> Result<(), String> {
+    let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    let yes = signin::ready(home, r, home::now())?;
+    println!("signed-in:{}", if yes { "yes" } else { "no" });
+    Ok(())
 }
 
 /// A runner the worker can confine (`RunnerSpec::confined`): others are refused.

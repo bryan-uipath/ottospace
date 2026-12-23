@@ -373,7 +373,7 @@ impl Model {
 
     /// The question cards waiting on the user, in ⌘J's order, with their questions.
     pub fn remote_cards(&self) -> Vec<Card> {
-        let card = |waiting: super::decisions::Waiting| {
+        let card = |waiting: super::needs::Waiting| {
             let form = self.chat(&Subject::Task(waiting.task))?.form().filter(|f| f.panes.is_empty())?;
             let questions = form.questions.iter().map(|q| Question {
                 header: q.header.text().to_string(),
@@ -395,7 +395,7 @@ impl Model {
                 questions: questions.collect(),
             })
         };
-        self.decision_queue().into_iter().filter_map(card).collect()
+        self.cards_waiting().into_iter().filter_map(card).collect()
     }
 
     /// The calls of task `task`'s `tools` row `group` (`Line::Tools::group`), their outputs whole
@@ -405,7 +405,7 @@ impl Model {
         self.tasks.get(task)?;
         let chat = self.chat(&Subject::Task(task))?;
         // A preview (`settle_preview`) is nothing said yet.
-        let items: Vec<&transcript::Item> = chat.transcript.items().filter(|_| !chat.transcript.preview).collect();
+        let items = transcript::drawn(chat.transcript.items().filter(|_| !chat.transcript.preview).collect());
         let groups = transcript::groups(&items, |_| false);
         let found = groups.iter().find(|found| items[found.items.start].id == group)?;
         let call = |item: &&transcript::Item| {
@@ -435,7 +435,7 @@ impl Model {
             let native = self.talk_view(&Subject::Task(task)) == transcript::View::Native;
             return Some(Conversation { task, native, live: false, doing: None, entries, draft, queued, held });
         };
-        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        let items = transcript::drawn(chat.transcript.items().collect());
         let groups = transcript::groups(&items, |_| false);
         let mut entries = Vec::new();
         let mut at = 0;
@@ -462,6 +462,8 @@ impl Model {
                     Some((_, parts)) => user_line(parts),
                     None => Line::User { text: text.text().to_string(), tags: Vec::new() },
                 }),
+                // Drawn above, by `message_row`.
+                Entry::Peer { .. } => None,
                 Entry::Assistant { text, streaming } => {
                     Some(Line::Assistant { text: text.text().to_string(), streaming: *streaming })
                 }
@@ -890,7 +892,7 @@ mod tests {
         assert_eq!(refusal(&said, Origin::Remote(READ)), Some(REFUSED));
         assert_eq!(refusal(&new, Origin::Remote(Grants { start: false, ..ALL })), Some(REFUSED));
         // Nothing else, whatever its grants: not a split, not the user's own answer.
-        assert_eq!(refusal(&Action::DecisionsOpen, Origin::Remote(ALL)), Some(REFUSED));
+        assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
             refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
             Some(REFUSED)

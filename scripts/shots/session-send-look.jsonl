@@ -21,22 +21,17 @@
 {"cmd":"session_send","pass":"{PASS}","to":{"task":2},"text":"Root cause of the login loop: refresh() is called again on a 401 from /token itself.\nDon't retry 401 there.","why":"Your retry policy is about to retry 401; that causes this loop."}
 {"settle":800}
 {"shot":"sender-waiting"}
-{"cmd":"key","keys":"cmd-j","as":"user"}
-{"until":"state.decisions.week"}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions","is":null}
+{"settle":500}
+{"click":"chat-draft:1:1:send"}
 {"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"until":"drawer.native.chats.2.replies","len":3}
 {"settle":800}
 {"shot":"recipient"}
 {"cmd":"session_send","pass":"{PASSB}","to":{"task":1},"text":"Thanks: 401 is off the retry list now.","why":"It asked for that."}
-{"cmd":"key","keys":"cmd-j","as":"user"}
-{"until":"state.decisions.week"}
 {"settle":500}
-{"shot":"reply-card"}
-{"cmd":"key","keys":"enter","as":"user"}
-{"until":"state.decisions","is":null}
+{"shot":"reply-waiting"}
+{"click":"chat-draft:2:2:send"}
 {"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"until":"drawer.native.chats.1.replies","len":3}

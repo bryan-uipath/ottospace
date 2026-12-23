@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Ask, Host, HostId, Step};
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -478,7 +478,7 @@ impl Workspace {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
         }
         // On disk before any `Start` they name is written (`Jobs::saved`); a failed write is tried again.
-        let jobs: Vec<_> = (self.model.tasks.list.iter()).filter_map(|t| Some((t.id, t.job.clone()?))).collect();
+        let jobs: Vec<_> = self.model.tasks.all().filter_map(|t| Some((t.id, t.job.clone()?))).collect();
         if jobs == self.workers.kept || write_jobs(&home, &jobs).is_ok() {
             self.workers.kept = jobs;
             self.workers.jobs.saved();
@@ -997,6 +997,8 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
@@ -1065,6 +1067,23 @@ impl Workspace {
                 self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
             }
         }
+    }
+
+    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(
+        &self,
+        host: &HostId,
+        login: Login,
+        vars: &[(&str, String)],
+    ) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv =
+            provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1245,7 +1264,9 @@ impl Workspace {
         let h = &self.model.hosts;
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker })
+            let signed = h.signed.get(&a.id).copied().unwrap_or_default();
+            let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();
@@ -1262,6 +1283,7 @@ impl Workspace {
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
+            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })
     }

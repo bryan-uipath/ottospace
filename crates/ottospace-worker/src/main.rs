@@ -9,6 +9,7 @@
 //! ottospace-worker stop <job> | --all end a job's every process
 //! ottospace-worker forget <main>      remove a main (its name, or `fp:<fingerprint>` from `status`): its pin, jobs, approvals
 //! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
+//! ottospace-worker signed-in <runner> whether a job of it would start signed in: `signed-in:yes` or `signed-in:no`
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
 //! ottospace-worker join | carry        what a main that reaches this machine over SSH runs here (`join.rs`)
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent; Linux: a systemd user unit), or say whether it does
@@ -16,6 +17,7 @@
 
 mod autostart;
 mod client;
+mod clone;
 mod control;
 mod convert;
 #[cfg(unix)]
@@ -46,18 +48,20 @@ fn main() {
         ["guard", "--", program, rest @ ..] => guard::guard(program, rest),
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
         ["join"] => home::Home::find().and_then(|home| join::join(&home)),
+        ["clone"] => home::Home::find().and_then(|home| clone::clone(&home)),
         ["carry"] => home::Home::find().and_then(|home| join::carry(&home)),
         ["run"] => home::Home::find().and_then(|home| run::run(&home)),
         ["status"] => home::Home::find().and_then(|home| control::status(&home)),
         ["stop", "--all"] => home::Home::find().and_then(|home| control::stop(&home, None)),
         ["stop", job] => home::Home::find().and_then(|home| control::stop(&home, Some(job))),
         ["login", name] => home::Home::find().and_then(|home| run::login(&home, name)),
+        ["signed-in", name] => home::Home::find().and_then(|home| run::signed_in(&home, name)),
         ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
         ["policy"] => home::Home::find().and_then(|home| control::policy(&home, None)),
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | policy [<file>] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");
