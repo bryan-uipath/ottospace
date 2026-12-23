@@ -1434,7 +1434,8 @@ says so.
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
   each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
   the file's kind; the unchanged lines between hunks folded (`⋯ 40 unchanged lines · @@ -12 +14`).
-  `]c` and `[c` go to the next and previous hunk; the header says `· diff`; it reads again when the
+  `]c` and `[c` go to the next and previous hunk; `gw` leaves changes of white space out of every diff, or shows them
+  (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
@@ -1806,6 +1807,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `terminal.cell_width` | Each column is whole pixels wide, so every character is drawn alike. `round_up`: the font's width rounded up (airier; about 10% fewer columns at 12 points on a 1x display). `round_down`: rounded down (as many columns as before; letters closer, some touch) | `round_up` |
 | `editor.vim` | The file editor's keys are vim's: a file opens in Normal mode, `i` to type, Esc back | `false` |
 | `editor.relative_numbers` | Lines in the file editor are numbered from the caret's, which keeps its own number: `5j` lands on the line numbered 5. Diffs keep their numbers | `false` |
+| `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |

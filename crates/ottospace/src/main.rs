@@ -1226,6 +1226,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
+    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
+    diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -2312,6 +2314,7 @@ impl Workspace {
             picture_frames: 0,
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
+            diffs_held: Default::default(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -3348,6 +3351,7 @@ impl Workspace {
                 | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::DiffAgain { pane } => self.diff_again(*pane),
                 // A built-in's file as it runs now: never over one already there.
                 Effect::AgentSeed { path, text } => {
                     let path = Path::new(path);
@@ -9092,7 +9096,15 @@ impl Workspace {
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.diff) => {
                 let same =
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
-                format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
+                let space = self.viewers.get(&pane.id).and_then(viewer::FileView::space_said);
+                let said = match (same, space) {
+                    // With no other change: what is hidden is all there is.
+                    (true, Some(_)) => "only white space changed".into(),
+                    (true, None) => "no change".into(),
+                    (false, Some(space)) => format!("diff · {space}"),
+                    (false, None) => "diff".into(),
+                };
+                format!("{} · {said}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {

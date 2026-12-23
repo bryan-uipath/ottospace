@@ -66,6 +66,8 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
+                // `gw`: its changes of white space.
+                || (view.diff && key == "w" && view.pending.after_g())
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -477,6 +479,10 @@ impl Model {
         // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
         let last = self.view_doc(id).filter(|(view, _)| view.caret.is_some()).map(|(_, doc)| doc.buffer.lines() - 1);
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        if view.diff && key == "w" && view.pending.after_g() {
+            view.pending = vim::Keys::default();
+            return self.whitespace_turn(effects);
+        }
         match view.pending.press(key) {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
@@ -530,6 +536,33 @@ impl Model {
             Press::Unbound if key == "escape" => view.marked = None,
             Press::Pending | Press::Cleared | Press::Unbound => {}
         }
+    }
+
+    /// Diffs leave out changes of white space only (`editor.ignore_whitespace`, `gw`).
+    pub fn whitespace_ignored(&self) -> bool {
+        self.whitespace_turned.unwrap_or(self.ignore_whitespace)
+    }
+
+    /// `gw`: every diff with changes of white space only, or without, until turned again.
+    fn whitespace_turn(&mut self, effects: &mut Vec<Effect>) {
+        self.whitespace_turned = Some(!self.whitespace_ignored());
+        self.diffs_again(effects);
+    }
+
+    /// The setting as read: changed, it is what every diff does now.
+    pub(super) fn whitespace_set(&mut self, ignored: bool, effects: &mut Vec<Effect>) {
+        if self.ignore_whitespace == ignored {
+            return;
+        }
+        let was = self.whitespace_ignored();
+        (self.ignore_whitespace, self.whitespace_turned) = (ignored, None);
+        if was != ignored {
+            self.diffs_again(effects);
+        }
+    }
+
+    fn diffs_again(&self, effects: &mut Vec<Effect>) {
+        effects.extend(self.viewers.iter().filter(|(_, view)| view.diff).map(|(&pane, _)| Effect::DiffAgain { pane }));
     }
 
     /// The shell drew viewer `pane`: where it is, and how far it goes.
@@ -1114,6 +1147,32 @@ mod tests {
         m.update(gone.sent_by(Origin::System));
         let effects = m.update(Action::ViewerEdit { pane: Some(doc) });
         assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == DOC)), "{effects:?}");
+    }
+
+    /// `gw` in a diff reads every diff again, without its changes of white space or with; so does the
+    /// setting when it changes, which then has the say. `w` alone, or in a file, does neither.
+    #[test]
+    fn gw_turns_white_space_in_every_diff() {
+        const SRC: &str = "/w/app/src/main.rs";
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::OpenDiff { path: SRC.into(), beside: m.focused });
+        let pane = m.focused.unwrap_or_default();
+        let again = |effects: &[Effect]| effects.contains(&Effect::DiffAgain { pane });
+        assert!(!again(&keys(&mut m, &["w"])) && !m.whitespace_ignored());
+        keys(&mut m, &["g"]);
+        assert!(m.viewer_takes("w"));
+        assert!(again(&keys(&mut m, &["w"])) && m.whitespace_ignored() && m.viewer_pending().is_none());
+        assert!(again(&keys(&mut m, &["g", "w"])) && !m.whitespace_ignored());
+        let set = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        assert!(again(&set(&mut m, r#"{"editor": {"ignore_whitespace": true}}"#)) && m.whitespace_ignored());
+        keys(&mut m, &["g", "w"]);
+        // Another setting read: what was turned stays.
+        assert!(!again(&set(&mut m, r#"{"editor": {"ignore_whitespace": true, "vim": true}}"#)));
+        assert!(!m.whitespace_ignored());
+        assert!(!again(&set(&mut m, "{}")) && !m.whitespace_ignored(), "shown already");
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`
