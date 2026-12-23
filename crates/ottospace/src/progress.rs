@@ -17,7 +17,7 @@ use crate::{Tooltip, Workspace, home};
 
 /// The segments' colours, in the bar's order: needs you, running, sleeping, later, done.
 const SEGMENTS: [theme::Token; 5] =
-    [theme::NEEDS_YOU, theme::RUNNING, theme::SLEEPING, theme::Token::Captured, theme::DONE];
+    [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::Done].map(theme::task);
 
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
 pub(crate) fn frame(title: String, color: theme::Token, state: String) -> Div {

@@ -911,8 +911,8 @@ impl Workspace {
             .children(toggle.map(|toggle| toggle.text_xs()))
             .child(self.listen_button("listen-stop", "■", "view", Some(STOP_TIP), cx).text_xs());
         let speaker = |from: Speaker| match from {
-            Speaker::Them => ("them", theme::PRIMARY),
-            Speaker::Me => ("me", theme::PICK),
+            Speaker::Them => ("them", theme::Token::SpeakerThem),
+            Speaker::Me => ("me", theme::Token::SpeakerMe),
         };
         let line = |time: String, from: Speaker, text: String, volatile: bool| {
             let (word, colour) = speaker(from);
@@ -1200,8 +1200,8 @@ impl Workspace {
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
                 let (word, colour) = match from {
-                    Speaker::Them => ("them", theme::PRIMARY),
-                    Speaker::Me => ("me", theme::PICK),
+                    Speaker::Them => ("them", theme::Token::SpeakerThem),
+                    Speaker::Me => ("me", theme::Token::SpeakerMe),
                 };
                 div()
                     .flex()

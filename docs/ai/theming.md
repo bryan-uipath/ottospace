@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 and 2 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -91,15 +91,17 @@ No fade between themes: all at once.
 
 | Named for | Tokens |
 |---|---|
-| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED`, `AGENT_*` |
+| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED` |
 | A place, also a role | `RAISED`, `WELL`: in a light theme "raised" may be darker than the ground. The name can stay, meaning "chrome" |
-| A mode, but used for more | `SNEAK` is needs you, warnings, meetings and a function's name. `PICK` is done, added lines and strings. `PRIMARY` is the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
+| A mode, but used for more, until slice 2 | `SNEAK` was needs you, warnings, meetings and a function's name. `PICK` was done, added lines and strings. `PRIMARY` was the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
 
-The third row is what blocks theming: one value cannot be both Dracula's accent and "running". Split,
+The third row is what blocked theming: one value cannot be both Dracula's accent and "running". Split,
 each new token starting at today's value, so nothing changes on screen:
 
 | New token | From | Its uses |
 |---|---|---|
+| `AGENT_SEE` | `PRIMARY` | an agent's level: never the colour of `AGENT_ACT` |
+| `SpeakerThem`, `SpeakerMe` | `PRIMARY`, `PICK` | a transcript's two voices |
 | `NEEDS_YOU` | `SNEAK` | `task`, `pulse`, `AGENT_ACT` |
 | `WARNING` | `SNEAK` | notices, `level` |
 | `MEETING`, `MEETING_FOCUS` | `SNEAK`, `PICK` | the band; amber and green stay ours |

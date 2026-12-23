@@ -492,7 +492,9 @@ impl Workspace {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
         }
         match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
-            (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
+            (State::Running, _) => {
+                self.spinner_glyph(crate::dial::calm()).text_xs().text_color(rgb(theme::RUNNING)).into_any_element()
+            }
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
             (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::NEEDS_YOU),
             (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::NEEDS_YOU),

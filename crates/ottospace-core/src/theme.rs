@@ -63,6 +63,9 @@ tokens! {
     IdentityTan = 0xd6a77a,
     IdentityTeal = 0x5eead4,
     OnAccent = 0x09090b,
+    AgentSee = 0x00b8db,
+    SpeakerThem = 0x00b8db,
+    SpeakerMe = 0x00d492,
     NeedsYou = 0xffb900,
     Warning = 0xffb900,
     Running = 0x00b8db,
@@ -135,17 +138,6 @@ pub const DONE: Token = Token::Done;
 pub const ADDED: Token = Token::Added;
 pub const REMOVED: Token = Token::Removed;
 pub const MODIFIED: Token = Token::Modified;
-/// Code, a token each (the shell's `highlight::colour`).
-pub const SYNTAX_KEYWORD: Token = Token::SyntaxKeyword;
-pub const SYNTAX_TYPE: Token = Token::SyntaxType;
-pub const SYNTAX_STRING: Token = Token::SyntaxString;
-pub const SYNTAX_NUMBER: Token = Token::SyntaxNumber;
-pub const SYNTAX_COMMENT: Token = Token::SyntaxComment;
-pub const SYNTAX_KEY: Token = Token::SyntaxKey;
-pub const SYNTAX_FUNCTION: Token = Token::SyntaxFunction;
-/// Brackets and separators: a step under `TEXT`, above comments.
-pub const SYNTAX_PUNCTUATION: Token = Token::SyntaxPunctuation;
-pub const SYNTAX_HUNK: Token = Token::SyntaxHunk;
 /// `RUNNING` dimmed: an agent asleep until its own wake.
 pub const SLEEPING: Token = Token::Sleeping;
 pub const APP: Token = Token::App;
@@ -170,9 +162,9 @@ pub const INSPECT: Token = Token::Inspect;
 pub const ERROR: Token = Token::Error;
 /// A transcript is on: its dot and time.
 pub const RECORDING: Token = Token::Recording;
-/// Agent mode at See: the app's primary. At See and act: the needs-you amber. The pane's header
+/// Agent mode at See: cyan. At See and act: the needs-you amber. The pane's header
 /// line takes the level's colour.
-pub const AGENT_SEE: Token = PRIMARY;
+pub const AGENT_SEE: Token = Token::AgentSee;
 pub const AGENT_ACT: Token = NEEDS_YOU;
 /// Selected terminal text: a muted cyan, dark enough for light text on it.
 pub const SELECTION: Token = Token::Selection;

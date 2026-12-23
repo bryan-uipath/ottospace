@@ -32,8 +32,8 @@ the same today may not under another theme.
 | `RUNNING`, `SLEEPING`, `DONE` | an agent's or a task's state; `DONE` also what is well (a passed check, a machine online) |
 | `ERROR` | it failed |
 | `ADDED`, `REMOVED`, `MODIFIED` | a change's lines and files |
-| `SYNTAX_*` | code alone |
-| `SNEAK`, `PICK`, `APP` and the other modes' | that mode's accent alone |
+| `Token::Syntax*` | code alone |
+| `SNEAK`, `PICK`, `APP` and the other modes' | that mode's accent, and its marks (an annotation is `SNEAK`). Never a state |
 
 A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
 counts them by file, and the counts only go down.
@@ -101,7 +101,7 @@ action row.
 | `summary` | the rule or question in one sentence (15/500), first in the body |
 | `window_list` | the windows open now, those a rule takes ticked |
 
-- **One primary**, filled cyan, right-most, with its key. Cyan in a dialog is the primary's alone:
+- **One primary**, filled in the accent, right-most, with its key. The accent in a dialog is the primary's alone:
   never selection (a lifted fill), never information.
 - **Focus is a ring** in list mode's colour; selection is a fill. Both can sit on one control.
 - **Destructive**: red words, no fill, at the far left, never the default. A dialog that exists to

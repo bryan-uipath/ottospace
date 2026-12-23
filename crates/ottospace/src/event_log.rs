@@ -480,21 +480,8 @@ mod tests {
     /// that is not (a Curtain's ask once did).
     #[test]
     fn every_event_the_shell_writes_is_on_the_list_with_its_fields() {
-        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in fs::read_dir(dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("event_log.rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let mut paths = Vec::new();
-        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
         let mut seen = 0;
-        for path in paths {
-            let text = fs::read_to_string(&path).unwrap();
+        for (file, text) in crate::scratch::sources().into_iter().filter(|(file, _)| file != "event_log.rs") {
             for (at, _) in text.match_indices("event(\"") {
                 let rest = &text[at + 7..];
                 let Some(name) = rest.split('"').next() else { continue };
@@ -515,7 +502,7 @@ mod tests {
                         .windows(2)
                         .filter_map(|w| w[1].trim_start().starts_with(':').then_some(w[0]))
                     {
-                        assert!(listed.contains(&key), "{}: {name}: field {key:?} is not on its list", path.display());
+                        assert!(listed.contains(&key), "{}: {name}: field {key:?} is not on its list", file);
                     }
                 }
             }
