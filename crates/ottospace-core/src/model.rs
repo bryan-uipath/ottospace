@@ -2391,6 +2391,11 @@ pub enum Action {
         pane: PaneId,
         at: Option<u32>,
     },
+    /// A diff's page is the file as it was (`before`), or as it is.
+    DiffSide {
+        pane: PaneId,
+        before: bool,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -4694,6 +4699,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
             | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -5397,6 +5403,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
             | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5928,7 +5935,7 @@ pub enum Effect {
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
         pane: PaneId,
-        was: Vec<[u32; 2]>,
+        was: crate::insets::Insets,
         held: u32,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
@@ -11530,6 +11537,7 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
+            Action::DiffSide { pane, before } => self.diff_side(pane, before),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
@@ -17879,6 +17887,7 @@ mod tests {
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
         Action::DiffFold { .. },
+        Action::DiffSide { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -18573,6 +18582,7 @@ mod tests {
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::DiffFold { pane: 1, at: None },
+            Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
