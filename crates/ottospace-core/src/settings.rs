@@ -1928,7 +1928,12 @@ mod tests {
 
     #[test]
     fn synthwave_is_on_unless_turned_off() {
-        for (text, on) in [("{}", true), (r#"{"city_synthwave":true}"#, true), (r#"{"city_synthwave":false}"#, false)] {
+        for (text, on) in [
+            ("{}", true),
+            (r#"{"city_synthwave":null}"#, true),
+            (r#"{"city_synthwave":true}"#, true),
+            (r#"{"city_synthwave":false}"#, false),
+        ] {
             let (settings, errors) = Settings::read(text);
             assert!(settings.city_synthwave.unwrap_or(true) == on && errors.is_empty(), "{text}");
         }
