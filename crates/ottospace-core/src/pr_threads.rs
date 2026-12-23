@@ -1,14 +1,14 @@
 //! A pull request's review threads as gh answers (`QUERY`), and where each is on the diff on
 //! show. Every word is another's: untrusted, never in the state. Design: `docs/ai/editor/plan.md`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::review::Row;
 
 /// One page of a pull request's threads: `owner`, `name`, `number`, `first` and `after` are its
 /// variables. The hunk once a thread: it runs from its top to the line, and may be long.
 pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$first:Int!,$after:String){\
-repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid \
+repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid viewerDidAuthor \
 reviewThreads(first:$first,after:$after){pageInfo{hasNextPage endCursor} \
 nodes{id isResolved isOutdated path line startLine diffSide startDiffSide \
 on:comments(first:1){nodes{diffHunk}} comments(first:50){totalCount nodes{author{login} body state}}}}}}}";
@@ -21,7 +21,7 @@ pub const MAX_THREADS: usize = 500;
 pub const MAX_BODY: usize = 8000;
 
 /// The side of the diff a line is numbered on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Side {
     /// The old file's.
@@ -29,6 +29,9 @@ pub enum Side {
     /// The new file's.
     Right,
 }
+
+/// A comment's first and last line, each with its side.
+pub type Lines = [(Side, u32); 2];
 
 /// One comment of a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +52,7 @@ pub struct Thread {
     pub path: String,
     pub resolved: bool,
     /// Its first and last line, each with its side; none: outdated, or on the whole file.
-    pub lines: Option<[(Side, u32); 2]>,
+    pub lines: Option<Lines>,
     pub said: Vec<Said>,
     /// Comments past the ones read.
     pub more: usize,
@@ -62,6 +65,8 @@ pub struct Thread {
 pub struct Page {
     /// The commit the lines are numbered at.
     pub head: String,
+    /// The user opened the pull request.
+    pub mine: bool,
     pub threads: Vec<Thread>,
     /// Where the next page starts, if there is one.
     pub next: Option<String>,
@@ -89,6 +94,8 @@ mod wire {
     #[serde(rename_all = "camelCase")]
     pub(super) struct PullRequest {
         pub(super) head_ref_oid: String,
+        #[serde(default)]
+        pub(super) viewer_did_author: bool,
         pub(super) review_threads: Threads,
     }
     #[derive(Deserialize)]
@@ -166,11 +173,23 @@ pub fn parse(text: &str) -> Result<Page, String> {
         resolved: t.is_resolved,
     });
     let info = pr.review_threads.page_info;
-    Ok(Page { head: pr.head_ref_oid, threads: threads.collect(), next: info.end_cursor.filter(|_| info.has_next_page) })
+    let next = info.end_cursor.filter(|_| info.has_next_page);
+    Ok(Page { head: pr.head_ref_oid, mine: pr.viewer_did_author, threads: threads.collect(), next })
+}
+
+/// The lines a comment on `rows` of a diff is posted on: the new side's, a removed one's the old.
+/// None: not lines of one hunk, as GitHub asks.
+pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
+    let on = |row: &Row| match row {
+        Row::Line { old, new, .. } => new.map(|n| (Side::Right, n)).or(old.map(|n| (Side::Left, n))),
+        Row::Hunk { .. } => None,
+    };
+    let lines: Vec<(Side, u32)> = all.get(first as usize..=last as usize)?.iter().map(on).collect::<Option<_>>()?;
+    Some([*lines.first()?, *lines.last()?])
 }
 
 /// The text of a hunk's last line: GitHub ends it at the one commented on.
-fn hunk_end(hunk: &str) -> Option<String> {
+pub fn hunk_end(hunk: &str) -> Option<String> {
     let last = hunk.lines().rfind(|line| !line.starts_with('\\'))?;
     let last = last.trim_end_matches('\r');
     // An empty context line, as `review::parse` reads one.
@@ -189,6 +208,13 @@ fn said(c: wire::Comment) -> Said {
 /// with other text than was commented on.
 /// The diff must end at the commit the threads were read at (`Page::head`).
 pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
+    let at = rows_of(thread.lines?, rows)?;
+    let same = |quote: &String| matches!(&rows[at[1] as usize], Row::Line { text, .. } if text == quote);
+    thread.quote.as_ref().is_some_and(same).then_some(at)
+}
+
+/// The rows of `rows` that `lines` are.
+pub fn rows_of([first, last]: Lines, rows: &[Row]) -> Option<[u32; 2]> {
     let row = |(side, line): (Side, u32)| {
         let on = |row: &Row| match (row, side) {
             (Row::Line { old, .. }, Side::Left) => *old == Some(line),
@@ -197,12 +223,10 @@ pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
         };
         rows.iter().position(on).map(|at| at as u32)
     };
-    let [first, last] = thread.lines?;
     let last = row(last)?;
     // GitHub's start may be stale, even past the end (seen: 584 to 512): then its last line alone.
     let first = row(first).filter(|first| *first <= last).unwrap_or(last);
-    let same = |quote: &String| matches!(&rows[last as usize], Row::Line { text, .. } if text == quote);
-    thread.quote.as_ref().is_some_and(same).then_some([first, last])
+    Some([first, last])
 }
 
 #[cfg(test)]
@@ -280,5 +304,15 @@ mod tests {
         assert_eq!(at("2", "null", "RIGHT", true), None);
         assert_eq!(at("null", "null", "RIGHT", false), None);
         assert_eq!(at("90", "null", "RIGHT", false), None);
+    }
+
+    #[test]
+    fn a_comment_is_on_the_new_sides_lines_or_a_removed_ones_old_within_a_hunk() {
+        let patch =
+            crate::review::parse("@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three\n@@ -20,1 +20,2 @@\n twenty\n+more\n");
+        let on = |rows| spot(&patch.rows, rows);
+        assert_eq!(on([1, 1]), Some([(Side::Right, 1); 2]));
+        assert_eq!(on([2, 3]), Some([(Side::Left, 2), (Side::Right, 2)]));
+        assert_eq!((on([0, 1]), on([4, 6]), on([7, 9])), (None, None, None));
     }
 }

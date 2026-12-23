@@ -171,6 +171,7 @@ mod remote;
 mod reorder;
 mod repos;
 mod review_pane;
+mod review_post;
 mod routines;
 mod row_menu;
 mod running;
@@ -3356,6 +3357,7 @@ impl Workspace {
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
+                Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
@@ -5645,7 +5647,11 @@ impl Workspace {
             }
         }
         if let Some(confirm) = &self.model.confirm {
-            let why = if confirm.destroys() { ottospace_core::repos::DELETE_USERS } else { CONFIRM_UP };
+            let why = match () {
+                _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
+                _ if confirm.review.is_some() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ => CONFIRM_UP,
+            };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
         }
         // ⌘V into a terminal: the user's clipboard, theirs alone to paste (`Action::Paste`).
@@ -8849,9 +8855,8 @@ impl Workspace {
     /// The review threads of each pull request whose diff is open (`pr_threads`), to the core.
     fn tick_pr_threads(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.pr_threads.ask(self.model.prs_viewed());
-        for (of, threads) in self.pr_threads.take() {
-            let Some(threads) = threads else { continue };
-            self.dispatch(Action::SetPrThreads { of, threads }, Origin::System, window, cx);
+        for action in self.pr_threads.take() {
+            self.dispatch(action, Origin::System, window, cx);
             cx.notify();
         }
     }

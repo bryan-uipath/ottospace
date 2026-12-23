@@ -1,5 +1,5 @@
 //! A pull request's review threads in a viewer of its diff: comments (`diff_comments`) from GitHub,
-//! read only, gone to and folded as the user's. Read and placed by the shell: `pr_threads`.
+//! gone to and folded as the user's, answered with `pr_post`. Read and placed by the shell: `pr_threads`.
 
 use super::diff_comments::DiffComment;
 use super::threads::Audience;
@@ -19,6 +19,13 @@ pub struct Of {
     /// `owner/name` on github.com.
     pub slug: String,
     pub head: String,
+}
+
+impl Of {
+    /// `path` from the repository's top.
+    pub(super) fn within<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.root.trim_end_matches('/'))?.strip_prefix('/')
+    }
 }
 
 /// What a comment from GitHub has besides its rows and words.
@@ -86,17 +93,17 @@ impl Model {
     pub fn viewer_pr_threads(&self, pane: PaneId) -> Option<(Of, Vec<&Thread>)> {
         let of = self.viewer_pr(pane)?;
         let path = self.file_path(pane)?;
-        let rel = path.strip_prefix(of.root.trim_end_matches('/'))?.strip_prefix('/')?;
-        let (_, threads) = self.pr_threads.iter().find(|(read, _)| *read == of)?;
+        let rel = of.within(&path)?;
+        let (_, threads, _) = self.pr_threads.iter().find(|(read, ..)| *read == of)?;
         Some((of, threads.iter().filter(|t| t.path == rel).collect()))
     }
 
     /// `of`'s threads as gh gave them: each viewer of its diff has them placed.
-    pub(super) fn set_pr_threads(&mut self, of: Of, threads: Vec<Thread>, effects: &mut Vec<Effect>) {
-        self.pr_threads.retain(|(had, _)| (&had.root, had.number) != (&of.root, of.number));
+    pub(super) fn set_pr_threads(&mut self, of: Of, threads: Vec<Thread>, mine: bool, effects: &mut Vec<Effect>) {
+        self.pr_threads.retain(|(had, ..)| (&had.root, had.number) != (&of.root, of.number));
         let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&of));
         effects.extend(on.map(|&pane| Effect::CommentsAnchor { pane }));
-        self.pr_threads.push((of, threads));
+        self.pr_threads.push((of, threads, mine));
     }
 
     /// Where the threads are on viewer `pane`'s diff: those not there are drawn no more.
@@ -110,7 +117,15 @@ impl Model {
             .collect();
         let had = self.viewer_comments(pane).into_iter().filter(|c| c.github.is_some());
         let had: Vec<DiffComment> = had.cloned().collect();
-        self.diff_comments.retain(|c| had.iter().all(|had| had.id != c.id));
+        // One gone while its answer is typed stays until that is kept.
+        let typed = self.typed_on().filter(|id| {
+            let thread = had.iter().find(|c| c.id == *id).and_then(|c| c.github.as_ref()).map(|on| &on.thread);
+            thread.is_some_and(|thread| each.iter().all(|(at, _)| at.thread != *thread))
+        });
+        self.diff_comments.retain(|c| typed == Some(c.id) || had.iter().all(|had| had.id != c.id));
+        if let Some(c) = self.diff_comments.iter_mut().find(|c| typed == Some(c.id)) {
+            c.rows = c.rows.map(|row| row.min(last.saturating_sub(1)));
+        }
         let Some(place) = self.comment_place(pane) else { return };
         for (at, thread) in each {
             let was = had.iter().find(|c| c.github.as_ref().is_some_and(|g| g.thread == thread.id));
@@ -141,6 +156,7 @@ impl Model {
                 ..place.clone()
             });
         }
+        self.redraw_replies();
     }
 
     /// After every step: threads of a pull request no viewer shows as read are kept no more.
@@ -148,23 +164,24 @@ impl Model {
         if self.pr_threads.is_empty() && self.diff_comments.iter().all(|c| c.github.is_none()) {
             return;
         }
-        let viewed = self.prs_viewed();
-        self.pr_threads.retain(|(of, _)| viewed.contains(of));
-        self.diff_comments.retain(|c| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of)));
+        let (viewed, typed) = (self.prs_viewed(), self.typed_on());
+        self.pr_threads.retain(|(of, ..)| viewed.contains(of));
+        let stays = |c: &DiffComment| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of));
+        self.diff_comments.retain(|c| stays(c) || typed == Some(c.id));
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::edit::Edit;
     use crate::model::{Action, Origin};
     use crate::pr_threads::Said;
     use crate::viewer::Read;
 
-    const HEAD: &str = "0123456789012345678901234567890123456789";
+    pub(in crate::model) const HEAD: &str = "0123456789012345678901234567890123456789";
 
-    fn prs(head: &str) -> Action {
+    pub(in crate::model) fn prs(head: &str) -> Action {
         let pr = format!(
             r#"[{{"number":7,"title":"t","isDraft":false,"headRefName":"fix","baseRefName":"main","headRefOid":"{head}",
             "headRepositoryOwner":{{"login":"o"}},"headRepository":{{"name":"r"}},"isCrossRepository":false,
@@ -175,7 +192,7 @@ mod tests {
     }
 
     /// The pull request's diff of `src/a.rs`, 40 rows, read at its head.
-    fn viewer() -> (Model, PaneId) {
+    pub(in crate::model) fn viewer() -> (Model, PaneId) {
         let mut m = Model::default();
         m.update(prs(HEAD).sent_by(Origin::System));
         m.update(Action::OpenDiff { path: "/r/src/a.rs".into(), beside: None });
@@ -189,7 +206,7 @@ mod tests {
         (m, pane)
     }
 
-    fn thread(id: &str, resolved: bool, words: &[&str]) -> Thread {
+    pub(in crate::model) fn thread(id: &str, resolved: bool, words: &[&str]) -> Thread {
         let said = |words: &&str| Said { by: Some("ada".into()), pending: false, words: words.to_string() };
         Thread {
             id: id.into(),
@@ -202,17 +219,17 @@ mod tests {
         }
     }
 
-    fn read(m: &mut Model, pane: PaneId, threads: Vec<Thread>) -> Vec<Effect> {
+    pub(in crate::model) fn read(m: &mut Model, pane: PaneId, threads: Vec<Thread>) -> Vec<Effect> {
         let of = m.viewer_pr(pane).unwrap();
-        m.update(Action::SetPrThreads { of, threads }.sent_by(Origin::System))
+        m.update(Action::SetPrThreads { of, threads, mine: true }.sent_by(Origin::System))
     }
 
-    fn placed(m: &mut Model, pane: PaneId, at: &[(&str, [u32; 2])]) {
+    pub(in crate::model) fn placed(m: &mut Model, pane: PaneId, at: &[(&str, [u32; 2])]) {
         let placed = at.iter().map(|(id, rows)| Placed { thread: id.to_string(), rows: *rows, lines: None }).collect();
         m.update(Action::PrThreadsPlaced { pane, placed }.sent_by(Origin::System));
     }
 
-    fn keys(m: &mut Model, keys: &str) {
+    pub(in crate::model) fn keys(m: &mut Model, keys: &str) {
         for key in keys.split(' ') {
             m.update(Action::ViewerKey { key: key.into() });
         }
@@ -279,8 +296,10 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_on_github_is_read_only_and_never_sent() {
+    fn a_thread_on_github_is_read_only_with_posting_off() {
         let (mut m, pane) = viewer();
+        let features = crate::features::Features::all().with(Feature::PrPost, false);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         read(&mut m, pane, vec![thread("A", false, &["why?"])]);
         placed(&mut m, pane, &[("A", [2, 4])]);
         assert!(m.space_comments().is_empty() && !m.comments_send_takes());

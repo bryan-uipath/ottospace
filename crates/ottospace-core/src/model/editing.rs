@@ -981,6 +981,7 @@ mod tests {
             rows,
             quote: quote.iter().map(|row| row.to_string()).collect(),
             lines: Some(rows.map(|row| row + 1)),
+            on: None,
         };
         m.update(quote([2, 2], &["three"]).sent_by(Origin::System));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
