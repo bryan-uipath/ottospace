@@ -56,6 +56,10 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+- **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
+  editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
+  new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
+  approved (today only its hash is kept). A conversation keeps its small diff cards; a click opens the diff.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
   retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
