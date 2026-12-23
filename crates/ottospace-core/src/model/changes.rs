@@ -2,7 +2,7 @@
 //! and a row opened. Pure parts in `crate::changes`.
 
 use super::{Action, Effect, Kind, Model, PaneId};
-use crate::changes::{Area, Changes, Chip, Choice, Local, Locals, MAX_LOCAL, Picked, Row, Seen, StateRow};
+use crate::changes::{Area, Changes, Chip, Choice, Done, Local, Locals, MAX_LOCAL, Picked, Row, StateRow};
 use crate::explorer::{listable, natural};
 use crate::review::{Base, Listing, Status};
 
@@ -131,8 +131,6 @@ impl Model {
         if number != self.changes_bar.pr {
             self.changes_bar.pr = number;
             (self.changes_bar.pick, self.changes_bar.gone) = (None, None);
-            // Another change: none of its files done, even of one path.
-            self.changes_bar.done.retain(|row, _| row.0 != Area::Branch);
         }
     }
 
@@ -273,41 +271,60 @@ impl Model {
         }
     }
 
-    /// Row `row`'s change as it is now.
-    fn changes_seen(&self, (area, path): &Row) -> Option<Seen> {
-        if *area == Area::Branch {
-            let file = self.changes_branch()?.files().iter().find(|f| f.path == *path)?;
-            return Some(Seen::Branch(file.clone()));
-        }
-        let Locals::Read(files) = &self.changes_bar.locals else { return None };
-        files.iter().find(|f| (f.area, &f.path) == (*area, path)).cloned().map(Seen::Local)
+    /// What each row's change is now (`changes::Done`'s last), by row.
+    fn changes_seen(&self) -> impl Iterator<Item = (Area, &str, &str)> {
+        let locals = match &self.changes_bar.locals {
+            Locals::Read(files) if self.changes_bar.root.as_deref() == self.changes_root() => files.as_slice(),
+            _ => &[],
+        };
+        let branch = self.changes_branch().map(crate::review::Change::files).unwrap_or_default();
+        let locals = locals.iter().map(|f| (f.area, f.path.as_str(), f.seen.as_str()));
+        locals.chain(branch.iter().map(|f| (Area::Branch, f.path.as_str(), f.seen.as_str())))
+    }
+
+    /// Row `row` as a tick of it now is kept.
+    fn changes_tick(&self, (area, path): &Row) -> Option<Done> {
+        let (_, _, seen) = self.changes_seen().find(|(a, p, _)| (a, *p) == (area, path))?;
+        Some((self.changes_root()?.to_string(), *area, path.clone(), seen.to_string()))
     }
 
     /// Whether the user marked `row` done, its change the same since.
     pub fn changes_done(&self, row: &Row) -> bool {
-        self.changes_bar.done.get(row).is_some_and(|seen| self.changes_seen(row).as_ref() == Some(seen))
+        !self.done.is_empty() && self.changes_tick(row).is_some_and(|tick| self.done.contains(&tick))
     }
 
-    /// Row `at` of the section done, or not: its box, or Space on it. Nothing opens.
+    /// Row `at` of the section done, or not: its box, or Space on it. Nothing opens; a count typed goes.
     pub(crate) fn changes_turn_done(&mut self, at: usize) {
+        self.list_keys = Default::default();
         let Some((row, _)) = self.changes_files().into_iter().nth(at) else { return };
-        if self.changes_done(&row) {
-            self.changes_bar.done.remove(&row);
-        } else if let Some(seen) = self.changes_seen(&row) {
-            self.changes_bar.done.insert(row, seen);
+        if let Some(tick) = self.changes_tick(&row) {
+            self.turn_done(tick);
+        }
+    }
+
+    /// A change done, or no longer.
+    pub(super) fn turn_done(&mut self, tick: Done) {
+        if !self.done.remove(&tick) {
+            self.done.insert(tick);
         }
     }
 
     /// The section's rows as the state gives them.
     pub fn changes_rows(&self) -> Vec<StateRow> {
+        let root = self.changes_root().unwrap_or_default().to_string();
+        let seen: std::collections::HashMap<(Area, &str), &str> =
+            self.changes_seen().map(|(area, path, seen)| ((area, path), seen)).collect();
         (self.changes_files().into_iter())
-            .map(|(row, status)| StateRow { area: row.0, status, done: self.changes_done(&row) })
+            .map(|((area, path), status)| {
+                let now = seen.get(&(area, path.as_str())).map(|now| now.to_string());
+                let done = now.is_some_and(|now| self.done.contains(&(root.clone(), area, path, now)));
+                StateRow { area, status, done }
+            })
             .collect()
     }
 
     /// The shell read the uncommitted files of `root` (none: git could not). Another checkout's is
-    /// taken as the section's now: none is done. A local row gone is done no more (a new
-    /// change to the file is another), and asks the branch's change again: a commit moved it there.
+    /// taken as the section's now. A local row gone asks the branch's change again: a commit moved it there.
     pub(crate) fn changes_read(&mut self, root: String, files: Option<Vec<Local>>) {
         if self.changes_bar.root.as_deref() != Some(root.as_str()) {
             self.changes_bar = Changes { root: Some(root), ..Default::default() };
@@ -323,8 +340,6 @@ impl Model {
                 Locals::Read(old) => old.iter().any(|f| !had(&f)),
                 _ => false,
             };
-            let rows: std::collections::BTreeSet<Row> = files.iter().map(|f| (f.area, f.path.clone())).collect();
-            self.changes_bar.done.retain(|row, _| row.0 == Area::Branch || rows.contains(row));
             if gone {
                 self.changes_opened();
             }
@@ -426,7 +441,7 @@ mod tests {
             status,
             from: None,
             conflict: false,
-            stamp: None,
+            seen: String::new(),
         };
         let files = vec![
             local("src/b.rs", Area::Unstaged, Status::Modified),
@@ -443,6 +458,7 @@ mod tests {
             added: 3,
             removed: 1,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -470,7 +486,7 @@ mod tests {
             status: Status::Renamed,
             from: Some("src/old.rs".into()),
             conflict: false,
-            stamp: None,
+            seen: String::new(),
         };
         let copied = Local {
             path: "src/copy.rs".into(),
@@ -478,7 +494,7 @@ mod tests {
             status: Status::Added,
             from: Some("src/old.rs".into()),
             conflict: false,
-            stamp: None,
+            seen: String::new(),
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved, copied]) }.sent_by(Origin::System));
         assert_eq!(m.changes_from(&(Area::Staged, "src/new.rs".into())), Some("src/old.rs"));
@@ -503,9 +519,9 @@ mod tests {
     }
 
     /// A staged file opens its diff from the last commit, an unstaged one its diff from the index; an
-    /// untracked one opens as it is; a branch file its diff from the branch's base. Each is ticked, all in one viewer.
+    /// untracked one opens as it is; a branch file its diff from the branch's base. None is done by it, all in one viewer.
     #[test]
-    fn a_row_opens_its_diff_beside_and_is_ticked() {
+    fn a_row_opens_its_diff_beside() {
         let mut m = opened();
         let terminal = m.focused.unwrap_or_default();
         let panes = m.panes.len();
@@ -563,7 +579,7 @@ mod tests {
         };
         m.update(read(&files));
         assert_eq!(done(&m), [false, true, false, true, false], "read again, the same");
-        files.iter_mut().for_each(|file| file.stamp = Some(1));
+        files.iter_mut().for_each(|file| file.seen = "1".into());
         m.update(read(&files));
         assert_eq!(done(&m), [false, false, false, true, false], "saved again");
         m.update(Action::ChangesDone { row: 1 });
@@ -571,10 +587,9 @@ mod tests {
         assert_eq!(done(&m), [false, true, false, false, false], "marked again, and one cleared");
     }
 
-    /// A local row gone is done no more (a new change to it is another) and asks the branch again:
-    /// a commit moved it there.
+    /// A local row gone asks the branch again: a commit moved it there. Back as another change, it is not done.
     #[test]
-    fn a_row_gone_is_done_no_more_and_asks_the_branch_again() {
+    fn a_row_gone_asks_the_branch_again_and_back_changed_is_not_done() {
         let mut m = opened();
         m.update(Action::ChangesDone { row: 0 });
         let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
@@ -585,10 +600,10 @@ mod tests {
             status: Status::Modified,
             from: None,
             conflict: false,
-            stamp: None,
+            seen: String::new(),
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![b]) }.sent_by(Origin::System));
-        assert!(m.changes_bar.done.is_empty());
+        assert!(m.changes_rows().iter().all(|row| !row.done));
         assert_ne!(asking(&m), before, "the branch's change asked again");
         let a = Local {
             path: "src/a.rs".into(),
@@ -596,23 +611,30 @@ mod tests {
             status: Status::Added,
             from: None,
             conflict: false,
-            stamp: None,
+            seen: "another".into(),
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![a]) }.sent_by(Origin::System));
         assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
-    /// A read of another checkout is the section's now: none is done. A client says no change.
+    /// A read of another checkout is the section's now: what was done here is again once it is back. A
+    /// client says no change, and marks none done.
     #[test]
-    fn another_checkouts_read_drops_what_was_done_and_a_client_reads_none() {
+    fn done_outlives_another_checkouts_read_and_a_client_marks_none() {
         let mut m = opened();
+        m.update(Action::ChangesDone { row: 0 }.sent_by(Origin::Socket));
+        assert!(m.done.is_empty(), "a client's");
         m.update(Action::ChangesDone { row: 0 });
+        let Locals::Read(files) = m.changes_bar.locals.clone() else { panic!("read") };
         let evil = Action::SetChanges { root: ROOT.into(), locals: Some(vec![]) };
         m.update(evil.sent_by(Origin::Socket));
         assert_eq!(m.changes_rows().len(), 5, "a client's read is refused");
         m.update(Action::SetChanges { root: "/code/other".into(), locals: Some(vec![]) }.sent_by(Origin::System));
-        assert!(m.changes_bar.done.is_empty());
-        assert_eq!(m.changes_rows().len(), 2, "the other checkout is not on show: only the branch's");
+        let rows = m.changes_rows();
+        assert_eq!(rows.len(), 2, "the other checkout is not on show: only the branch's");
+        assert!(rows.iter().all(|row| !row.done));
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(files) }.sent_by(Origin::System));
+        assert!(m.changes_rows()[0].done, "back, as it was ticked");
     }
 
     #[test]
@@ -651,7 +673,7 @@ mod tests {
             status: Status::Modified,
             from: None,
             conflict: true,
-            stamp: None,
+            seen: String::new(),
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![c]) }.sent_by(Origin::System));
         m.update(Action::ChangesOpen { row: 0 });
@@ -765,6 +787,7 @@ mod tests {
             added: 1,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -914,6 +937,7 @@ mod tests {
             added: 1,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let read = |head: Option<&str>| Action::ReviewListed {
@@ -937,7 +961,7 @@ mod tests {
         // Its own goes back, none of the other's done; so does #686 leaving the open list.
         m.update(Action::ChangesPr { number: Some(685) });
         assert_eq!((m.changes_bar.pr, m.changes_bar.own.is_none()), (None, true));
-        assert!(m.changes_bar.done.is_empty(), "another change: not done");
+        assert!(m.changes_rows().iter().all(|row| !row.done), "another change: not done");
         m.update(Action::ChangesPr { number: Some(686) });
         prs_at(&mut m, "feature", &listed[..1]);
         assert_eq!((m.changes_bar.pr, m.changes_pr().map(|pr| pr.number)), (None, Some(685)));

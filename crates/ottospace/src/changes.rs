@@ -61,15 +61,16 @@ fn status(root: &str, roots: &[String]) -> Option<Vec<Local>> {
     let top = crate::explorer_pane::listed_top(root, roots)?;
     let mut ask = crate::child::git_read(&top);
     ask.env("GIT_NO_LAZY_FETCH", "1");
-    ask.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    ask.args(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
     let said = crate::child::run(ask, STATUS_TIME, STATUS_BYTES).ok()?;
     (said.ok && (said.out.len() as u64) < STATUS_BYTES).then(|| {
-        let stamp = |file: &Local| {
-            let meta = std::fs::symlink_metadata(top.join(&file.path)).ok()?;
-            let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-            Some(at.as_nanos() as u64 ^ meta.len().rotate_left(48))
-        };
-        parse_status(&said.out).into_iter().map(|file| Local { stamp: stamp(&file), ..file }).collect()
+        let mut files = parse_status(&said.out);
+        // Git has no id of a file as saved: its time and size.
+        for file in files.iter_mut().filter(|file| file.area != Area::Staged) {
+            let meta = std::fs::symlink_metadata(top.join(&file.path)).ok();
+            file.seen += &format!(" {:?}", meta.and_then(crate::repos::stamp));
+        }
+        files
     })
 }
 

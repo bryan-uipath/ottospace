@@ -3,7 +3,6 @@
 //! hardened, only in a checkout Repos lists) on a thread of its own, and draws the rows. Never a
 //! path in the state outside a test run.
 
-use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
@@ -111,7 +110,17 @@ fn read_change(
     let from = moved(base);
     let mut diff = crate::child::git_read(&top);
     diff.env("GIT_NO_LAZY_FETCH", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
+    diff.args([
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "--raw",
+        "--no-abbrev",
+        "--numstat",
+        "-z",
+    ]);
     // `--`: a base that is also a folder's name is still the base.
     diff.args(["--merge-base", &from, &head, "--"]);
     let mut files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
@@ -206,7 +215,7 @@ impl Workspace {
         let Some(review) = self.model.review(id) else { return div().into_any_element() };
         let rows = std::rc::Rc::new(review.rows());
         let files = std::rc::Rc::new(review.files().to_vec());
-        let done = std::rc::Rc::new(review.done.keys().cloned().collect::<HashSet<_>>());
+        let done = std::rc::Rc::new(self.model.review_files_done(id));
         let selected = review.selected_at(&rows);
         let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
@@ -229,7 +238,7 @@ impl Workspace {
             Listing::Read { files, base, cut } => {
                 let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
                 let more = if *cut { "+" } else { "" };
-                let done = match review.done.len() {
+                let done = match done.len() {
                     0 => String::new(),
                     n => format!(" · {n} done"),
                 };
@@ -360,8 +369,8 @@ impl Workspace {
     /// The review lists for the state: their shape, never a path. A test run's adds each file row's path.
     pub(crate) fn reviews_snapshot(&self) -> serde_json::Value {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
-        let shape = |review: &ottospace_core::review::Review| {
-            let rows = review.rows();
+        let shape = |id: PaneId, review: &ottospace_core::review::Review| {
+            let (rows, done) = (review.rows(), self.model.review_files_done(id));
             let files = review.files();
             let status = match &review.change.listing {
                 Listing::Reading => "reading",
@@ -389,7 +398,7 @@ impl Workspace {
                         "removed": file.removed,
                         "binary": file.binary,
                         "away": away,
-                        "done": review.done.contains_key(&file.path),
+                        "done": done.contains(&file.path),
                         "path": test.then(|| file.path.clone()),
                     })
                 }
@@ -400,11 +409,11 @@ impl Workspace {
                 "files": files.len(),
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
-                "done": review.done.len(),
+                "done": done.len(),
             })
         };
         let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())
-            .filter_map(|pane| Some((pane.id.to_string(), shape(self.model.review(pane.id)?))))
+            .filter_map(|pane| Some((pane.id.to_string(), shape(pane.id, self.model.review(pane.id)?))))
             .collect();
         serde_json::Value::Object(all)
     }

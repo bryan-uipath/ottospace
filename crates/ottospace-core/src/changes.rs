@@ -43,14 +43,16 @@ pub struct Local {
     pub from: Option<String>,
     #[serde(default)]
     pub conflict: bool,
-    /// The file as it was then (its time and size): another once it is saved again.
+    /// What git says it is (its modes and blob ids), then, not staged, the file's time and size (the
+    /// shell's): another once the change is.
     #[serde(default)]
-    pub stamp: Option<u64>,
+    pub seen: String,
 }
 
-/// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it. `X` is the index's
-/// (staged), `Y` the working tree's (unstaged); `??` untracked. A file staged and changed again
-/// is in both. A conflict is unstaged. Only plain paths; at most `MAX_LOCAL`, by area then name.
+/// `git status --porcelain=v2 -z`: `1 XY sub mH mI mW hH hI path`; a rename's `2 … hI score path`, its
+/// old path after it; a conflict's `u XY sub m1 m2 m3 mW h1 h2 h3 path`; `? path` untracked. `X` is the
+/// index's (staged), `Y` the working tree's (unstaged). A file staged and changed again is in both. A
+/// conflict is unstaged. Only plain paths; at most `MAX_LOCAL`, by area then name.
 pub fn parse_status(out: &str) -> Vec<Local> {
     let letter = |c: u8| match c {
         b'A' | b'C' => Some(Status::Added),
@@ -62,34 +64,52 @@ pub fn parse_status(out: &str) -> Vec<Local> {
     let mut files = Vec::new();
     let mut parts = out.split('\0');
     while let Some(record) = parts.next() {
-        let (Some(&[x, y]), Some(path)) = (record.as_bytes().get(..2), record.get(3..)) else { continue };
-        // Either side's rename or copy (` R` an intent-to-add's) has its old path next.
-        let from = [x, y].iter().any(|c| matches!(c, b'R' | b'C')).then(|| parts.next()).flatten();
+        let fields = match record.as_bytes().first() {
+            Some(b'1') => 9,
+            Some(b'2') => 10,
+            Some(b'u') => 11,
+            Some(b'?') => 2,
+            _ => continue,
+        };
+        let said: Vec<&str> = record.splitn(fields, ' ').collect();
+        // Either side's rename or copy (`.R` an intent-to-add's) has its old path next.
+        let from = (fields == 10).then(|| parts.next()).flatten();
+        if said.len() < fields {
+            continue;
+        }
+        let path = said[fields - 1];
+        let (x, y) = match said[1].as_bytes() {
+            [x, y] if fields > 2 => (*x, *y),
+            _ => (b'?', b'?'),
+        };
         let from = from.filter(|from| from.split('/').all(listable)).map(str::to_string);
         let path = path.trim_end_matches('/');
         if path.is_empty() || !path.split('/').all(listable) {
             continue;
         }
         // The old path is the renaming side's alone (`RM`: the staged row's).
-        let local = |area, status, side: u8| Local {
+        let local = |area, status, side: u8, seen: String| Local {
             path: path.to_string(),
             area,
             status,
             from: from.clone().filter(|_| matches!(side, b'R' | b'C')),
             conflict: false,
-            stamp: None,
+            seen,
         };
         if (x, y) == (b'?', b'?') {
-            files.push(local(Area::Untracked, Status::Added, y));
+            files.push(local(Area::Untracked, Status::Added, y, String::new()));
             continue;
         }
-        // A conflict (`UU`, `AA`, `DD`, or a `U` on either side) is the working tree's to settle.
-        if x == b'U' || y == b'U' || (x, y) == (b'A', b'A') || (x, y) == (b'D', b'D') {
-            files.push(Local { conflict: true, ..local(Area::Unstaged, Status::Modified, y) });
+        // A conflict is the working tree's to settle.
+        if fields == 11 {
+            let seen = said[2..10].join(" ");
+            files.push(Local { conflict: true, ..local(Area::Unstaged, Status::Modified, y, seen) });
             continue;
         }
-        files.extend(letter(x).map(|status| local(Area::Staged, status, x)));
-        files.extend(letter(y).map(|status| local(Area::Unstaged, status, y)));
+        // Staged: from the commit's blob to the index's. Not: from the index's to the file.
+        let [mh, mi, mw, hh, hi] = [said[3], said[4], said[5], said[6], said[7]];
+        files.extend(letter(x).map(|status| local(Area::Staged, status, x, [mh, mi, hh, hi].join(" "))));
+        files.extend(letter(y).map(|status| local(Area::Unstaged, status, y, [mi, mw, hi].join(" "))));
     }
     files.sort_by(|a, b| a.area.cmp(&b.area).then_with(|| natural(&a.path, &b.path)));
     files.truncate(MAX_LOCAL);
@@ -107,15 +127,12 @@ pub enum Locals {
     Unread,
 }
 
-/// The Changes section's model: the checkout it is of, its local files, its rows' ticks.
+/// The Changes section's model: the checkout it is of, its local files, its branch's base.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     /// The workspace's checkout the locals were read in.
     pub root: Option<String>,
     pub locals: Locals,
-    /// Rows the user marked done, by area and path, each as it was then: changed since, it is not
-    /// (`Model::changes_done`).
-    pub done: std::collections::BTreeMap<Row, Seen>,
     /// The base the user picked for the branch group (`Model::changes_choices`), while its branch
     /// is checked out; the change read from it, the section's own (review lists keep theirs).
     pub pick: Option<Picked>,
@@ -237,12 +254,11 @@ pub(crate) fn pick_bases(base: &str) -> Vec<String> {
 /// A row of the section: a file, by area and path.
 pub type Row = (Area, String);
 
-/// A row's change as it was marked done.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Seen {
-    Local(Local),
-    Branch(crate::review::File),
-}
+/// A change the user ticked: its checkout, area and path, and what it was then (`Local::seen`,
+/// `File::seen`). Changed since, it is not ticked; changed back, it is.
+pub type Done = (String, Area, String, String);
+
+pub(crate) const DONE_USERS: &str = "only the user marks a file done";
 
 /// The section's rows in the state: each one's area and status, never a path.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -395,8 +411,20 @@ mod tests {
 
     #[test]
     fn status_splits_into_staged_unstaged_and_untracked() {
-        let out = "M  src/a.rs\0MM src/b.rs\0 D old.md\0RM new.rs\0was.rs\0?? notes/\0?? x.txt\0UU c.rs\0A  ../up\0 R y.rs\0MM.txt\0";
-        let files = parse_status(out);
+        let m = "N... 100644 100644 100644 h1 i1";
+        let out = [
+            format!("1 M. {m} src/a.rs"),
+            format!("1 MM {m} src/b.rs"),
+            format!("1 .D {m} old.md"),
+            format!("2 RM {m} R100 new.rs\0was.rs"),
+            "? notes/".into(),
+            "? x y.txt".into(),
+            "u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs".into(),
+            format!("1 A. {m} ../up"),
+            format!("2 .R {m} R90 y.rs\0MM.txt"),
+            "1 M. short".into(),
+        ];
+        let files = parse_status(&out.join("\0"));
         let got: Vec<(Area, &str, Status)> = files.iter().map(|f| (f.area, f.path.as_str(), f.status)).collect();
         assert_eq!(
             got,
@@ -410,7 +438,7 @@ mod tests {
                 (Area::Unstaged, "src/b.rs", Status::Modified),
                 (Area::Unstaged, "y.rs", Status::Renamed),
                 (Area::Untracked, "notes", Status::Added),
-                (Area::Untracked, "x.txt", Status::Added),
+                (Area::Untracked, "x y.txt", Status::Added),
             ],
             "a rename's old path is no row (either side's); `..` is no plain path"
         );
@@ -421,5 +449,8 @@ mod tests {
         assert_eq!(y, Some("MM.txt"));
         let conflicts: Vec<&str> = files.iter().filter(|f| f.conflict).map(|f| f.path.as_str()).collect();
         assert_eq!(conflicts, ["c.rs"]);
+        // Each side's own ids: staging the rest of b.rs changes both, saving it neither.
+        let seen: Vec<&str> = files.iter().filter(|f| f.path == "src/b.rs").map(|f| f.seen.as_str()).collect();
+        assert_eq!(seen, ["100644 100644 h1 i1", "100644 100644 i1"]);
     }
 }

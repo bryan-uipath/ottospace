@@ -2261,7 +2261,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
 /// stand-in gh's `baseRefName`, not the default branch), in reading order; ↵ opens a file's diff
-/// from that base, ticked; `]f` the next file's, `[f` back to a removed file's. Never a path or a
+/// from that base; `]f` the next file's, `[f` back to a removed file's. Never a path or a
 /// line of it in the state's shape.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -2387,8 +2387,13 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     let row = otto.control(&format!("review-row:{id}:3"));
     let done = |o: &Otto| o.call(json!({"cmd": "state"}))["reviews"][id.to_string()]["rows"][3]["done"].clone();
     let on = [row[0] + 14., row[1] + row[3] / 2.];
+    let at_rest = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["state"]["focused"].clone(), s["reviews"][id.to_string()]["selected"].clone(), s["state"]["viewers"].clone())
+    };
+    let before = at_rest(&otto);
     otto.user_click(on);
-    assert_eq!((done(&otto), diff_of(&otto, "docs/old.md").is_some()), (json!(true), true));
+    assert_eq!((done(&otto), at_rest(&otto)), (json!(true), before));
     otto.user_click(on);
     assert_eq!(done(&otto), false);
 }
@@ -34511,7 +34516,7 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
 }
 
 /// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked
-/// files, then its branch's from main's merge base. A click opens a file's diff beside, ticked;
+/// files, then its branch's from main's merge base. A click opens a file's diff beside, a box marks it done;
 /// an untracked file opens as it is. Never a path or a line in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

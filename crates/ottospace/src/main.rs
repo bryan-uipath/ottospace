@@ -7972,7 +7972,8 @@ impl Workspace {
         // Space on a changed file: done, or not.
         if key.key == "space"
             && !event.is_held
-            && !key.modifiers.modified()
+            && !key.modifiers.control
+            && !key.modifiers.alt
             && self.model.sidebar() == Some(Section::Changes)
             && self.model.rail_focus.is_none()
             && let Some(row) = self.model.list

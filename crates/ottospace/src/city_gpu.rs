@@ -1296,6 +1296,7 @@ pub(crate) mod tests {
             added: 25,
             removed: 0,
             commits: 1,
+            seen: String::new(),
             binary: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));

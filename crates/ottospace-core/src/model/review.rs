@@ -5,6 +5,7 @@
 
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::changes::Area;
 use crate::layout::Axis;
 use crate::review::{Base, File, Listing, Pick, Review, bases};
 
@@ -105,7 +106,7 @@ impl Model {
             }
             (_, "space") => {
                 if let Some(pick) = review.selected.clone() {
-                    review.turn_done(&pick);
+                    self.review_turn_done(id, &pick);
                 }
             }
             _ => {}
@@ -129,10 +130,29 @@ impl Model {
         if !self.shown_panes().contains(&pane) {
             return;
         }
-        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        let Some(review) = self.reviews.get(&pane) else { return };
         if let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) {
-            review.turn_done(&pick);
+            self.review_turn_done(pane, &pick);
         }
+    }
+
+    fn review_turn_done(&mut self, pane: PaneId, pick: &Pick) {
+        let (Pick::File(path), Some(Kind::Review { root })) = (pick, self.pane(pane).map(|p| &p.kind)) else { return };
+        let file = self.reviews.get(&pane).and_then(|review| review.files().iter().find(|file| file.path == *path));
+        if let Some(file) = file {
+            self.turn_done((root.clone(), Area::Branch, path.clone(), file.seen.clone()));
+        }
+    }
+
+    /// The files of review `pane` the user marked done, each the same since: the Changes section's too.
+    pub fn review_files_done(&self, pane: PaneId) -> std::collections::BTreeSet<String> {
+        let (Some(review), Some(Kind::Review { root })) = (self.reviews.get(&pane), self.pane(pane).map(|p| &p.kind))
+        else {
+            return Default::default();
+        };
+        let tick = |file: &&File| (root.clone(), Area::Branch, file.path.clone(), file.seen.clone());
+        let files = review.files().iter().filter(|_| !self.done.is_empty());
+        files.filter(|file| self.done.contains(&tick(file))).map(|file| file.path.clone()).collect()
     }
 
     /// File `path` of review `pane`'s change, picked from elsewhere (its building in the city):
@@ -251,14 +271,7 @@ impl Model {
             };
             if !std::sync::Arc::ptr_eq(&review.change, &change) {
                 review.change = change;
-                // Done only as marked: a file changed since is not (kept while it is read again, or
-                // its checkout off Repos a while); the cursor stays on its file, else the first.
-                if matches!(review.change.listing, Listing::Read { .. }) {
-                    let change = review.change.clone();
-                    let files: std::collections::HashMap<&str, &File> =
-                        change.files().iter().map(|f| (f.path.as_str(), f)).collect();
-                    review.done.retain(|path, was| files.get(path.as_str()).is_some_and(|now| *now == was));
-                }
+                // The cursor stays on its file, else the first.
                 if review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
@@ -280,7 +293,16 @@ mod tests {
     const ROOT: &str = "/code/app";
 
     fn file(path: &str, status: Status, added: u32) -> File {
-        File { path: path.into(), from: None, status, added, removed: 1, commits: 0, binary: false }
+        File {
+            path: path.into(),
+            from: None,
+            status,
+            added,
+            removed: 1,
+            commits: 0,
+            seen: String::new(),
+            binary: false,
+        }
     }
 
     /// A review list of a listed checkout, its change read from `main`.
@@ -354,7 +376,7 @@ mod tests {
         m.update(Action::ViewerKey { key: "[".into() });
         m.update(Action::ViewerKey { key: "f".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
-        assert_eq!(m.review(id).map(|r| r.done.len()), Some(0), "opened is not done");
+        assert_eq!(m.review_files_done(id).len(), 0, "opened is not done");
         // The list's cursor moved off the file on show: `]f` in the viewer goes on from the file shown.
         m.update(Action::Focus { pane: id });
         m.update(Action::ReviewKey { key: "up".into() });
@@ -420,8 +442,11 @@ mod tests {
     #[test]
     fn space_or_a_box_marks_a_file_done_and_clears_it() {
         let (mut m, id) = opened();
-        let done = |m: &Model| m.review(id).map(|r| r.done.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let done = |m: &Model| m.review_files_done(id).into_iter().collect::<Vec<_>>();
         let space = Action::ReviewKey { key: "space".into() };
+        m.update(space.clone().sent_by(Origin::Socket));
+        m.update(Action::ReviewDone { pane: id, row: 0 }.sent_by(Origin::Socket));
+        assert!(done(&m).is_empty(), "a client's");
         assert_eq!((m.update(space.clone()), done(&m)), (vec![], vec!["README.md".to_string()]));
         m.update(space);
         assert!(done(&m).is_empty());
@@ -434,20 +459,19 @@ mod tests {
         assert_eq!(done(&m), ["README.md", "src/store_test.rs"]);
     }
 
-    /// Done stays while the checkout's change is away a while (off Repos and back) and while it
-    /// is read again; a new answer keeps only the files as they were marked.
+    /// Done outlives the checkout's change going a while (off Repos and back): read again, the files
+    /// as they were marked are.
     #[test]
     fn done_outlives_a_read_again_and_follows_its_answer() {
         let (mut m, id) = opened();
         m.update(Action::ReviewKey { key: "space".into() });
         m.update(Action::ReviewKey { key: "down".into() });
         m.update(Action::ReviewKey { key: "space".into() });
-        let ticks = |m: &Model| m.review(id).map(|r| r.done.len());
-        assert_eq!(ticks(&m), Some(2));
+        let ticks = |m: &Model| m.review_files_done(id).len();
+        assert_eq!(ticks(&m), 2);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![] });
         m.update(Action::SetRepos { repos: vec![repo] });
-        assert_eq!(ticks(&m), Some(2), "kept while it is read again");
         let (asked, at) = m.changes_asked().first().map(|(_, b, n)| (b.to_vec(), *n)).unwrap_or_default();
         assert!(at > 1, "asked under a new number");
         let files = vec![file("README.md", Status::Modified, 2)];
@@ -460,7 +484,7 @@ mod tests {
             head: None,
         };
         m.update(read.sent_by(Origin::System));
-        assert_eq!(ticks(&m), Some(1), "README's alone");
+        assert_eq!(ticks(&m), 1, "README's alone");
     }
 
     #[test]
