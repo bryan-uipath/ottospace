@@ -4795,13 +4795,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::ViewerText { .. }
-            | Action::ViewerPoint { .. }
-            | Action::ViewerInput { .. }
-            | Action::ViewerSaved { .. }
-            | Action::ViewerRecovered { .. }
-            | Action::ViewerConflict { .. }
-            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4899,6 +4892,13 @@ impl Action {
             | Action::ProfileRulesStep { .. }
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -12209,7 +12209,6 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
-        let editor = self.features.on(Feature::Editor);
         self.features = features;
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -12221,9 +12220,6 @@ impl Model {
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
-        }
-        if !editor && self.features.on(Feature::Editor) {
-            self.editor_on(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {

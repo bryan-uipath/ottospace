@@ -19,8 +19,6 @@ use crate::vim_change::Changes;
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
 /// Why a client may not say what a save did.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
-/// Why ⌃G opens no editor: it would read the file without the unsaved changes.
-pub(crate) const SAVE_FIRST: &str = "Unsaved changes: save them (⌘S) before opening your editor";
 /// Why a tab or a routine's other tab is not shown over unsaved text.
 pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
 /// Why a client may not close a viewer's unsaved text.
@@ -661,7 +659,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::Feature;
     use crate::layout::Axis;
     use crate::model::{Action, Origin};
 
@@ -978,18 +975,10 @@ mod tests {
         let close = Action::Close { pane: Some(id) };
         assert_eq!(m.refusal(&close, Origin::Socket), Some(CLOSES_ALONE));
         assert_eq!(m.refusal(&Action::CloseTab { index: None }, Origin::Socket), Some(CLOSES_ALONE));
-        // `editor` off: no caret, the text kept and still asked about; on again, back.
-        let off = m.features.with(Feature::Editor, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert!(m.viewer(id).is_some_and(|v| v.caret.is_none()) && m.viewer_unsaved(id));
-        let on = m.features.with(Feature::Editor, true);
-        m.update(Action::SetFeatures { features: on }.sent_by(Origin::System));
-        assert!(m.viewer(id).is_some_and(|v| v.caret.is_some() && v.dirty));
-        assert_eq!(text(&m, id), "ba\n");
     }
 
     #[test]
-    fn closing_or_quitting_over_unsaved_text_asks_and_ctrl_g_waits_for_a_save() {
+    fn closing_or_quitting_over_unsaved_text_asks() {
         let (mut m, id) = opened("a\n");
         typed(&mut m, "b", 0);
         m.update(Action::Close { pane: Some(id) });
@@ -1000,7 +989,6 @@ mod tests {
         let rows = m.confirm.as_ref().map(|c| c.unsent.iter().map(|u| u.line()).collect::<Vec<_>>());
         assert_eq!(rows, Some(vec!["Unsaved changes · main.rs".to_string()]));
         m.update(Action::QuitCancel);
-        assert_eq!(keys(&mut m, &["ctrl-g"]), vec![Effect::Notice { text: SAVE_FIRST.into() }]);
         // A reused viewer with unsaved text is not reused: the next file opens beside it.
         let open = Action::OpenFile {
             path: "/w/b.rs".into(),

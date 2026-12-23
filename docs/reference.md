@@ -1339,7 +1339,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   found" with the path when it is gone, and the file again when it is back.
 - It reloads when the file changes on disk (looked at twice a second, read once the change has
   held for 0.2 s), at the same line.
-- Keys: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space or ⌃F/⌃B a page, `gg`/`G` the top and
+- Keys, in a diff, drawn markdown or with vim's: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space or ⌃F/⌃B a page, `gg`/`G` the top and
   the end. A count before a move repeats it (`10j`) or names a line (`3G`, `3gg`); the status bar
   shows it while typed, Esc takes it back, another key drops it.
 - At lines: `src/main.rs:12` or `src/main.rs:12-14` ⌘-clicked in a terminal, or `open_file` with
@@ -1347,7 +1347,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   lines below the top. Past the end: the last line. A viewer of the file in the tab moves there
   instead of a new one opening. A markdown file opened at a line shows its source. The mark stays
   until the viewer is asked for other lines or another file; Esc takes it off.
-- **Caret** (`editor` flag, code and text, not markdown drawn or a diff): a click places it, a
+- **Caret** (code and text, not markdown drawn or a diff): a click places it, a
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
@@ -1357,7 +1357,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
   are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The
   state has `cursor` and `selection` (byte offsets), never the text.
-- **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
+- **Editing**: letters type at the caret (also an input method's), ↵ a new line (the
   file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end; ⌃W the word before), ⌘V
   pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
   a paste or a cut starts another). ● after its name: unsaved. ⌘S saves: through a symlink to its
@@ -1369,9 +1369,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   ⌘S, ⌘Z and the foot are the file's. Closing its last pane, quitting, Done or a workspace's ×
   asks first (closing one of two asks nothing); closing its tab keeps it and shows it. If ottospace
   crashes, unsaved text (kept in `~/.ottospace/unsaved`, yours alone to read, a couple of seconds after you type) is back when its file
-  is next open, as one change ⌘Z takes back; the foot asks if the file changed meanwhile. ⌃G with unsaved changes says to save first. The speech bubble in the gutter
+  is next open, as one change ⌘Z takes back; the foot asks if the file changed meanwhile. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
-- **Vim's keys** (`editor`, setting `editor.vim`; off by default): a file opens in Normal mode,
+- **Vim's keys** (setting `editor.vim`; off by default): a file opens in Normal mode,
   the caret a block. `h j k l`, `w b e`, `W B E` (words between blanks), `f F t T` and a character on the line (`;` again, `,` back), `{ }` (paragraphs), `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
   `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following. `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
@@ -1389,9 +1389,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
   All typed from Insert to Esc is one step for `u`, unless the caret moved. Sentences, tags, and counts before `i a o`: not yet.
-- ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
-  terminal beside it. Not on a picture. With `editor` on, no Edit where you type in place; a diff's
-  opens its after beside it, to type into.
+- ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
+  source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
+  (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
   revealed in Finder, or with ⌘ opened in the viewer beside. A right click: Open link, Copy link. A web picture is never fetched.
 - Restored after a restart with its file and line. The state has its path, kind, line and line
@@ -1804,7 +1804,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `terminal.font` | The terminal's font, by family name. Use a monospaced one | `Menlo` |
 | `terminal.font_size` | In points, 6 to 72 | `13` |
 | `terminal.cell_width` | Each column is whole pixels wide, so every character is drawn alike. `round_up`: the font's width rounded up (airier; about 10% fewer columns at 12 points on a 1x display). `round_down`: rounded down (as many columns as before; letters closer, some touch) | `round_up` |
-| `editor.vim` | The file editor's keys are vim's (`editor` flag): a file opens in Normal mode, `i` to type, Esc back | `false` |
+| `editor.vim` | The file editor's keys are vim's: a file opens in Normal mode, `i` to type, Esc back | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |
@@ -1898,7 +1898,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
-| `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
@@ -1919,8 +1918,8 @@ then does nothing (a toast says so). A preference is a normal setting.
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
   A bar over the file (top right) picks its runner, model and effort, each `default` or one its runner
   takes: a pick sets its frontmatter's `runner:`, `model:` and `effort:` and keeps the rest; another
-  runner drops a model or level it lacks. With the `editor` flag the change is in the text, unsaved
-  (⌘S saves, ⌘Z takes it back); else the file is written. Only your own clicks pick. A file whose
+  runner drops a model or level it lacks. The change is in the text, unsaved
+  (⌘S saves, ⌘Z takes it back); a file shown drawn is written. Only your own clicks pick. A file whose
   `runner:`, `model:` or `effort:` is a list or carries a comment is edited by hand.
 - The Curtain: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,

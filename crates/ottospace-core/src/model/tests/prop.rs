@@ -5736,7 +5736,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             buffer.is_some()
         );
         if let (Some(c), Some(b)) = (&view.caret, buffer) {
-            ensure!(m.features.on(crate::features::Feature::Editor) && !view.diff, "viewer {id} has a caret");
+            ensure!(!view.diff, "viewer {id} has a caret");
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }

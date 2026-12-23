@@ -23,7 +23,6 @@ use gpui::{
 use ottospace_core::buffer::Buffer;
 use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
-use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
@@ -781,10 +780,9 @@ impl Workspace {
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
-        let editor = self.model.features.on(Feature::Editor);
         for (id, (path, shows, diff, base)) in &files {
             // Code and text, not a diff: its text for the editor's caret.
-            let keep = editor && !*diff && matches!(shows, Shows::Code | Shows::Text);
+            let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
             let view = (self.viewers.entry(*id))
                 .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep));
             view.keep = keep;
@@ -1023,7 +1021,7 @@ impl Workspace {
     /// under Reduce Motion, and for an edit's follow (typing snaps).
     pub(crate) fn viewer_scroll(&mut self, pane: PaneId, top: u32, cx: &mut Context<Self>) {
         let edited = self.model.viewer_buffer(pane).map(Buffer::version);
-        let still = self.viewer_still();
+        let still = crate::dial::calm();
         if let Some(view) = self.viewers.get_mut(&pane) {
             let (handle, m) = (view.handle(), &view.motion);
             let (max, height) = (f32::from(handle.max_offset().height), f32::from(handle.bounds().size.height));
@@ -1051,11 +1049,6 @@ impl Workspace {
         }
     }
 
-    /// No motion: Reduce Motion, or `editor` off.
-    fn viewer_still(&self) -> bool {
-        crate::dial::calm() || !self.model.features.on(Feature::Editor)
-    }
-
     /// This frame's motion of viewer `id`: its scroll eased (or given way to the wheel); its
     /// caret's place measured and followed sideways, and its ride over the view aimed there: a
     /// key's move glides, an edit, a drag or the wheel snaps. All before its rows are laid out, so
@@ -1063,7 +1056,7 @@ impl Workspace {
     fn viewer_motion(&self, id: PaneId, view: &FileView, cx: &gpui::App) {
         let (m, handle, now) = (&view.motion, view.handle(), crate::loop_ms());
         m.now.set(now);
-        m.still.set(self.viewer_still());
+        m.still.set(crate::dial::calm());
         m.head.set(false);
         m.widest.set(0.);
         if let Some(set) = m.set.get() {
