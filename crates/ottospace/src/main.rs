@@ -2889,7 +2889,7 @@ impl Workspace {
                         drop(self.dispatch(failed, Origin::System, window, cx));
                     }
                 }
-                Effect::ImagesDrop { images } => self.drop_images(images),
+                Effect::ImagesDrop { images } => self.drop_images(images, cx),
                 Effect::AgentAnswer { task, ticket, allow, message } => {
                     let answer = NativeInput::Answer { ticket: *ticket, allow: *allow, message: message.clone() };
                     drop(self.native_input(task, answer));
@@ -3130,6 +3130,9 @@ impl Workspace {
                 }
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
+                Effect::WebPaints { pane } => {
+                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
+                }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
@@ -11639,6 +11642,7 @@ Open the conversation (⌘⇧R)"
             // The Mac's load, what's next, and who's working.
             .children(segments.usage)
             .children(segments.meeting)
+            .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
@@ -12617,15 +12621,16 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden, unless a task records it
-        // (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
+        // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
-                let painting = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, painting, keyboard == Some(p.id)))
+                // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
+                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12803,10 +12808,7 @@ impl Render for Workspace {
         } else {
             drawer
         };
-        let (drawer, grows) = self.slides.drawer_width(to, pulled, crate::dial::calm());
-        if grows {
-            window.request_animation_frame();
-        }
+        let drawer = self.slides.drawer_width(to, pulled, window);
         self.drawer.width = drawer;
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();

@@ -333,7 +333,7 @@ Design note: `docs/ai/attention/plan.md`.
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
     `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
-    images a user's message carries, and of them how many are read (drawn as thumbnails,
+    images a user's message (or an `app_look`'s row) carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.entries[n].memory`: an `agent_memory` call's row once
     done, `remembered` or `forgot`; never its note, key or section. Absent outside a test run.

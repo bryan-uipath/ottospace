@@ -112,11 +112,13 @@ impl Pages {
 
     pub(crate) fn sync(
         &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, (bool, bool), bool)>,
         _tools: Vec<Tools>,
         _local: Vec<Local>,
     ) {
     }
+
+    pub(crate) fn paints(&mut self, _pane: PaneId, _live: bool, _shown: bool) {}
 
     pub(crate) fn profiles(&self) -> Vec<String> {
         Vec::new()
@@ -180,7 +182,7 @@ impl Pages {
         None
     }
 
-    pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
+    pub(crate) fn is_open(&self, _pane: PaneId) -> bool {
         false
     }
 
@@ -506,6 +508,8 @@ mod cef_pages {
         /// The paints so far when its main frame last committed a web address (http, https): a
         /// recording takes only paints after it, never a local file's left on show. None: not on one.
         web_since: Option<u64>,
+        /// Live off show, for a task (`paints`): its paints wake no one.
+        behind: bool,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
         /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
@@ -1228,11 +1232,14 @@ mod cef_pages {
                     }
                     return super::PAINTED.ring();
                 }
+                let behind = frame.behind;
                 drop(frame);
                 if let Some(host) = &host {
                     resync(host);
                 }
-                super::PAINTED.ring();
+                if !behind {
+                    super::PAINTED.ring();
+                }
             }
         }
     }
@@ -1969,6 +1976,34 @@ mod cef_pages {
         }
     }
 
+    // A page live off show opens no file picker over what the user is doing: none is chosen. (Its
+    // `alert` and `confirm` Chromium cancels itself: off-screen, they have no window.)
+    wrap_dialog_handler! {
+        struct Files { painter: Painter }
+
+        impl DialogHandler {
+            fn on_file_dialog(
+                &self,
+                _browser: Option<&mut Browser>,
+                _mode: FileDialogMode,
+                _title: Option<&CefString>,
+                _default_file_path: Option<&CefString>,
+                _accept_filters: Option<&mut CefStringList>,
+                _accept_extensions: Option<&mut CefStringList>,
+                _accept_descriptions: Option<&mut CefStringList>,
+                callback: Option<&mut FileDialogCallback>,
+            ) -> ::std::os::raw::c_int {
+                match callback.filter(|_| self.painter.frame.borrow().behind) {
+                    Some(callback) => {
+                        callback.cancel();
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -1976,10 +2011,15 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
+            dialog_handler: DialogHandler,
             request_handler: Option<RequestHandler>,
         }
 
         impl Client {
+            fn dialog_handler(&self) -> Option<DialogHandler> {
+                Some(self.dialog_handler.clone())
+            }
+
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -2076,14 +2116,14 @@ mod cef_pages {
         }
 
         /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
-        /// it, on show, focused); the page of
-        /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
+        /// it, on show and live (`Model::web_paints`), focused); the page of
+        /// a pane gone is closed, and one not live is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, (bool, bool), bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -2114,7 +2154,7 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, unseen, shown, _) in &panes {
+            for (pane, url, profile, unseen, (shown, _), _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site. A task's agent's
@@ -2205,17 +2245,14 @@ mod cef_pages {
                 text.replace_range(at, &id.to_string());
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
-            let states = panes.iter().map(|(pane, .., shown, focused)| (*pane, *shown, *focused));
-            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, *shown, *focused)));
-            for (pane, shown, focused) in
-                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, *shown, *focused)))
+            let both = |shown: bool| (shown, shown);
+            let states = panes.iter().map(|(pane, .., drawn, focused)| (*pane, *drawn, *focused));
+            let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, both(*shown), *focused)));
+            for (pane, (shown, live), focused) in
+                states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, both(*shown), *focused)))
             {
-                if let Some(page) = pages.get_mut(&pane)
-                    && page.hidden == shown
-                    && let Some(host) = page.browser.host()
-                {
-                    page.hidden = !shown;
-                    host.was_hidden(page.hidden.into());
+                if let Some(page) = pages.get_mut(&pane) {
+                    paints(page, live, shown);
                 }
                 if let Some(page) = pages.get_mut(&pane)
                     && page.focused != focused
@@ -2224,6 +2261,15 @@ mod cef_pages {
                     page.focused = focused;
                     host.set_focus(focused.into());
                 }
+            }
+        }
+
+        /// Pane `pane`'s page live or hidden now (`Effect::WebPaints`), not at the next `sync`.
+        pub(crate) fn paints(&mut self, pane: PaneId, live: bool, shown: bool) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get_mut(&pane)
+            {
+                paints(page, live, shown);
             }
         }
 
@@ -2417,6 +2463,18 @@ mod cef_pages {
                     pace_at(0.);
                 }
             });
+        }
+    }
+
+    /// `page` live (it paints and takes input) or hidden from Chromium; live off show (`shown` not),
+    /// its paints draw no frame of the window.
+    fn paints(page: &mut Page, live: bool, shown: bool) {
+        page.frame.borrow_mut().behind = live && !shown;
+        if page.hidden == live
+            && let Some(host) = page.browser.host()
+        {
+            page.hidden = !live;
+            host.was_hidden(page.hidden.into());
         }
     }
 
@@ -2845,10 +2903,9 @@ mod cef_pages {
             }
         }
 
-        /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
-        pub(crate) fn hidden(&self, pane: PaneId) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            pages.get(&pane).is_some_and(|page| page.hidden)
+        /// Whether pane `pane`'s page is open.
+        pub(crate) fn is_open(&self, pane: PaneId) -> bool {
+            matches!(self, Pages::Running(pages) if pages.contains_key(&pane))
         }
 
         /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
@@ -3676,6 +3733,7 @@ mod cef_pages {
             seq: 0,
             copied: false,
             web_since: None,
+            behind: false,
             chat,
             train: 0,
             moving: false,
@@ -3711,6 +3769,7 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
+            Files::new(painter.clone()),
             Some(match local.clone() {
                 Some((url, images)) => Local::new(url, !chat, images, painter),
                 None => Certs::new(painter),

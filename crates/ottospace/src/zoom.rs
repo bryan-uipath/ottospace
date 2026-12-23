@@ -10,13 +10,15 @@ use gpui::{
 };
 use ottospace_core::model::canvas::{Camera, CanvasStep, KEY_STEP, in_view};
 use ottospace_core::model::zoom::{ZOOM_MS, between};
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::viewer::ZoomStep;
 use ottospace_core::{Action, Dir, Kind, Pane, Rect, theme};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::overlays::{Inert, Slide};
+use crate::motion::Slide;
+use crate::overlays::Inert;
 use crate::{PANE_HEADER, Workspace, cut_text, terminal};
 
 // ⌘⇧\: every tab at once, or back in. Zoomed out, ⌘= ⌘- ⌘0: nearer, farther, every tile.
@@ -71,10 +73,10 @@ impl Workspace {
         self.zooming.tiles.borrow_mut().clear();
         let shown = self.model.zoom.is_some();
         // How far out (0 the tab, 1 the grid); a toggle mid-way turns it, Reduce Motion cuts.
-        let (t, moving) = self.zooming.slide.step(shown, crate::dial::calm(), ZOOM_MS);
+        let calm = crate::dial::calm().then_some(Why::ReduceMotion);
+        let (t, moving) = self.zooming.slide.frame(Anim::Zoom, shown, calm, ZOOM_MS, window);
         if moving {
             self.zooming.frames += 1;
-            window.request_animation_frame();
         }
         if !shown {
             // A press or a drag does not outlive the overview.

@@ -3682,6 +3682,21 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's: the picture of the look it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
+    /// in the private images folder.
+    AppPictured {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+        id: String,
+        kind: String,
+    },
+    /// The shell's: `task`'s agent starts to use `pane`'s open page at `at`, before the use reaches it.
+    PageUsed {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+    },
     /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
     /// (`crate::act`).
@@ -4568,6 +4583,8 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -4989,6 +5006,8 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -5646,6 +5665,11 @@ pub enum Effect {
     PaneRecord {
         pane: PaneId,
         task: TaskId,
+    },
+    /// A task's use of web pane `pane` began, went on or ended: its page is live or hidden as
+    /// `Model::web_paints` says, now, not at the next frame (none comes while no one sees the window).
+    WebPaints {
+        pane: PaneId,
     },
     /// `pane`'s recording stopped: finish its mp4.
     PaneRecordEnd {
@@ -6428,6 +6452,7 @@ mod review;
 pub mod slots;
 mod transcribe;
 mod viewer;
+mod vim_edit;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7136,6 +7161,9 @@ pub struct Model {
     /// `Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
+    /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
+    #[serde(skip)]
+    pub(crate) vim: bool,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7490,6 +7518,7 @@ impl Default for Model {
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
+            vim: false,
             saves: 0,
             diff_comments: Vec::new(),
             next_comment: 0,
@@ -7694,7 +7723,11 @@ impl Model {
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
@@ -8865,6 +8898,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_page_uses(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -12026,7 +12060,9 @@ impl Model {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AppUsed { .. }) => self.agent_act(action, effects),
+            | Action::AppUsed { .. }
+            | Action::AppPictured { .. }
+            | Action::PageUsed { .. }) => self.agent_act(action, effects),
             action @ (Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -14300,6 +14336,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.page_use_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14327,6 +14364,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let page_use = self.page_use_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -14348,6 +14386,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            page_use,
             self.resume_next(),
         ]
         .into_iter()
@@ -16116,6 +16155,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
+            self.vim = started.editor.vim;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16150,6 +16190,7 @@ impl Model {
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         self.set_reach(settings.workers.clone().unwrap_or_default());
+        self.vim = settings.editor.vim;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -17706,6 +17747,8 @@ mod tests {
         Action::AgentMenuChoose { .. },
         Action::AgentMenuClose,
         Action::AppUsed { .. },
+        Action::AppPictured { .. },
+        Action::PageUsed { .. },
         Action::AxFacts { .. },
         Action::AxModeChecked { .. },
         Action::AxModeFilled { .. },
@@ -18422,6 +18465,8 @@ mod tests {
             Action::AgentMenuChoose { index: None },
             Action::AgentMenuClose,
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::AppPictured { task: 1, pane: 1, at: 0, id: "00000000000000ab".into(), kind: "png".into() },
+            Action::PageUsed { task: 1, pane: 1, at: 0 },
             Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
@@ -18545,7 +18590,11 @@ mod tests {
             {
                 Some(crate::agent_mode::USERS_ALONE)
             }
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
             }
