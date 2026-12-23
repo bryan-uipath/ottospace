@@ -643,6 +643,12 @@ pub fn read_later_arms() -> Option<Vec<ottospace_core::later::Arm>> {
     Some(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default())
 }
 
+/// Where unsaved text is kept in case of a crash (`unsaved.rs`). `None`: nothing is (a test run that
+/// named no folder, or an instance without `routines.lock`).
+pub fn unsaved_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref().filter(|home| routines_locked(home))?.join("unsaved"))
+}
+
 /// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
 const LATER_MOST: u64 = 16 * 1024 * 1024;
 

@@ -832,7 +832,11 @@ impl Workspace {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
                     (view.live, view.text) = (None, Some(text.clone()));
-                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), file, text, stamp });
+                    let left = self.unsaved_texts.take(&file);
+                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), file: file.clone(), text, stamp });
+                    if let Some((text, stamp)) = left {
+                        actions.push(Action::ViewerRecovered { file, text: text.into(), stamp });
+                    }
                 } else if view.keep && !kept && matches!(view.body, Body::Lines(..)) {
                     // Read before `editor` was on: again, for its text.
                     view.read(*shows);

@@ -202,6 +202,7 @@ mod trace;
 mod typing;
 mod typing_log;
 mod ui;
+mod unsaved;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
@@ -1452,6 +1453,7 @@ struct Workspace {
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
     kept_layout: layout_file::Kept,
+    unsaved_texts: unsaved::Unsaved,
     /// `keys.json` as last read and written.
     kept_keys: key_use::Kept,
     /// The modifiers the empty tab's list was last drawn with (`keycaps`): input, not model state.
@@ -1867,6 +1869,7 @@ impl Workspace {
                 event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
                 // The layout first, while its panes and terminals are all there.
                 this.store_layout(true);
+                this.keep_unsaved(true);
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
@@ -1978,6 +1981,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.keep_unsaved(false);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2527,6 +2531,7 @@ impl Workspace {
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
+            unsaved_texts: unsaved::Unsaved::new(),
             kept_keys: key_use::Kept::default(),
             caps_drawn: Cell::default(),
             hosting,
@@ -2763,6 +2768,8 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        // The user's quit asked over what is unsaved: it may go. A client's or a signal's did not.
+        self.unsaved_texts.dropped |= origin == Origin::User && effects.contains(&Effect::Quit);
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -3754,7 +3761,7 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told];
+        let instants = [layout, keys, told, self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();

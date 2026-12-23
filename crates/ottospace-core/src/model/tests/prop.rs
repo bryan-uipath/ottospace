@@ -2516,6 +2516,12 @@ const MAKERS: &[Make] = &[
         Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerRecovered { file, text: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp }
+    },
+    |g| {
         use crate::caret::Choice;
         let choice = g.rng.pick(&[Choice::Mine, Choice::Theirs, Choice::Diff]);
         Action::ViewerConflict { pane: g.file_pane(), choice }
@@ -9082,6 +9088,7 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -9104,6 +9111,7 @@ impl Run {
                             ))
                             || answered
                             || cloned
+                            || back
                             || asked
                             || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"

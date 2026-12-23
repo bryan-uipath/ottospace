@@ -2403,6 +2403,13 @@ pub enum Action {
         save: u64,
         saved: crate::caret::Saved,
     },
+    /// File `file`'s unsaved text as a run that ended without a quit left it, its changes made on
+    /// the file as `stamp` says. Sent after its `ViewerText`. The shell's alone.
+    ViewerRecovered {
+        file: String,
+        text: std::sync::Arc<str>,
+        stamp: crate::caret::Stamp,
+    },
     /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
     ViewerConflict {
         pane: PaneId,
@@ -4641,6 +4648,7 @@ impl Action {
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
             | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
@@ -4791,6 +4799,7 @@ impl Action {
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
             | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
@@ -7855,7 +7864,9 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
-            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                Some(editing::SHELLS_ALONE)
+            }
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
                 if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
@@ -9072,7 +9083,7 @@ impl Model {
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
-            || (renaming
+            || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
@@ -11372,6 +11383,7 @@ impl Model {
             }
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
@@ -17560,6 +17572,7 @@ mod tests {
         Action::ViewerPoint { .. },
         Action::ViewerInput { .. },
         Action::ViewerSaved { .. },
+        Action::ViewerRecovered { .. },
         Action::ViewerConflict { .. },
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
@@ -18255,6 +18268,7 @@ mod tests {
                 save: 0,
                 saved: crate::caret::Saved::Written { stamp: None },
             },
+            Action::ViewerRecovered { file: "/w/a.rs".into(), text: "y".into(), stamp: None },
             Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
@@ -19401,7 +19415,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {
@@ -29994,7 +30010,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {

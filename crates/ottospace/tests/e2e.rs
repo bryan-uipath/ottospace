@@ -27496,6 +27496,51 @@ fn a_comment_comes_back_after_a_restart_on_its_lines() {
     assert_eq!(state["state"]["diff_comments"][0]["said"], 2, "{}", state["state"]["diff_comments"]);
 }
 
+/// The app killed over unsaved text: the next run has it back, its file as it was; changed since, the
+/// foot asks. A quit the user answers lets it go.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn unsaved_text_is_back_after_the_app_is_killed() {
+    let home = user_folder("unsaved-back", "{}");
+    let file = home.join("lib.rs");
+    let text: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, &text).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let kept = || std::fs::read_dir(home.join("unsaved")).map_or(0, |all| all.count());
+    let (otto, [x, y, ..]) = editor_viewer_with("unsaved-back-1", &file, 60, &env);
+    otto.user_click([x + 2., y + 9.]);
+    otto.user_key("a b c");
+    otto.wait_for("its text and the layout kept", |_| (kept() == 1 && home.join("layout.json").exists()).then_some(()));
+    // Dropped: killed.
+    drop(otto);
+    let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
+    let back = |otto: &Otto, conflict: Value| {
+        otto.wait_for("the text back", |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let pane = state["state"]["panes"].as_array()?.iter().find(|pane| pane["kind"]["type"] == "file")?["id"]
+                .as_u64()?;
+            let view = view(&state, pane);
+            (view["dirty"] == true && view["conflict"] == conflict).then_some(pane)
+        })
+    };
+    let otto = Otto::launch_with("unsaved-back-2", &env);
+    let pane = back(&otto, Value::Null);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    drop(otto);
+    std::fs::write(&file, format!("one more\n{text}")).unwrap();
+    let otto = Otto::launch_with("unsaved-back-3", &env);
+    assert_eq!(back(&otto, json!("changed")), pane);
+    drop(otto);
+    std::fs::write(&file, &text).unwrap();
+    let mut otto = Otto::launch_with("unsaved-back-4", &env);
+    otto.wait_for("the text back", |o| (view(&o.call(json!({"cmd": "state"})), pane)["dirty"] == true).then_some(()));
+    assert_eq!(kept(), 1);
+    otto.user_key("cmd-q");
+    otto.user_key("cmd-q");
+    exits(&mut otto);
+    assert_eq!((kept(), std::fs::read_to_string(&file).unwrap()), (0, text));
+}
+
 /// A comment sent to a task's agent goes with its number; the agent's `comment_reply`, by its pass
 /// alone, is an answer in its thread, its words never in the state.
 #[test]
