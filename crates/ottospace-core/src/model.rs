@@ -437,6 +437,8 @@ pub(crate) struct Picked {
     pub(crate) effort: Option<String>,
     /// The paired worker its task goes to: `None`, this Mac.
     pub(crate) machine: Option<String>,
+    /// `repo` was filled in for `machine`, not picked: it goes with it.
+    pub(crate) repo_filled: bool,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -9431,9 +9433,13 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        let panes = |m: &Self| (m.panes.len(), m.panes.last().map(|pane| pane.id));
+        let before = panes(self);
         self.settle_inspector_pane(&mut effects);
         // Its pane going can bring another tab's slots on show: they pair in this step too (seed 1510).
-        self.settle_slots(&mut effects);
+        if panes(self) != before {
+            self.settle_slots(&mut effects);
+        }
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -10299,14 +10305,7 @@ impl Model {
                             effects.push(Effect::Notice { text });
                         }
                         // For later: where the box said, kept for the user's start.
-                        (None, new) if !open && self.by_user => {
-                            let fresh =
-                                new.map(worktrees::NewWorktree::fresh).filter(|_| !self.on_worker(&Subject::Task(id)));
-                            self.keep_place(id, shares, fresh.as_ref());
-                            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-                                task.fresh = fresh;
-                            }
-                        }
+                        (None, new) if !open && self.by_user => self.file_place(id, shares, new),
                         // A worker's task makes no worktree here: it runs in the worker's folder.
                         (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
                             self.start_in_worktree(id, new, effects)
@@ -13120,11 +13119,13 @@ impl Model {
     pub(crate) fn compose_draft(&self) -> Option<Draft> {
         let mut draft = self.draft(self.compose_line()?);
         self.with_picks(&mut draft);
+        // Its task stays on this Mac (`file_titled`): the box offers what that takes, and says so (`compose_machine_note`).
+        draft.machine = draft.machine.filter(|_| !self.compose_theirs);
         Some(draft)
     }
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
-    fn with_picks(&self, draft: &mut Draft) {
+    pub(crate) fn with_picks(&self, draft: &mut Draft) {
         let Picked { project, repo, agent, effort, machine, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
@@ -13421,6 +13422,10 @@ impl Model {
         if !matches!(mark, '#' | '>' | '@' | '!' | '~' | '%') || !self.compose_pickers().contains(&mark) {
             return;
         }
+        // Only the user sends a task to another machine, or keeps it here: a client's changes no tag either.
+        if mark == '%' && !self.by_user {
+            return;
+        }
         // Only a name its picker lists.
         let listed = |name: &String| {
             self.picker_rows(mark)
@@ -13444,7 +13449,7 @@ impl Model {
             ('#', Some(quick)) => quick.project = name,
             ('#', None) => self.compose_picked.project = name,
             ('>', _) => {
-                self.compose_picked.no_repo = name.is_none();
+                (self.compose_picked.no_repo, self.compose_picked.repo_filled) = (name.is_none(), false);
                 // "no repository" is the home folder: a folder taken from the dropdown goes too.
                 if name.is_none() {
                     self.compose_folder = None;
@@ -13474,7 +13479,9 @@ impl Model {
         let (line, mut text, mut at) = (field.text(), String::new(), 0);
         let tag = |word: &str| {
             let word = word.trim_end_matches(compose::clause_end);
-            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
+            // `%s` of no worker is the user's text.
+            let known = |rest: &str| mark != '%' || self.tag_listed(mark, rest);
+            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest) && known(rest))
         };
         // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
         let level = |word: &str| {
@@ -14754,7 +14761,8 @@ impl Model {
         if open && self.by_user {
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
-                if shares {
+                // A worker's takes no folder of this Mac's (Run here would run it there).
+                if shares && !self.on_worker(&Subject::Task(id)) {
                     self.share_place(id);
                 }
                 if let Some(of) = joins {
@@ -14863,6 +14871,17 @@ impl Model {
         let (repo, folder) = self.shared_place();
         if let Some(task) = self.tasks.get_mut(id).filter(|task| task.dir().is_none()) {
             (task.repo, task.folder) = (repo, folder);
+        }
+    }
+
+    /// A task the user filed for later: the box's place and its new worktree, made at their start. A
+    /// worker's has none here.
+    fn file_place(&mut self, id: TaskId, shares: bool, new: Option<worktrees::NewWorktree>) {
+        let new = new.filter(|_| !self.on_worker(&Subject::Task(id)));
+        let fresh = new.map(worktrees::NewWorktree::fresh);
+        self.keep_place(id, shares, fresh.as_ref());
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.fresh = fresh;
         }
     }
 

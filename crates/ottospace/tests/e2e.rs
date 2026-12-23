@@ -19329,6 +19329,15 @@ fn the_task_box_page_folds_what_has_no_room() {
     assert!(!rows.is_empty() && rows.iter().all(|row| row["name"] != "Where"), "{rows:?}");
     let opened = otto.user_key("enter");
     assert!(!["…", "&"].contains(&opened["compose_picker"]["mark"].as_str().unwrap_or("…")), "{opened}");
+    // Their sneak labels do as their clicks: "…" with what is folded now, + its menu, never the file panel.
+    otto.user_key("escape");
+    for (id, mark) in [("picker:…", "…"), ("compose-attach", "+")] {
+        let labels = sneak_labels(&otto.user_key("cmd-;"));
+        assert!(labels.contains_key("compose-comment"), "{labels:?}");
+        let listed = otto.user_key(&letters(&labels[id]));
+        assert_eq!(listed["compose_picker"]["mark"], mark, "{id}");
+        otto.user_key("escape");
+    }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

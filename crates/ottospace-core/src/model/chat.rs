@@ -497,7 +497,7 @@ impl Model {
 
     /// The row's key of the agent tag `who` starts, as `personas` files it: a saved agent's
     /// (`@bob`), a built-in's file its row (`briefer`), else the worker.
-    fn agent_key(&self, who: Option<&str>) -> String {
+    pub(super) fn agent_key(&self, who: Option<&str>) -> String {
         let Some(name) = who.filter(|name| self.is_saved(name)) else { return WORKER.to_string() };
         let name = name.to_lowercase();
         if crate::agents::BUILTIN.contains(&name.as_str()) { name } else { format!("@{name}") }

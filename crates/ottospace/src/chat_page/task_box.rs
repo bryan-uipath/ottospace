@@ -19,6 +19,11 @@ const LINE: u16 = 20;
 /// resizes the page (a resize shows its last picture squashed until Chromium paints again).
 const PAGE_HEIGHT: f32 = 640.;
 
+/// The box's state its page is waited to paint (`Sent::cover`).
+fn box_state(open: bool) -> &'static str {
+    if open { "open" } else { "idle" }
+}
+
 impl Workspace {
     /// The box on show is the page's to draw: the flag on, Chromium running, and a state the page
     /// draws: all but ⌃G's editor (a terminal) and a draft in the bar.
@@ -119,10 +124,12 @@ impl Workspace {
         });
         let when = m.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
+        // Said in the note: the hint goes where there is no room.
+        let asks = m.compose_asks();
         Foot {
             draft,
             placeholder: self.compose_placeholder(quick).into(),
-            hint: m.compose_tip().unwrap_or_default(),
+            hint: m.compose_tip().filter(|_| asks.is_none()).unwrap_or_default(),
             images: images.iter().map(|image| image.id().to_string()).collect(),
             comments: images.iter().filter(|image| image.is_comment()).map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
@@ -136,7 +143,7 @@ impl Workspace {
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { TAG_KEYS.to_vec() } else { Vec::new() },
                 goes,
-                note: m.compose_note().map(str::to_string).or_else(|| m.compose_machine_note()),
+                note: asks.or_else(|| m.compose_note().map(str::to_string)).or_else(|| m.compose_machine_note()),
                 tags: if native {
                     Vec::new()
                 } else {
@@ -196,6 +203,9 @@ impl Workspace {
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
         let mut sent = self.drawer.task_box.borrow_mut();
+        // Opened or closed since: the wait for that state's paint is over (`box_page_or`).
+        let state = box_state(self.model.compose.is_some());
+        sent.unshown = sent.unshown.take().filter(|(of, _)| of == state);
         if !sent.ready || sent.foot == foot_text {
             return;
         }
@@ -209,8 +219,6 @@ impl Workspace {
         if reset || flipped || changed {
             sent.rects.clear();
             (sent.began, sent.fitted) = (sent.serial, false);
-            // Its wait to be painted begins anew.
-            sent.unshown = None;
         }
         if reset {
             sent.thumbs.clear();
@@ -262,7 +270,11 @@ impl Workspace {
         }
         for (message, at) in heard {
             if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
-                *self.drawer.task_box.borrow_mut() = Sent { ready: true, ..Default::default() };
+                // Its wait goes on: a native box already shown stays until the page paints.
+                let mut sent = self.drawer.task_box.borrow_mut();
+                let unshown = sent.unshown.take();
+                *sent = Sent { ready: true, unshown, ..Default::default() };
+                drop(sent);
                 self.web.chat_run(ChatHost::Compose, "window.__shown = true");
                 continue;
             }
@@ -341,11 +353,11 @@ impl Workspace {
         native: impl FnOnce(&Self, &mut Context<Self>) -> E,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ready = self.box_page_draws() && self.drawer.task_box.borrow().ready;
+        let draws = self.box_page_draws();
+        let ready = draws && self.drawer.task_box.borrow().ready;
         let (open, shown) = (self.model.compose.is_some(), self.box_page_painted());
         // Not painted in `COVER_WAIT`: the native box shows meanwhile, never one unseen that takes the keys.
-        let state = if open { "open" } else { "idle" };
-        let (late, begins) = self.drawer.task_box.borrow_mut().cover(state, shown || !ready);
+        let (late, begins) = self.drawer.task_box.borrow_mut().cover(box_state(open), shown || !draws);
         if begins {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(super::COVER_WAIT).await;

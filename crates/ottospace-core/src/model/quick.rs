@@ -150,19 +150,14 @@ impl Model {
         }
         // For later: where the box said, kept for the user's start, as the new-task box's.
         if !open && self.by_user {
-            let new = choice.filter(|_| fresh && !self.on_worker(&Subject::Task(id)));
-            let kept = new.map(super::worktrees::NewWorktree::fresh);
-            self.keep_place(id, shares, kept.as_ref());
-            if let Some(task) = self.tasks.get_mut(id) {
-                task.fresh = kept;
-            }
+            self.file_place(id, shares, choice.filter(|_| fresh));
         } else if starts {
             match choice {
                 Some(new) if fresh && !self.on_worker(&Subject::Task(id)) => self.start_in_worktree(id, new, effects),
                 // A worker's task takes no folder of this Mac's.
                 Some(_) => self.start_sharing(id, true, !fresh, joins, effects),
-                // This workspace picked: it joins, as the new-task box's.
-                None => self.start_sharing(id, true, shares && joins.is_some(), joins, effects),
+                // In its own space, where its picker says.
+                None => self.start_sharing(id, true, shares, joins, effects),
             }
             self.act(Action::TaskGo { id: Some(id) }, effects);
         }
@@ -387,6 +382,33 @@ mod tests {
         assert_eq!(m.picker_menu().map(|menu| menu.mark), Some('#'));
         m.update(Action::ComposePickerStep { delta: 1 });
         assert_eq!(m.picker_menu(), None);
+    }
+
+    /// Its ⌘↵ starts where its picker says, in its own space: the task in front's folder, as ↵ keeps for later.
+    #[test]
+    fn its_start_takes_the_folder_its_picker_shows() {
+        for start in [true, false] {
+            let mut m = model();
+            m.update(Action::TaskFromLine {
+                line: "ship it #canvas".into(),
+                known: Default::default(),
+                open: true,
+                body: None,
+                by: None,
+            });
+            let front = m.tasks.list.last().map(|task| task.id).expect("in front");
+            m.tasks.set_folder(front, Some("/made/notes".into()));
+            open(&mut m, 600_000);
+            let place = m.compose_shown().into_iter().find(|s| s.mark == '>').map(|s| s.label).unwrap_or_default();
+            type_line(&mut m, "ask about it");
+            m.update(if start { Action::ComposeSubmit { open: true } } else { Action::ComposeEnter });
+            let task = m.tasks.list.last().expect("filed");
+            assert_eq!(
+                (task.dir().map(String::as_str), place.contains("notes")),
+                (Some("/made/notes"), true),
+                "{start} {place}"
+            );
+        }
     }
 
     /// What it points at, in one list: a row taken is left out, the list open while any is left.

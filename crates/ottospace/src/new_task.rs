@@ -535,6 +535,7 @@ impl Workspace {
             '>' => "Repository · type >",
             '~' => "When it starts",
             '!' => "Effort · type @agent@high",
+            '%' => "Machine · type %",
             _ => "Agent · type @",
         };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
@@ -614,16 +615,27 @@ impl Workspace {
             let pill =
                 div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
             let pill = self.model.compose_offers_project().then(|| pill.into_any_element());
-            return pill.into_iter().chain(self.where_toggle(cx)).collect();
+            return self.place_pickers(cx).into_iter().chain(pill).collect();
         }
         let Some(choices) = self.model.compose_choices() else { return Vec::new() };
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
-        let place = choices.place.unwrap_or_else(|| "no repository".into());
-        // None for a new agent's: its file has a folder of its own.
-        let place = self.model.compose_pickers().contains(&'>').then(|| self.picker('>', place, cx));
         let project = self.model.compose_offers_project().then(|| self.picker('#', project, cx));
-        place.into_iter().chain(self.where_toggle(cx)).chain(project).collect()
+        self.place_pickers(cx).into_iter().chain(project).collect()
+    }
+
+    /// Where the task goes, and on which machine: each picker Tab steps to is drawn, its list with it.
+    fn place_pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let shown = self.model.compose_shown();
+        let label = |mark: char| shown.iter().find(|shown| shown.mark == mark).map(|shown| shown.label.clone());
+        // A new agent's file has a folder of its own: its workspace alone, no toggle beside it.
+        let agent = self.model.compose_agent.is_some();
+        let place = self.model.compose_choices().and_then(|choices| choices.place);
+        let place = label('>').map(|goes| if agent { goes } else { place.unwrap_or_else(|| "no repository".into()) });
+        let place = place.map(|place| self.picker('>', place, cx));
+        let toggle = if agent { None } else { self.where_toggle(cx) };
+        let machine = label('%').map(|machine| self.picker('%', machine, cx));
+        place.into_iter().chain(toggle).chain(machine).collect()
     }
 
     /// Where the task goes, while there is a choice (`compose_where`): a click flips it (⌥⌘N).
@@ -680,8 +692,8 @@ impl Workspace {
     pub fn new_task_content(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let menu = self.model.dropdown().map(|menu| self.render_dropdown(&menu, cx));
         // What the box could not do: a name with no room, files left out.
-        let note =
-            self.model.compose_note().map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note.to_string()));
+        let note = self.model.compose_note().map(str::to_string).or_else(|| self.model.compose_machine_note());
+        let note = note.map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note));
         let panel = self.field.clone();
         let tip = |text: &'static str| {
             move |_: &mut Window, cx: &mut gpui::App| gpui::AnyView::from(cx.new(|_| crate::Tooltip(text.into())))

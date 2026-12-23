@@ -213,50 +213,58 @@ impl Model {
 
     /// The colour Agents gives it; none for a plain runner that is not the default.
     pub fn shown_colour(&self, name: &str) -> Option<u8> {
-        let label = self.agent_label(name);
-        // A saved agent's row in Agents is `@bob`, the default runner's `worker`.
-        let key = if self.is_saved(name) { format!("@{}", label.to_lowercase()) } else { label };
+        let listed = self.is_saved(name) || name.eq_ignore_ascii_case(self.default_agent());
+        let key = listed.then(|| self.agent_key(Some(name)))?;
         self.personas().into_iter().find(|p| p.key() == key).map(|p| p.colour)
     }
 
     /// An agent as the box names it: the default runner's is `worker`, as Agents lists it.
     pub fn agent_label(&self, name: &str) -> String {
         let worker = name.eq_ignore_ascii_case(self.default_agent()) && !self.is_saved(name);
-        if worker { "worker".into() } else { name.into() }
+        if worker { super::personas::WORKER.into() } else { name.into() }
+    }
+
+    /// The question an Esc asked, whose answer drops the captures: the box says it whatever its room.
+    pub fn compose_asks(&self) -> Option<String> {
+        self.capture.as_ref().filter(|draft| draft.boxed && draft.asked)?;
+        self.compose_tip()
     }
 
     /// Why the machine chosen will not have the task, which then runs here: said in the box.
     pub fn compose_machine_note(&self) -> Option<String> {
-        let draft = self.compose_draft()?;
+        let mut draft = self.draft(self.compose_line()?);
+        self.with_picks(&mut draft);
         let worker = self.worker_named(draft.machine.as_deref()?)?;
+        // Only the user's own line goes to a worker.
+        if self.compose_theirs {
+            return Some(format!("An agent wrote in this line, so {} won't take it: it runs on this Mac", worker.name));
+        }
         let choice = self.machine_for(&draft);
         let why = choice.reason.strip_prefix("→ this Mac · ").filter(|_| choice.machine.is_none())?;
-        match why.strip_prefix(&worker.name) {
-            Some(why) => Some(format!("{}{why}: it runs on this Mac", worker.name)),
-            None => Some(format!("{why}: it runs on this Mac")),
-        }
+        Some(format!("{why}: it runs on this Mac"))
     }
 
-    /// The machine picked; with no repository chosen, that of the workspace, if the worker has it: it needs one.
-    /// Only the user sends a task to another machine.
+    /// The machine the user picked; with no repository chosen, that of the workspace, if the worker has it: it needs one.
     pub(super) fn pick_machine(&mut self, name: Option<String>) {
-        if !self.by_user {
-            return;
+        let picked = &mut self.compose_picked;
+        picked.machine = name.clone();
+        // The last machine's: filled in for it, or a folder only it has.
+        let here = self.compose_picked.repo.as_deref().is_none_or(|repo| self.repo_named(repo).is_some());
+        if std::mem::take(&mut self.compose_picked.repo_filled) || !here {
+            self.compose_picked.repo = None;
         }
-        self.compose_picked.machine = name;
-        let draft = self.compose_draft().unwrap_or_default();
-        let Some(worker) = self.worker_named(draft.machine.as_deref().unwrap_or_default()) else { return };
-        if draft.repo.is_some() || self.compose_picked.no_repo {
+        (self.known.paths, self.known_line) = (Vec::new(), None);
+        // The one picked, not the line's tag, which goes only after.
+        let Some(worker) = name.as_deref().and_then(|name| self.worker_named(name)) else { return };
+        if self.compose_draft().is_some_and(|draft| draft.repo.is_some()) || self.compose_picked.no_repo {
             return;
         }
         let (Some(at), _) = self.box_shared_place() else { return };
-        let holds = |repo: &&crate::repos::Repo| repo.path == at || repo.worktrees.iter().any(|w| w.path == at);
-        let repo = self.repos.iter().find(holds).map(|repo| repo.name.clone());
+        let repo = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == at));
+        let repo = repo.map(|repo| repo.name.clone());
         let repo = repo.filter(|name| worker.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name)));
-        if repo.is_some() {
-            self.compose_picked.repo = repo;
-            (self.known.paths, self.known_line) = (Vec::new(), None);
-        }
+        self.compose_picked.repo_filled = repo.is_some();
+        self.compose_picked.repo = repo;
     }
 
     /// What the box's task will point at, in the order drawn.

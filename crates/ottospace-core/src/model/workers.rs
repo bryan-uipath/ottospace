@@ -1768,6 +1768,65 @@ mod tests {
         assert_eq!((task.machine, task.alias.as_deref(), &task.fresh), (Some(WorkerId(9)), Some("app"), &None));
     }
 
+    /// Changing the machine takes back the repository filled in for the last one, finds the new one's though
+    /// the line still tags another, and leaves words that are no worker's; a client changes nothing.
+    #[test]
+    fn a_machine_picked_brings_its_own_repository_and_takes_it_away_again() {
+        let mut m = paired();
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: Vec::new(),
+        };
+        m.repos = vec![repo("app"), repo("web")];
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: crate::Axis::Right });
+        let picked = |m: &Model| (m.compose_picked.machine.clone(), m.compose_picked.repo.clone());
+        let pick = |name: Option<&str>| Action::ComposePick { mark: '%', name: name.map(String::from) };
+        m.update(Action::OpenCompose { text: "explain printf %s".into() });
+        m.update(pick(Some("atlas")));
+        assert_eq!(picked(&m), (Some("atlas".into()), Some("app".into())), "the workspace's, which atlas shares");
+        assert_eq!(m.compose_line().map(String::as_str), Some("explain printf %s"));
+        m.update(pick(None));
+        assert_eq!(picked(&m), (None, None));
+        // One the user picked stays.
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        m.update(pick(Some("atlas")));
+        m.update(pick(None));
+        assert_eq!(picked(&m), (None, Some("web".into())));
+        // A client's "this Mac" leaves the user's tag.
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "build >app %atlas".into() });
+        m.update(pick(None).sent_by(Origin::Socket));
+        assert_eq!(m.compose_line().map(String::as_str), Some("build >app %atlas"));
+        // Sent: no folder of this Mac's workspace on it, which Run here would use.
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "build it %atlas >app".into() });
+        m.repos.retain(|repo| repo.name != "app");
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.repo.as_deref()), (Some(WorkerId(9)), None));
+    }
+
+    /// A line a client offered for atlas runs here on the user's ↵: the box says so, and offers this Mac's
+    /// new worktree, which the task gets, never the user's own checkout unasked.
+    #[test]
+    fn a_clients_line_for_a_worker_keeps_the_worktree_and_says_it_runs_here() {
+        let mut m = paired();
+        let app =
+            crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+        m.repos = vec![app];
+        m.repo_dirs.worktrees = Some("/trees".into());
+        m.update(Action::OpenCompose { text: "build it %atlas >app".into() }.sent_by(Origin::Socket));
+        let label = |m: &Model, mark| m.compose_shown().into_iter().find(|s| s.mark == mark).map(|s| s.label);
+        assert_eq!(label(&m, '%').as_deref(), Some("this Mac"));
+        assert_eq!(label(&m, '>').as_deref(), Some("app, new worktree"));
+        assert!(m.compose_machine_note().is_some_and(|note| note.contains("runs on this Mac")));
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().map(|task| task.machine), Some(None));
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+    }
+
     /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,
     /// and the task keeps the alias.
     #[test]
