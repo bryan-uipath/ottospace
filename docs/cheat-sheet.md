@@ -197,13 +197,13 @@ Key Counts forgets it.
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`this checkout`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
-| The next task that needs me | ⌘J: its space and chat, once no Decisions card waits |
+| The next task that needs me | ⌘J: its space and chat; again: the one after |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
 | Jot a note for later, with the meeting and transcript | ⌘⇧N, type, ↵ (⌘↵ starts it now). It is filed under the project in front; × on its #project leaves it untagged |
-| Go through what waits on me | ⌘J: one card per question; 1–9 pick, ↵ send, S skip, L later, Esc close. Nothing waiting: the next task |
-| Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Decisions, Needs you and ⌘J. A card's grey line says why it is there; hover it for the sum |
-| Sort what agents filed | ⌘J, then ↵ on "Sort n new items": ↵ keep, T now, L later, N not mine, D dismiss, U count its claims, C core/ancillary, P skip triage for its source, Z undo |
+| Go through what waits on me | ⌘J: each task whose agent asks first, answered in its conversation (a question: 1–9 pick, ↵ send; a message or a setting: its buttons at the foot), then the rest of Needs you |
+| Set this week's focus | Tasks ▸ This Week's Focus…: tick up to four projects, ↵; what is in them comes first in Needs you and for ⌘J |
+
 | See what needs me at a glance | Home (Go to Welcome) is the home screen: under its house and the word Welcome, a list of what goes there (Open an app ⌘E, Terminal ⌘D, Browser ⌘B, New task ⌘N: click a row or press its key; every empty tab or pane shows the same list on the grid (File explorer ⌘O too where it has a checkout), a pane only Open an app and File explorer, and a tab's New task starts there), up to three tasks under Needs you, and a node for each of the first 12 listed tasks. Left to right is the project; within a project the older task is farther; the colour is the state. No node sits under the text, so a small window shows fewer. Hover a node for its title; click a node or a row to open its conversation |
 | See the inbox | Tasks on the rail (an amber dot on its icon while a task needs you): Needs you, Running, Later, Done today, Done (older, folded). Click a heading to fold it, or ⌘⌃E, move to it, ↵ or space. A task waiting on cards lists them under its row (`? question · 2 of 3`, `⚠ Wants to run: …`, `+N more`): click one to answer it in the drawer |
 | See tasks by project | Project in the Tasks header (State goes back): a group a `#project` with a bar of its states, then "no project". Today's work is under the list |

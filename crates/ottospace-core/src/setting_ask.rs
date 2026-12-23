@@ -4,10 +4,11 @@
 
 use serde::Serialize;
 
-use crate::filed::HOUR_MS;
-use crate::focus::PROPOSALS_PER_HOUR;
+use crate::sessions::HOUR_MS;
 use crate::tasks::TaskId;
 
+/// The most proposals a client files in an hour.
+const PROPOSALS_PER_HOUR: usize = 6;
 /// The longest `why` kept, in characters.
 pub const MAX_WHY: usize = 160;
 /// The longest value proposed, as JSON text: the card shows it whole.

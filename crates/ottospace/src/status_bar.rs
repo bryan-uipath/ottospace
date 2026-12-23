@@ -454,18 +454,6 @@ impl Workspace {
             dot.into_iter().chain([part])
         });
         let tip = format!("{} · ⌘J goes to the next that needs you", agents.text(false));
-        // Filed items waiting in triage: beside needs you, quiet, never a dot.
-        let n = self.model.filed.to_sort(self.model.now());
-        let to_sort = (n > 0).then(|| {
-            let text = if short { format!("{n}") } else { format!("· {n} to sort") };
-            div().flex_none().text_color(rgb(theme::MUTED)).child(text)
-        });
-        // Agents' proposals (the week's focus, a setting) waiting in Decisions: as quiet, ⌘J opens them.
-        let p = self.model.proposals_waiting();
-        let proposed = (p > 0).then(|| {
-            let text = if short { format!("{p}") } else { format!("· {p} proposed") };
-            div().flex_none().text_color(rgb(theme::MUTED)).child(text)
-        });
         let segment = div()
             .id("status-agents")
             .relative()
@@ -474,8 +462,6 @@ impl Workspace {
             .items_center()
             .gap(px(6.))
             .children(parts)
-            .children(to_sort)
-            .children(proposed)
             .child(mark(&self.marks, Mark::StatusAgents));
         match agents == Agents::default() {
             true => segment,

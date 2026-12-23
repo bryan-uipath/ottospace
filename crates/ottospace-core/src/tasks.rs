@@ -500,6 +500,10 @@ pub struct Task {
     /// is a reply.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub to_answer: std::collections::BTreeSet<TaskId>,
+    /// Its conversation's foot asks the user something (a message to send, a setting to set), as of
+    /// the last step (`Model::settle_asks`): it needs the user whatever its agent does.
+    #[serde(skip)]
+    pub asks: bool,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -676,7 +680,7 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), job: None, ..self.clone() }
+        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, ..self.clone() }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -808,7 +812,8 @@ impl Task {
 
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
-        self.state.group().filter(|_| !self.dismissed && self.snoozed_until().is_none())
+        let group = self.state.group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
+        Some(if self.asks && self.undone() { Group::NeedsYou } else { group })
     }
 
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
@@ -1080,6 +1085,7 @@ impl Tasks {
             queued: Vec::new(),
             drafts: Vec::new(),
             to_answer: Default::default(),
+            asks: false,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1730,6 +1736,7 @@ mod tests {
             queued: Vec::new(),
             drafts: Vec::new(),
             to_answer: Default::default(),
+            asks: false,
             images: Vec::new(),
             created: None,
             session: None,

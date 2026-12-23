@@ -85,14 +85,12 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
 /src/curtain(\.rs$|/)|^crates/ottospace-mac/src/auth\.rs$                               the_curtain
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
-/src/(.*/)?decisions(\.rs|/)                                                 decisions
-/src/(.*/)?rank\.rs                                                          decisions
+/src/model/needs\.rs                                                          cmd_j|a_session_send|a_proposed_setting
 /src/(.*/)?setting_ask\.rs                                                   a_proposed_setting
 /src/(.*/)?drafts\.rs                                                        a_session_send
 /src/(.*/)?summary\.rs                                                       -
 /src/(.*/)?stats\.rs                                                         typing_is_timed|a_spin_turns
-/src/(.*/)?filed(\.rs|/)                                                     a_filed_decision|filed_decisions
-/src/(.*/)?(focus|week_focus)(\.rs|/)                                        week_focus
+/src/(.*/)?(focus|week_focus)(\.rs|/)                                        week_focus|weeks_focus
 /src/(.*/)?pass(\.rs|/)                                                      pass
 /src/(.*/)?(worktree|worktrees|warm_target|repos|prs)(\.rs|/)                     worktree|repo|pull_request
 /src/(.*/)?clone\.rs                                                          clone|repo

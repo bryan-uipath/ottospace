@@ -109,7 +109,7 @@ pub const RETIRED: &[&str] = &[
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
 
 /// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
 const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];

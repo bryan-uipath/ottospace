@@ -428,7 +428,7 @@ impl Model {
                 Owner::Workbook { id } => {
                     ("workbook", None, Some(self.workbooks.get(*id).filter(|book| book.closing.is_none())?))
                 }
-                Owner::Session { .. } | Owner::Decisions => return None,
+                Owner::Session { .. } => return None,
             };
             let (workbook, name) = (book.map(|book| book.uid.clone()), book.map(|book| book.name.clone()));
             let worktree = book.and_then(|book| book.worktree.clone());
@@ -468,8 +468,7 @@ impl Model {
         }
         let (mut records, mut links, mut selected) = (Vec::new(), Vec::new(), None);
         // Home's own tab is not kept: it is always there.
-        // Nor Decisions: it ends with the run.
-        let ephemeral = |of: &Owner| closing(of) || *of == Owner::Decisions || dropped.contains(of);
+        let ephemeral = |of: &Owner| closing(of) || dropped.contains(of);
         let tabs = (self.tabs.iter().enumerate()).filter(|(_, tab)| tab.id != HOME_TAB && !ephemeral(&tab.space));
         // Each tab's record, if the file would read it back.
         let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {

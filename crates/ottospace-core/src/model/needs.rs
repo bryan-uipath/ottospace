@@ -1,0 +1,305 @@
+//! What needs the person next: the tasks under Needs you in the order ⌘J walks them, those an agent
+//! is stopped on first, and the agents' question cards in that order for a remote device.
+
+use super::{Action, Model, chat};
+use crate::tasks::{Group, State, Task, TaskId};
+
+/// A question card waiting, and when it was first seen waiting (`Model::now` then).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Waiting {
+    pub task: TaskId,
+    pub ticket: u64,
+    pub since: u64,
+}
+
+impl Model {
+    /// ⌘J, what needs the person next: the next task's conversation.
+    pub fn next_needs_you(&self) -> Action {
+        Action::TaskGo { id: None }
+    }
+
+    /// The questions waiting on the person: each task whose native agent runs and shows a question
+    /// card first, unless the task is done, put away, dismissed or snoozed.
+    fn asking(&self) -> Vec<(TaskId, u64)> {
+        let now = self.now;
+        let free = |id: TaskId| {
+            let task = self.tasks.live(id).filter(|task| task.state != State::Done);
+            let snoozed = task.and_then(|task| self.back_at(task)).is_some_and(|until| until > now);
+            task.is_some() && !snoozed && !self.put_away(id)
+        };
+        let card = |chat: &chat::Chat| {
+            let id = chat.subject.task()?;
+            let front = chat.transcript.cards.front()?;
+            (chat.transcript.live && chat.form().is_some() && free(id)).then_some((id, front.ticket))
+        };
+        self.chats.iter().filter_map(card).collect()
+    }
+
+    /// The question cards in order: this week's focus first, then priority, then the longest waiting.
+    pub(crate) fn cards_waiting(&self) -> Vec<Waiting> {
+        let since = |task, ticket| {
+            let seen = self.waiting.iter().find(|seen| (seen.task, seen.ticket) == (task, ticket));
+            seen.map_or(self.now, |seen| seen.since)
+        };
+        let asking = self.asking().into_iter();
+        let mut queue: Vec<Waiting> =
+            asking.map(|(task, ticket)| Waiting { task, ticket, since: since(task, ticket) }).collect();
+        queue.sort_by_key(|w| {
+            let task = self.tasks.get(w.task);
+            let priority = task.map_or(u8::MAX, |task| task.priority);
+            (task.is_some_and(|task| self.out_of_focus(task)), priority, w.since, w.task)
+        });
+        queue
+    }
+
+    /// The Tasks inbox (`Tasks::inbox`), Needs you in this week's focus first,
+    /// those the user snoozed last, then as before: P1 first, then the oldest.
+    pub fn task_inbox(&self) -> Vec<(Group, &Task)> {
+        let mut rows = self.tasks.inbox();
+        // Stable: within each tier the inbox's own order.
+        rows.sort_by_key(|(group, task)| {
+            let needs = *group == Group::NeedsYou;
+            (*group, needs && self.snoozed(task.id), needs && self.out_of_focus(task))
+        });
+        rows
+    }
+
+    /// The week has a focus and `task` is in none of its areas: by its `#project`, or its
+    /// repository (a worktree counts as the repository it is of).
+    fn out_of_focus(&self, task: &Task) -> bool {
+        let repo = task.repo.as_deref().map(|path| {
+            let at = |p: &str| std::path::Path::new(path).starts_with(p);
+            let owner = self.repos.iter().find(|r| at(&r.path) || r.worktrees.iter().any(|w| at(&w.path)));
+            owner.map_or(path, |r| r.path.as_str())
+        });
+        !self.focus.areas().is_empty() && self.focus.area_of(task.project.as_deref(), repo).is_none()
+    }
+
+    /// The task ⌘J opens: the first that needs the person, in focus first; never a snoozed one, nor a
+    /// run its routine's cap folds away in the view on show (`routines::OPEN_CAP`), unless it asks.
+    pub fn next_task(&self) -> Option<TaskId> {
+        self.needs_you_after(None)
+    }
+
+    /// As `next_task`, but the one after task `after` (wrapping): ⌘J again moves down the stack.
+    /// Those with a question, a message or a setting to answer come first.
+    pub(crate) fn needs_you_after(&self, after: Option<TaskId>) -> Option<TaskId> {
+        let hidden = self.runs_hidden();
+        let asks = |task: &Task| self.asks_user(task.id);
+        let needs = |(group, task): &(Group, &Task)| {
+            !self.snoozed(task.id) && (asks(task) || *group == Group::NeedsYou && !hidden.contains(&task.id))
+        };
+        let mut tasks: Vec<&Task> = self.task_inbox().into_iter().filter(needs).map(|(_, task)| task).collect();
+        // Stable: each in the inbox's order.
+        tasks.sort_by_key(|task| !asks(task));
+        let at = after.and_then(|id| tasks.iter().position(|task| task.id == id)).map_or(0, |at| at + 1);
+        tasks.get(at).or_else(|| tasks.first()).map(|task| task.id)
+    }
+
+    /// Task `id` has a question, a message or a setting for the user to answer.
+    pub(crate) fn asks_user(&self, id: TaskId) -> bool {
+        self.waiting.iter().any(|w| w.task == id) || self.tasks.get(id).is_some_and(|task| task.asks)
+    }
+
+    /// After every step: the age of each waiting card is kept, and which tasks have a message or a
+    /// setting to answer at their conversation's foot (`Task::asks`).
+    pub(super) fn settle_asks(&mut self) {
+        let asking = self.asking();
+        self.waiting.retain(|seen| asking.contains(&(seen.task, seen.ticket)));
+        for (task, ticket) in asking {
+            if !self.waiting.iter().any(|seen| (seen.task, seen.ticket) == (task, ticket)) {
+                self.waiting.push(Waiting { task, ticket, since: self.now });
+            }
+        }
+        let drafts = self.drafts_pending().into_iter();
+        // One that can only be declined now waits for its recipient, not for the user.
+        let mut asks: Vec<TaskId> =
+            drafts.filter(|d| self.draft_asks(d).is_some_and(|a| a.act.is_some())).map(|d| d.from).collect();
+        asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
+        for task in &mut self.tasks.list {
+            task.asks = asks.contains(&task.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ask::Act;
+    use crate::ask::tests::question;
+    use crate::model::tests::started;
+    use crate::model::{Effect, Origin};
+    use crate::talk::Subject;
+    use crate::tasks::Assign;
+    use crate::transcript::{Event, Outcome, Text};
+
+    /// A task whose native agent runs, its first turn over.
+    fn live(m: &mut Model, title: &str, priority: u8) -> TaskId {
+        m.update(Action::TaskAdd {
+            title: title.into(),
+            priority,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign::default(),
+        });
+        let id = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
+        started(m, Action::TaskTalk { id });
+        m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
+        events(m, id, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        id
+    }
+
+    fn events(m: &mut Model, id: TaskId, events: Vec<Event>) -> Vec<Effect> {
+        m.update(Action::AgentEvents { task: Subject::Task(id), events, at: 5 }.sent_by(Origin::System))
+    }
+
+    /// Task `id`'s agent asks question `ticket`: of `options` options, single-select.
+    fn asks(m: &mut Model, id: TaskId, ticket: u64, options: usize) {
+        let (tool, label) = ("AskUserQuestion".to_string(), "AskUserQuestion".to_string());
+        let ask = Event::Permission {
+            ticket,
+            tool,
+            label,
+            detail: Text::default(),
+            len: 0,
+            cut: false,
+            claim: Text::default(),
+            questions: vec![question(options, false)],
+        };
+        events(m, id, vec![Event::TurnStarted, ask]);
+    }
+
+    fn tick(m: &mut Model, at: u64) {
+        m.update(Action::Tick { now: at }.sent_by(Origin::System));
+    }
+
+    /// Two tasks waiting on a question, the second of higher priority; the user on a terminal.
+    fn two() -> (Model, TaskId, TaskId) {
+        let mut m = Model::in_workspace();
+        let a = live(&mut m, "login", 3);
+        let b = live(&mut m, "cache", 1);
+        tick(&mut m, 1_000);
+        asks(&mut m, a, 1, 2);
+        tick(&mut m, 2_000);
+        asks(&mut m, b, 1, 3);
+        (m, a, b)
+    }
+
+    fn queue(m: &Model) -> Vec<TaskId> {
+        m.cards_waiting().into_iter().map(|w| w.task).collect()
+    }
+
+    fn talk(m: &Model) -> Option<TaskId> {
+        m.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task())
+    }
+
+    #[test]
+    fn the_queue_is_priority_then_the_longest_waiting() {
+        let (mut m, a, b) = two();
+        assert_eq!(queue(&m), [b, a], "P1 before P3");
+        let c = live(&mut m, "docs", 1);
+        tick(&mut m, 3_000);
+        asks(&mut m, c, 1, 2);
+        assert_eq!(queue(&m), [b, c, a], "two P1: the one waiting longest first");
+    }
+
+    /// ⌘J: the tasks with a question first, each in its conversation, then the rest of Needs you.
+    #[test]
+    fn cmd_j_goes_to_each_question_then_to_what_else_needs_you() {
+        let (mut m, a, b) = two();
+        // A P1 that finished its turn: Needs you, but no agent is stopped on the user.
+        let c = live(&mut m, "docs", 1);
+        assert_eq!(m.tasks.get(c).and_then(Task::group), Some(Group::NeedsYou));
+        m.update(Action::TaskTalk { id: c });
+        let mut went = Vec::new();
+        for _ in 0..3 {
+            m.update(m.next_needs_you());
+            went.push(talk(&m));
+        }
+        assert_eq!(went, [Some(b), Some(a), Some(c)]);
+        // Its conversation closed over what it asks: ⌘J opens it, not the next.
+        m.update(Action::TaskTalk { id: a });
+        m.update(Action::TalkToggle);
+        assert_eq!(talk(&m), None);
+        m.update(m.next_needs_you());
+        assert_eq!(talk(&m), Some(a));
+        m.update(Action::TaskTalk { id: c });
+        // Answered where it is: the next.
+        m.update(m.next_needs_you());
+        assert_eq!(talk(&m), Some(b));
+        m.update(Action::TalkAsk { ticket: 1, act: Act::Number { n: 1 } });
+        m.update(Action::TalkAsk { ticket: 1, act: Act::Submit });
+        assert_eq!((queue(&m), m.next_task()), (vec![a], Some(a)));
+    }
+
+    /// Task `id` is of project `project`; this week's focus is that project.
+    fn in_focus(m: &mut Model, id: TaskId, project: &str) {
+        if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == id) {
+            task.project = Some(project.into());
+        }
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        let area = crate::focus::Area { name: "Login rewrite".into(), projects: vec![project.into()], repos: vec![] };
+        m.focus.set(&[area], crate::focus::SetBy::User, 1);
+    }
+
+    #[test]
+    fn this_weeks_focus_comes_first() {
+        let (mut m, a, b) = two();
+        assert_eq!(queue(&m), [b, a], "no focus: P1 first");
+        in_focus(&mut m, a, "atlas");
+        assert_eq!(queue(&m), [a, b], "login is in focus: before the P1 out of it");
+        assert_eq!(m.next_task(), Some(a));
+        let rows = m.task_list_rows(crate::model::TasksView::State, true);
+        let place = |id| rows.iter().position(|r| *r == crate::list::ListRow::Task(id));
+        assert!(place(a) < place(b), "{rows:?}");
+    }
+
+    #[test]
+    fn a_task_in_a_worktree_is_in_its_repositorys_area() {
+        let (mut m, a, b) = two();
+        m.repos = vec![crate::repos::Repo {
+            name: "app".into(),
+            path: "/code/app".into(),
+            branch: None,
+            worktrees: vec![crate::repos::Worktree {
+                name: "w".into(),
+                path: "/wt/app/w".into(),
+                branch: None,
+                locked: false,
+            }],
+        }];
+        if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == a) {
+            task.repo = Some("/wt/app/w".into());
+        }
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        let area = crate::focus::Area { name: "App".into(), projects: vec![], repos: vec!["/code/app".into()] };
+        m.focus.set(&[area], crate::focus::SetBy::User, 1);
+        assert_eq!(queue(&m), [a, b]);
+    }
+
+    /// A working agent that proposes a setting: its task needs the user, and ⌘J opens its
+    /// conversation, out of a sub-agent's view, with the row to answer on show.
+    #[test]
+    fn a_task_with_a_setting_to_answer_needs_the_user_and_cmd_j_lands_on_it() {
+        let mut m = Model::in_workspace();
+        let (a, b) = (live(&mut m, "login", 3), live(&mut m, "cache", 1));
+        events(&mut m, a, vec![Event::TurnStarted]);
+        assert_eq!(m.tasks.get(a).and_then(Task::group), Some(Group::Running));
+        m.update(Action::TaskTalk { id: b });
+        let propose = Action::SettingPropose {
+            task: a,
+            key: "opacity".into(),
+            value: "0.8".into(),
+            why: "see through".into(),
+            current: None,
+            now: 10,
+        };
+        m.update(propose.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(a).and_then(Task::group), Some(Group::NeedsYou));
+        m.update(m.next_needs_you());
+        let revision = m.setting_asks.pending[0].revision;
+        assert!(talk(&m) == Some(a) && m.setting_row_on_show(revision));
+        m.update(Action::SettingDecline { revision });
+        assert_eq!(m.tasks.get(a).and_then(Task::group), Some(Group::Running));
+    }
+}

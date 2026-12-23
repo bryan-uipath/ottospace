@@ -1,11 +1,10 @@
-//! The seal in the shell: the user's Done (`Effect::Seal`) and an answered decision, drawn over what
-//! is on show now. Where each part is at a moment is the core's (`ottospace_core::seal::frame`);
+//! The seal in the shell: the user's Done (`Effect::Seal`), drawn over what is on show now. Where each part is at a moment is the core's (`ottospace_core::seal::frame`);
 //! this keeps the clock, draws, and asks for frames only while it plays. It takes no click.
 
 use std::time::Instant;
 
 use gpui::{AnyElement, Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, fill, point, prelude::*, px};
-use ottospace_core::model::{Owner, PaneId};
+use ottospace_core::model::Owner;
 use ottospace_core::seal::{self, Frame};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::theme;
@@ -21,19 +20,19 @@ const GROUND: f32 = 44.;
 /// A piece of confetti, in points.
 const PIECE: (f32, f32) = (7., 4.);
 
-/// One playing: the task done (none: a decision answered), since its first frame, where, and the
+/// One playing: the task done, since its first frame, where, and the
 /// workspace it is over: another shown, it ends.
 struct Sealing {
-    task: Option<TaskId>,
+    task: TaskId,
     since: Option<Instant>,
     at: Bounds<Pixels>,
     over: Owner,
 }
 
-/// The seals playing (a Done's, an answer's: neither ends the other), and the frames it asked for (`counts`, test runs).
+/// The seal playing, and the frames it asked for (`counts`, test runs).
 #[derive(Default)]
 pub(crate) struct Seals {
-    now: Vec<Sealing>,
+    now: Option<Sealing>,
     pub(crate) frames: u64,
     /// Of those, the frames with confetti: none under Reduce Motion.
     pub(crate) confetti_frames: u64,
@@ -43,49 +42,31 @@ impl Workspace {
     /// The user's Done: over its conversation as last drawn, or, its workspace `closed`, all the panes.
     pub(crate) fn seal_start(&mut self, task: TaskId, closed: bool) {
         let at = if closed { Some(self.zooming.area.get()) } else { self.controls.bounds("talk") };
-        self.seal_over(Some(task), at);
-    }
-
-    /// A Decisions card was answered: over the card's pane, the next card under it already taking
-    /// keys. None under Reduce Motion: the next card is there at once.
-    pub(crate) fn card_seal_start(&mut self, pane: PaneId) {
-        self.seal_over(None, self.controls.bounds(&format!("pane:{pane}")).filter(|_| !crate::dial::calm()));
-    }
-
-    fn seal_over(&mut self, task: Option<TaskId>, at: Option<Bounds<Pixels>>) {
         let over = self.model.space().clone();
         let Some(at) = at else { return };
-        self.seals.now.retain(|playing| playing.task.is_some() != task.is_some());
-        self.seals.now.push(Sealing { task, since: None, at, over });
+        self.seals.now = Some(Sealing { task, since: None, at, over });
     }
 
-    /// The seals' frame now, over everything; none at rest. Asks for the next while one plays.
-    pub(crate) fn render_seal(&mut self, window: &mut Window) -> Vec<AnyElement> {
-        let mut drawn = Vec::new();
-        let Seals { now, frames, confetti_frames } = &mut self.seals;
-        let model = &self.model;
-        now.retain_mut(|sealing| {
-            // Its clock starts at its first frame: a slow one (a workspace closing) uses up none of it.
-            let t = sealing.since.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.;
-            let (task, at) = (sealing.task, sealing.at);
-            // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
-            let plays = sealing.over == *model.space() && task.is_none_or(|task| model.seal_plays(task));
-            let Some(frame) = seal::frame(t, task.is_some(), crate::dial::calm()).filter(|_| plays) else {
-                return false;
-            };
-            *frames += 1;
-            *confetti_frames += u64::from(!frame.confetti.is_empty());
-            let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
-                paint_seal(&frame, bounds, window)
-            };
-            let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
-            drawn.push(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element());
-            true
-        });
-        if !drawn.is_empty() {
-            window.request_animation_frame();
-        }
-        drawn
+    /// The seal's frame now, over everything; none at rest. Asks for the next while it plays.
+    pub(crate) fn render_seal(&mut self, window: &mut Window) -> Option<AnyElement> {
+        let sealing = self.seals.now.as_mut()?;
+        // Its clock starts at its first frame: a slow one (a workspace closing) uses up none of it.
+        let t = sealing.since.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.;
+        let at = sealing.at;
+        // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
+        let plays = sealing.over == *self.model.space() && self.model.seal_plays(sealing.task);
+        let Some(frame) = seal::frame(t, crate::dial::calm()).filter(|_| plays) else {
+            self.seals.now = None;
+            return None;
+        };
+        self.seals.frames += 1;
+        self.seals.confetti_frames += u64::from(!frame.confetti.is_empty());
+        let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+            paint_seal(&frame, bounds, window)
+        };
+        window.request_animation_frame();
+        let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
+        Some(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element())
     }
 }
 

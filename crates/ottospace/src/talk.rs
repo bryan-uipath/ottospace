@@ -563,42 +563,15 @@ impl Workspace {
                 };
                 Action::TalkAnswer { allow: false, ticket }
             }
-            // The Decisions card's Skip and Later, as their clicks.
-            ("decision", "skip" | "later", _) => {
-                let Some((task, ticket)) = self.model.decision_card() else {
-                    return true;
-                };
-                match name {
-                    "skip" => Action::DecisionsSkip { task, ticket },
-                    _ => {
-                        let until = crate::now_ms().saturating_add(ottospace_core::model::decisions::LATER_MS);
-                        Action::DecisionsLater { task, ticket, until }
-                    }
-                }
-            }
             // A task decision's proof tile: its piece, beside.
-            ("talk" | "decision", _, _)
-                if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) =>
-            {
-                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
-                let Some(task) = host.or(task) else { return true };
+            ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
+                let Some(task) = task else { return true };
                 Action::EvidenceOpen { task, n }
             }
-            // A question card's rows and buttons: `chat-ask:<question>:<row>`. The drawer's, or the
-            // Decisions card's (`decision:`), whose card is the run's.
-            ("talk" | "decision", _, _) if name.starts_with("chat-ask") => {
-                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
-                let shown_subject = host.map(Subject::Task).or(shown.clone());
-                let cards =
-                    shown_subject.as_ref().and_then(|subject| self.model.chat(subject)).map(|c| &c.transcript.cards);
-                let shown = match host {
-                    Some(_) => {
-                        let ticket = self.model.decisions.as_ref().and_then(|run| run.ticket);
-                        cards.and_then(|cards| cards.iter().find(|card| Some(card.ticket) == ticket))
-                    }
-                    None => self.model.shown_chat().and_then(|chat| chat.transcript.cards.front()),
-                };
-                let Some(ticket) = shown.map(|card| card.ticket) else { return true };
+            // A question card's rows and buttons: `chat-ask:<question>:<row>`.
+            ("talk", _, _) if name.starts_with("chat-ask") => {
+                let card = self.model.shown_chat().and_then(|chat| chat.transcript.cards.front());
+                let Some(ticket) = card.map(|card| card.ticket) else { return true };
                 let row = name.strip_prefix("chat-ask:").and_then(|at| at.split_once(':'));
                 let row = row.and_then(|(q, r)| {
                     Some(ottospace_core::ask::Act::Row { question: q.parse().ok()?, row: r.parse().ok()? })
@@ -608,8 +581,8 @@ impl Workspace {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
                     "chat-ask-show-all" => {
-                        let tab = shown.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown_subject, tab) {
+                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
+                        if let (Some(subject), Some(q)) = (&shown, tab) {
                             self.toggle_ask_context(subject, ticket, q, cx);
                         }
                         return true;
@@ -620,7 +593,7 @@ impl Workspace {
                         None => return true,
                     },
                 };
-                crate::conversation::ask_action(host, ticket, act)
+                Action::TalkAsk { ticket, act }
             }
             // The editor and the card under it: the keyboard goes there.
             ("talk", "editor-terminal" | "editor-card", _) => {
@@ -848,17 +821,12 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size:
 impl Workspace {
     /// A small button of the drawer's header, named for sneak mode and tests.
     pub(crate) fn talk_button(&self, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
-        self.button_of("talk", name, label, tip)
+        self.marked("talk", name, ui::Button::Ghost(ui::Face::Label(label.to_string().into())), tip)
     }
 
     /// An action of the header's controls row: the secondary button, one style for all.
     pub(crate) fn talk_action(&self, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
         self.marked("talk", name, ui::Button::Secondary(label.to_string().into()), tip)
-    }
-
-    /// `talk_button`, its control `<of>:<name>`: the Decisions card's are `decision:…`.
-    pub(crate) fn button_of(&self, of: &str, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
-        self.marked(of, name, ui::Button::Ghost(ui::Face::Label(label.to_string().into())), tip)
     }
 
     /// A button of `kind`, its control `<of>:<name>`, its tip on hover.

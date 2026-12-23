@@ -2,7 +2,7 @@
 //! title, Rename Tab), it wins over the automatic title from then on; cleared, the automatic one
 //! shows again.
 
-use super::{HOME_TAB, Model, Owner, Tab};
+use super::{HOME_TAB, Model, Tab};
 use crate::edit::{Edit, Field};
 use crate::marks::{self, MAX_NAME, MarkInput};
 
@@ -41,11 +41,11 @@ impl Tab {
 
 impl Model {
     /// Starts typing tab `tab`'s name (default: the tab on show) in the tab, all selected. Not
-    /// Home's, nor Decisions', whose title says how far through its cards.
+    /// Home's.
     pub(crate) fn tab_edit(&mut self, tab: Option<u32>) {
         let id = tab.unwrap_or(self.tabs[self.active].id);
         let Some(found) = self.tabs.iter().find(|open| open.id == id) else { return };
-        if id == HOME_TAB || found.space == Owner::Decisions || !self.mark_input_may_start() {
+        if id == HOME_TAB || !self.mark_input_may_start() {
             return;
         }
         let mut text = Field::new(&found.title, MAX_NAME);
