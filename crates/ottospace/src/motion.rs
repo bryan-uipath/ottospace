@@ -350,15 +350,8 @@ mod tests {
 
     /// The files that ask for animation frames themselves, and how often: from before the clock.
     /// Only ever lowered: a new animation plays on `Clock`.
-    const OWN_CLOCKS: &[(&str, usize)] = &[
-        ("city.rs", 7),
-        ("city/roof.rs", 1),
-        ("fly.rs", 1),
-        ("ghost.rs", 1),
-        ("main.rs", 3),
-        ("scrollbar.rs", 1),
-        ("viewer.rs", 2),
-    ];
+    const OWN_CLOCKS: &[(&str, usize)] =
+        &[("city.rs", 7), ("fly.rs", 1), ("ghost.rs", 1), ("main.rs", 3), ("scrollbar.rs", 1), ("viewer.rs", 2)];
 
     #[test]
     fn a_new_animation_plays_on_the_clock() {

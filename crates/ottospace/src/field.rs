@@ -11,13 +11,14 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, IntoElement, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, rgb, size,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, size,
 };
 use ottospace_core::clip::Verb;
 use ottospace_core::edit::{self, Edit, Key};
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// The caret shows for this long, then hides for as long.
 const BLINK: Duration = Duration::from_millis(530);
@@ -26,7 +27,7 @@ const PLACEHOLDER_GAP: f32 = 4.;
 
 /// The caret at `x` on a row `top`..`top + height`: 2 points wide, rounded, as tall as the
 /// letters rather than the row (a 24-point row: an 18-point caret).
-fn caret_quad(x: Pixels, top: Pixels, height: Pixels, color: u32) -> gpui::PaintQuad {
+fn caret_quad(x: Pixels, top: Pixels, height: Pixels, color: theme::Token) -> gpui::PaintQuad {
     let inset = height * 0.125;
     fill(Bounds::new(point(x, top + inset), size(px(2.), height - inset * 2.)), rgb(color)).corner_radii(px(1.))
 }
@@ -58,7 +59,7 @@ pub struct Drawn {
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
     first: usize,
-    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, u32)>, Pixels)>,
+    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels)>,
     line_height: Pixels,
     pointer_y: Pixels,
     /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
@@ -598,7 +599,7 @@ fn wrapped(
 struct FieldElement {
     workspace: Entity<Workspace>,
     /// Tags to draw in their colour, by their bytes in the text.
-    spans: Vec<(Range<usize>, u32)>,
+    spans: Vec<(Range<usize>, theme::Token)>,
     /// The field has the keyboard: not under the key reference or the quit question.
     active: bool,
     focus: FocusHandle,
@@ -608,7 +609,7 @@ struct FieldElement {
     cursor: usize,
     marked: Option<Range<usize>>,
     placeholder: SharedString,
-    accent: u32,
+    accent: theme::Token,
     /// The most rows it shows: 1, one line that scrolls sideways; more, each line wrapped.
     rows: usize,
 }

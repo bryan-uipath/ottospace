@@ -2,10 +2,11 @@
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
 
 /// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:

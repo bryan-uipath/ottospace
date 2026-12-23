@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, Bounds, Context, Corners, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
     Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, TextRun, Window, WindowId, canvas, div, fill,
-    point, prelude::*, px, rgb,
+    point, prelude::*, px,
 };
 use ottospace_core::Action;
-use ottospace_core::activity::Station;
+use ottospace_core::activity::{FileAct, Station};
 use ottospace_core::atlas::{self, Atlas};
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_filter;
@@ -44,6 +44,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
+use crate::look::rgb;
 use crate::motion::Clock;
 use crate::{Workspace, rect};
 
@@ -121,7 +122,7 @@ const ICON: f32 = 26.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
-const STATION: f32 = 12.;
+const STATION: f32 = 16.;
 /// How far a network call's waves rise over its icon, in points.
 const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
@@ -913,7 +914,7 @@ struct Effect {
     play: Play,
     blocks: Vec<usize>,
     whole: bool,
-    colour: u32,
+    colour: theme::Token,
     since: Instant,
 }
 
@@ -953,7 +954,7 @@ impl Glimmer {
 struct Floating {
     task: Option<TaskId>,
     key: String,
-    colour: u32,
+    colour: theme::Token,
     mono: String,
     title: String,
     at: Option<String>,
@@ -963,8 +964,9 @@ struct Floating {
     busy: bool,
     /// The sub-agents it runs: their icons under it or over their files (`SUBS` at most, then `+n`).
     subagents: usize,
-    /// The call it runs: its station's glyph at the icon's corner, its line (the sidebar's) under it.
+    /// The call it runs: its icon (by `act`, on files) at the agent's corner, its line (the sidebar's) under it.
     station: Option<ottospace_core::activity::Station>,
+    act: Option<FileAct>,
     line: Option<String>,
     /// A session followed by its file, caught up (`Agent::followed`).
     followed: bool,
@@ -981,7 +983,7 @@ struct Floating {
 
 impl Floating {
     /// The colour of its disc and its light: its own, amber while it needs the person.
-    fn light(&self) -> u32 {
+    fn light(&self) -> theme::Token {
         if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
     }
 }
@@ -993,6 +995,7 @@ struct FloatSub {
     at: Option<String>,
     work: Option<Work>,
     station: Option<Station>,
+    act: Option<FileAct>,
 }
 
 /// An agent's icon as a paint drew it: its centre and glide (window points), its box, whether its cone shines on a building, its place in a fan (`k` of `n`).
@@ -1006,7 +1009,7 @@ struct Icon {
     fan: (usize, usize),
     pulsing: bool,
     subagents: usize,
-    /// Its call's station (its glyph drawn at its corner where it fits), and where its call's
+    /// Its call's station (its icon drawn at its corner where it fits), and where its call's
     /// line was drawn (never its words).
     station: Option<ottospace_core::activity::Station>,
     caption: Option<Bounds<Pixels>>,
@@ -1021,6 +1024,8 @@ struct Icon {
     started: Vec<String>,
     /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
+    /// Its call's icon (`dial::tool`).
+    tool: Option<&'static str>,
     /// The green and red rows of code on its roof; none with no rows there.
     rows: Option<[usize; 2]>,
 }
@@ -1033,6 +1038,7 @@ struct SubIcon {
     rect: Bounds<Pixels>,
     cone: bool,
     station: Option<Station>,
+    tool: Option<&'static str>,
     rows: Option<[usize; 2]>,
 }
 
@@ -1554,8 +1560,8 @@ fn make(
             signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
     }
-    let rgba = |hex: u32, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(hex);
+    let rgba = |token, a: f32| {
+        let [r, g, b] = crate::city_gpu::rgb(crate::look::hex(token));
         [r, g, b, a]
     };
     let labels: Vec<Label> = (signs.iter())
@@ -1738,14 +1744,14 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "rows": i.rows,
+                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
                     "context_level": i.context.map(|(_, level)| level),
                     "mood": i.mood,
                     "subs": i.subs.iter().map(|sub| serde_json::json!({
-                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()), "rows": sub.rows,
+                        "rect": rect(sub.rect), "cone": sub.cone, "station": sub.station.map(|st| st.id()), "tool": sub.tool, "rows": sub.rows,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -2066,7 +2072,7 @@ impl Workspace {
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
-                let colour = theme::identity(lit.colour);
+                let colour = crate::look::hex(theme::identity(lit.colour));
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
@@ -2103,12 +2109,14 @@ impl Workspace {
                     at: placed(Some(&plan), &folder, sub.at, &[]),
                     work: sub.work,
                     station: sub.station,
+                    act: sub.act,
                 });
                 let unknown = (agent.subs.len()..subagents).map(|n| FloatSub {
                     key: format!("#{n}"),
                     at: None,
                     work: None,
                     station: None,
+                    act: None,
                 });
                 let subs: Vec<FloatSub> = known.chain(unknown).take(SUBS).collect();
                 Some(match agent.who {
@@ -2128,6 +2136,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2153,6 +2162,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2178,6 +2188,7 @@ impl Workspace {
                             busy,
                             subagents,
                             station,
+                            act: agent.act,
                             line,
                             followed,
                             context,
@@ -2197,13 +2208,13 @@ impl Workspace {
         let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs));
         for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
             if !perched.iter().any(|(p, _)| *p == at) {
-                perched.push((at, colour));
+                perched.push((at, crate::look::hex(colour)));
             }
         }
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
@@ -2968,12 +2979,7 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
-            let over = |(_, place): &(&Floor, &Place)| {
-                !place.behind
-                    && place.window == Some(id)
-                    && place.hit(position)
-                    && !place.roof.as_ref().is_some_and(|r| r.reading.is_some())
-            };
+            let over = |(_, place): &(&Floor, &Place)| !place.behind && place.window == Some(id) && place.hit(position);
             drawn.places.iter().find(over).map(|(floor, _)| *floor)
         };
         let Some(floor) = found.filter(|floor| self.input == Origin::User && !self.over_hints(*floor, position)) else {
@@ -3875,7 +3881,7 @@ fn paint(
         Some((foot, end, made.scene.changes.get(i).copied().flatten()))
     };
     if let Some((foot, end, status)) = based.or_else(roofed) {
-        let colour = status.map_or(theme::TEXT, |s| s.colour());
+        let colour = status.map_or(crate::look::hex(theme::TEXT), |s| s.colour());
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
@@ -4473,7 +4479,7 @@ fn agents(
         }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some());
         // Its sub-agents, each a small icon of its own tied to it by a line: over its file's
-        // building (a small pool of its colour on it), else in a row under it; its station's glyph
+        // building (a small pool of its colour on it), else in a row under it; its call's icon
         // inside. One that moves glides as its agent does. Past `SUBS`, or unknown, `+n`.
         // Beside its building's beam end, past the icons fanned there and the sub-agents before
         // it, so none covers another. The row: those at no building, as many as its own width
@@ -4526,12 +4532,11 @@ fn agents(
             if let Some((roof, pool)) = &foot {
                 shine(window, at, SUB_ICON / 2., (*roof, pool), colour, !paged(*block));
             }
+            let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.act));
             discs.push(Box::new(move |window, cx| {
                 glass(window, small, 1.5, colour);
-                if let Some((station, glyph)) = sub.station.and_then(|st| Some((st, crate::dial::glyph(st)?))) {
-                    let sign = shape(glyph, Hsla::from(rgb(theme::station(station))), SUB_ICON * 0.6, window);
-                    let at = point(small.center().x - sign.width / 2., small.center().y - px(SUB_ICON * 0.4));
-                    let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
+                if let Some((station, tool)) = sub.station.zip(tool) {
+                    paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, hue(station));
                 }
             }));
             let rows = block.filter(|_| sub.work.is_some()).and_then(&rows_on);
@@ -4539,7 +4544,7 @@ fn agents(
                 motion.reads(&sub.key, faces, ink);
             }
             let (key, cone, rows) = (sub.key.clone(), foot.is_some(), rows.map(|(counts, _)| counts));
-            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, rows });
+            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station, tool, rows });
         }
         let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
         if more > 0 {
@@ -4550,19 +4555,17 @@ fn agents(
             );
             let _ = more.paint(at, px(14.), window, cx);
         }
-        // The call it runs: its station's glyph on the icon's corner, in its colour, as on the dial.
-        let glyph = agent.station.and_then(|station| Some((station, crate::dial::glyph(station)?)));
-        let dot = Bounds::centered_at(point(rect.right(), rect.top()), gpui::size(px(STATION), px(STATION)));
+        // The call it runs: its icon on the icon's corner, in its colour, as on the dial.
+        let dot = Bounds::centered_at(rect.top_right() + point(px(-2.), px(2.)), gpui::size(px(STATION), px(STATION)));
         // Inside the picture, as the icon is: else not drawn.
         let room = bounds.contains(&dot.origin) && bounds.contains(&dot.bottom_right());
-        if let Some((station, glyph)) = glyph.filter(|_| room) {
-            let hue = Hsla::from(rgb(theme::station(station)));
+        let tool = agent.station.filter(|_| room).and_then(|station| crate::dial::tool(station, agent.act));
+        if let Some((station, tool)) = agent.station.zip(tool) {
+            let hue = hue(station);
             discs.push(Box::new(move |window, cx| {
                 let disc = fill(dot, rgb(theme::SELECTED)).corner_radii(px(STATION / 2.));
                 window.paint_quad(disc.border_widths(px(1.)).border_color(hue));
-                let sign = shape(glyph, hue, STATION * 0.6, window);
-                let at = point(dot.center().x - sign.width / 2., dot.center().y - px(STATION * 0.4));
-                let _ = sign.paint(at, px(STATION * 0.8), window, cx);
+                paint_tool(window, cx, dot.center(), STATION * 0.72, tool, hue);
             }));
         }
         if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1) {
@@ -4588,6 +4591,7 @@ fn agents(
             started: agent.subs.iter().map(|sub| sub.key.clone()).collect(),
             needs: agent.needs,
             rows: rows.map(|(counts, _)| counts),
+            tool,
         });
     }
     discs.into_iter().for_each(|paint| paint(window, cx));
@@ -4694,6 +4698,12 @@ fn shine(
     }
     ring.close();
     crate::dial::stroke(window, ring, colour.opacity(0.7));
+}
+
+/// `tool`'s icon, `side` wide round `at`.
+fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32, tool: &str, hue: Hsla) {
+    let bounds = Bounds::centered_at(at, gpui::size(px(side), px(side)));
+    let _ = window.paint_svg(bounds, crate::dial::tool_icon(tool), Default::default(), hue, cx);
 }
 
 /// An agent's disc: dark glass, its ring lit in `colour`.
@@ -5449,7 +5459,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(theme::BACKGROUND).map(|c| (c * 255.).round() as i32);
+        let bg = crate::city_gpu::rgb(crate::look::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }

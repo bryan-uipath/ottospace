@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
 
-use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px};
 use ottospace_core::dictation::{self, Ended, On, Press, Route, Runs, Target};
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Effect, Origin, theme};
@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::dictate_live::{self, Closing, LiveMic};
 use crate::ear::Ear;
 use crate::listen_meter::{self, Meter};
+use crate::look::rgb;
 use crate::{Mark, Workspace, mark, ui};
 
 /// What the shell says when a start finds no words to hear: a test run names no fixture.

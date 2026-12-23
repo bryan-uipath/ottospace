@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 use gpui::{
     AnyElement, Context, CursorStyle, Div, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::Workspace;
 use crate::conversation::{Links, divider, notice_text};
+use crate::look::rgb;
 use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
@@ -38,10 +39,27 @@ mod task_box;
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
+        .replace("{{TOOL_ICONS}}", &tool_icons())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
         .replace("{{NONCE}}", nonce)
+}
+
+/// The app's tool icons (`assets/icons/tool-*.svg`) as the page's symbols, each by the page's name for it.
+pub(crate) fn tool_icons() -> String {
+    let named = |tool: &'static str| match tool {
+        "agents" => "agent",
+        "skills" => "skill",
+        tool => tool,
+    };
+    let symbol = |tool| {
+        let svg = gpui::AssetSource::load(&crate::Assets, &crate::dial::tool_icon(tool)).ok()??;
+        let svg = std::str::from_utf8(&svg).ok()?.replace("#000", "currentColor");
+        let drawn = svg.split_once('>')?.1.trim_end().strip_suffix("</svg>")?;
+        Some(format!(r#"<symbol id="i-{}" viewBox="0 0 16 16">{drawn}</symbol>"#, named(tool)))
+    };
+    crate::dial::tools().filter_map(symbol).collect()
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
@@ -143,6 +161,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The new-task box's snapshots whose pictures the page has, by their id (`snapshot_crop`).
+    snapshots: std::collections::HashSet<String>,
     /// The looks whose pictures the page has, by their entry's id.
     looks: std::collections::HashSet<u64>,
     /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
@@ -465,7 +485,7 @@ fn page_notice(
     detail: String,
     button: Option<impl IntoElement>,
 ) -> Div {
-    let line = |text: String, color: u32| div().text_sm().text_color(rgb(color)).child(text);
+    let line = |text: String, color: theme::Token| div().text_sm().text_color(rgb(color)).child(text);
     let detail =
         div().text_xs().font_family(crate::terminal::font_family()).text_color(rgb(theme::MUTED)).child(detail);
     div()
@@ -1085,7 +1105,7 @@ impl Workspace {
             t.said,
             turn,
             verb,
-            t.waiting().map(|(open, more)| (open.since, &open.label, more)),
+            (t.waiting().map(|(open, more)| (open.since, &open.label, more)), t.sleeping().map(|w| (w.at, &w.reason))),
             still,
             chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone()),
             read.count(),
@@ -1451,6 +1471,10 @@ impl Workspace {
                 let word = divider(notice).map(|(word, _)| word);
                 value["text"] = json!(word.map_or_else(|| notice_text(notice), str::to_string));
                 value["divider"] = json!(word.is_some());
+                // A move to another machine stands out: whose words follow changes there.
+                if let ottospace_core::transcript::Notice::Move { stage, .. } = notice {
+                    value["move"] = json!(stage);
+                }
             }
             _ => {}
         }
@@ -2025,6 +2049,7 @@ impl Workspace {
             Ask::Offer("offer-resume-cancel") => {
                 drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
             }
+            Ask::Offer("offer-wake") => drop(self.dispatch(Action::TalkWake, Origin::User, window, cx)),
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
@@ -2162,7 +2187,7 @@ impl Workspace {
                 drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
             }
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Over(_) | Ask::Sheet | Ask::Tag(_) | Ask::Switch | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
@@ -2219,9 +2244,11 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
-            "working": view.working.as_ref().is_some_and(|working| !working.waits),
+            "working": view.working.as_ref().is_some_and(|working| !working.waits && working.wakes.is_none()),
             // Its turn over, a background task runs; never the task's words.
             "waiting": view.working.as_ref().is_some_and(|working| working.waits),
+            // It sleeps until its own wake; never why.
+            "asleep": view.working.as_ref().is_some_and(|working| working.wakes.is_some()),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.

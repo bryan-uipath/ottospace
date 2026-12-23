@@ -24,7 +24,7 @@ use gpui::{
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
     Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, rgb, size, surface, svg, transparent_black,
+    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -70,6 +70,8 @@ use ottospace_mac::{ax, capture, display, hotkey, icon, input, recovery};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
+
+use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
@@ -140,6 +142,7 @@ mod listen_file;
 mod listen_live;
 mod listen_meter;
 mod local_access;
+mod look;
 mod machines;
 mod markdown;
 mod marks;
@@ -631,6 +634,18 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
+            "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
+            "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
+            "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
+            "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
+            "icons/tool-mcp.svg" => Some(include_bytes!("../assets/icons/tool-mcp.svg")),
+            "icons/tool-apps.svg" => Some(include_bytes!("../assets/icons/tool-apps.svg")),
+            "icons/tool-agents.svg" => Some(include_bytes!("../assets/icons/tool-agents.svg")),
+            "icons/tool-skills.svg" => Some(include_bytes!("../assets/icons/tool-skills.svg")),
+            "icons/tool-memory.svg" => Some(include_bytes!("../assets/icons/tool-memory.svg")),
+            "icons/tool-hooks.svg" => Some(include_bytes!("../assets/icons/tool-hooks.svg")),
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
@@ -3160,6 +3175,8 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // Attach a file, from the box's + menu: only the user's choice asks.
+                Effect::ComposeFiles => self.pick_files(window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3264,6 +3281,9 @@ impl Workspace {
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
+                Effect::WorkSend { task, worker, alias, dir, name } => {
+                    self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -6473,6 +6493,12 @@ impl Workspace {
                     "picker:@",
                     "picker:!",
                     "picker:~",
+                    "picker:&",
+                    "picker:…",
+                    "compose-comment",
+                    "attached-off:0",
+                    "attached-off:1",
+                    "attached-off:2",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -10882,7 +10908,7 @@ impl Workspace {
     /// buttons on the right.
     /// `room`: the points the top row has for its spaces.
     /// The colour a space is drawn in: its task's (`Model::space_task`), else the accent.
-    fn space_colour(&self, of: &Owner) -> u32 {
+    fn space_colour(&self, of: &Owner) -> theme::Token {
         let task = self.model.space_task(of).and_then(|id| self.model.tasks.get(id));
         task.map_or(theme::PRIMARY, |task| theme::identity(task.colour))
     }

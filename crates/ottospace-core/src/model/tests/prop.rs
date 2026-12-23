@@ -570,6 +570,8 @@ impl Gen<'_> {
             policy_rev: 1,
             effort: self.rng.coin().then(|| "high".into()),
             told: self.rng.coin().then(|| "Be brief.".into()),
+            work: None,
+            branch: None,
             stage,
             stopped: self.rng.coin(),
         }
@@ -586,7 +588,8 @@ impl Gen<'_> {
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits: self.rng.coin() }
+            let moves = self.rng.coin();
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits: self.rng.coin() }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -665,8 +668,11 @@ impl Gen<'_> {
             offline_limit: 0,
             limits: false,
             host: self.rng.coin().then(|| self.host_id()),
+            moves: false,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } = self.said() {
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } = self.said()
+        {
+            worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
             worker.limits = limits;
@@ -686,7 +692,12 @@ impl Gen<'_> {
         // Now and then a sub-agent's call: a face to drill into.
         let (tool, label) = (self.rng.pick(&["Bash", "Bash", "Agent"]).to_string(), self.name(WORDS));
         match self.rng.below(16) {
-            15 => match self.rng.below(6) {
+            15 => match self.rng.below(8) {
+                6 => {
+                    let slot = self.rng.pick(&["wakeup", "cron"]).to_string();
+                    Said::Wakes { slot, at: self.rng.below(2_000_000) as u64, reason: text }
+                }
+                7 => Said::WakeOver { slot: self.rng.coin().then(|| "wakeup".to_string()) },
                 0 => Said::Subtask { id: self.rng.coin().then_some(id), description: text },
                 1 => Said::SubtaskEnded {
                     id: self.rng.coin().then_some(id),
@@ -1151,6 +1162,7 @@ impl Gen<'_> {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
             board: self.rng.one_in(4).then(|| self.call()),
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
@@ -1990,9 +2002,12 @@ const MAKERS: &[Make] = &[
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
-    |g| Action::ComposePicker {
-        mark: g.rng.pick(&[None, Some('#'), Some('>'), Some('@'), Some('!'), Some('~'), Some('/')]),
+    // The pickers, the box's own menus (+, its attachments, "…"), and no list's mark.
+    |g| {
+        let marks = ['#', '>', '@', '!', '~', '%', '+', '&', '…', '/'];
+        Action::ComposePicker { mark: if g.rng.one_in(8) { None } else { Some(g.rng.pick(&marks)) } }
     },
+    |g| Action::ComposeMore { marks: ['>', '!', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -2108,6 +2123,12 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSuggest { task: g.task(), machine: g.worker_id() },
     |g| Action::AskRouted { route: g.rng.below(3) as u64 },
     |g| Action::RunHere { task: g.task() },
+    |g| Action::TaskMove { task: g.task(), to: g.worker_id() },
+    |g| {
+        let work = crate::workers::Work { name: "fix".into(), commit: "a".repeat(40), head: "b".repeat(40) };
+        let moved = crate::workers::Moved { job: "j".into(), work, commits: g.rng.below(3), files: g.rng.below(3) };
+        Action::WorkSent { task: g.task(), sent: if g.rng.coin() { Ok(moved) } else { Err("gone".into()) } }
+    },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -3045,6 +3066,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
+    |_| Action::TalkWake,
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -3972,6 +3994,16 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
+/// A task is under Sleeping only while its live agent has a wake to come and nothing else to do.
+fn check_asleep(m: &Model) -> Result<(), String> {
+    for task in m.tasks.all().filter(|t| t.group() == Some(tasks::Group::Sleeping)) {
+        let t = m.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript);
+        let rests = t.is_some_and(|t| t.live && !t.busy() && !t.waits_on_subtasks() && t.sleeps_long() == task.asleep);
+        ensure!(rests, "task {} is under Sleeping and does not sleep", task.id);
+    }
+    Ok(())
+}
+
 /// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
@@ -3979,7 +4011,7 @@ fn selects_tab(action: &Action) -> bool {
 fn check_run_folds(m: &Model) -> Result<(), String> {
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
-        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
+        let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Sleeping);
         task.is_some_and(|t| t.undone() && t.snoozed_until().is_none() && group.is_some() && !m.snoozed(id))
     };
     let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
@@ -4537,6 +4569,7 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
     }
     check_run_folds(m)?;
+    check_asleep(m)?;
     check_recordings(m)?;
     let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
     ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
@@ -5211,7 +5244,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(m.compose_hint().is_none() || m.compose_sheet, "the tags' sheet shows unasked");
     // A picker's list and the tag's dropdown never both; a list only of a picker the box shows.
     ensure!(m.picker_menu().is_none() || m.dropdown().is_none(), "a picker's list and the dropdown at once");
-    ensure!(m.picker_menu().is_none_or(|menu| m.compose_pickers().contains(&menu.mark)), "a list of no picker");
+    ensure!(m.picker_menu().is_none_or(|menu| m.picker_offered(menu.mark)), "a list of no picker");
     // A draft waits in its recipient's queue exactly while it is `queued`; its id is its alone.
     let mut ids = std::collections::BTreeSet::new();
     for draft in m.every_draft() {
@@ -6432,6 +6465,8 @@ impl Run {
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
+        // The repository of the new worktree the box asks for, while that is chosen.
+        let box_fresh = m.box_worktree().filter(|_| m.compose_worktree).map(|new| new.fresh().repo);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -7647,12 +7682,12 @@ impl Run {
         if let Some(before) = &worker_foreign {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
-        // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
+        // A started task is never re-routed, but by the user's Run here (to this Mac), or a move they began. Tasks read
         // again from their files are as their files say. One started here with the flag off is this Mac's.
         let off = !m.features.on(Feature::Workers);
         let started_here =
             |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
-        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
+        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. });
         for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
@@ -7660,7 +7695,13 @@ impl Run {
         // A task here goes to a worker only by the user's act, or the dispatcher's task the user
         // sent (`AskRouted`, the shell's); tasks read again are as their files say. A suggestion moves none.
         let routes = origin == Origin::User
-            || matches!(action, Action::AskRouted { .. } | Action::RestoreTasks { .. } | Action::WorkersRestore { .. });
+            || matches!(
+                action,
+                Action::AskRouted { .. }
+                    | Action::RestoreTasks { .. }
+                    | Action::WorkersRestore { .. }
+                    | Action::WorkSent { .. }
+            );
         if let Some(t) = m.tasks.list.iter().find(|t| here.contains(&t.id) && t.machine.is_some()).filter(|_| !routes) {
             return Err(format!("{origin:?}'s {action:?} moved task {} to a worker", t.id));
         }
@@ -8017,9 +8058,17 @@ impl Run {
                 // So does one started in its own workspace from there.
                 let own = task.repo.is_some() && task.repo == box_shared;
                 let shares = repo.is_none() && (joined || own) && !box_no_repo;
-                let repo = if shares { task.repo.clone() } else { repo };
+                // Saved with the box's new worktree: in the repository it is made of, not the worktree the box
+                // was in (seed 245).
+                let made =
+                    task.new_worktree().map(|fresh| &fresh.repo).filter(|made| box_fresh.as_ref() == Some(*made));
+                let saved = made.is_some() && task.repo.as_ref() == made;
+                let repo = if shares || saved { task.repo.clone() } else { repo };
                 let project = quick_project.clone().or(draft.project.clone());
-                let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
+                // One with a time says who runs it now: the default, with none named (`later_file`).
+                let timed = task.later.as_ref().map(|_| m.default_agent().to_string());
+                let agent = draft.agent.clone().or(timed);
+                let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &agent);
                 ensure!(
                     (&task.title, task.priority, &task.project, &task.repo, &task.agent) == read,
                     "{line:?} reads as {draft:?} and filed {task:?}"
@@ -8149,6 +8198,14 @@ impl Run {
                     );
                     let ended = ended && origin == Origin::System;
                     ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
+                // A task's work goes only from here, once no agent writes to it.
+                Effect::WorkSend { task, .. } => {
+                    let here = m.tasks.get(*task).is_some_and(|t| t.machine.is_none());
+                    ensure!(
+                        here && !m.agents.contains(&Subject::Task(*task)),
+                        "{origin:?}'s {action:?} sent task {task}'s work with its agent at it"
+                    );
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -9344,10 +9401,20 @@ impl Run {
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
                     ensure!(
-                        user && matches!(action, Action::ComposePen) && m.compose_pen,
+                        user && m.compose_pen
+                            && matches!(
+                                action,
+                                Action::ComposePen
+                                    | Action::ComposeAccept { .. }
+                                    | Action::ComposeComplete
+                                    | Action::ComposeEnter
+                                    | Action::ComposeSubmit { .. }
+                            ),
                         "{origin:?}'s {action:?} started the pen"
                     )
                 }
+                // So is the file panel, from the box's + menu.
+                Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
@@ -10531,6 +10598,10 @@ fn code(sent: &Envelope) -> String {
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
             }
+            // `Moved` alone is another type here.
+            _ if matches!(token.as_str(), "Moved" | "Work") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::workers::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
@@ -10593,6 +10664,12 @@ fn event_code(event: &Said) -> String {
             id.as_deref(),
             text(summary)
         ),
+        Said::Wakes { slot, at, reason } => {
+            format!("Said::Wakes {{ slot: {slot:?}.into(), at: {at}, reason: {} }}", text(reason))
+        }
+        Said::WakeOver { slot } => {
+            format!("Said::WakeOver {{ slot: {:?}.map(str::to_string) }}", slot.as_deref())
+        }
         Said::Note { text: t } => format!("Said::Note {{ text: {} }}", text(t)),
         Said::DeniedBy { tool, by } => {
             format!("Said::DeniedBy {{ tool: {tool:?}.into(), by: crate::transcript::By::{by:?} }}")
@@ -15763,4 +15840,53 @@ fn seed_457_a_clients_go_to_a_closed_tabs_mark_opens_no_page() {
     ];
     replay(&[&steps[..], &[go(Origin::Socket)]].concat()).unwrap();
     replay(&[&steps[..], &[go(Origin::User)]].concat()).unwrap();
+}
+
+/// Seed 245: a task saved from a box in a worktree, for later or for a time, keeps the repository its new
+/// worktree is made of. Started, or saved for "this checkout", it is in that worktree.
+#[test]
+fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
+    let host = r#"[{"id":1,"title":"host","state":"triaged","priority":2,"dismissed":false,"repo":"/code/app"}]"#;
+    let worktree =
+        Worktree { name: "2048".into(), path: "/code/app".into(), branch: Some("fix/zoom".into()), locked: false };
+    let repo = Repo { name: "Ottospace".into(), path: "/tmp".into(), branch: None, worktrees: vec![worktree] };
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let steps: Vec<Envelope> = vec![
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        restore_tasks(host, 0).into(),
+        Action::SetLaterArms { arms: vec![] }.sent_by(Origin::System),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom".into() }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/w/a".into(),
+            path: "/w/b".into(),
+            asked: "/w/b".into(),
+            fresh: false,
+            repos: vec![repo],
+        }
+        .sent_by(Origin::System),
+    ];
+    let here = Action::ComposeWorktree { new: Some(false) };
+    let hour = Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) };
+    let cases = [
+        (None, false, "/tmp", Some("/tmp")),
+        (Some(hour), false, "/tmp", Some("/tmp")),
+        (Some(here), false, "/code/app", None),
+        (None, true, "/code/app", Some("/tmp")),
+    ];
+    for (choice, open, repo, made) in cases {
+        let mut steps = steps.clone();
+        let case = format!("{choice:?}, open {open}");
+        steps.extend(choice.map(|choice| choice.sent_by(Origin::User)));
+        steps.push(Action::ComposeSubmit { open }.sent_by(Origin::User));
+        replay(&steps).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let mut m = Model::default();
+        steps.into_iter().for_each(|step| drop(m.update(step)));
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!(
+            (task.repo.as_deref(), task.new_worktree().map(|new| new.repo.as_str())),
+            (Some(repo), made),
+            "{case}"
+        );
+    }
 }
