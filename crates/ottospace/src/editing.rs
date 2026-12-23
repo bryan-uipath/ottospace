@@ -14,11 +14,12 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::caret::{self, Choice, Conflict, Input, Saved};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// A file's stamp as the core keeps it: modified (ns), size, inode.
 pub(crate) fn stamp_of(meta: &fs::Metadata) -> caret::Stamp {

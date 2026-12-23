@@ -79,6 +79,7 @@ pub struct Node {
 pub struct Counts {
     pub needs_you: usize,
     pub running: usize,
+    pub sleeping: usize,
     pub captured: usize,
     pub on_hold: usize,
     pub done: usize,
@@ -94,7 +95,7 @@ pub struct Home<'a> {
 
 impl Counts {
     pub fn total(&self) -> usize {
-        self.needs_you + self.running + self.captured + self.on_hold + self.done
+        self.needs_you + self.running + self.sleeping + self.captured + self.on_hold + self.done
     }
 }
 
@@ -170,6 +171,7 @@ pub fn home<'a>(inbox: Vec<(Group, &'a Task)>, keep_out: &[Rect]) -> Home<'a> {
         *match group {
             Group::NeedsYou => &mut counts.needs_you,
             Group::Running => &mut counts.running,
+            Group::Sleeping => &mut counts.sleeping,
             Group::Captured => &mut counts.captured,
             Group::OnHold => &mut counts.on_hold,
             Group::Done => &mut counts.done,

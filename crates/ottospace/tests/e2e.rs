@@ -13043,11 +13043,11 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
     let groups = progress["projects"].as_array().unwrap();
     let ids = |g: &Value| g["rows"].as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>();
     assert_eq!((&groups[0]["project"], ids(&groups[0])), (&json!("app"), vec![1]));
-    assert_eq!(groups[0]["bar"], json!({"needs_you": 0, "running": 1, "later": 0, "done": 0}));
+    assert_eq!(groups[0]["bar"], json!({"needs_you": 0, "running": 1, "sleeping": 0, "later": 0, "done": 0}));
     assert_eq!((&groups[1]["project"], ids(&groups[1]), &groups[1]["done"]), (&json!("web"), vec![2], &json!(1)));
-    assert_eq!(groups[1]["bar"], json!({"needs_you": 1, "running": 0, "later": 0, "done": 1}));
+    assert_eq!(groups[1]["bar"], json!({"needs_you": 1, "running": 0, "sleeping": 0, "later": 0, "done": 1}));
     assert_eq!((&groups[2]["project"], ids(&groups[2])), (&Value::Null, vec![4]));
-    assert_eq!(groups[2]["bar"], json!({"needs_you": 0, "running": 0, "later": 1, "done": 0}));
+    assert_eq!(groups[2]["bar"], json!({"needs_you": 0, "running": 0, "sleeping": 0, "later": 1, "done": 0}));
     // A click on a Done line lists what is done; one on a project folds it.
     let reply = otto.click(at(otto.control("project-done:web"), 0.5, 0.5), 1);
     assert_eq!(reply["tasks_progress"]["projects"][1]["done_rows"][0]["id"], 3);
@@ -16620,6 +16620,57 @@ fn a_turn_over_with_a_background_task_running_says_it_waits() {
     assert!(state.contains("waiting on a background task"), "its row says so");
     assert!(!state.contains("Zebra"), "the task's words are not in the state");
     otto.wait_for("the task's end", |o| Some(rows(o)).filter(|r| r["waiting"] == false && r["said"] == true));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent that set its own wake-up sleeps: its row is under Sleeping with its time, its page says
+/// when and why (never in the state), and the user's Wake now sends it on.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_that_wakes_itself_later_sleeps_until_the_users_wake_now() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let turn = [
+        format!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default",{S}}}"#),
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_use","id":"toolu_w","name":"ScheduleWakeup","input":{{"delaySeconds":3000,"reason":"Zebra check","prompt":"p"}}}}]}}}}"#
+        ),
+        format!(
+            r#"{{"type":"user","parent_tool_use_id":null,{S},"tool_use_result":{{"scheduledFor":{}}},"message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_w","content":"ok","is_error":false}}]}}}}"#,
+            now + 3_000_000
+        ),
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,{S}}}"#),
+    ];
+    let woken = [
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"text","text":"Up."}}]}}}}"#
+        ),
+        r#"{"_sleep":20}"#.to_string(),
+    ];
+    let fixtures = [("turn1.jsonl", turn.join("\n")), ("turn2.jsonl", woken.join("\n"))];
+    let (otto, root, _) = web_started("page-asleep", true, &fixtures, "", &[]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let heading = |s: &Value| {
+        let sections = s["tasks_bar"]["sections"].as_array().cloned().unwrap_or_default();
+        sections
+            .into_iter()
+            .find(|s| s["rows"][0]["id"] == 1)
+            .map(|s| (s["heading"].clone(), s["rows"][0]["fact"].clone()))
+    };
+    let asleep =
+        otto.wait_for("its sleep", |o| Some(state(o)).filter(|s| s["drawer"]["page"]["rows"]["asleep"] == true));
+    let (group, fact) = heading(&asleep).expect("its row");
+    assert_eq!(group, "sleeping");
+    assert!(fact.as_str().is_some_and(|f| f.starts_with("wakes in ")), "{fact}");
+    assert!(!asleep.to_string().contains("Zebra"), "why is the page's alone");
+    otto.wait_for("Wake now", |o| o.control_opt("talk:offer-wake"));
+    otto.user_click(at(otto.control("talk:offer-wake"), 0.5, 0.5));
+    let up = otto.wait_for("its turn", |o| Some(state(o)).filter(|s| s["drawer"]["page"]["rows"]["working"] == true));
+    assert_eq!(
+        (heading(&up).map(|(h, _)| h), &up["drawer"]["page"]["rows"]["asleep"]),
+        (Some(json!("running")), &json!(false))
+    );
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -30662,6 +30713,56 @@ fn city_shown(name: &str) -> (Otto, PathBuf, PathBuf) {
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     otto.wait_for("a city", |o| Some(city(o)).filter(|c| !c["picture"].is_null()));
     (otto, root, home)
+}
+
+/// A building faced (⌥-click) and a section of it chosen: Read → opens the file at those lines,
+/// beside a city's pane (by its keyboard label), in an empty tab's place (by a click).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_citys_read_opens_the_file_at_the_section_chosen() {
+    let root = support::temp(&format!("ottospace-e2e-city-read-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    let source = format!("{}fn go() {{\n{}}}\n", "// said\n".repeat(60), "    run();\n".repeat(100));
+    for file in ["src/east.rs", "src/west.rs"] {
+        std::fs::write(app.join(file), &source).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-read", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("city-read", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let face = |read: &str| {
+        let spot =
+            otto.wait_for("a building", |o| Some(state(o)["city"]["spots"]["file"].clone()).filter(|s| !s.is_null()));
+        click_with(&otto, [spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap()], &["alt"], true);
+        otto.wait_for("Read →", |o| o.control_opt(read));
+        // Its one function, from line 61, covers the middle of the roof, now in the middle of the city.
+        otto.user_click(at(rect(&state(&otto)["city"]["bounds"]), 0.5, 0.5));
+        otto.wait_for("Read → at rest", |o| o.control_opt(read))
+    };
+    let opened = |o: &Otto| {
+        let s = state(o);
+        let path = s["state"]["panes"].as_array()?.iter().find_map(|p| p["kind"]["path"].as_str().map(String::from))?;
+        let gone = s["state"]["viewers"].as_object()?.values().any(|v| v["top"] == 57 && v["marked"].is_null());
+        gone.then(|| (path, s["state"]["panes"].as_array().map_or(0, Vec::len)))
+    };
+    let in_app = |path: &str| path.starts_with(app.join("src").to_str().unwrap());
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let city = otto.user_key("cmd-shift-p c o d e space c i t y enter")["state"]["focused"].clone();
+    let read = format!("city:read:{city}");
+    face(&read);
+    let (_, labels) = sneak(&otto);
+    otto.user_key(&letters(&labels[&read]));
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
+    assert!(in_app(&path) && panes == 3, "beside the terminal and the city: {path}, {panes}");
+    (0..3).for_each(|_| {
+        otto.call(json!({"cmd": "close"}));
+    });
+    otto.user_click(at(face("city:read:tab"), 0.5, 0.5));
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
+    assert!(in_app(&path) && panes == 1, "in the tab's place: {path}, {panes}");
 }
 
 /// A spin's frames each showed a new picture of its place or repeated the one before: what it

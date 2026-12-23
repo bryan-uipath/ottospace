@@ -440,7 +440,7 @@ function cardView(card, inTask) {
     }, 'Answer') : null);
 }
 
-const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
+const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['sleeping', 'Sleeping', 'ring'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
 
 function taskRow(t, led) {
   const sub = [doingWords(t.doing), t.repo?.split('/').pop(), t.agent && `@${t.agent}`, t.needs && 'needs a reply'].filter(Boolean).join(' · ');
@@ -507,7 +507,7 @@ function agentRow(a) {
     h('i', { class: `led ${a.state === 'working' ? 'run' : waiting ? 'warn' : ''}` }),
     h('span', { class: 'body' },
       h('span', { class: 'title' }, a.task == null ? 'No task' : t ? t.title : `Task ${a.task}`),
-      h('span', { class: 'sub' }, waiting ? WAITS.get(a.waits_for) || 'Waiting' : a.state === 'working' ? 'Working' : a.state,
+      h('span', { class: 'sub' }, waiting ? WAITS.get(a.waits_for) || 'Waiting' : a.state === 'working' ? 'Working' : a.state === 'sleeping' ? 'Sleeping' : a.state,
         a.file ? [' · ', h('code', null, a.file)] : null, subs ? ` · ${plural(subs, 'sub-agent')}` : null),
       h('span', { class: 'sub mono' }, [a.runner, a.model].filter(Boolean).join(' · '))),
     a.context == null ? null : h('span', { class: `ctx ${a.context_level === 'red' ? 't-err' : a.context_level === 'amber' ? 't-warn' : ''}`, title: 'Context used' }, `${Math.round(a.context * 100)}%`)];

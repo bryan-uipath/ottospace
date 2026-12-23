@@ -2,10 +2,11 @@
 //! the pointer turned into a place among them (`Action::ReorderOver`). What moves, and where it
 //! may go, is the core's (`model::reorder`).
 
-use gpui::{Context, Div, Pixels, Point, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Pixels, Point, Window, div, prelude::*, px};
 use ottospace_core::model::reorder::ReorderItem;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, sneak::Controls};
 
 /// What a reorder drag carries: the item, and a space's place on the row (its click's).
