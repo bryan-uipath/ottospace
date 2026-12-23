@@ -31889,7 +31889,8 @@ fn routines_section_opens_a_changed_routines_diff_from_its_armed_text() {
         (read["status"] == "diff").then_some(read)
     });
     assert_eq!((&read["added"], &read["removed"]), (&json!(1), &json!(1)), "{read}");
-    // Disarmed: nothing to diff from, and its copy goes.
+    // Disarmed (the overlay closed as the diff opened): nothing to diff from, and its copy goes.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
     otto.user_click(steady("routine-arm:0"));
     otto.wait_for("disarmed, its copy removed", |o| (armed(o) == "off" && !copy.exists()).then_some(()));
     drop(otto);
