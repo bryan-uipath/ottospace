@@ -19675,10 +19675,12 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
         format!(r#"{{"type":"user",{S},"message":{{"content":[{read}]}}}}"#),
         said(words),
     ];
-    // The second turn never ends by itself.
+    // The second turn runs until it is interrupted.
     let running =
         format!(r#"{{"type":"assistant",{S},"message":{{"content":[{{"type":"text","text":"Working."}}]}}}}"#);
-    let fixtures = [("turn1.jsonl", turn.join("\n")), ("turn2.jsonl", running)];
+    let interrupted = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#.to_string();
+    let fixtures =
+        [("turn1.jsonl", turn.join("\n")), ("turn2.jsonl", running), ("turn2-interrupted.jsonl", interrupted)];
     let (otto, root, _) = web_chat("page-keys", &fixtures, "", &[]);
     page_field(&otto);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
