@@ -16,7 +16,7 @@ use ottospace_core::notice::{self, Kind, Notice, Offer};
 use ottospace_mac::recovery::to_frame;
 
 use crate::motion::Ease;
-use crate::{Mark, STATUS_BAR, TOLD_FOR, Workspace, ax, calendar, float_panel, mark, on_screen, toast};
+use crate::{Mark, STATUS_BAR, TOLD_FOR, Workspace, ax, calendar, float_panel, mark, on_screen, toast, ui};
 
 /// A card's click handler.
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -255,8 +255,7 @@ impl Workspace {
                 let take = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     this.take_notice_offer(&drawn, offer, window, cx)
                 };
-                toast::button(("toast-offer", at))
-                    .child(offer.label())
+                toast::button(("toast-offer", at), ui::Button::Secondary(offer.label().into()))
                     .child(mark(marks, Mark::ToastOffer(at)))
                     .children(label(format!("toast:{at}:offer")))
                     .on_click(self.card_click(panel, take, cx))
@@ -265,8 +264,7 @@ impl Workspace {
             let new_task = self.offers_new_task(&notice).then(|| {
                 let open =
                     |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.new_task_here(window, cx);
-                toast::button(("toast-new-task", at))
-                    .child("New task here ⌘N")
+                toast::button(("toast-new-task", at), ui::Button::Secondary("New task here ⌘N".into()))
                     .child(mark(marks, Mark::ToastNewTask(at)))
                     .children(label(format!("toast:{at}:new-task")))
                     .on_click(self.card_click(panel, open, cx))
@@ -275,8 +273,7 @@ impl Workspace {
             let dismiss = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.dismiss_card(&drawn, window, cx)
             };
-            let close = toast::button(("toast-close", at))
-                .child("×")
+            let close = toast::button(("toast-close", at), ui::Button::Ghost(ui::Face::Label("×".into())))
                 .child(mark(marks, Mark::ToastClose(at)))
                 .children(label(format!("toast:{at}:close")))
                 .on_click(self.card_click(panel, dismiss, cx));

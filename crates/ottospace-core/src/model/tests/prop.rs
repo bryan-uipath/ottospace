@@ -484,6 +484,7 @@ impl Gen<'_> {
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
+            5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
             5 => MenuOf::Pane(self.pane()),
             3 => {
                 let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
@@ -2522,6 +2523,14 @@ const MAKERS: &[Make] = &[
         let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
+    |g| {
+        let mut one = crate::outline::Outline::default();
+        let all = one.push("mod", "m".into(), [0, 40], None);
+        for at in 0..g.rng.below(4) as u32 {
+            one.push("fn", "f".into(), [at * 9, at * 9 + 5], g.rng.coin().then_some(all));
+        }
+        Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
+    },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
@@ -3006,6 +3015,15 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
+    |g| {
+        let to = g.worker_id();
+        let named = g.m.workers.iter().find(|w| w.id == to).map(|w| w.name.clone());
+        Action::MovePropose { task: g.task(), machine: named.unwrap_or_default(), why: g.text(), now: g.time() }
+    },
+    |g| {
+        let waiting = g.m.move_asks.pending.first().map(|ask| ask.revision).filter(|_| !g.rng.one_in(4));
+        Action::MoveAnswer { revision: waiting.unwrap_or(1), go: g.rng.coin() }
+    },
     |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let from = g.task();
@@ -5635,6 +5653,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
+            MenuOf::Crumb(pane, _) => m.shown_panes().contains(pane) && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
             // The bar over an agent's file, on show.
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
@@ -8510,6 +8529,9 @@ impl Run {
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
+                Effect::MenuOpen { row } => {
+                    ensure!(user && !m.menu_items(row).is_empty(), "{origin:?}'s {action:?} opens {row:?}, empty");
                 }
                 Effect::DiffFolded { pane, .. } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} folds {pane}, no diff");
@@ -12348,6 +12370,28 @@ fn a_permission_after_its_agent_exited_puts_up_no_card() {
                 at: 5000,
             },
         ),
+    ])
+    .unwrap();
+}
+
+/// A tab opened by ottospace took the keys from a put-away task's conversation, and closed it (seed 1175).
+#[test]
+fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .into(),
+        restore_tasks("[]", 1000000000).into(),
+        Action::ComposeEnter.into(),
+        Action::TaskAwait { id: 1000000001, until: None }.into(),
+        Action::FocusCycle { delta: 1 }.into(),
+        by(Origin::System, Action::NewEmptyTab),
     ])
     .unwrap();
 }

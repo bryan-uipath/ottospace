@@ -1749,6 +1749,18 @@ pub enum Action {
     RunHere {
         task: TaskId,
     },
+    /// A task's agent proposes to go on on a machine (`task_move`): a card in its conversation; nothing moves.
+    MovePropose {
+        task: TaskId,
+        machine: String,
+        why: String,
+        now: u64,
+    },
+    /// The user's answer to the card of `revision`, the one they were shown: Move, or Stay here.
+    MoveAnswer {
+        revision: u32,
+        go: bool,
+    },
     /// The user's *Move to…*: a started task here goes on on a worker, its work with it (`model::sending`).
     TaskMove {
         task: TaskId,
@@ -2405,6 +2417,11 @@ pub enum Action {
     DiffSide {
         pane: PaneId,
         before: bool,
+    },
+    /// The parts of a viewer's file by its rows (`outline`): as it is, and as it was. The shell's alone.
+    ViewerOutline {
+        pane: PaneId,
+        of: std::sync::Arc<[crate::outline::Outline; 2]>,
     },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
@@ -4714,6 +4731,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -4775,6 +4793,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::MovePropose { .. }
+            | Action::MoveAnswer { .. }
             | Action::SessionSendDraft { .. }
             | Action::SessionSendDecide { .. }
             | Action::CityCamera { .. }
@@ -5017,6 +5037,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::MovePropose { .. }
+            | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
             | Action::HiddenPeek { .. }
             | Action::MarkAdd { .. }
@@ -5421,6 +5443,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5958,6 +5981,10 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
+    MenuOpen {
+        row: crate::row_menu::MenuOf,
     },
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
@@ -6511,6 +6538,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod crumbs;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -6901,6 +6929,9 @@ pub struct Model {
     /// Tasks on their way to a worker, their agent ending or ended (`model::sending`).
     #[serde(skip)]
     sending: Vec<sending::Sending>,
+    /// Moves agents propose, one a task, for the user to answer.
+    #[serde(skip)]
+    pub(crate) move_asks: sending::MoveAsks,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -7559,6 +7590,7 @@ impl Default for Model {
             continuing: Vec::new(),
             handing: Vec::new(),
             sending: Vec::new(),
+            move_asks: Default::default(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -8017,6 +8049,7 @@ impl Model {
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
@@ -8028,6 +8061,7 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
+            Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                 Some(editing::SHELLS_ALONE)
             }
@@ -8244,6 +8278,15 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Title(_))) =>
             {
                 Some(crate::row_menu::TITLE_USERS)
+            }
+            Action::RowMenu { row: crate::row_menu::MenuOf::Crumb(..), .. } => Some(crumbs::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Crumb(..))) =>
+            {
+                Some(crumbs::USERS_ALONE)
             }
             // A pane's ⋯ holds its slot's acts: the user's alone, as the dialog is.
             Action::RowMenu { row: crate::row_menu::MenuOf::Pane(_), .. } => Some(crate::slot::USERS_ALONE),
@@ -8519,6 +8562,7 @@ impl Model {
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+            Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -9088,9 +9132,10 @@ impl Model {
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
+        // First: a move that ended frees its machine for another task's card.
+        self.settle_moves(&mut effects);
         self.settle_asks();
         self.settle_asleep();
-        self.settle_moves(&mut effects);
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
@@ -11577,6 +11622,7 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
@@ -11818,6 +11864,8 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
+            Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
                 self.drafts_act(action, effects)
             }
@@ -17947,6 +17995,7 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
+        Action::ViewerOutline { .. },
         Action::DiffFold { .. },
         Action::DiffSide { .. },
         Action::ViewerRead { .. },
@@ -18162,6 +18211,8 @@ mod tests {
         Action::SettingPropose { .. },
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
+        Action::MovePropose { .. },
+        Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
         Action::SessionSendDecide { .. },
         Action::ZoomOut,
@@ -18646,6 +18697,7 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -18913,6 +18965,8 @@ mod tests {
             },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
+            Action::MovePropose { task: 1, machine: text(), why: text(), now: 0 },
+            Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
@@ -19815,6 +19869,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
@@ -19895,6 +19950,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -30629,6 +30685,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
@@ -30709,6 +30766,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)

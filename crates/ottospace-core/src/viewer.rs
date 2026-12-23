@@ -286,6 +286,9 @@ pub struct Viewer {
     /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub before: bool,
+    /// The parts of its file by its rows: as it is, and (a diff's) as it was. Never in the state.
+    #[serde(skip)]
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The page the user turned to: else a removed file's is what it was.
     #[serde(skip)]
     pub side: Option<bool>,
@@ -500,6 +503,13 @@ impl Viewer {
     /// Rows on show clear of the foot.
     pub(crate) fn clear(&self) -> u32 {
         self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// `row` put `CONTEXT` rows under the top, as far as the view goes. `Some`: its new top.
+    pub(crate) fn lead(&mut self, row: u32) -> Option<u32> {
+        let top = self.insets.shown(row).saturating_sub(CONTEXT);
+        let top = self.most.map_or(top, |most| top.min(most));
+        (std::mem::replace(&mut self.top, top) != top).then_some(top)
     }
 
     /// Drops what is typed of a command.
