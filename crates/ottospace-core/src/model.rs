@@ -5954,13 +5954,15 @@ pub enum Effect {
     },
     /// Done's removal of the task's own worktree at `path` (in `worktrees_dir`), of the repository
     /// at `repo`, or (`task` none) the user's delete of any linked one: `git worktree remove`
-    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. `force`: the user's yes to
-    /// discarding a done task's changes, `--force` only while the worktree is on this branch still.
+    /// without `--force`, so a dirty one stays; then `WorktreeRemoved`. A task's goes only while on its
+    /// `branch` still: commits made elsewhere may be on no other. `force`: the user's yes to
+    /// discarding a done task's changes.
     RemoveWorktree {
         task: Option<TaskId>,
         repo: String,
         path: String,
-        force: Option<String>,
+        branch: Option<String>,
+        force: bool,
     },
     /// The user's Lock worktree or Unlock worktree: `git worktree lock` or `unlock` of the linked
     /// worktree at `path`, of the repository at `repo`; then the list read again.
@@ -14629,6 +14631,7 @@ impl Model {
             || self.record_ends().is_some_and(|at| at <= now)
             || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
+            || self.call_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14680,6 +14683,7 @@ impl Model {
             local,
             page_use,
             self.resume_next(),
+            self.call_ends(),
         ]
         .into_iter()
         .flatten()
@@ -28777,7 +28781,8 @@ mod tests {
             task: None,
             repo: "/code/app".into(),
             path: format!("/code/app-{n}"),
-            force: None,
+            branch: None,
+            force: false,
         };
         assert_eq!(m.update(Action::QuitConfirm), [remove("a"), remove("b")]);
         assert!(m.confirm.is_none());

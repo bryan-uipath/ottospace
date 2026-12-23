@@ -32,12 +32,12 @@ impl Model {
     /// The agents of the task and its members stop, as its Stop, Done or dismissal says.
     pub(super) fn stop_call(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let ids: Vec<TaskId> = std::iter::once(id).chain(self.call(id).map(|task| task.id)).collect();
-        // Its own first: a call at work stops its members with it.
-        for id in ids {
-            if self.is_ending(&Subject::Task(id)) {
+        // Its own first: a call at work stops its members with it, once.
+        for task in ids {
+            if task != id && self.is_ending(&Subject::Task(task)) {
                 continue;
             }
-            self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+            self.act(Action::TaskStop { id: Subject::Task(task) }, effects);
         }
     }
 

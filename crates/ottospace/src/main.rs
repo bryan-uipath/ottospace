@@ -3325,14 +3325,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }

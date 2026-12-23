@@ -50,6 +50,24 @@ pub(crate) struct Making {
     pub(crate) why: Option<String>,
 }
 
+impl Making {
+    pub(super) fn new(task: TaskId, repo: String, root: String, branch: String, seed: u64) -> Self {
+        Self {
+            task,
+            asked: String::new(),
+            branch,
+            bug: false,
+            repo,
+            root,
+            seed,
+            refused: Vec::new(),
+            from: None,
+            tail: String::new(),
+            why: None,
+        }
+    }
+}
+
 /// How many branches git may refuse for one new task before it waits in its checkout.
 pub(crate) const RETRIES: usize = 8;
 
@@ -421,23 +439,16 @@ impl Model {
             // Its place on the row is its workspace's in the list (`settle_space_order`).
             self.spaces.push(Space::new(Owner::Task { id }));
         }
+        self.ask_worktree(Making::new(id, repo, root, branch, seed), effects);
+    }
+
+    /// Asks git for a new task's worktree, on a new branch.
+    pub(super) fn ask_worktree(&mut self, mut making: Making, effects: &mut Vec<Effect>) {
+        let Making { repo, root, branch, from, .. } = making.clone();
         let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        let (asked, refused) = (path.clone(), Vec::new());
-        let making = Making {
-            task: id,
-            asked,
-            branch: branch.clone(),
-            bug: false,
-            repo: repo.clone(),
-            root: root.clone(),
-            seed,
-            refused,
-            from: None,
-            tail: String::new(),
-            why: None,
-        };
+        making.asked = path.clone();
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
@@ -786,7 +797,7 @@ impl Model {
         let Some((repo, worktree)) = self.linked_worktree(&path) else { return false };
         let (repo, branch) = (repo.path.clone(), worktree.branch.clone().unwrap_or_else(|| "(no branch)".into()));
         self.deleting.push(Deleting { path: path.clone(), repo: repo.clone(), branch, swept: false });
-        effects.push(Effect::RemoveWorktree { task: None, repo, path, force: None });
+        effects.push(Effect::RemoveWorktree { task: None, repo, path, branch: None, force: false });
         true
     }
 

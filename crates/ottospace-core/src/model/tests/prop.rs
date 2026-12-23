@@ -9139,8 +9139,8 @@ impl Run {
                 Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
-                Effect::RemoveWorktree { task: None, repo, path, force } => {
-                    ensure!(force.is_none(), "{origin:?}'s {action:?} forced the delete of {path}");
+                Effect::RemoveWorktree { task: None, repo, path, force, .. } => {
+                    ensure!(!force, "{origin:?}'s {action:?} forced the delete of {path}");
                     let yes = user && matches!(action, Action::QuitConfirm) && delete_asked.as_ref() == Some(path);
                     let linked = m.linked_worktree(path).is_some_and(|(of, _)| of.path == *repo);
                     let free = m.worktree_busy(path).is_none()
@@ -9153,7 +9153,7 @@ impl Run {
                     let linked = m.linked_worktree(path).is_some_and(|(of, w)| of.path == *repo && w.locked != *lock);
                     ensure!(user && linked, "{origin:?}'s {action:?} locked {path}: {lock}");
                 }
-                Effect::RemoveWorktree { task: Some(task), repo, path, force } => {
+                Effect::RemoveWorktree { task: Some(task), repo, path, branch: on, force } => {
                     let made = m.tasks.get(*task).and_then(|t| t.made.as_ref());
                     // In the worktrees folder the setting names, whatever the record says.
                     let inside = |made: &tasks::Made| {
@@ -9177,21 +9177,24 @@ impl Run {
                             .is_some_and(|call| matches!(call.phase, Phase::Closing | Phase::Answer));
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
-                    // Forced only on its task's own branch.
+                    // Only on its task's own branch.
                     let branch = made.map(|made| made.branch.clone());
                     ensure!(
-                        force.is_some() == discards && (force.is_none() || *force == branch),
-                        "{origin:?}'s {action:?} removed {path}, force {force:?}"
+                        *force == discards && *on == branch,
+                        "{origin:?}'s {action:?} removed {path} on {on:?}, force {force}"
                     );
                     let done = done || discards;
                     // Or Done while git made it: removed once made.
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
                             if making_before.iter().any(|w| w.task == *task && w.asked == *asked));
+                    // A member's Done stopped: once its agent is gone, never under it.
+                    let left = host != *task && m.tasks.get(host).is_some_and(|t| t.state == State::Done);
+                    let under = host != *task && m.agent_runs(&Subject::Task(*task));
                     // Never one the user's delete has at git.
                     let theirs = deleting_before.iter().any(|d| d.path == *path);
                     ensure!(
-                        (done || late || through) && own && listed && repo != path && !theirs,
+                        (done || late || through || left) && own && listed && repo != path && !theirs && !under,
                         "{origin:?}'s {action:?} removed {path}"
                     );
                 }

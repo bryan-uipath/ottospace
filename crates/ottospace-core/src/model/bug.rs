@@ -131,23 +131,7 @@ impl Model {
         };
         let base = crate::repos::branch_for(&title, |base| taken(&format!("{base}-{tag}")));
         let branch = format!("{base}-{tag}");
-        let path = crate::repos::worktree_dir(&root, &repo, &self.repos, &branch);
-        let (asked, refused) = (path.clone(), Vec::new());
-        let making = Making {
-            task: id,
-            asked,
-            branch: branch.clone(),
-            bug: true,
-            repo: repo.clone(),
-            root: root.clone(),
-            seed: 0,
-            refused,
-            from: None,
-            tail: String::new(),
-            why: None,
-        };
-        self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
+        self.ask_worktree(Making { bug: true, ..Making::new(id, repo, root, branch, 0) }, effects);
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.

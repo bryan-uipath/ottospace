@@ -16,7 +16,7 @@ pub const LOW_DISK: u64 = 20_000_000_000;
 pub const CLOSE_MS: u64 = 15_000;
 /// A post is cut here (bytes).
 const MOST_TEXT: usize = 16_000;
-/// The most posts kept, the user's messages with them.
+/// The most posts kept.
 const MOST_POSTS: usize = 60;
 
 /// Where a call is.
@@ -32,7 +32,7 @@ pub enum Phase {
     /// The mediator works.
     Answer,
     Over,
-    /// ottospace quit while the members worked: nothing starts by itself.
+    /// ottospace quit while the members or the mediator worked: nothing starts by itself.
     Paused,
 }
 
@@ -72,11 +72,14 @@ pub struct Member {
     /// The checkout's untracked files its worktree does not have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// Its agent's memory as the call began (`memory_given`).
+    #[serde(skip)]
+    pub memory: Option<String>,
 }
 
 impl Member {
     pub fn new(name: String, effort: Option<String>) -> Self {
-        Self { name, effort, task: None, seat: Seat::Making, spent: 0, left: Vec::new() }
+        Self { name, effort, task: None, seat: Seat::Making, spent: 0, left: Vec::new(), memory: None }
     }
 
     /// Nothing more is waited for from it.
@@ -85,15 +88,12 @@ impl Member {
     }
 }
 
-/// A member's post, or (`by` none) what the user told the members meanwhile.
+/// A member's post.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Post {
-    /// `#3`; the user's have none (0).
+    /// `#3`.
     pub n: u32,
-    pub by: Option<TaskId>,
-    /// The one member it is to; none: all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<TaskId>,
+    pub by: TaskId,
     pub at: u64,
     pub text: String,
 }
@@ -127,20 +127,15 @@ impl Call {
         self.members.iter_mut().find(|member| member.task == Some(task))
     }
 
-    /// The members' posts, the user's messages not among them.
-    pub fn said(&self) -> impl Iterator<Item = &Post> {
-        self.posts.iter().filter(|post| post.by.is_some())
-    }
-
-    /// Keeps `text`: a member's post under the next number, or the user's message.
-    pub fn post(&mut self, by: Option<TaskId>, to: Option<TaskId>, text: &str, at: u64) {
+    /// Keeps `text`, member `by`'s post, under the next number.
+    pub fn post(&mut self, by: TaskId, text: &str, at: u64) {
         if self.posts.len() >= MOST_POSTS {
             return;
         }
-        let n = if by.is_some() { self.said().map(|post| post.n).max().unwrap_or(0) + 1 } else { 0 };
+        let n = self.posts.last().map_or(1, |post| post.n + 1);
         let kept = crate::transcript::cut(text.trim(), MOST_TEXT);
         let text = if kept.len() < text.trim().len() { format!("{kept}… (cut)") } else { kept.to_string() };
-        self.posts.push(Post { n, by, to, at, text });
+        self.posts.push(Post { n, by, at, text });
     }
 
     /// The members stop here: `phase` next, and those not through are out, `why`.
@@ -160,8 +155,8 @@ impl Call {
             seat.task = seat.task.filter(|id| member(*id));
         }
         match self.phase {
-            Phase::Apart | Phase::Closing => self.end(Phase::Paused, "ottospace quit", self.began),
-            Phase::Answer | Phase::Over => self.end(Phase::Over, "stopped", self.began),
+            Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "ottospace quit", self.began),
+            Phase::Over => self.end(Phase::Over, "stopped", self.began),
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),
             // Not begun: only who it calls counts.
             Phase::Filed => {
@@ -186,7 +181,7 @@ pub(crate) fn seen<S: serde::Serializer>(call: &Option<Call>, serializer: S) -> 
         serde_json::json!({
             "phase": call.phase,
             "members": call.members.iter().map(seat).collect::<Vec<_>>(),
-            "posts": call.said().count(),
+            "posts": call.posts.len(),
             "no_builds": call.no_builds,
         })
     });
@@ -204,14 +199,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn posts_are_numbered_and_the_users_words_are_not() {
+    fn posts_are_numbered_and_cut() {
         let mut call = Call::new(vec![Member::new("bob".into(), None)]);
-        call.post(Some(2), None, " one ", 1);
-        call.post(None, Some(2), "look at auth", 2);
-        call.post(Some(3), None, &"é".repeat(MOST_TEXT), 3);
+        call.post(2, " one ", 1);
+        call.post(3, &"é".repeat(MOST_TEXT), 3);
         let seen: Vec<_> = call.posts.iter().map(|p| (p.n, p.by, p.text.len() <= MOST_TEXT + 12)).collect();
-        assert_eq!(seen, [(1, Some(2), true), (0, None, true), (2, Some(3), true)]);
-        assert!(call.posts[0].text == "one" && call.posts[2].text.ends_with("… (cut)"));
+        assert_eq!(seen, [(1, 2, true), (2, 3, true)]);
+        assert!(call.posts[0].text == "one" && call.posts[1].text.ends_with("… (cut)"));
     }
 
     #[test]
@@ -224,13 +218,16 @@ mod tests {
         let mut call = Call::new(vec![Member::new("bob".into(), None), Member::new("ana".into(), None)]);
         (call.phase, call.members[0].task, call.members[1].task) = (Phase::Apart, Some(2), Some(9));
         call.members[0].seat = Seat::Through;
-        call.post(Some(2), None, "secret words", 1);
+        call.post(2, "secret words", 1);
         task.board = Some(call.clone());
         let state = serde_json::to_string(&task).unwrap();
         assert!(!state.contains("secret") && state.contains(r#""phase":"apart""#), "{state}");
         assert_eq!(serde_json::from_str::<crate::tasks::Task>(&state).unwrap().board, None);
         let file: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
         assert_eq!(file.board, Some(call.clone()));
+        let mut answers = Call { phase: Phase::Answer, ..call.clone() };
+        answers.restored(|_| true);
+        assert_eq!(answers.phase, Phase::Paused, "a mediator cut by the quit does not go on by itself");
         call.restored(|id| id == 2);
         assert_eq!((call.phase, call.members[1].task), (Phase::Paused, None));
         assert_eq!((&call.members[0].seat, call.members[1].settled()), (&Seat::Through, true));

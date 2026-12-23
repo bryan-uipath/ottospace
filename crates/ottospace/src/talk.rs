@@ -187,8 +187,11 @@ impl Workspace {
         }
         folder_there(cwd)?;
         let task = subject.task();
-        let brief =
-            brief.zip(task).and_then(|(dir, task)| collect::task_dir(task, dir)).map(|dir| dir.join("brief.md"));
+        // A call's member reads its task's.
+        let brief = brief
+            .zip(task)
+            .and_then(|(dir, task)| collect::task_dir(self.model.tasks.host(task), dir))
+            .map(|dir| dir.join("brief.md"));
         let brief = brief.as_ref().and_then(|path| path.to_str());
         // Drawn natively: the runner's structured mode, not its TUI.
         if self.model.talk_view(subject) == ottospace_core::transcript::View::Native {
