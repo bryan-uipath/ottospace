@@ -13,9 +13,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker};
+use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
@@ -403,6 +405,7 @@ impl World {
             policy_rev: 1,
             effort: Some("high".into()),
             told: Some("--Be brief.".into()),
+            work: None,
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -649,6 +652,7 @@ fn pairing_a_job_reconnect_and_resume() {
         policy_rev: 1,
         effort: None,
         told: None,
+        work: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -693,6 +697,7 @@ fn a_start_outside_the_policy_is_rejected() {
         policy_rev: rev,
         effort: None,
         told: None,
+        work: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
@@ -1152,4 +1157,100 @@ fn no_join_while_a_job_runs() {
     let out = child.wait_with_output().unwrap();
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(!out.status.success() && why.contains("a task runs there"), "{why}");
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args);
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The pack of `commit` past `base`, as the main makes it.
+fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(["pack-objects", "--revs", "--thin", "--stdout", "-q"]);
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(format!("{commit}\n^{base}\n").as_bytes()).unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+/// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
+/// with the changes not committed there either. The shared checkout stays as it was.
+#[test]
+fn a_moved_tasks_work_lands_in_its_own_worktree() {
+    let mut w = World::new("move");
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
+    git(&w.work, &["add", "a.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let base = git(&w.work, &["rev-parse", "HEAD"]);
+    // The Mac's checkout: a commit the worker has not, then a change and a new file in one more.
+    let mac = w.dir.0.join("mac");
+    git(&w.dir.0, &["clone", "-q", w.work.to_str().unwrap(), "mac"]);
+    std::fs::write(mac.join("b.txt"), "two\n").unwrap();
+    git(&mac, &["add", "b.txt"]);
+    git(&mac, &["commit", "-q", "-m", "mine"]);
+    let head = git(&mac, &["rev-parse", "HEAD"]);
+    std::fs::write(mac.join("a.txt"), "changed\n").unwrap();
+    std::fs::write(mac.join("new.txt"), "new\n").unwrap();
+    git(&mac, &["add", "-A"]);
+    git(&mac, &["commit", "-q", "-m", "as it is"]);
+    let commit = git(&mac, &["rev-parse", "HEAD"]);
+
+    w.pair();
+    w.grant(60_000);
+    w.run();
+    let mut conn = w.accept();
+    let job = JobId("move-0001".into());
+    let offer = |alias: &str, commits: Vec<String>| ToWorker::Offer {
+        job: job.clone(),
+        alias: alias.into(),
+        policy_rev: 1,
+        commits,
+    };
+    let start = |work: Option<Work>| ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work,
+    };
+    let work = Work { name: "Fix: the thing".into(), commit: commit.clone(), head: head.clone() };
+    let refused = |m: &ToMain| matches!(m, ToMain::Rejected { reason: Rejection::Work { .. }, .. });
+    // Its work never sent: nothing starts without it.
+    conn.send(&start(Some(work.clone())));
+    conn.until(refused, 10);
+    conn.send(&offer("other", vec![base.clone()]));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    conn.send(&offer("app", vec!["--all".into()]));
+    conn.until(refused, 10);
+
+    conn.send(&offer("app", vec![commit.clone(), head.clone(), base.clone()]));
+    conn.until(|m| matches!(m, ToMain::Has { commits, .. } if *commits == [base.clone()]), 10);
+    let bytes = pack(&mac, &commit, &base);
+    let (first, second) = bytes.split_at(bytes.len() / 2);
+    for (n, (data, last)) in [(first, false), (second, true)].into_iter().enumerate() {
+        let n = n as u32;
+        conn.send(&ToWorker::Part { job: job.clone(), n, data: STANDARD.encode(data), last });
+        conn.until(|m| matches!(m, ToMain::Took { n: took, .. } if *took == n), 10);
+    }
+    conn.send(&start(Some(work.clone())));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+
+    let made = w.work.join(".ottospace/worktrees/fix-the-thing-ove-0001");
+    assert_eq!(git(&made, &["rev-parse", "HEAD"]), head, "its changes are not committed there");
+    assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");
+    assert_eq!(git(&w.work, &["rev-parse", "HEAD"]), base, "the shared checkout is where it was");
+    let seen = git(&w.work, &["status", "--porcelain"]);
+    assert!(!seen.contains(".ottospace"), "{seen}");
+    // The same `Start` again is the same job.
+    conn.send(&start(Some(work)));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
 }

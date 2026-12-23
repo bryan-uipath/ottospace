@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use ottospace_link::msg::JobId;
+use ottospace_link::msg::{JobId, Work};
 use serde::{Deserialize, Serialize};
 
 use ottospace_link::Key;
@@ -24,6 +24,9 @@ pub struct Spec {
     /// Kept for a resume too: the CLI saves no system prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<String>,
+    /// A moved task's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<Work>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +45,8 @@ pub struct Job {
     pub spec: Spec,
     /// The alias, resolved when it was accepted.
     pub path: String,
+    /// A moved task's own worktree, from `path`.
+    pub dir: Option<String>,
     /// The runner's session, bound to the job: `Resume` names the job, never this.
     pub session: String,
     /// Marks every process of the job (its environment): what a stop looks for.
@@ -53,6 +58,19 @@ pub struct Job {
     pub at: u64,
 }
 
+impl Job {
+    /// Where its agent works: the shared folder, or its own worktree in it.
+    pub fn cwd(&self) -> String {
+        self.dir.as_ref().map_or_else(
+            || self.path.clone(),
+            |dir| {
+                let sep = std::path::MAIN_SEPARATOR_STR;
+                format!("{}{sep}{}", self.path, dir.replace('/', sep))
+            },
+        )
+    }
+}
+
 /// One line of the journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -62,6 +80,8 @@ pub enum Record {
         job: JobId,
         spec: Spec,
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
         session: String,
         token: String,
         at: u64,
@@ -106,6 +126,7 @@ pub enum Start {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bind {
     pub path: String,
+    pub dir: Option<String>,
     pub session: String,
     pub token: String,
 }
@@ -137,8 +158,8 @@ impl Jobs {
             Some(j) if j.spec == spec => Start::Again(j.state),
             Some(_) => Start::Conflict,
             None => {
-                let Bind { path, session, token } = bind;
-                Start::New(Box::new(Record::Accepted { main, job, spec, path, session, token, at: now }))
+                let Bind { path, dir, session, token } = bind;
+                Start::New(Box::new(Record::Accepted { main, job, spec, path, dir, session, token, at: now }))
             }
         }
     }
@@ -174,12 +195,13 @@ impl Jobs {
     /// Replays one record. Idempotent: a record seen twice changes nothing more.
     pub fn apply(&mut self, record: &Record) {
         match record {
-            Record::Accepted { main, job, spec, path, session, token, at } => {
+            Record::Accepted { main, job, spec, path, dir, session, token, at } => {
                 self.jobs.entry((*main, job.clone())).or_insert_with(|| Job {
                     main: *main,
                     id: job.clone(),
                     spec: spec.clone(),
                     path: path.clone(),
+                    dir: dir.clone(),
                     session: session.clone(),
                     token: token.clone(),
                     op: None,
@@ -221,6 +243,7 @@ impl Jobs {
                 job: job.clone(),
                 spec: j.spec.clone(),
                 path: j.path.clone(),
+                dir: j.dir.clone(),
                 session: j.session.clone(),
                 token: j.token.clone(),
                 at: j.at,
@@ -254,11 +277,12 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
         }
     }
 
     fn bind(n: u64) -> Bind {
-        Bind { path: "/code/app".into(), session: format!("s{n}"), token: format!("t{n}") }
+        Bind { path: "/code/app".into(), dir: None, session: format!("s{n}"), token: format!("t{n}") }
     }
 
     fn id(s: &str) -> JobId {
@@ -350,6 +374,7 @@ mod tests {
             job: id("j"),
             spec: spec("p"),
             path: "/p".into(),
+            dir: None,
             session: "s".into(),
             token: "t".into(),
             at: 1,

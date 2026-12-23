@@ -311,6 +311,31 @@ for agents.
 - **The Mac still keeps the time:** asleep, a fire is missed though a VM is up. Open decision 3 (schedules
   held by the worker) is what changes that, and a cloud VM is always on: the better first case than a Mac Mini.
 
+## 11. Moving a running task to a machine
+
+A task started here goes on on a worker, its work with it. *Bring back* is the same the other way, later.
+
+- **Who:** the user alone (rule 7): *Move to…* in the task's menu, or `%atlas` in its composer. Its agent may
+  only propose it (`task_move`): a card in its conversation with the machine and why; *Move* on it is the user's.
+- **One writer:** as a change of agent here (`handover_ask`): the agent saves a handoff (`task_handoff`), its turn
+  ends, its process ends, and only then does the worker start. A step that fails leaves the task here,
+  and says why. Once the worker may have the `Start`, nothing here runs it again (§7).
+- **What goes:** the checkout as it is, in one commit over `HEAD`: changes not committed and new files git does
+  not ignore. Made through an index of its own: the user's index, branch and files stay as they are, and nothing
+  is pushed anywhere. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.
+- **How:** a git pack over the link. `Offer` names commits this checkout has; the worker answers with those it
+  has too (`Has`); the pack holds only what is past them. In parts of 1 MiB, 64 MiB at most, one at a time
+  (`Took`). The `Start` names the commit, so a worker starts on whole work or not at all. None in common: refused.
+- **There:** a branch and worktree of its own, `<folder>/.ottospace/worktrees/<name>`: inside the shared folder, so
+  the policy's file check holds unchanged, and never over the user's checkout. The folder must allow writing. git
+  runs by a fixed argv, no hooks, every object checked (`index-pack --strict`). Changes not committed here are
+  not committed there either.
+- **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
+  a session's file stays on the machine that ran it.
+- **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
+  and the branch there. What was said here stays above it, what is said there comes below.
+- **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
