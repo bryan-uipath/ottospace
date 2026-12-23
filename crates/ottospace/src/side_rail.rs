@@ -16,18 +16,52 @@ use crate::motion::Slide;
 use crate::{Workspace, float_panel, loop_ms, ns_view};
 
 /// A press on the rail, carried out on the next tick in the main window.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
     Comment,
     NewTask,
     Pin,
 }
 
+/// A cell's side, the room above and below the cells, the grip's height, and the gap under each.
+const CELL: f32 = 38.;
+const PAD: f32 = 8.;
+const GRIP: f32 = 14.;
+const GAP: f32 = 4.;
+/// The strip beside the rail: its shadow, and the tooltip of the cell under the pointer.
+const BESIDE: f32 = 260.;
+const SHADOW: f32 = 20.;
+
+impl Press {
+    /// The middle of its cell, down a rail this tall.
+    fn middle(self, height: f32) -> f32 {
+        let from_top = |nth: f32| PAD + GRIP + GAP + nth * (CELL + GAP) + CELL / 2.;
+        match self {
+            Press::Comment => from_top(0.),
+            Press::NewTask => from_top(1.),
+            Press::Pin => height - PAD - CELL / 2.,
+        }
+    }
+
+    fn says(self, pinned: bool) -> &'static str {
+        match self {
+            Press::Comment => "Comment on something on screen",
+            Press::NewTask => "New task",
+            Press::Pin if pinned => "Unpin the rail",
+            Press::Pin => "Keep the rail open",
+        }
+    }
+}
+
 /// What the shell holds of the rail.
 #[derive(Default)]
 pub(crate) struct SideRail {
-    /// The rail, and the display it would be dropped on.
-    panels: [float_panel::Panel; 2],
+    /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
+    panels: [float_panel::Panel; 3],
+    /// The cell under the pointer.
+    hovered: Option<Press>,
+    /// How far out it is drawn, 0 to 1.
+    share: f32,
     slide: Slide,
     /// It slides: each tick looks.
     moves: bool,
@@ -58,7 +92,7 @@ impl Workspace {
         // With no rail (the Curtain, a display gone) what was pressed or slid is over.
         if self.model.side_rail().is_none() {
             let rail = &mut self.side_rail;
-            (rail.held, rail.released, rail.moves) = (None, None, false);
+            (rail.held, rail.released, rail.moves, rail.hovered, rail.share) = (None, None, false, None, 0.);
             rail.pressed.clear();
         }
         for press in std::mem::take(&mut self.side_rail.pressed) {
@@ -126,11 +160,20 @@ impl Workspace {
         let shown = self.model.side_rail();
         wheel::wake_on(self.model.side_rail_wakes());
         let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
-        let drawn = format!("{shown:?} {target:?} {}", self.model.comment.is_some());
+        if !shown.is_some_and(|rail| rail.out) {
+            self.side_rail.hovered = None;
+        }
+        let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
+        let drawn = format!("{shown:?} {target:?} {} {hovered:?} {share:.2}", self.model.comment.is_some());
+        let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
+            let (f, w) = (rail.frame, f64::from(BESIDE));
+            Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
+        });
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
-        for (at, frame) in [shown.map(|rail| rail.frame), target.map(|target| target.frame)].into_iter().enumerate() {
+        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside];
+        for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
         }
@@ -162,7 +205,11 @@ impl Workspace {
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
             return area.child(says).into_any_element();
         }
-        self.side_rail_view(window, cx).unwrap_or_else(|| div().into_any_element())
+        let view = match at {
+            2 => self.side_rail_beside(f32::from(window.viewport_size().height)),
+            _ => self.side_rail_view(window, cx),
+        };
+        view.unwrap_or_else(|| div().into_any_element())
     }
 
     /// In a test run: the rail over the window, at its side.
@@ -172,9 +219,30 @@ impl Workspace {
         }
         let side = self.model.side_rail()?.side;
         let view = self.side_rail_view(window, cx)?;
-        let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().w(px(WIDTH as f32));
-        let at = if side == Side::Left { at.left_0() } else { at.right_0() };
-        Some(at.child(view).into_any_element())
+        let beside = self.side_rail_beside(f32::from(window.viewport_size().height) - crate::TOP_BAR);
+        let from_edge = |x: f32, w: f32| {
+            let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().w(px(w));
+            if side == Side::Left { at.left(px(x)) } else { at.right(px(x)) }
+        };
+        let rail = from_edge(0., WIDTH as f32).child(view);
+        let beside = beside.map(|beside| from_edge(WIDTH as f32, BESIDE).child(beside));
+        Some(div().absolute().inset_0().child(rail).children(beside).into_any_element())
+    }
+
+    /// Beside the rail, `height` tall: its shadow over the app there, and the hovered cell's words.
+    fn side_rail_beside(&self, height: f32) -> Option<AnyElement> {
+        let (rail, share) = (self.model.side_rail()?, self.side_rail.share);
+        let left = rail.side == Side::Left;
+        let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha * share), at);
+        let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.4, 0.), stop(0., 1.));
+        let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
+        let tip = self.side_rail.hovered.filter(|_| rail.out && share == 1.).map(|press| {
+            let row = div().absolute().top(px(press.middle(height) - CELL / 2.)).h(px(CELL)).flex().items_center();
+            let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
+            row.child(crate::ui::tooltip(press.says(rail.pinned).into(), crate::ui::Tip::Hint))
+        });
+        let shadow = if left { shadow.left_0() } else { shadow.right_0() };
+        Some(div().relative().size_full().child(shadow).children(tip).into_any_element())
     }
 
     /// The rail as far out as it has slid, over its sliver.
@@ -182,13 +250,14 @@ impl Workspace {
         let rail = self.model.side_rail()?;
         let calm = crate::dial::calm().then_some(Why::ReduceMotion);
         let (share, moves) = self.side_rail.slide.frame(Anim::SideRail, rail.out, calm, SLIDE_MS, window);
+        self.side_rail.share = share;
         // In at last: the next tick lets clicks through.
         if std::mem::replace(&mut self.side_rail.moves, moves) && !moves {
             ottospace_mac::wake::post();
         }
         let left = rail.side == Side::Left;
         let (width, hidden) = (WIDTH as f32, (1. - share) * WIDTH as f32);
-        let grip = div().w(px(18.)).h(px(5.)).border_t_1().border_b_1().border_color(rgb(theme::MUTED));
+        let grip = div().w(px(18.)).h(px(4.)).border_t_1().border_b_1().border_color(rgb(theme::SCROLL_THUMB_HELD));
         let column = div()
             .id("side-rail")
             .absolute()
@@ -196,13 +265,13 @@ impl Workspace {
             .left(px(if left { -hidden } else { hidden }))
             .w(px(width))
             .h_full()
-            .py_2()
+            .py(px(PAD))
             .flex()
             .flex_col()
             .items_center()
-            .gap_1()
+            .gap(px(GAP))
             .bg(rgb(theme::BACKGROUND))
-            .border_color(rgb(theme::BORDER_STRONG))
+            .border_color(rgb(theme::BORDER))
             .map(|d| if left { d.border_r_1() } else { d.border_l_1() })
             .cursor_grab()
             // Held anywhere but on a button, it is dragged: the tick follows the pointer.
@@ -217,25 +286,17 @@ impl Workspace {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
-            .child(div().h(px(14.)).flex_none().flex().items_center().child(grip))
+            .child(div().h(px(GRIP)).flex_none().flex().items_center().child(grip))
             .child(self.side_rail_cell(
                 "comment",
                 "icons/comment.svg",
-                "Comment",
                 self.model.comment.is_some(),
                 Press::Comment,
                 cx,
             ))
-            .child(self.side_rail_cell("new-task", "icons/plus.svg", "New task", false, Press::NewTask, cx))
+            .child(self.side_rail_cell("new-task", "icons/plus.svg", false, Press::NewTask, cx))
             .child(div().flex_1())
-            .child(self.side_rail_cell(
-                "pin",
-                "icons/pin.svg",
-                if rail.pinned { "Unpin" } else { "Pin" },
-                rail.pinned,
-                Press::Pin,
-                cx,
-            ));
+            .child(self.side_rail_cell("pin", "icons/pin.svg", rail.pinned, Press::Pin, cx));
         let sliver = div().absolute().top_0().h_full().w(px(SLIVER as f32)).bg(rgb(theme::BORDER_STRONG));
         let sliver = if left { sliver.left_0() } else { sliver.right_0() };
         let view = div().relative().size_full().overflow_hidden().child(sliver.opacity(0.8 * (1. - share)));
@@ -251,33 +312,45 @@ impl Workspace {
         }
     }
 
-    /// Its label is under its icon: a tooltip would be cut at the panel's edge.
+    /// Its words are in the strip beside the rail: a tooltip would be cut at the panel's edge.
     fn side_rail_cell(
         &self,
         id: &'static str,
         icon: &'static str,
-        label: &'static str,
         lit: bool,
         press: Press,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let color = rgb(if lit { theme::PRIMARY } else { theme::MUTED });
+        let (color, fill) = if lit { (theme::TEXT, theme::SELECTED) } else { (theme::MUTED, theme::RAISED) };
         div()
             .id(id)
+            .group(id)
             .relative()
             .flex_none()
-            .w(px(WIDTH as f32 - 4.))
-            .h(px(44.))
-            .rounded_md()
+            .size(px(CELL))
+            .rounded(px(8.))
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap_1()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(svg().path(icon).size(px(18.)).text_color(color))
-            .child(div().text_size(px(10.)).line_height(px(12.)).text_color(color).child(label))
+            .when(lit, |d| d.bg(rgb(fill)))
+            .hover(|s| s.bg(rgb(fill)))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(theme::ICON))
+                    .text_color(rgb(color))
+                    .group_hover(id, |s| s.text_color(rgb(theme::TEXT))),
+            )
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                let hovered = &mut this.side_rail.hovered;
+                // The next cell's enter may come before this one's leave.
+                if *over || *hovered == Some(press) {
+                    *hovered = over.then_some(press);
+                    cx.notify();
+                    ottospace_mac::wake::post();
+                }
+            }))
             // Sneak mode labels the main window's controls: only a test run draws the rail there.
             .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
