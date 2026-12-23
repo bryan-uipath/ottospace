@@ -175,7 +175,7 @@ fn line(now: i64, offset: i64, event: &str, fields: Value) -> String {
 fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
-        "quit" => &["hosted"],
+        "quit" => &["hosted", "relaunch"],
         // An app's accessibility mode written on: its main window's nodes before and at the watch's end.
         "ax_mode_fill" => &["filled", "before", "after", "ms"],
         // Comment mode's read of the window under the pointer: how many nodes, how long.
@@ -568,7 +568,7 @@ mod tests {
             ("app_open_failed", json!({ "by": "-a" })),
             ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false, "missing": 0 })),
             ("remote_failed", json!({ "error": "AddrInUse" })),
-            ("quit", json!({ "hosted": 1 })),
+            ("quit", json!({ "hosted": 1, "relaunch": false })),
             ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
             (
                 "key",

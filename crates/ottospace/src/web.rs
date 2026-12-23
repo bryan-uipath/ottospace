@@ -2056,7 +2056,7 @@ mod cef_pages {
             // Kept loaded for the app's life.
             let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
             if !loader.load() {
-                return Pages::Off(NO_FRAMEWORK);
+                return Pages::Off("Chromium's framework did not load");
             }
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.

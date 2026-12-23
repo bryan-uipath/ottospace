@@ -19185,6 +19185,32 @@ fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
         otto.user_key("enter");
     }
     exits_within(&mut otto, Duration::from_secs(30));
+    assert!(relaunches(&root), "the quit is a Relaunch");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Whether the quit in the event log of `root`'s home opens the app again.
+fn relaunches(root: &Path) -> bool {
+    let log = std::fs::read_to_string(root.join("home/log")).expect("the event log");
+    let mut lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    lines.find(|line| line["ev"] == "quit").expect("a quit")["relaunch"] == true
+}
+
+/// A Relaunch still asking (its agent is live) when a signal quits the app opens nothing again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_relaunch_not_agreed_to_is_forgotten() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (mut otto, root, _) = chat_replied("relaunch-dropped", false, &fixtures, "", &extra);
+    let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
+    otto.user_click(at(relaunch, 0.5, 0.5));
+    let asks = |o: &Otto| (!o.call(json!({"cmd": "state"}))["state"]["confirm"].is_null()).then_some(());
+    otto.wait_for("the question", asks);
+    unsafe { libc::kill(otto.child.id() as i32, libc::SIGTERM) };
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(!relaunches(&root), "a Relaunch not agreed to");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
