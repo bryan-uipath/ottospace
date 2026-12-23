@@ -1061,11 +1061,12 @@ def build_ref(ref, scratch, args=(), side="before"):
         subprocess.run(["cp", "-Rc", target_dir(), target], check=False)
         # Swift's module cache records its path and fails once moved ("missing required
         # module 'SwiftShims'"): drop ottospace-mac's build folders, so its shim builds here.
+        # CMake's cache for CEF's wrapper (cef-dll-sys) does too.
         # Cargo names them build/ottospace-mac-<hash> or, newer, build/ottospace-mac/<hash>.
         for profile in ["debug", "release"]:
             build_dir = os.path.join(target, profile, "build")
             for name in os.listdir(build_dir) if os.path.isdir(build_dir) else []:
-                if name == "ottospace-mac" or name.startswith("ottospace-mac-"):
+                if re.fullmatch(r"(ottospace-mac|cef-dll-sys)(-[0-9a-f]+)?", name):
                     shutil.rmtree(os.path.join(build_dir, name), ignore_errors=True)
     # CEF as this tree has it (scripts/web-bundle's link): else its build downloads it again.
     cef = os.path.join(REPO, "target", "cef")
