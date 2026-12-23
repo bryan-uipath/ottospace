@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::PaneId;
-use crate::activity::{Pulse, Station};
+use crate::activity::{FileAct, Pulse, Station};
 use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
@@ -44,8 +44,10 @@ pub struct Agent<'a> {
     /// The sub-agents it runs now (a chat's `Agent`/`Task` calls not ended; none known for a
     /// session read from its file).
     pub subagents: usize,
-    /// The station of the call it runs now: its glyph at the icon, as on the dial.
+    /// The station of the call it runs now: its icon at the agent's, as on the dial.
     pub station: Option<Station>,
+    /// What that call does, if on files (none: not known).
+    pub act: Option<FileAct>,
     /// That call as the sidebar says it (`talk::call_line` of a chat's `live_label`, a session's
     /// `Found::doing`): agent text, drawn only, never in the state.
     pub line: Option<String>,
@@ -77,6 +79,7 @@ impl<'a> Agent<'a> {
             busy: false,
             subagents: 0,
             station: None,
+            act: None,
             line: None,
             followed: false,
             context: None,
@@ -340,6 +343,7 @@ fn sub_files(s: &crate::sessions::Found) -> Vec<crate::transcript::SubAgent<'_>>
         .map(|label| crate::transcript::SubAgent {
             id: label,
             station: Some(Station::Files),
+            act: None,
             at: Some(label.as_str()),
             work: None,
         })
@@ -515,13 +519,18 @@ impl Model {
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
                 let subs = transcript.sub_agents(now);
-                let (at, shell, station) = if subs.is_empty() {
-                    (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
+                let (at, shell, station, act) = if subs.is_empty() {
+                    (
+                        transcript.file_at(),
+                        transcript.shell_line(),
+                        transcript.calling_station(),
+                        transcript.calling_act(),
+                    )
                 } else {
                     // Its sub-agents' calls are their own icons': it goes by its own alone.
                     let own = transcript.own_call();
                     let at = own.filter(|(station, ..)| *station == Station::Files).map(|(_, label, _)| label);
-                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station))
+                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station), transcript.own_act())
                 };
                 let near =
                     (shell.filter(|_| at.is_none())).map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
@@ -544,6 +553,7 @@ impl Model {
                         busy,
                         subagents,
                         station,
+                        act,
                         line,
                         followed,
                         context,
@@ -642,6 +652,7 @@ impl Model {
                 busy: false,
                 subagents: 0,
                 station: None,
+                act: None,
                 line: None,
                 followed: false,
                 context: None,
@@ -740,6 +751,7 @@ impl Model {
                 busy,
                 subagents,
                 station,
+                act: None,
                 line,
                 followed,
                 context,
@@ -774,6 +786,7 @@ impl Model {
             busy,
             subagents,
             station,
+            act: t.calling_act(),
             line,
             followed: true,
             context,
@@ -1564,6 +1577,7 @@ mod tests {
                 busy: true,
                 subagents: 0,
                 station: Some(Station::Files),
+                act: None,
                 line: Some("files · src/main.rs".into()),
                 followed: false,
                 context: None,
@@ -2123,6 +2137,13 @@ mod tests {
         // Their calls are theirs: the agent is at no file, by its own call (no shell beam of b's).
         let own = city(&m).map(|c| (c.agents[0].at.clone(), c.agents[0].station));
         assert_eq!(own, Some((None, Some(Station::Agents))));
+        // What each file call does is its own: a search that ended leaves the read that runs.
+        let acts = |m: &Model| city(m).map(|c| c.agents[0].subs.iter().map(|s| s.act).collect::<Vec<_>>());
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
+        events(&mut m, vec![start("a2", Some("a"), "Grep", Station::Files, "src/x.rs")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Search), None]));
+        events(&mut m, vec![end("a2")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
         // b's call ends, then b itself: gone.
         events(&mut m, vec![end("b1"), end("b")]);
         assert_eq!(subs(&m).map(|s| s.len()), Some(1));
@@ -3011,7 +3032,15 @@ src/main.rs:9:loop
         m.viewer_read(
             pane,
             "/code/app/src/a.rs",
-            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12, 18], added: 2, removed: 1, cut: false },
+            crate::viewer::Read::Diff {
+                rows: 20,
+                hunks: vec![0, 12, 18],
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            },
         );
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.

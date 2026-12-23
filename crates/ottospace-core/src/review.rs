@@ -40,9 +40,14 @@ pub struct Patch {
     pub removed: u32,
     /// More than `MAX_ROWS`: the rest not kept.
     pub cut: bool,
+    /// The file is removed.
+    pub gone: bool,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
 }
+
+/// The fewest unchanged rows worth folding into one.
+const MIN_FOLD: u32 = 4;
 
 impl Patch {
     /// The first row of each change (lines added or removed in a row), in order: what `]c` and `[c`
@@ -50,6 +55,21 @@ impl Patch {
     pub fn hunks(&self) -> Vec<u32> {
         let starts = |n: &usize| self.rows[*n].changed() && !n.checked_sub(1).is_some_and(|n| self.rows[n].changed());
         (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
+    }
+
+    /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
+    /// `CONTEXT` rows beside a change.
+    pub fn stretches(&self) -> Vec<[u32; 2]> {
+        let (context, end) = (crate::viewer::CONTEXT, self.rows.len() as u32);
+        let mut at = 0;
+        let runs = self.rows.chunk_by(|a, b| a.changed() == b.changed()).map(|run| {
+            let [first, next] = [at, at + run.len() as u32];
+            at = next;
+            let first = if first == 0 { 0 } else { first + context };
+            let next = if next == end { end } else { next.saturating_sub(context) };
+            (!run[0].changed() && next >= first + MIN_FOLD).then(|| [first, next - 1])
+        });
+        runs.flatten().collect()
     }
 
     /// Read with every line of the file, one hunk from its first: no row says where it starts.
@@ -89,6 +109,8 @@ pub fn parse(text: &str) -> Patch {
         if !in_hunk {
             if let Some(path) = line.strip_prefix("rename from ") {
                 patch.from = Some(path.to_string());
+            } else if line.starts_with("deleted file mode ") {
+                patch.gone = true;
             } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
                 patch.binary = true;
             }
@@ -688,6 +710,15 @@ index 1111111..2222222 100644
     }
 
     #[test]
+    fn unchanged_stretches_keep_three_rows_beside_each_change() {
+        let same = |n: usize| " a\n".repeat(n);
+        let of = |a, b, c| parse(&format!("@@ -1,99 +1,99 @@\n{}+x\n{}-y\n{}", same(a), same(b), same(c))).whole();
+        assert_eq!(of(7, 10, 8).stretches(), [[0, 3], [11, 14], [22, 26]]);
+        assert!(of(6, 9, 6).stretches().is_empty(), "too few rows to fold");
+        assert_eq!(parse(&format!("@@ -1,9 +1,9 @@\n{}", same(9))).whole().stretches(), [[0, 8]]);
+    }
+
+    #[test]
     fn the_hunk_steps_go_down_and_up_and_stop_at_the_ends() {
         let hunks = [0, 6, 30];
         assert_eq!((step(&hunks, 0, true), step(&hunks, 6, true), step(&hunks, 30, true)), (Some(6), Some(30), None));
@@ -711,6 +742,7 @@ index 1111111..2222222 100644
         assert_eq!(added.rows[0], Row::Hunk { skipped: 0, old: 1, new: 1 });
         assert_eq!(line(&added.rows[2]), Some((Sign::Added, None, Some(2), "y")));
         let gone = parse("diff --git a/g.rs b/g.rs\ndeleted file mode 100644\n@@ -1,2 +0,0 @@\n-x\n-y\n");
+        assert!(gone.gone && !parse("diff --git a/g.rs b/g.rs\n@@ -1 +0,0 @@\n-deleted file mode 1\n").gone);
         assert_eq!((gone.removed, line(&gone.rows[2])), (2, Some((Sign::Removed, Some(2), None, "y"))));
     }
 

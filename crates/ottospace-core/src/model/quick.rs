@@ -1,6 +1,7 @@
 //! The quick note box (⌘⇧N): the new-task box centred over the panes, with a pill
 //! for each piece of context it will attach (`docs/ai/attention/plan.md` §6). ↵ files a note for
-//! later, nothing starts; ⌘↵ starts it now in its own space and goes there. Nothing without a pill
+//! later, nothing starts; ⌘↵ starts it now and goes there: in its own space, or where its worktree
+//! choice says (`box_worktree`, as the new-task box's). Nothing without a pill
 //! is attached, and × on a pill leaves it out. Only the user opens it, or takes a pill off.
 
 use serde::Serialize;
@@ -116,7 +117,7 @@ impl Model {
     }
 
     /// ↵ or ⌘⇧↵ (`open` false): the line filed as a task for later, nothing started. ⌘↵: started now,
-    /// in its own space, which is shown. Either way its pills are its note's (`Effect::NoteKept`).
+    /// where its worktree choice says, else in its own space, and shown. Either way its pills are its note's (`Effect::NoteKept`).
     pub(super) fn quick_submit(&mut self, open: bool, effects: &mut Vec<Effect>) {
         if !open {
             match self.enter() {
@@ -133,6 +134,10 @@ impl Model {
         let Some(quick) = self.quick.clone() else { return };
         // Its ✎'s captures name it when nothing is typed, as a draft's do.
         let named = self.capture_title().filter(|_| self.draft(&line).title.is_empty());
+        // Read while the box is open: ⌘↵'s choice, as the new-task box's.
+        let starts = open && self.by_user;
+        let choice = self.box_worktree().filter(|_| starts);
+        let (fresh, joins) = (self.compose_worktree, self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
         let task = self.tasks.get(id).filter(|task| task.project.is_none()).map(|task| task.repo.clone());
@@ -146,8 +151,13 @@ impl Model {
             true => self.capture_keep_noted(id, Some(note), effects),
             false => self.keep_note(id, note, &quick.word, effects),
         }
-        if open && self.by_user {
-            self.talk_to(Subject::Task(id), true, effects);
+        if starts {
+            match choice {
+                Some(new) if fresh && !self.on_worker(&Subject::Task(id)) => self.start_in_worktree(id, new, effects),
+                // A worker's task takes no folder of this Mac's.
+                Some(_) => self.start_sharing(id, true, !fresh, joins, effects),
+                None => self.talk_to(Subject::Task(id), true, effects),
+            }
             self.act(Action::TaskGo { id: Some(id) }, effects);
         }
     }
