@@ -43,7 +43,7 @@ read and posted, with back-and-forth navigation.
   previous change, before / after), its deleted lines perhaps drawn in insets.
   Mockup: [diff-mockup.html](diff-mockup.html), its keys agreed by the owner 2026-12-23. The page is one side, whole; the other side's lines lie in
   insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
-  stretch, `zM` leaves only the changes, `zR` opens everything. `]c` / `[c` go on to the next file when pressed again at the last change,
+  stretch, `zM` leaves only the changes, `zR` opens everything (folding: done). `]c` / `[c` go on to the next file when pressed again at the last change,
   `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen.
 - **The owner, 2026-12-23:** at the top, the file's full path, then what holds the line in the file (module, type, function), each
   part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one

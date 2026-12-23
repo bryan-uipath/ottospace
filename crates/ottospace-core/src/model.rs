@@ -2382,6 +2382,11 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// A diff's unchanged lines at row `at` folded into one, or open again; none: every stretch of them.
+    DiffFold {
+        pane: PaneId,
+        at: Option<u32>,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -4683,6 +4688,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::DiffFold { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -5384,6 +5390,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::DiffFold { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5909,6 +5916,12 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
+    DiffFolded {
+        pane: PaneId,
+        was: Vec<[u32; 2]>,
+        held: u32,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
     ViewerScroll {
@@ -9074,6 +9087,7 @@ impl Model {
         self.settle_listen();
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
+        self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
@@ -11502,6 +11516,7 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
@@ -17797,6 +17812,7 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
+        Action::DiffFold { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -18489,6 +18505,7 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::DiffFold { pane: 1, at: None },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
