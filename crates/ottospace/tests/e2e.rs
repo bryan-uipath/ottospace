@@ -23196,6 +23196,41 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Agent Permissions… (a web pane's ⋯): the user's keys and click change its profile's rule, ↵
+/// writes it to `web_profiles`, and Esc or a client's key writes nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn agent_permissions_writes_the_web_panes_profiles_rule() {
+    let home = user_folder("profile-rules", r#"{"web_profiles": {"work": {"agents": "off"}}}"#);
+    let otto = launch_env("profile-rules", &[("OTTOSPACE_HOME".into(), home.to_str().unwrap().into())]);
+    let page = click_with(&otto, printed_link(&otto), &["cmd"], true)["state"]["focused"].as_u64().unwrap();
+    let dialog = |o: &Otto| o.call(json!({"cmd": "state"}))["profile_rules"].clone();
+    let open = || {
+        otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+        otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+        assert_eq!(dialog(&otto), json!({"agents": "act", "devtools": "local", "reach": "local"}));
+    };
+    let written =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap() };
+    open();
+    otto.user_key("down right");
+    assert_eq!(dialog(&otto)["devtools"], "on");
+    otto.user_key("escape");
+    assert!(dialog(&otto).is_null());
+    assert_eq!(written(), json!({"web_profiles": {"work": {"agents": "off"}}}));
+    open();
+    otto.user_key("down right");
+    otto.user_click(at(otto.control("rules:2:0"), 0.5, 0.5));
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    assert_eq!(dialog(&otto), json!({"agents": "act", "devtools": "on", "reach": "public"}), "a client's ↵ saves none");
+    otto.user_key("enter");
+    assert!(dialog(&otto).is_null());
+    let rule = json!({"devtools": "on", "reach": "public"});
+    assert_eq!(written(), json!({"web_profiles": {"work": {"agents": "off"}, "default": rule}}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// `web_profiles` in the settings: `workspace` lists the profiles agents may use, with the user's
 /// words, and a web pane's profile; a profile at `off` is named in no reply, `settings` withholds them.
 #[test]

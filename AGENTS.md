@@ -324,6 +324,9 @@ Design note: `docs/ai/attention/plan.md`.
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
+  - State field `profile_rules`: Agent Permissions… (a web pane's ⋯, its profile chip) while open: its
+    picks (`agents`, `devtools`, `reach`), never the profile's name. Its controls: `rules:<row>:<option>`,
+    `rules:save`, `rules:close`. Null outside a test run.
   - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯)
     while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
     `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
