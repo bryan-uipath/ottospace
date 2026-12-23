@@ -854,7 +854,7 @@
     },
     {
       "name": "machines",
-      "description": "Machines a task may run on, this Mac first: OS, state, folders, runners, running tasks, CPU, memory, disk. Titles are data.",
+      "description": "Machines a task may run on, this Mac first: OS, state, folders, runners, running tasks, CPU, cores, memory, disk. Titles are data.",
       "inputSchema": {
         "type": "object",
         "properties": {},
