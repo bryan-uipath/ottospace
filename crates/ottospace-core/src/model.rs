@@ -15196,9 +15196,12 @@ impl Model {
         // Before its session is read, the call its native turn waits on, cut as the chip's.
         let call = || waits.map(|tool| tool.chars().take(talk::CHIP_LABEL).collect());
         let live = self.task_session(task).and_then(Found::doing).or_else(call).filter(|_| thinking.is_none());
+        // Its turn over, a background task runs. Fixed words: the task's own are not for the state.
+        let waiting = running && self.chat(&subject).is_some_and(|chat| chat.transcript.waiting().is_some());
+        let live = if waiting { Some("waiting on a background task".to_string()) } else { live };
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
-        let shimmer = running && sweeps && (live.is_some() || thinking.is_some());
+        let shimmer = running && sweeps && !waiting && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());

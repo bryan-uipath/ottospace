@@ -123,6 +123,9 @@ body.clear .say pre code, body.clear .diffcard { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
 .think .tokens:empty { display: none; }
+/* Its turn over, a background task runs: its words may be a whole command, cut to one line. */
+.think.waits .what { color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.think.waits .meta { flex: none; }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
 .foot { flex: none; position: relative; padding-top: 12px; }
 .foot:empty { display: none; }
