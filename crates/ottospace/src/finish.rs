@@ -37,7 +37,8 @@ const UNSET: &str = "Set account_switch in settings.json to try another account"
 impl Workspace {
     /// A done task's pane, its conversation not shown: what was done, and Undo.
     pub(crate) fn done_body(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let title = self.model.tasks.get(self.model.done_pane(pane)?)?.title.clone();
+        let task = self.model.tasks.get(self.model.done_pane(pane)?)?;
+        let title = task.shown_name(self.model.briefing().names).to_string();
         let id = format!("done-undo:{pane}");
         let undo = ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Undo".into()), ui::State::Rest)
             .child(self.controls.mark(id))
