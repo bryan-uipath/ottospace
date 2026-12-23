@@ -6447,9 +6447,11 @@ impl Run {
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
-        // The user's new worktree in the box: a task filed for later works in its repository (#1400).
-        let box_new =
-            m.box_worktree().filter(|_| m.compose_worktree && origin == Origin::User).map(|new| new.fresh().repo);
+        // The user's new worktree in the box, and their time picked: a task filed for later keeps it (#1400).
+        let box_new = m.box_worktree().is_some() && m.compose_worktree && origin == Origin::User;
+        let timed = origin == Origin::User
+            && m.compose_pickers().contains(&'~')
+            && m.compose_picked.when != crate::later::Clock::Now;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -8042,9 +8044,14 @@ impl Run {
                 let own = task.repo.is_some() && task.repo == box_shared;
                 let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
-                // Filed for later (⌘⇧↵, or a time) with a new worktree: that worktree's repository (`keep_place`).
-                let later = matches!(action, Action::ComposeSubmit { open: false }) || task.later.is_some();
-                let repo = box_new.clone().filter(|_| later).or(repo);
+                // Filed for later (⌘⇧↵, or a time) with a new worktree: the repository of the checkout it is
+                // made from, the line's, else the workspace's (`keep_place`).
+                let later = matches!(action, Action::ComposeSubmit { open: false }) || timed;
+                let from = draft.repo.as_deref().and_then(|name| m.repo_named(name)).or(box_shared.clone());
+                let of =
+                    |r: &&Repo| from.as_deref().is_some_and(|f| r.path == f || r.worktrees.iter().any(|w| w.path == f));
+                let made = m.repos.iter().find(of).map(|r| r.path.clone()).filter(|_| box_new && later);
+                let repo = made.or(repo);
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
                 ensure!(
