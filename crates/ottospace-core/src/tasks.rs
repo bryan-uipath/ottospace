@@ -615,8 +615,8 @@ pub struct Task {
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bug_saved: bool,
-    /// Not started, and its start makes a new worktree first: the user's choice at its composer
-    /// (`Model::start_pick`). One filed for a time keeps it there (`Later::worktree`).
+    /// Not started, and its start makes a new worktree first: the user's choice in the box it was filed
+    /// from, or at its composer (`Model::start_pick`). One filed for a time keeps it there (`Later::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh: Option<crate::later::Fresh>,
     /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.

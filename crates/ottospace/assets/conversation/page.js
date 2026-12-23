@@ -147,7 +147,7 @@
         case "img": {
           const n = pics.n++;
           if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
-          const img = el("img", "pic");
+          const img = ctl(el("img", "pic"), "chat-picture:" + key + ":" + pics.id + ":" + n);
           img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
           if (b.pic.anim) img.dataset.anim = "";
           img.title = "Show it big";
@@ -907,7 +907,7 @@
 
   // ---- The composer (mockup §3 to §5) ----
 
-  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
+  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "link" };
 
   // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
   // each piece of older code. A click opens a piece beside, as the native drawer's.
@@ -1008,7 +1008,7 @@
         if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
         const a = ctl(el("span", "art"), "talk:brief-link:" + n);
         a.dataset.brief = "open"; a.dataset.n = n;
-        a.appendChild(icon(KIND_ICON[l.kind] || "web", "ic"));
+        a.appendChild(icon(KIND_ICON[l.kind] || "link", "ic"));
         a.appendChild(document.createTextNode(l.label));
         f.appendChild(a);
       });
@@ -1196,13 +1196,16 @@
       return p;
     };
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
+    // Its own workspace, or this one: beside where's, or alone (a new agent's box has no where).
+    const placePick = () => {
+      const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
+      w.lastChild.textContent = "⇄";
+      w.dataset.act = "worktree";
+    };
+    if (t.place && !t.picks.some((p) => p.mark === ">")) placePick();
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.place) {
-        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
-        w.lastChild.textContent = "⇄";
-        w.dataset.act = "worktree";
-      }
+      if (p.mark === ">" && t.place) placePick();
     }
     tools.appendChild(el("span", "sp"));
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
@@ -1347,7 +1350,7 @@
   // ---- The task header (mockup §7) ----
 
   // Each station's icon, by the core's id; the matrix's three folded ones (apps, hooks, other) too.
-  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "agent", hooks: "skill", other: "tool" };
+  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "apps", hooks: "hooks", other: "tool" };
   const LED = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
   // The flip's length, and the least a line shows before the next replaces it (several calls a
   // second coalesce: never a flicker).
@@ -1362,7 +1365,7 @@
   // The status line's item: the station's icon (cyan running, amber waiting, dim otherwise), the words, the time.
   function lineItem(s) {
     const it = el("span", "it" + (s.tone === "wait" ? " need" : ""));
-    it.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    it.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     it.appendChild(el("span", null, s.text));
     if (s.time) it.appendChild(el("span", "t", s.time));
     return it;
@@ -1385,6 +1388,8 @@
       const [a, b] = [lineEl.children, fresh.children];
       if (a[1].textContent !== b[1].textContent) a[1].textContent = b[1].textContent;
       if (a[2] && a[2].textContent !== b[2].textContent) a[2].textContent = b[2].textContent;
+      // Last: it takes the icon out of `fresh`.
+      if (!a[0].isEqualNode(b[0])) a[0].replaceWith(b[0]);
       return;
     }
     const wait = flipped + HOLD_MS - performance.now();
@@ -1466,7 +1471,7 @@
     row.appendChild(el("span", LED[h.state]));
     const t = row.appendChild(el("b", null, h.title)); t.title = h.tip;
     const s = h.status;
-    row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
     for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
