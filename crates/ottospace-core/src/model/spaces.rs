@@ -238,7 +238,9 @@ impl Model {
 
     /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
     pub(crate) fn space_pending(&self, of: &Owner) -> bool {
-        let pending = |task: &Task| matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Captured));
+        let pending = |task: &Task| {
+            matches!(task.group(), Some(Group::NeedsYou | Group::Running | Group::Sleeping | Group::Captured))
+        };
         self.members(of).iter().any(|id| self.tasks.get(*id).is_some_and(pending))
     }
 

@@ -625,6 +625,7 @@ impl Workspace {
                 .child(measure(drawn, view, |drawn, bounds| std::mem::replace(&mut drawn.legend, bounds) != bounds))
                 .child(item(Group::NeedsYou, counts.needs_you))
                 .child(item(Group::Running, counts.running))
+                .children((counts.sleeping > 0).then(|| item(Group::Sleeping, counts.sleeping)))
                 .child(item(Group::Captured, counts.captured))
                 .children((counts.on_hold > 0).then(|| item(Group::OnHold, counts.on_hold)))
                 .child(item(Group::Done, counts.done))

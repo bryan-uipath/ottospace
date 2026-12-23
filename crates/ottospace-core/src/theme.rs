@@ -34,6 +34,7 @@ tokens! {
     Muted = 0x9f9fa9,
     CodePunctuation = 0xd4d4d8,
     Primary = 0x00b8db,
+    Sleeping = 0x155e75,
     App = 0xff8904,
     Pick = 0x00d492,
     Armed = 0x7bf1a8,
@@ -98,6 +99,8 @@ pub const MUTED: Token = Token::Muted;
 /// Code's brackets and separators: a step under `TEXT`, above `MUTED` comments.
 pub const CODE_PUNCTUATION: Token = Token::CodePunctuation;
 pub const PRIMARY: Token = Token::Primary;
+/// `PRIMARY` dimmed: an agent asleep until its own wake.
+pub const SLEEPING: Token = Token::Sleeping;
 pub const APP: Token = Token::App;
 pub const PICK: Token = Token::Pick;
 /// A routine armed to fire by itself: a light green beside running's cyan, apart from done's.
@@ -167,6 +170,7 @@ pub fn task(group: Group) -> Token {
     match group {
         Group::NeedsYou => SNEAK,
         Group::Running => PRIMARY,
+        Group::Sleeping => SLEEPING,
         Group::Captured => Token::Captured,
         Group::OnHold => Token::OnHold,
         Group::Done => PICK,
@@ -312,7 +316,8 @@ mod tests {
     fn identity_colours_are_apart_from_each_other_and_from_the_state_colours() {
         // By value: two names are always apart.
         let hex = |token| Theme::DARK.hex(token);
-        let states = [Group::NeedsYou, Group::Running, Group::Captured, Group::OnHold, Group::Done].map(task).map(hex);
+        let states = [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::OnHold, Group::Done];
+        let states = states.map(task).map(hex);
         for (at, colour) in IDENTITY.map(hex).iter().enumerate() {
             assert!(!IDENTITY[..at].iter().any(|t| hex(*t) == *colour) && !states.contains(colour), "{colour:06x}");
         }
