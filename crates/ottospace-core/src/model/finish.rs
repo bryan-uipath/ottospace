@@ -656,7 +656,7 @@ impl Model {
         }
         self.finish.readding.push(made.asked.clone());
         let crate::tasks::Made { repo, branch, asked, .. } = made;
-        effects.push(Effect::AddWorktree { repo, branch, path: asked, root, fresh: false, restore: true });
+        effects.push(Effect::AddWorktree { repo, branch, path: asked, root, fresh: false, restore: true, from: None });
         true
     }
 
@@ -1460,6 +1460,7 @@ mod tests {
             root: ROOT.into(),
             fresh: false,
             restore: true,
+            from: None,
         };
         assert!(effects.contains(&add), "{effects:?}");
         let made = Action::WorktreeAdded {
@@ -1488,6 +1489,7 @@ mod tests {
             root: ROOT.into(),
             fresh: false,
             restore: true,
+            from: None,
         };
         let added = |m: &mut Model| {
             let made = Action::WorktreeAdded {
