@@ -1451,7 +1451,7 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
-    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    /// The user's click on a call's row or a message's heading that leads somewhere (`call_rows::Go`).
     CallGo {
         go: call_rows::Go,
     },
@@ -26065,7 +26065,7 @@ mod tests {
         assert_eq!(m.list_rows()[1], ListRow::Session("claude".into(), "busy".into()));
     }
 
-    fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
+    pub(crate) fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
         let (runner, id, cwd, repo) = (runner.to_string(), id.to_string(), cwd.to_string(), cwd.to_string());
         let (station, label, title, model, held) = (None, None, None, None, false);
         let (started, last_activity) = (None, Some(at));

@@ -7205,6 +7205,51 @@ fn each_slide_plays_once_a_toggle() {
     assert_eq!(drawer, ["gave_up"]);
 }
 
+/// A pane opened or closed slides the edge once, each at its final size from the first frame; a resize,
+/// a swap or another tab slides nothing. Under Reduce Motion it is at once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_opened_or_closed_slides_its_edge_once() {
+    let otto = Otto::launch("pane-slide");
+    let ended = |o: &Otto, times: usize| {
+        o.wait_for("the edge at rest", |o| {
+            (o.motions("pane_slide").iter().filter(|phase| *phase == "end").count() == times).then_some(())
+        });
+    };
+    // A terminal takes its columns as it is painted: the state says them a frame later.
+    let wide = |o: &Otto| {
+        o.drawn();
+        o.call(json!({"cmd": "state"}))["terminals"]["1"]["cols"].as_u64()
+    };
+    otto.call(json!({"cmd": "split"}));
+    let whole = wide(&otto);
+    assert_eq!(otto.motions("pane_slide"), Vec::<String>::new(), "a tab's first pane has no edge to slide");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let half = wide(&otto);
+    assert!(half < whole, "wrapped at its new width at once: {half:?} of {whole:?}");
+    ended(&otto, 1);
+    otto.call(json!({"cmd": "split", "axis": "down"}));
+    ended(&otto, 2);
+    // Another tab (a task's own, with no pane), and back.
+    let active = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    let here = active(&otto);
+    otto.call(json!({"cmd": "task_new", "line": "write docs"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
+    otto.drawn();
+    assert_ne!(active(&otto), here);
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.drawn();
+    assert_eq!(otto.motions("pane_slide").len(), 4, "another tab slides nothing");
+    otto.call(json!({"cmd": "close", "pane": 1}));
+    ended(&otto, 3);
+    assert_eq!(otto.motions("pane_slide"), ["start", "end"].repeat(3));
+
+    let calm = Otto::launch_with("pane-slide-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
+    calm.call(json!({"cmd": "split"}));
+    calm.call(json!({"cmd": "split", "axis": "right"}));
+    calm.wait_for("no slide", |o| (o.motions("pane_slide") == ["gave_up"]).then_some(()));
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
@@ -22203,12 +22248,12 @@ fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Ott
 }
 
 /// Another session's message by Claude Code's own `SendMessage`: its own entry between the replies,
-/// drawn as a message's card, its words never in the state.
+/// drawn as a message's card, its words never in the state; the user's click on whom it is from goes there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_peers_message_is_drawn_where_it_came() {
     let peer = json!({"type": "user", "isReplay": true, "message": {"content": "wrapped"},
-        "origin": {"kind": "peer", "name": "bright-beacon", "body": "zebracorn: add it"}});
+        "origin": {"kind": "peer", "name": "bright-beacon", "body": "zebracorn: add it", "msg_id": "aeb7-1"}});
     let turn = [said("Pushed."), peer.to_string(), said("A follow-up then.")].join("\n");
     let (root, _, otto, _) = two_agents("peer-message", &[("turn1.jsonl", turn)]);
     let state = otto.wait_for("its entry", |o| {
@@ -22219,6 +22264,21 @@ fn a_peers_message_is_drawn_where_it_came() {
     });
     assert!(!state.to_string().contains("zebracorn"), "{state}");
     otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id.starts_with("chat-message:1:")).then_some(()));
+
+    // Its heading opens its sender's conversation: task 2, by its session file's record of the message.
+    let sender = state["state"]["tasks"]["list"][1]["session"]["id"].as_str().expect("a session");
+    let folder = root.join("sessions/claude/projects/-made-up");
+    std::fs::create_dir_all(&folder).unwrap();
+    let sent = json!({"type": "user", "toolUseResult": {"success": true, "msg_id": "aeb7-1"}});
+    std::fs::write(folder.join(format!("{sender}.jsonl")), format!("{sent}\n")).unwrap();
+    let from = |o: &Otto| o.controls().into_iter().find(|(id, _)| id.starts_with("chat-row:1:")).map(|(_, at)| at);
+    let heading = at(otto.wait_for("its heading", from), 0.5, 0.5);
+    let talk = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["talk"]["task"].clone();
+    otto.click(heading, 1);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(talk(&otto), 1, "a client's click opens nothing");
+    otto.user_click(heading);
+    otto.wait_for("its sender's conversation", |o| (talk(o) == 2).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -500,6 +500,12 @@ pub fn read_one(
     (read().map(|(found, ..)| found), events)
 }
 
+/// The session that sent message `msg`, by runner and id (`SessionReader::sender`).
+pub fn sender(name: &str, msg: &str) -> Option<Key> {
+    let readers = readers(&config::session_dirs()?);
+    readers.iter().find_map(|reader| Some((reader.runner().name().to_string(), reader.sender(name, msg)?)))
+}
+
 /// What each task's session did, read on from where the last round stopped: tokens by model
 /// and time at work (`progress::Clock`, from `day`). Only those read to their end are given:
 /// half a transcript's tokens would replace the whole count the task keeps.
