@@ -896,6 +896,13 @@ impl Model {
         }
     }
 
+    /// The conversation shown is a task's put away (e.g. a run its verdict made done), in its space.
+    fn away_talk(&self) -> Option<&Subject> {
+        let subject = &self.talk.as_ref().filter(|talk| talk.open)?.task;
+        let away = subject.task().is_some_and(|id| self.put_away(id) && self.task_space(id) == *self.space());
+        away.then_some(subject)
+    }
+
     /// The drawer is on the selected space's conversation, whenever it shows one: a space of no
     /// agent shows none. Changed, it opens as the drawer was (or as the new task in it was), the
     /// keyboard in it only if it was there, the change was the user's and its agent runs.
@@ -909,6 +916,15 @@ impl Model {
         }
         if let Some(talk) = &self.talk {
             self.drawer_open = talk.open;
+        }
+        // Put away, it is never in front: still the one shown while the user is in its pane, its agent
+        // gone, so its composer can resume it. Left, the next one takes neither its keys nor a pane.
+        let left = match self.away_talk() {
+            Some(s) if !self.is_ending(s) && self.focused.is_some() && self.focused == self.talk_pane(s) => return,
+            away => away.is_some(),
+        };
+        if left {
+            self.drawer_open = false;
         }
         // The main window's drawer: one per conversation, and the main window has it.
         let Some(subject) = self.space_subject(self.space()) else {
@@ -930,6 +946,7 @@ impl Model {
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
         // In Decisions the keys stay on the card: the drawer takes them only when asked (⌘L, a click).
         let keys = open
+            && !left
             && drawer_keys
             && free
             && *self.space() != Owner::Decisions

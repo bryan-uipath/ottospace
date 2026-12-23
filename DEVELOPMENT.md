@@ -1,7 +1,7 @@
 # Developing ottospace
 
-Front page: [README](../README.md). What the app does: [reference.md](reference.md).
-Architecture rules and the test loops in full: [AGENTS.md](../AGENTS.md).
+Front page: [README](README.md). What the app does: [reference.md](docs/reference.md).
+How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). The rules and the test loops in full: [AGENTS.md](AGENTS.md).
 
 ## Build from source
 
@@ -9,7 +9,7 @@ Requirements:
 
 - macOS 15 or later.
 - Rust 1.100 or later: `rust-version` checks rustc; Cargo before 1.100 ignores the dependency cooldown.
-- The two permissions in [the reference](reference.md#requirements-and-permissions).
+- The two permissions in [the reference](docs/reference.md#requirements-and-permissions).
 - Xcode 26 (Swift 6.2) for Parakeet: its first build fetches FluidAudio (pinned in
   `crates/ottospace-mac/swift/listen/Package.resolved`) and a 94 MB binary it never links. An older
   Swift builds without Parakeet.
@@ -96,7 +96,7 @@ sets `OTTOSPACE_E2E`, which turns window hosting off, so tests never touch your 
 
 ### When an e2e test fails or is flaky
 
-Design: [docs/ai/e2e-reliability.md](ai/e2e-reliability.md).
+Design: [docs/ai/e2e-reliability.md](docs/ai/e2e-reliability.md).
 
 - In a test run, a reply that carries the state waits until a frame has drawn what the request
   did, so its `bounds` are never of the layout before. `frame` in the state has the numbers.
@@ -213,6 +213,7 @@ scripts/bench                        # this tree: .bench/bench.json and bench.md
 scripts/bench --compare origin/main  # the base and this tree, alternating; prints the deltas
 scripts/bench --release --runs 20    # release builds, more launches
 scripts/bench --panes --release      # the side panes alone (about 40 s with --bin)
+scripts/bench --gif --release        # the long GIF alone (about 45 s with --bin)
 ```
 
 It builds the dev profile by default, as CI does: CI's Rust cache holds the dev build's
@@ -231,12 +232,14 @@ than a user's; compare them with each other, not with a release build.
 | CPU, idle | the app's CPU over 30 s with nothing moving, 100 = one core; with its wakeups a second, frames drawn ( 0 at rest), and the tick's runs (`counts.ticks`: each frame for a second after the first request, then about one a second) |
 | CPU, streaming | over 10 s while one terminal prints about 2500 lines a second: a fixed load |
 | side panes | a frame (render to paint, on the main thread) with each side pane open, over 114 checkouts, 307 tasks and 50 sessions, p50 and p95, by stage. A release build's p95 stays under 10 ms |
+| a long GIF | one too long to keep decoded (160 frames, 535 MB) in a viewer: CPU until it plays, CPU a frame shown, and the footprint it adds (held to thresholds: load moves them little); opened to playing, frames missed and a frame's p95 on the main thread (reported) |
 
 The hot spots, and what times each:
 
 | Hot spot | Command |
 |---|---|
 | the side panes | `scripts/bench --panes` |
+| a GIF in the file viewer | `scripts/bench --gif` |
 | the code city | `scripts/bench` (its picture, motion and spin) |
 | a terminal's typing, the editor's | `scripts/bench` |
 | the task's conversation (web) | `scripts/chat-latency --bin <web bundle>` |
@@ -246,7 +249,7 @@ Memory and CPU come from `proc_pid_rusage` of the app's own pid, never its termi
 
 Thresholds (`THRESHOLDS` in the script), past which `--compare` exits 1 and CI's job is red: a
 startup median +20% and +50 ms, RSS +25% and +10 MB, idle CPU above 2% of a core and a point more
-than the base, a side pane's frame p50 +25% and +2 ms (in release, its p95 above 10 ms). A startup past its threshold runs a second round of launches and fails only if it
+than the base, a side pane's frame p50 +25% and +2 ms (in release, its p95 above 10 ms), a long GIF's CPU until it plays +50% and +1 s, per frame +25% and +10 ms, the footprint it adds +50% and +100 MB. A startup past its threshold runs a second round of launches and fails only if it
 is past it in each round. Exit 2: the bench itself failed (a build, a timeout), not a regression.
 
 Noise. Both sides run on one machine, alternating, so drift falls on both. On an M-series Mac, two
@@ -284,12 +287,12 @@ isolate list costs. Also try `--changes`, `--tasks`, `--agents` and `--skills`.
   falls behind or misses echoes, repeat under lighter load before comparing tails.
 * A fast render can still arrive late. For web fields check DOM to animation callback,
   callback to Chromium paint, then the wait for GPUI. A page acknowledgement alone
-  cannot identify the displayed pixels. See the [investigation](ai/typing-latency.md).
-* If captured echoes lag despite fast renders, run the [paired Metal probe](ai/typing-latency.md#comparing-display-sync)
+  cannot identify the displayed pixels. See the [investigation](docs/ai/typing-latency.md).
+* If captured echoes lag despite fast renders, run the [paired Metal probe](docs/ai/typing-latency.md#comparing-display-sync)
   in both orders. It isolates presentation with a simple color change. Compare it
-  against its own baseline, separately from the [loaded app results](ai/typing-latency.md#display-sync-under-load).
+  against its own baseline, separately from the [loaded app results](docs/ai/typing-latency.md#display-sync-under-load).
 
-For a regression in everyday use, compare [log batches](reference.md#the-log) across
+For a regression in everyday use, compare [log batches](docs/reference.md#the-log) across
 builds. Group `typing_frames` by surface and check sample counts and missing timestamps
 alongside p95. The next frame can contain unrelated animation. Use `workspace_frames`
 by sidebar to see if layout or another stage grew on the slowest frame. The stage
@@ -299,23 +302,6 @@ fixture before attributing it to a key or sidebar.
 ```sh
 jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE_HOME:-$HOME/.ottospace}/log"
 ```
-
-## Crates
-
-| Path | Role |
-|---|---|
-| `crates/ottospace-core` | State and rules: `Model::update(Envelope { action, origin }) -> Vec<Effect>`. Split tree, key encoding. No I/O |
-| `crates/ottospace-mac` | macOS calls: AX window control, SCK lookup, display geometry, HID clicks, crash recovery |
-| `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
-| `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events. Not wired into the app yet. See `docs/ai/agent-runners.md` |
-| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
-| `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; not wired into the app yet. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; `ottospace-worker` runs on it. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
-| `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
-| `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
-| `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
-| `docs/` | Design notes |
 
 ## CI
 
@@ -343,7 +329,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   page; a web pane's file, `in_chromium`). `cargo e2e` is the lite build: there they skip. Locally:
   `scripts/web-bundle`, then `OTTOSPACE_E2E_WEB_BIN=$PWD/target/web/ottospace.app/Contents/MacOS/ottospace
   scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
-  on a clean checkout it selects none: add the label instead).
+  on a clean checkout it selects none: add the label instead). `reliability.yml` calls it nightly.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
   --ref <branch>`): `cargo test` of the pure crates and the worker's (loopback included) on
   `windows-latest`, the worker's clippy, its window launched and pictured, then both in release,
@@ -352,7 +338,8 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
-  tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
+  tallied together; `cargo e2e-apps`' runs on one; the web bundle's tests once
+  (`e2e-web.yml`, up to three tries each). The nightly run keeps the issue "Flaky tests", one it
   opened (never one a person opened); a run by hand writes its body to the summary only.
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
   `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`
@@ -389,7 +376,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/pages.yml`, on pushes to `main` that change `site/`: deploys `site/` to
   GitHub Pages. Pages must be on for the repository, with GitHub Actions as its source.
 
-What each job runs, and what is not in CI: [AGENTS.md](../AGENTS.md).
+What each job runs, and what is not in CI: [AGENTS.md](AGENTS.md).
 
 ## The worker on Windows
 
@@ -404,12 +391,35 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    the network the PC shares with it (Wi-Fi, or a tailnet), Copy the address under it, then Pair a
    worker…. On the PC: type the address, Pair. Type the code the PC shows on the Mac, ↵; when both
    show the same six digits, Allow on the PC, then Pair on the Mac
-   ([the reference](reference.md#machines)).
+   ([the reference](docs/reference.md#machines)).
 4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
    folder the Mac's tasks may work in.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact.
+
+## The worker on Linux
+
+A remote worker on a Linux machine or VM, x86-64, with no window: its console alone. It needs systemd 256
+or later (`systemd-creds --user` seals its key) and the native `claude` on `PATH`. No download yet; built on a Mac or Linux:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
+```
+
+Copy `target/x86_64-unknown-linux-musl/release/ottospace-worker` there (static: any distribution), then on it:
+
+```sh
+ottospace-worker pair <the Mac's address>:7879   # the code, then the digits, as on Windows
+ottospace-worker policy policy.json         # {"folders":[{"alias":"app","path":"/home/me/app","write":true}],"main_approves_shell":true}
+ottospace-worker start-at-login on          # a systemd user unit
+systemctl --user daemon-reload && systemctl --user start ottospace-worker
+loginctl enable-linger                      # start at boot, before any login
+```
+
+Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's address
+`127.0.0.1:7879` there. Else an IP or a DNS name: the static build resolves no `.local` name.
 
 ## Releasing
 

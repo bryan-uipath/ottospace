@@ -103,6 +103,16 @@ impl Model {
                     _ => Caret::span(if visual { was.anchor } else { was.head }, was.head, None),
                 }
             }
+            Command::Comment => {
+                let line = buffer.line_of(was.head) as u32;
+                self.viewer_comment(id, line, effects);
+                return true;
+            }
+            Command::CommentStep { forward } => {
+                let step = self.comment_step(id, forward);
+                effects.extend(step);
+                return true;
+            }
             // `i` and `a` in Visual start a text object: not yet.
             Command::Insert(_) if visual => return true,
             Command::Insert(enter) => {
@@ -139,11 +149,12 @@ impl Model {
 
     /// Viewer `id`'s caret is `now`: what was typed of a count dropped, its line on show.
     fn vim_put(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+        let clear = self.viewer_clear(id);
         let Some((view, doc)) = self.view_doc(id) else { return };
         doc.after = None;
         let line = doc.buffer.line_of(now.head) as u32;
         (view.caret, view.pending) = (Some(now), Default::default());
-        if let Some(top) = view.follow_to_end(line, doc.buffer.lines() as u32 - 1) {
+        if let Some(top) = view.follow_to_end(line, doc.buffer.lines() as u32 - 1, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
     }
@@ -263,6 +274,37 @@ mod tests {
         assert_eq!((text(&m, id), at(&m, id).1), (TEXT.to_string(), TEXT.find("    x\n").unwrap() + 1));
         let state = serde_json::to_value(m.viewer(id)).unwrap();
         assert_eq!(state["vim"], serde_json::json!({"mode": "normal", "searching": false}));
+    }
+
+    #[test]
+    fn gm_comments_on_the_carets_line_or_visuals_and_bracket_n_goes_between() {
+        let (mut m, id) = opened(TEXT, true);
+        let comment = |m: &mut Model, words: &str| {
+            assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })), "{words}: its field");
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) });
+            m.update(Action::MarkSubmit);
+        };
+        keys(&mut m, &["j", "V", "j", "g", "m"]);
+        assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "Visual ends as it takes its lines");
+        comment(&mut m, "why");
+        keys(&mut m, &["G", "g", "m"]);
+        comment(&mut m, "ok");
+        let rows: Vec<_> = m.viewer_comments(id).iter().map(|c| (c.rows, c.text.clone())).collect();
+        assert_eq!(rows, [([1, 2], "why".to_string()), ([3, 3], "ok".to_string())]);
+        // The caret goes to each comment's first line; none further, it stays.
+        let line = |m: &Model| m.viewer_buffer(id).map(|b| b.line_of(at(m, id).1));
+        keys(&mut m, &["g", "g", "]", "n"]);
+        assert_eq!((line(&m), at(&m, id).1), (Some(1), TEXT.find("let").unwrap()));
+        keys(&mut m, &["]", "n"]);
+        assert_eq!(line(&m), Some(3));
+        keys(&mut m, &["]", "n"]);
+        assert_eq!(line(&m), Some(3));
+        keys(&mut m, &["[", "n"]);
+        assert_eq!((line(&m), m.viewer(id).and_then(|v| v.select)), (Some(1), None));
+        // `gm` on it writes it again.
+        keys(&mut m, &["g", "m"]);
+        comment(&mut m, "!");
+        assert_eq!(m.viewer_comments(id).len(), 2);
     }
 
     #[test]

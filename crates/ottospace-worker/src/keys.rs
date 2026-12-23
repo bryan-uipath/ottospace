@@ -1,6 +1,6 @@
 //! The worker's static key (plan §2, "Keys"): the Keychain, `WhenUnlockedThisDeviceOnly`, in the
 //! data protection keychain; on Windows DPAPI, user scope (`key.dpapi` in the home holds only the
-//! sealed blob). A test run keeps it in a file of its own `OTTOSPACE_HOME`. No secure store: the
+//! sealed blob); on Linux `systemd-creds --user` (`key.cred`, sealed the same way). A test run keeps it in a file of its own `OTTOSPACE_HOME`. No secure store: the
 //! worker stays offline and says why (no 0600 file in production).
 
 use ottospace_link::{Key, Keypair};
@@ -18,6 +18,9 @@ pub(crate) enum Store {
     /// DPAPI's sealed blob, at this path.
     #[cfg(windows)]
     Dpapi(std::path::PathBuf),
+    /// `systemd-creds`' sealed credential, at this path.
+    #[cfg(target_os = "linux")]
+    Creds(std::path::PathBuf),
     /// A test run's.
     File(std::path::PathBuf),
 }
@@ -31,6 +34,8 @@ impl Store {
         let store = Self::Keychain;
         #[cfg(windows)]
         let store = Self::Dpapi(home.path("key.dpapi"));
+        #[cfg(target_os = "linux")]
+        let store = Self::Creds(home.path("key.cred"));
         store
     }
 
@@ -42,6 +47,8 @@ impl Store {
             Self::Keychain => keychain::get()?,
             #[cfg(windows)]
             Self::Dpapi(path) => dpapi::get(path)?,
+            #[cfg(target_os = "linux")]
+            Self::Creds(path) => creds::get(path)?,
         };
         let private: Key = match found {
             Some(bytes) => bytes.try_into().map_err(|_| "the stored key is not 32 bytes".to_string())?,
@@ -53,6 +60,8 @@ impl Store {
                     Self::Keychain => keychain::set(&key)?,
                     #[cfg(windows)]
                     Self::Dpapi(path) => dpapi::set(path, &key)?,
+                    #[cfg(target_os = "linux")]
+                    Self::Creds(path) => creds::set(path, &key)?,
                 }
                 key
             }
@@ -97,6 +106,51 @@ mod keychain {
                 .map_err(offline)?;
         options.set_access_control(access);
         passwords::set_generic_password_options(key, options).map_err(offline)
+    }
+}
+
+/// `systemd-creds --user` (systemd 256 or later): the credential opens only for this account on this
+/// machine (its host key or TPM). It hides nothing from another process of this account.
+#[cfg(target_os = "linux")]
+mod creds {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    use crate::home;
+
+    /// `verb` over `input`, by pipes: the key is never in an argument or a plain file.
+    fn call(verb: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+        let offline = |why: String| {
+            format!("no secure store: systemd-creds {verb} (systemd 256 or later): {why}; the worker stays offline")
+        };
+        let mut child = Command::new("systemd-creds")
+            .args(["--user", "--name=ottospace-worker", verb, "-", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| offline(e.to_string()))?;
+        // Closed once written. A failed write: its exit says why.
+        let _ = child.stdin.take().map(|mut stdin| stdin.write_all(input));
+        let out = child.wait_with_output().map_err(|e| offline(e.to_string()))?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(offline(String::from_utf8_lossy(&out.stderr).trim().into()))
+        }
+    }
+
+    pub(super) fn get(path: &Path) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(path) {
+            Ok(sealed) => call("decrypt", &sealed).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub(super) fn set(path: &Path, key: &[u8]) -> Result<(), String> {
+        home::write_private(path, &call("encrypt", key)?).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 

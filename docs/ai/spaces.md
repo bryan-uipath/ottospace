@@ -480,8 +480,8 @@ should have shortcut keys visible there"; "we should always have the right rail 
   or inspector. There is no other closed state: the rail stays. The transcript records on, the
   agents work on, each rail item keeps its dot. Panes widen by the drawer's width less the rail's.
 - **The arrow** (`slide.rs`), its key in its tooltip only (the owner: small buttons show their
-  shortcut in the tooltip): the drawer's → at the right end of the transcript's header and of a
-  conversation's (the conversation's × was this), "Collapse into the rail · ⌘⇧R". It reads as a
+  shortcut in the tooltip): the drawer's → at the right end of a
+  conversation's header (the conversation's × was this), "Collapse into the rail · ⌘⇧R". It reads as a
   button: outlined, filled, brighter under the pointer. The sidebar has none (the owner: its rail
   toggles it), only ⌘⇧L. Neither rail has an expand button (the owner): a click on any item or
   cell opens its side on it.
@@ -506,7 +506,7 @@ should have shortcut keys visible there"; "we should always have the right rail 
   sidebar stays a client's to open and close (`section`), as before.
 - **Kept**: `layout.json` keeps the conversation's `open` (the drawer collapsed on it or not) and
   the section; the sidebar's last section is not kept.
-- **Sneak and controls**: `talk:talk-close`, `listen-collapse`.
+- **Sneak and controls**: `talk:talk-close`.
 - Property rules: the tasks by urgency, each once, then the transcript, there exactly while it
   can be had; sections in order; the transcript selected while shown; the keys on the rail only on an
   item of it; after another's step in the same space an item still on the rail stays selected,

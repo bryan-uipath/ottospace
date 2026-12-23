@@ -215,7 +215,7 @@ impl Model {
                 let subject = Subject::Task(id);
                 let Some(task) = self.tasks.live(id).filter(|t| t.state != State::Done) else { return };
                 let (before, title) = (task.state, task.title.clone());
-                // The seal plays where it was pressed: the drawer on this task.
+                // Its conversation is on show: the seal plays there.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 // Done ends a Later: else, its agent stopped, the snooze would wake it, off the
                 // put-away list though done.
@@ -227,12 +227,14 @@ impl Model {
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
-                // Its workspace gone from view: no seal folding into another's rail; what needs
-                // the user next is on show instead, as ⌘J would.
-                if hid == Some(true) {
+                // Its workspace gone from view: what needs the user next is on show instead, as ⌘J
+                // would. The seal plays over what is on show now, closed or not.
+                let closed = hid == Some(true);
+                if closed {
                     self.act(self.next_needs_you(), effects);
-                } else if shown {
-                    effects.push(Effect::Seal { task: id });
+                }
+                if closed || shown {
+                    effects.push(Effect::Seal { task: id, closed });
                 }
             }
             Action::TaskDoneAsked { id, running } => {
@@ -784,7 +786,7 @@ mod tests {
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
         assert_eq!((rail(&m), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
-        assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1 }]);
+        assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1, closed: false }]);
         assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
         // No conversation in front; the workspace stays on the row, with no task in front.
         assert!(m.talk.is_none());
@@ -1181,6 +1183,48 @@ mod tests {
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
     }
 
+    /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its
+    /// composer takes the keys. Its Undo stays offered, and it stays put away.
+    #[test]
+    fn a_click_in_a_done_tasks_pane_keeps_its_undo_and_gives_the_composer_the_keys() {
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::Focus { pane });
+        assert!(!m.talk_typing(), "its agent stops still");
+        events(&mut m, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing());
+        assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
+        m.update(Action::DoneUndo);
+        assert_eq!((state(&m, 1), m.put_away(1)), (Some(State::NeedsYou), false));
+    }
+
+    /// From a done task's pane to a terminal beside it: the keys are the terminal's, never those of
+    /// the workspace's other task, whose agent runs.
+    #[test]
+    fn leaving_a_done_tasks_pane_for_a_terminal_gives_its_neighbour_no_keys() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::AgentStarted { task: Subject::Task(2), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.members(m.space()), [1, 2]);
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        let terminal = m.focused.expect("a terminal");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::Focus { pane });
+        assert!(m.talk_typing() && m.put_away(1));
+        let panes = m.panes.len();
+        m.update(Action::Focus { pane: terminal });
+        assert_eq!(m.panes.len(), panes, "nothing opens");
+        assert_eq!((m.focused, m.talk.as_ref().is_some_and(|talk| talk.keys)), (Some(terminal), false));
+    }
+
     /// A state anyone reports since is news: the task is back on the rail.
     #[test]
     fn a_task_put_away_whose_state_is_reported_comes_back() {
@@ -1292,8 +1336,10 @@ mod tests {
         let on_row = |m: &Model| m.shown_spaces().iter().any(|space| space.of == of);
         let book = m.workbooks.bound_to(1);
         assert!(book.is_some(), "the box's workspace is bound to it");
-        m.update(Action::TaskDone { id: 1 });
+        let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!((on_row(&m), m.space() == &of), (false, false));
+        let sealed = effects.iter().filter(|e| **e == Effect::Seal { task: 1, closed: true }).count();
+        assert_eq!((sealed, m.seal_plays(1)), (1, true), "its seal plays once, over the neighbour");
         assert_eq!(m.workbooks.bound_to(1), None, "off Workspaces too");
         m.update(Action::DoneUndo);
         assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));

@@ -37,7 +37,7 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   closed, its workbook off Workspaces (the shell deletes its file). A terminal of it running
   something asks first (`TaskDoneAsked`, `Confirm::done`: "Done, and close <task>'s workspace?";
   Cancel leaves the task as it was). Closed while on show, what needs the user next is on show,
-  as ⌘J would (`next_needs_you`), else its neighbour; Done's seal does not play then. Undo puts
+  as ⌘J would (`next_needs_you`), else its neighbour; Done's seal plays over it. Undo puts
   the workspace and its workbook back, on show if it was, with an empty tab (its panes are gone).
   New task here is offered only while the done task's workspace is on show: a task in another
   workspace (the repository's, ⌥⌘N).
@@ -86,14 +86,14 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   it: `talk_to` revives it), Undo, a state reported since, or the task goes.
 - What its stopping agent reports last moves a task put away nowhere (`chat_state`).
 - `Model::finish(subject)`: the header's buttons. `done_key` (⌘↵).
-- `Effect::Seal`: the user's Done in the drawer on that task (the core says it plays). Where each
-  part is at `t` ms is `seal::frame(t, calm)` (pure, tested): seal 0–250 ms (ring overshoots
-  and settles, tick draws, four sparks to 400 ms), fold 250–550 (into the rail), land 550–800
-  (the item pops, a ✓ flashes), then `None`. Calm: tick and ring still, the drawer fades, no
-  sparks, no pop. The shell (`seal.rs`) draws a ghost of the drawer and the rail item where
-  they were last drawn; the drawer's own header and conversation stay drawn in it and fade out
-  over the first 150 ms (`Frame::content`) while the ring and tick draw over them: a crossfade,
-  as GPUI cannot scale an element's picture, over everything, and asks for frames only while it plays.
+- `Effect::Seal { task, closed }`: the user's Done of the conversation on show (the core says it
+  plays), once. The same whether its workspace stays or closed (`closed`: over all the panes, else
+  where the conversation was). What is next is live under it from the first frame. Where each part is
+  at `t` ms is `seal::frame(t, done, calm)` (pure, tested): the ground lifts off 0-180, the ring
+  and ✓ draw 0-240 and are gone by 600, 16 pieces of confetti fall 120-900, then `None`. Calm: the ✓
+  still, no confetti. The shell (`seal.rs`) starts its clock at the first frame drawn, ends it on
+  Undo or when another workspace shows, and asks for frames only while it plays. An answered
+  decision has the ✓ alone.
 - A click on a done task's row makes it a task again and goes on with its session, if it has one.
 - Who: the user alone. `TaskDone`, `TaskAwait` and `DoneUndo` from any other origin are refused
   (`finish::USERS_ALONE`).

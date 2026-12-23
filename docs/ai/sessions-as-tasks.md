@@ -1,6 +1,6 @@
 # Terminal sessions as tasks
 
-Status: design note, decided (below); nothing built. Written 2026-11-23 against `main` 4c217597.
+Status: design note, decided (below); slice 1 built (#425, below). Written 2026-11-23 against `main` 4c217597.
 
 The owner: "is there a possibility to unify sessions started in the terminal with 'new task'
 sessions created in ottospace. ie, maybe we could show sessions in the terminal as tasks, but in

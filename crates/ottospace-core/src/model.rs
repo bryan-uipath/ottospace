@@ -1332,7 +1332,7 @@ pub enum Action {
     /// Esc or Cancel in the dialog. Only the user's.
     CookieImportClose,
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
-    /// (`Effect::OpenWeb`), the pane kept.
+    /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
         pane: PaneId,
     },
@@ -1374,6 +1374,10 @@ pub enum Action {
         url: String,
         pane: Option<PaneId>,
         browser: bool,
+    },
+    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    CallGo {
+        go: call_rows::Go,
     },
     /// The checkouts' `HEAD` logs, by path, as the shell read them `at` (ms since 1970): their
     /// length in bytes. `calm`: Reduce Motion is on: no pulse.
@@ -1579,6 +1583,55 @@ pub enum Action {
     MachinesReach {
         interface: String,
         on: bool,
+    },
+    /// The user's Show machines (or Refresh): that provider's listed (`hosts`).
+    HostsRead {
+        provider: String,
+    },
+    /// What the listing said. The shell's alone.
+    HostsSaid {
+        provider: String,
+        /// The commands it was asked by: changed since, its answer is dropped.
+        by: Box<crate::settings::Provider>,
+        result: Result<Vec<crate::hosts::Host>, String>,
+    },
+    /// The user's Connect…, New… or ⋯ (Delete): it asks to confirm; `None`: Cancel.
+    HostAsk {
+        ask: Option<crate::hosts::Ask>,
+    },
+    /// The user's yes to the confirm on show: `ottospace-worker` installed over SSH, paired and
+    /// started; a machine made; or one deleted.
+    HostDo {
+        ask: crate::hosts::Ask,
+    },
+    /// The user's Sign in to Claude…: a terminal at the sign-in on that machine, over its SSH.
+    HostSignIn {
+        host: crate::hosts::HostId,
+    },
+    /// The user's Clone…: the clone dialog, for that machine.
+    HostClone {
+        host: crate::hosts::HostId,
+    },
+    /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
+    HostCloned {
+        host: crate::hosts::HostId,
+        result: Result<(), String>,
+    },
+    /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
+    HostSigned {
+        host: crate::hosts::HostId,
+        ask: u64,
+        signed: Option<bool>,
+    },
+    /// How a making or a deletion ended. The shell's alone.
+    HostDone {
+        ask: crate::hosts::Ask,
+        result: Result<(), String>,
+    },
+    /// How that goes (`hosts::Step`). The shell's alone.
+    HostStepped {
+        host: crate::hosts::HostId,
+        step: crate::hosts::Step,
     },
     /// The paired workers as the shell keeps them, read at start, and the tasks' jobs it kept
     /// (`workers/jobs.json`). The shell's alone.
@@ -2042,7 +2095,7 @@ pub enum Action {
     /// picture of its own window, to file it as a task in a new worktree of its repository. The
     /// shell took the picture first (`picture`: there is one). `size`: the window's, in points;
     /// `controls` and `panes`: what the shell drew where, in points. `word`: letters and digits
-    /// the shell made up for its folder and fence. Only the user starts one, and only while
+    /// the shell made up for its folder and fence. `motion`: the animations just before. Only the user starts one, and only while
     /// `developer.ottospace_repo` is a checkout.
     BugStart {
         word: String,
@@ -2050,6 +2103,7 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        motion: Vec<crate::motion::Moment>,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -2238,6 +2292,11 @@ pub enum Action {
         top: u32,
         most: u32,
         page: u32,
+    },
+    /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
+    ViewerInsets {
+        pane: PaneId,
+        insets: Vec<crate::insets::Inset>,
     },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
     ViewerRead {
@@ -2729,7 +2788,7 @@ pub enum Action {
         title: Option<String>,
         at: u64,
     },
-    /// ↵, N or C on draft `draft`'s card. Only the user's.
+    /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
         choice: crate::drafts::Choice,
@@ -3926,6 +3985,7 @@ impl Action {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::ViewerTab { .. }
@@ -4149,6 +4209,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
@@ -4331,6 +4392,16 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead { .. }
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -4513,6 +4584,7 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -4636,6 +4708,8 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            // A command begun ends, the flag on or off.
+            Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4647,6 +4721,15 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead { .. }
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -4996,6 +5079,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -5201,6 +5285,7 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5365,6 +5450,41 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
+    /// The user asked for a provider's machines: list them (`Action::HostsSaid`).
+    HostsRead {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
+    HostConnect {
+        host: crate::hosts::Host,
+    },
+    /// The user's Sign in to Claude…: `pane`'s terminal runs the worker's `login claude` there, not a
+    /// shell. In one step with the pane's `Opened`, as `EditSettings`.
+    HostSignIn {
+        pane: PaneId,
+        host: crate::hosts::HostId,
+    },
+    /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
+    HostClone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+    },
+    /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
+    HostSignCheck {
+        host: crate::hosts::HostId,
+        ask: u64,
+    },
+    /// The user's Create: the provider's `create` run (`Action::HostDone`).
+    HostCreate {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
+    HostDelete {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
+    },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
     WorkerJobDrop(TaskId),
@@ -5724,9 +5844,11 @@ pub enum Effect {
         path: String,
         lock: bool,
     },
-    /// The user's Done in the drawer on this task: the seal, fold and land play (`motion::seal`).
+    /// The user's Done on this task plays its seal (`seal`): over its conversation, or, its
+    /// workspace on show `closed`, over what shows in its place.
     Seal {
         task: TaskId,
+        closed: bool,
     },
     /// Open the mic for dictation `id`: its words come as `DictateHeard`. A mic of a dictation
     /// the flag ended may still be closing: the shell closes it first.
@@ -5949,8 +6071,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
-    /// a web pane's ↗ on a local file).
+    /// Open the HTML file or picture at `path` in the default browser: the user's own act (its
+    /// title menu, a web pane's ↗ on a local file, the button of a picture the viewer cannot show).
     OpenFileInBrowser {
         path: String,
     },
@@ -6226,6 +6348,7 @@ pub mod agent_front;
 mod ax_mode;
 pub mod btw;
 mod bug;
+pub mod call_rows;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -6703,6 +6826,9 @@ pub struct Model {
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
+    /// The providers' machines as listed, and the one being set up.
+    #[serde(skip)]
+    pub hosts: crate::hosts::Hosts,
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
@@ -7215,6 +7341,7 @@ impl Default for Model {
             cookie_import: None,
             workers: Vec::new(),
             pairing: None,
+            hosts: Default::default(),
             machines_open: Vec::new(),
             ask_routes: Vec::new(),
             next_route: 0,
@@ -7587,7 +7714,10 @@ impl Model {
             Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
-            Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+            Action::ViewerRead { .. }
+            | Action::ViewerScrolled { .. }
+            | Action::ViewerInsets { .. }
+            | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
                 Some(viewer::SHELLS_ALONE)
@@ -7934,6 +8064,7 @@ impl Model {
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
             | Action::WebProfile { .. }
@@ -8384,7 +8515,7 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen) && held {
+        if matches!(action, Action::CloneOpen | Action::HostClone { .. }) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -8495,7 +8626,8 @@ impl Model {
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
-            | Action::EditSettings => Some(true),
+            | Action::EditSettings
+            | Action::HostSignIn { .. } => Some(true),
             _ => None,
         }
     }
@@ -8618,6 +8750,7 @@ impl Model {
         self.settle_one_layout(&mut effects);
         self.settle_selected();
         self.settle_zoom();
+        self.settle_sign_in(&mut effects);
         // Once the tab on show is known, before what the box's opening changes is settled.
         let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
@@ -8924,6 +9057,7 @@ impl Model {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -9302,6 +9436,9 @@ impl Model {
                 Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
                     effects.push(Effect::OpenFileInBrowser { path })
                 }
+                Some(Kind::File { path }) if crate::viewer::shows(path) == crate::viewer::Shows::Image => {
+                    effects.push(Effect::OpenFileInBrowser { path: path.clone() })
+                }
                 _ => {}
             },
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
@@ -9313,6 +9450,7 @@ impl Model {
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 self.repo_field_gone();
@@ -11025,7 +11163,8 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
-            Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
+            Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
@@ -11091,8 +11230,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture } => {
-                self.bug_start(word, size, (controls, panes), picture, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion } => {
+                self.bug_start(word, size, (controls, panes), picture, motion, effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -11672,6 +11811,16 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
+            | Action::HostsRead { .. }
+            | Action::HostsSaid { .. }
+            | Action::HostAsk { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostClone { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
+            | Action::HostCloned { .. }
+            | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
@@ -11860,6 +12009,13 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
+            // A making or a deletion goes on: its end is still told.
+            let was = std::mem::take(&mut self.hosts);
+            (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
+            // An open sign-in's terminal stays: its text is still in no file.
+            (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
+            self.hosts.cloning = was.cloning;
+            self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -11940,6 +12096,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its machine is being deleted: no task starts there.
+            Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
             // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
             // the same job, which the worker's journal runs once.
@@ -15860,15 +16018,21 @@ impl Model {
         if let Some(id) = open {
             return self.focus(id, effects);
         }
+        let id = self.home_terminal("Settings", effects);
+        self.settings_pane = Some(id);
+        effects.push(Effect::EditSettings { pane: id });
+    }
+
+    /// A new tab `title` with a terminal, for a program of ours to run in.
+    pub(crate) fn home_terminal(&mut self, title: &str, effects: &mut Vec<Effect>) -> PaneId {
         self.leave(effects);
         self.park_active();
         self.push_tab_of(Owner::Home);
         let id = self.open(Kind::Terminal, Axis::Right, None, effects);
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.title = "Settings".into();
+            tab.title = title.into();
         }
-        self.settings_pane = Some(id);
-        effects.push(Effect::EditSettings { pane: id });
+        id
     }
 
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
@@ -15889,7 +16053,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
-            self.workers_reach = started.workers.clone().unwrap_or_default();
+            self.set_reach(started.workers.clone().unwrap_or_default());
             self.vim = started.editor.vim;
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -15923,7 +16087,7 @@ impl Model {
         self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
-        self.workers_reach = settings.workers.clone().unwrap_or_default();
+        self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
@@ -17009,6 +17173,7 @@ mod tests {
         Action::PageReload { .. },
         Action::WebAt { .. },
         Action::LinkOpen { .. },
+        Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
         Action::SetKnown { .. },
@@ -17175,6 +17340,7 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerInsets { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -17316,6 +17482,16 @@ mod tests {
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
+        Action::HostsRead { .. },
+        Action::HostsSaid { .. },
+        Action::HostAsk { .. },
+        Action::HostSignIn { .. },
+        Action::HostClone { .. },
+        Action::HostDo { .. },
+        Action::HostDone { .. },
+        Action::HostSigned { .. },
+        Action::HostCloned { .. },
+        Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
         Action::TaskSuggest { .. },
@@ -17512,12 +17688,14 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: None,
         }
     }
 
     /// One of each action.
     fn samples() -> Vec<Action> {
         let text = String::new;
+        let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
@@ -17647,6 +17825,7 @@ mod tests {
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
@@ -17782,6 +17961,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                motion: Vec::new(),
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -17835,6 +18015,7 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
@@ -18007,6 +18188,16 @@ mod tests {
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
+            Action::HostsRead { provider: "p".into() },
+            Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
+            Action::HostAsk { ask: None },
+            Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostSignIn { host: host.clone() },
+            Action::HostClone { host: host.clone() },
+            Action::HostCloned { host: host.clone(), result: Err(text()) },
+            Action::HostSigned { host: host.clone(), ask: 1, signed: Some(true) },
+            Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
+            Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
@@ -18795,11 +18986,21 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead { .. }
+                    | Action::HostAsk { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }
@@ -18954,7 +19155,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
@@ -18978,6 +19182,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }
@@ -29350,11 +29555,21 @@ mod tests {
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
                     | Action::MachinesReach { .. }
+                    | Action::HostsRead { .. }
+                    | Action::HostAsk { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostClone { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
+                    | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
+                    | Action::HostCloned { .. }
+                    | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
                     | Action::AskRouted { .. }
@@ -29509,7 +29724,10 @@ mod tests {
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
-                    Action::ViewerRead { .. } | Action::ViewerScrolled { .. } | Action::ViewerText { .. }
+                    Action::ViewerRead { .. }
+                    | Action::ViewerScrolled { .. }
+                    | Action::ViewerInsets { .. }
+                    | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
                         Some(viewer::SHELLS_ALONE)
@@ -29533,6 +29751,7 @@ mod tests {
                     }
                     Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
                     | Action::WebProfile { .. }

@@ -314,6 +314,7 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         let splices = doc.buffer.take_splices();
@@ -331,7 +332,7 @@ impl Model {
             if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
                 vim.mode = crate::vim_edit::Mode::Normal;
             }
-            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
+            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }
@@ -509,6 +510,11 @@ impl Model {
         let [first, last] = shown.as_ref().unwrap_or(caret).lines(&doc.buffer);
         let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
         view.select = Some(picked);
+        // Vim's Visual ends as a command takes its lines, the caret where it was.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
+            vim.mode = crate::vim_edit::Mode::Normal;
+            view.caret = Some(Caret::at(caret.head));
+        }
         effects.extend(self.comment_open(pane));
     }
 }

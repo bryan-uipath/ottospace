@@ -182,6 +182,16 @@ fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct>
     }
 }
 
+/// Button `act` of waiting draft `draft`'s row, if the view draws it.
+fn draft_choice(view: &View, draft: u64, act: &str) -> Option<crate::drafts::Choice> {
+    let choice = crate::drafts::Choice::named(act)?;
+    let asks = view.rows.iter().find_map(|row| match row {
+        Row::Message(MessageRow { asks: Some(asks), .. }) if asks.draft == draft => Some(asks),
+        _ => None,
+    })?;
+    asks.offers(choice).then_some(choice)
+}
+
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
 /// row the user may click, the revision its entry was added at (`Item::born`): a click on a
 /// replaced one is refused.
@@ -233,6 +243,15 @@ pub enum Row {
     Notice {
         id: u64,
         notice: Notice,
+    },
+    /// A run of the task's uses of an app pane, as ottospace served them (`transcript::uses`).
+    Uses {
+        id: u64,
+        app: String,
+        pane: crate::model::PaneId,
+        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
+        steps: Vec<(String, bool)>,
+        refused: Option<String>,
     },
     /// A call denied without asking.
     Denied {
@@ -312,6 +331,9 @@ pub struct CallRow {
     /// A `task_evidence` call's piece, drawn as a proof row (`proof_rows`); filled by the shell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<ProofRow>,
+    /// Its row as a click takes it somewhere (`Model::call_link`); filled by the shell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::model::call_rows::Link>,
 }
 
 /// A `task_evidence` call's piece as its transcript row draws it (`docs/ai/proof-shelf.md` §6).
@@ -430,12 +452,24 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
         _ => false,
     };
-    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let all = transcript::drawn(t.items().filter(mine).collect());
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
+    let uses = transcript::uses(&all);
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
+        if let Some(run) = uses.iter().find(|run| run.items.start == n) {
+            rows.push(Row::Uses {
+                id: all[n].id,
+                app: run.app.clone(),
+                pane: run.pane,
+                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
+                refused: run.refused.clone(),
+            });
+            n = run.items.end;
+            continue;
+        }
         if let Some(group) = groups.iter().find(|group| group.items.start == n) {
             let count = |state| group.calls.iter().filter(|call| **call == state).count();
             // As the native head: no time while a call runs and the glyphs are still.
@@ -516,6 +550,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
+        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1060,6 +1095,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
         proof: None,
+        link: None,
     })
 }
 
@@ -1078,6 +1114,38 @@ pub struct MessageRow {
     pub text: String,
     /// Where it is, in its sender's transcript alone.
     pub status: Option<&'static str>,
+    /// What the user may do with it, there and while it waits.
+    pub asks: Option<DraftAsks>,
+}
+
+/// A waiting draft's question on its row: why, what `act` does, and its buttons (`act`, Decline).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct DraftAsks {
+    pub draft: u64,
+    /// The sender's words on why: data.
+    pub why: String,
+    pub advice: String,
+    /// Send or Copy; `None`: neither goes now, as `advice` says.
+    pub act: Option<crate::drafts::Choice>,
+}
+
+impl DraftAsks {
+    pub fn offers(&self, choice: crate::drafts::Choice) -> bool {
+        choice == crate::drafts::Choice::Decline || self.act == Some(choice)
+    }
+}
+
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
+/// A message another session sent by the runner's own tool: no task's colour, no status here.
+fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+    let who = from_session(name.text());
+    let colour = format!("#{:06x}", crate::theme::identity(None));
+    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None, asks: None }
 }
 
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
@@ -1091,8 +1159,9 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             let read = drafts::received(text.text())?;
             let who = format!("From task {} “{}”", read.from, clean(&read.name));
             let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
-            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None, asks: None })
         }
+        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let id = drafts::reply_id(output.text())?;
             let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
@@ -1104,7 +1173,8 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             };
             let (colour, reply) = (colour(draft.from), draft.answers.map(drafts::in_reply_to));
             let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
-            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+            let asks = m.draft_asks(draft);
+            Some(MessageRow { id: item.id, who, colour, reply, text, status, asks })
         }
         _ => None,
     }
@@ -2006,6 +2076,11 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A button of waiting draft `draft`'s row, as drawn (`MessageRow::asks`).
+    Draft {
+        draft: u64,
+        choice: crate::drafts::Choice,
+    },
     /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
     Dispatch {
         ask: u64,
@@ -2172,6 +2247,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Draft { .. }
             | Ask::Dispatch { .. }
             | Ask::Slip { .. }
             | Ask::Pr { .. }
@@ -2212,6 +2288,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         view.rows.iter().flat_map(|row| match row {
             Row::Call(call) => vec![(call.id, call.born)],
             Row::Group { calls, open: true, .. } => calls.iter().map(|call| (call.id, call.born)).collect(),
+            _ => Vec::new(),
+        })
+    };
+    // The `task_evidence` calls drawn as their proof.
+    let proofs = || {
+        view.rows.iter().flat_map(|row| match row {
+            Row::Call(call) => call.proof.iter().map(|_| call.id).collect(),
+            Row::Group { calls, open: true, .. } => {
+                calls.iter().filter(|call| call.proof.is_some()).map(|call| call.id).collect()
+            }
             _ => Vec::new(),
         })
     };
@@ -2422,6 +2508,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 })
                 .ok_or_else(|| "not a header control on show".into())
         }
+        Some("draft") => {
+            let draft = id()?;
+            let choice = value["do"].as_str().and_then(|act| draft_choice(view, draft, act));
+            choice.map(|choice| Ask::Draft { draft, choice }).ok_or_else(|| "not a draft's button on show".into())
+        }
         Some("dispatch") => {
             let ask = id()?;
             let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
@@ -2564,6 +2655,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let slip = view.slip.as_ref()?;
                     return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
                 }
+                // A waiting draft's buttons: `chat-draft:<key>:<draft>:send|copy|decline`.
+                if let Some(rest) = name.strip_prefix("chat-draft:") {
+                    let act = rest.strip_prefix(key).and_then(|rest| rest.strip_prefix(':'));
+                    let act = act.and_then(|rest| rest.split_once(':'));
+                    let (id, act) = act?;
+                    return draft_choice(view, id.parse().ok()?, act).map(|_| ());
+                }
                 // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
@@ -2579,19 +2677,26 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-proof" => proofs().any(|c| c == n).then_some(()),
                     "chat-message" => {
                         view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
                     }
                     _ => None,
                 }
             };
-            let mut out = Vec::new();
+            let (mut out, mut unknown) = (Vec::new(), None);
             for rect in rects {
                 let name = rect[0].as_str().ok_or("no control id")?;
                 let at: Vec<Value> = (1..5).map(|i| rect[i].clone()).collect();
                 let at = rect_of(&Value::Array(at))?;
-                known(name).ok_or_else(|| format!("not a control on show: {name}"))?;
-                out.push((name.to_string(), at));
+                // One not on show is left out alone: the rest keep their places (the model menu's rows).
+                match known(name) {
+                    Some(()) => out.push((name.to_string(), at)),
+                    None => unknown = Some(name),
+                }
+            }
+            if let Some(name) = unknown.filter(|_| out.is_empty()) {
+                return Err(format!("not a control on show: {name}"));
             }
             Ok(Ask::Controls(out))
         }
@@ -2794,6 +2899,7 @@ mod tests {
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
                 Row::Notice { .. } => "notice",
+                Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
             })
@@ -2836,6 +2942,23 @@ mod tests {
         let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
         assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
         assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
+    }
+
+    /// A task's uses of a pane in a row are one row of the page, by its first one's id.
+    #[test]
+    fn a_run_of_uses_of_a_pane_is_one_row() {
+        use crate::agent_mode::AppUse;
+        let mut t = transcript();
+        for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
+            let used = Notice::AppUsed { what, app: crate::agent_mode::WEB_PAGE.into(), pane: 3, refused: None };
+            t.app_used(used, "used", false, 1);
+        }
+        let first = t.items().nth_back(2).map(|item| item.id);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
+        let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(Some(*id), first);
     }
 
     #[test]
@@ -3448,16 +3571,46 @@ mod tests {
     #[test]
     fn the_pages_controls_are_the_native_ids_of_rows_on_show() {
         let t = transcript();
-        let view = view(&t, &look(&|_| false, &|_| false));
+        let mut view = view(&t, &look(&|_| false, &|_| false));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let rect = |name: String| json!([name, 1.0, 2.0, 30.0, 4.0]);
         let m = json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:1:{}", ids[1])), rect(format!("chat-row:1:{}", ids[4]))]});
         let Ok(Ask::Controls(rects)) = ask(&m.to_string(), &view, "1") else { panic!() };
         assert_eq!(rects[0], (format!("chat-group:1:{}", ids[1]), [1., 2., 30., 4.]));
+        // A call drawn as its proof has the proof's; another call has none.
+        let proof = format!("chat-proof:1:{}", ids[4]);
+        let m = json!({"t": "controls", "key": "1", "rects": [rect(proof.clone())]});
+        assert!(ask(&m.to_string(), &view, "1").is_err());
+        let call = view.rows.iter_mut().find_map(|row| match row {
+            Row::Call(call) if call.id == ids[4] => Some(call),
+            _ => None,
+        });
+        call.unwrap().proof = Some(ProofRow {
+            task: 1,
+            n: 1,
+            kind: crate::evidence::Kind::Snippet,
+            label: "made-up words".into(),
+            role: None,
+            verdict: None,
+            failing: false,
+            snippet: None,
+            commit: None,
+            dirty: false,
+            place: None,
+            lead: String::new(),
+            said: String::new(),
+        });
+        // One not on show is left out; the others stay.
+        for unknown in ["talk:talk-start".into(), format!("chat-group:2:{}", ids[1]), format!("chat-row:1:{}", ids[2])]
+        {
+            let m = json!({"t": "controls", "key": "1", "rects": [rect(unknown.clone()), rect(proof.clone())]});
+            assert_eq!(
+                ask(&m.to_string(), &view, "1"),
+                Ok(Ask::Controls(vec![(proof.clone(), [1., 2., 30., 4.])])),
+                "{unknown}"
+            );
+        }
         for wrong in [
-            json!({"t": "controls", "key": "1", "rects": [rect("talk:talk-start".into())]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-group:2:{}", ids[1]))]}),
-            json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-row:1:{}", ids[2]))]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0, -1, 1]]}),
             json!({"t": "controls", "key": "1", "rects": [[format!("chat-row:1:{}", ids[4]), 0, 0]]}),
         ] {
@@ -3469,7 +3622,7 @@ mod tests {
         // An agent's message's own control, for its own row alone.
         let mut view = view;
         let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
-        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None, asks: None }));
         let of = |id: u64| {
             ask(
                 &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),

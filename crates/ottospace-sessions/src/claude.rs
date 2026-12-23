@@ -1,6 +1,7 @@
 //! Claude Code. Transcripts: `<config dir>/projects/<slugged cwd>/<session id>.jsonl`.
 //! Live processes: `<config dir>/sessions/<pid>.json`. Schema seen in Claude Code 2.1.322.
 
+use ottospace_core::model::call_rows;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -351,6 +352,10 @@ fn record_events(record: &Value, sub: bool, cursor: &mut Cursor, events: &mut Ve
     }
     match record["type"].as_str() {
         Some("user") => user(record, cursor, &mut emit),
+        // A message that joined a turn on its way: its own record, not a user's.
+        Some("attachment") if record["attachment"]["type"] == "queued_command" => {
+            peer(&record["attachment"]["origin"], cursor, &mut emit);
+        }
         Some("assistant") => assistant(record, cursor, &mut emit),
         Some("system") if record["subtype"] == "compact_boundary" => {
             emit(What::Compaction { tokens_after: record["compactMetadata"]["postTokens"].as_u64() })
@@ -378,6 +383,9 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
     if results.is_empty() && notice(record, cursor, emit) {
         return;
     }
+    if peer(&record["origin"], cursor, emit) {
+        return;
+    }
     // What is left is a prompt, unless Claude Code wrote it itself (`isMeta`, a compaction summary).
     let written = content.is_string() || !blocks.is_empty();
     if results.is_empty() && written && record["isMeta"] != true && record["isCompactSummary"] != true {
@@ -390,6 +398,20 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
             .filter(|what| !matches!(what, What::Words { text, .. } if own(text.text())));
         emit(said.unwrap_or(What::UserMessage));
     }
+}
+
+/// Another session's message (`SendMessage`), by its record's `origin`. True if it was one, or a
+/// sub-agent of this session handing back (`senderTaskId`): nothing to show, its call says so.
+fn peer(origin: &Value, cursor: &Cursor, emit: &mut impl FnMut(What)) -> bool {
+    use ottospace_core::transcript::Text;
+    if origin["kind"] != "peer" {
+        return false;
+    }
+    let shows = cursor.words && origin["senderTaskId"].is_null();
+    if let Some(body) = origin["body"].as_str().filter(|_| shows) {
+        emit(What::Peer { name: Text::new(origin["name"].as_str().unwrap_or_default()), text: Text::new(body) });
+    }
+    true
 }
 
 /// How Claude Code's own records written as the user's begin.
@@ -505,11 +527,12 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let diff = cursor.edits.then(|| ottospace_core::diff::claude(tool, &block["input"])).flatten();
         let gist = cursor.edits.then(|| ottospace_core::gist::claude(tool, &block["input"])).flatten();
         let label = station::tool_label(tool);
-        // A memory save's input whole: its row reads its note and scope from it (`memory::row`).
-        let memory = (label == ottospace_core::memory::TOOL).then(|| block["input"].to_string());
+        // The input whole where its row is read from it (`call_rows::SPECIAL`) and it has no words of its own.
+        let whole = call_rows::special(&label).is_some_and(|special| special.keeps == call_rows::Keeps::Input);
+        let whole = whole.then(|| block["input"].to_string());
         let detail = cursor
             .words
-            .then(|| memory.as_deref().or_else(|| ottospace_core::glance::call_detail(tool, &block["input"])))
+            .then(|| ottospace_core::glance::call_detail(tool, &block["input"]).or(whole.as_deref()))
             .flatten();
         let cut = |detail| ottospace_core::transcript::cut(detail, ottospace_core::glance::MAX_DETAIL);
         let detail = detail.map(|detail| ottospace_core::transcript::Text::new(cut(detail)));
@@ -771,6 +794,33 @@ mod tests {
         assert_eq!(read(typed, false, Cursor::with_words()), [words]);
     }
 
+    /// Another session's message (2.1.355), as a turn of its own (`isMeta`) or joined to one on its
+    /// way: its name and words, for a cursor that reads words; never a message of the user's.
+    #[test]
+    fn a_peers_message_is_its_own_never_the_users() {
+        use ottospace_core::transcript::Text;
+        let origin = serde_json::json!({ "kind": "peer", "name": "bright-beacon", "body": "a <b> & c" });
+        let wrapped = "Another Claude session sent a message:\n<cross-session-message>a</cross-session-message>";
+        let own =
+            serde_json::json!({ "type": "user", "isMeta": true, "origin": origin, "message": { "content": wrapped } });
+        let joined = serde_json::json!({ "type": "attachment", "attachment": {
+            "type": "queued_command", "prompt": wrapped, "origin": origin } });
+        let peer = What::Peer { name: Text::new("bright-beacon"), text: Text::new("a <b> & c") };
+        for mut record in [own, joined] {
+            let read = |record: &Value, mut cursor: Cursor| {
+                let mut events = Vec::new();
+                record_events(record, false, &mut cursor, &mut events);
+                events.into_iter().map(|e| e.what).collect::<Vec<_>>()
+            };
+            assert_eq!(read(&record, Cursor::with_words()), [peer.clone()]);
+            assert_eq!(read(&record, Cursor::with_edits()), []);
+            // A sub-agent of its own handing back.
+            let at = if record["type"] == "user" { &mut record } else { &mut record["attachment"] };
+            at["origin"]["senderTaskId"] = serde_json::json!("a3b");
+            assert_eq!(read(&record, Cursor::with_words()), []);
+        }
+    }
+
     /// A prompt's pictures come with its words, only for the watch view's cursor: a picture alone
     /// is a message too; a tool result's picture is none of the user's.
     #[test]
@@ -864,7 +914,9 @@ mod tests {
             { "type": "tool_use", "id": "l", "name": "Bash", "input": { "command": long } },
             { "type": "tool_use", "id": "t", "name": "TodoWrite", "input": { "todos": [] } },
             { "type": "tool_use", "id": "m", "name": "mcp__ottospace_task__agent_memory",
-              "input": { "key": "k", "note": "n", "scope": "repo" } }]);
+              "input": { "key": "k", "note": "n", "scope": "repo" } },
+            { "type": "tool_use", "id": "w", "name": "mcp__ottospace_task__web_open",
+              "input": { "url": "https://example.com/a" } }]);
         let record = serde_json::json!({ "type": "assistant", "message": { "id": "m", "content": blocks } });
         let read = |mut cursor: Cursor| {
             let mut events = Vec::new();
@@ -875,7 +927,7 @@ mod tests {
             });
             details.collect::<Vec<_>>()
         };
-        assert_eq!(read(Cursor::with_edits()), [None, None, None, None, None]);
+        assert_eq!(read(Cursor::with_edits()), [None, None, None, None, None, None]);
         let seen = read(Cursor::with_words());
         assert_eq!(
             (seen[0].as_deref(), seen[1].as_deref(), &seen[3]),
@@ -886,6 +938,7 @@ mod tests {
         let memory =
             seen[4].as_deref().map(|d| ottospace_core::memory::row(d, ottospace_core::transcript::Call::Done, None));
         assert_eq!(memory.flatten().map(|row| row.0).as_deref(), Some("Remembered · this repository"));
+        assert_eq!(seen[5].as_deref(), Some(r#"{"url":"https://example.com/a"}"#), "a page opened, to open again");
     }
 
     #[test]

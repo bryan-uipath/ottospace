@@ -61,6 +61,9 @@ pub(crate) struct Paired {
     pub pin: Pin,
     #[serde(default)]
     pub revoked: bool,
+    /// The provider's machine it is, reached over SSH this Mac keeps up.
+    #[serde(default, rename = "machine", skip_serializing_if = "Option::is_none")]
+    pub host: Option<ottospace_core::hosts::HostId>,
 }
 
 /// The paired workers' file.

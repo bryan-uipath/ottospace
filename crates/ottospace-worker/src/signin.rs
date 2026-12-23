@@ -41,11 +41,24 @@ pub(crate) fn config(
         return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
-    let token = stored(&s, c.config_env).and_then(|json| token(&json, &s, now)).ok_or(
+    let token = users(&s, c.config_env, now).ok_or(
         "no Claude sign-in here: run `claude` on this machine (its sign-in lasts 8 h), or `ottospace-worker login claude`",
     )?;
     home::write_json(&user.join(s.file), &token)?;
     Ok((c.config_env, user))
+}
+
+/// Whether a new job of `r` would find a sign-in, as `config` looks; nothing is written, as a job may be
+/// starting.
+pub(crate) fn ready(home: &Home, r: RunnerId, now: u64) -> Result<bool, String> {
+    let c = r.spec().confined.ok_or("not a runner the worker can confine")?;
+    let own = dir(home, r.spec().terminal.program)?;
+    Ok(signed_in(r, c.config_env, &own) || users(&c.sign_in, c.config_env, now).is_some())
+}
+
+/// The user's own sign-in, as a job is given it.
+fn users(s: &SignIn, config_env: &str, now: u64) -> Option<serde_json::Value> {
+    stored(s, config_env).and_then(|json| token(&json, s, now))
 }
 
 /// Removes every variable that carries a sign-in from `command` (`SignIn::env`).
@@ -83,7 +96,7 @@ fn signed_in(r: RunnerId, var: &str, dir: &Path) -> bool {
 
 /// Its exit and output, if both come within `PROBE`; else killed. Read on a thread: a process it
 /// left holding the pipe never blocks the worker past the deadline.
-fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
+pub(crate) fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let deadline = Instant::now() + PROBE;
     let mut stdout = child.stdout.take()?;
@@ -126,32 +139,37 @@ fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
     ok.then_some(out)
 }
 
-/// `<file>` in the user's config folder.
-#[cfg(windows)]
+/// `<file>` in the user's config folder (Windows, Linux).
+#[cfg(not(target_os = "macos"))]
 fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
     std::fs::read(user_dir(s, config_env)?.join(s.file)).ok()
 }
 
-/// The user's config folders: the one they name (`config_env`, not empty), and `~\<config_dir>`,
+/// The user's config folders: the one they name (`config_env`, not empty), and `~/<config_dir>`,
 /// as `ottospace_sessions::config_dirs` reads them. The first is the runner's.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn user_dir_list(s: &SignIn, config_env: &str) -> Vec<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let default = set("USERPROFILE").map(|home| home.join(s.config_dir));
+    let default = set(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| home.join(s.config_dir));
     set(config_env).into_iter().chain(default).collect()
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
     user_dir_list(s, config_env).into_iter().next()
 }
 
 /// Every confined runner's config folder of the user's, the default too (it may still hold a
-/// sign-in): no job's folder holds one or is in one.
-#[cfg(windows)]
+/// sign-in), and the sign-in's file, which may be a link elsewhere: no job's folder holds one or is
+/// in one.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn user_dirs() -> Vec<PathBuf> {
     let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
-    dirs.flat_map(|c| user_dir_list(&c.sign_in, c.config_env)).collect()
+    dirs.flat_map(|c| {
+        let dirs = user_dir_list(&c.sign_in, c.config_env);
+        dirs.into_iter().flat_map(move |d| [d.join(c.sign_in.file), d])
+    })
+    .collect()
 }
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,
@@ -176,6 +194,13 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sign-in's file may be a link into a folder that would be granted.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_sign_ins_file_is_kept_from_jobs_too() {
+        assert!(user_dirs().iter().any(|d| d.ends_with(".claude/.credentials.json")));
+    }
 
     /// `sh` for a child that outlives it: unix only.
     #[cfg(unix)]

@@ -77,7 +77,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   the main thread: kept as the lexer's (or plain).
 - **Title menu** (`MenuOf::Title`): a viewer's or an agent's page's (`Page::File`) header title is
   a button, its full path (`~/…`) in a tooltip; the user's click (only theirs: `TITLE_USERS`) opens
-  Copy path, Reveal in Finder and, for a page, Open in browser (`Effect::OpenFileInBrowser`; a test
+  Copy path, Reveal in Finder and, for a page or a picture, Open in browser (`Effect::OpenFileInBrowser`; a test
   run counts `counts.browser_opens`, opens none). A press that moves drags the pane, as before.
 - **Kept** in `layout.json` (and marks, workspaces) as `RecordKind::File { path, top }`.
 - **B, the fixture**: `crates/ottospace/tests/fixtures/markdown/fixture.md` and `checker.png`.
@@ -133,7 +133,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     main thread (its grammar: `Tree::edit` and a parse from the old tree, the lines near the edit
     coloured there; else the lexer) and swapped in. Edits made meanwhile are moved into it. A
     reparse past `BUDGET` keeps the moved colours. A test run's `styled`: the runs on show.
-  - Letters type; the gutter's + (`ViewerComment`) comments on the caret's
+  - Letters type; the gutter's speech bubble (`ViewerComment`) comments on the caret's
     lines through the same composer.
 
 ## What the renderer gets wrong in the fixture (input for C)

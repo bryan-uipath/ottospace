@@ -17,6 +17,7 @@ use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
 use crate::history::{ModelTokens, Tokens};
+use crate::hosts::HostId;
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -565,6 +566,40 @@ impl Gen<'_> {
         }
     }
 
+    fn host_id(&mut self) -> HostId {
+        let id = self.rng.pick(&["h1", "h2", "gone"]).into();
+        HostId { provider: "lab".into(), id }
+    }
+
+    fn host_ask(&mut self) -> crate::hosts::Ask {
+        use crate::hosts::Ask;
+        match self.rng.below(3) {
+            0 => Ask::Connect(self.host_id()),
+            1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            _ => Ask::Delete(self.host_id()),
+        }
+    }
+
+    fn hosts(&mut self) -> Vec<crate::hosts::Host> {
+        let host = |g: &mut Self, id: &str| crate::hosts::Host {
+            id: HostId { provider: "lab".into(), id: id.into() },
+            name: id.into(),
+            os: g.rng.pick(&[Os::Linux, Os::Linux, Os::Windows]),
+            ready: g.rng.below(4) > 0,
+            status: String::new(),
+        };
+        vec![host(self, "h1"), host(self, "h2")]
+    }
+
+    fn host_step(&mut self) -> crate::hosts::Step {
+        use crate::hosts::{Stage, Step};
+        match self.rng.below(3) {
+            0 => Step::At(self.rng.pick(&[Stage::Installing, Stage::Pairing, Stage::Starting])),
+            1 => Step::Failed { why: "no".into() },
+            _ => Step::Joined { worker: self.worker() },
+        }
+    }
+
     fn worker(&mut self) -> Worker {
         let since = self.time();
         let link = self.rng.pick(&[WorkerLink::Up, WorkerLink::Lost { since }, WorkerLink::New { since }]);
@@ -581,6 +616,7 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            host: self.rng.coin().then(|| self.host_id()),
         };
         if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
@@ -609,6 +645,7 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
+                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -1806,6 +1843,22 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| {
+        use crate::model::call_rows::{Go, Opened};
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
+        }
+        if g.rng.one_in(3) {
+            return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
+        }
+        let opened = if g.rng.coin() {
+            Opened::File { path: g.rng.pick(&["/w/app/a.md", "/w/app/b.html", "a.md"]).to_string(), page: g.rng.coin() }
+        } else {
+            let url = g.rng.pick(&["https://example.com/a", "http://example.com", "javascript:x"]).to_string();
+            Opened::Web { url, profile: g.rng.coin().then(|| "work".into()) }
+        };
+        Action::CallGo { go: Go::Pane(opened) }
+    },
     |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
@@ -2013,6 +2066,20 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
+    |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
+    |g| Action::HostsSaid {
+        provider: "lab".into(),
+        by: g.m.workers_reach.providers.get("lab").cloned().unwrap_or_default().into(),
+        result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
+    },
+    |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
+    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostClone { host: g.host_id() },
+    |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
+    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
+    |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
+    |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
     |g| Action::WorkersRestore {
         workers: (0..g.rng.below(3)).map(|_| g.worker()).collect(),
         jobs: (0..g.rng.below(2)).map(|_| (g.task(), g.job())).collect(),
@@ -2269,6 +2336,7 @@ const MAKERS: &[Make] = &[
             .collect(),
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
+        motion: Vec::new(),
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
@@ -2398,6 +2466,15 @@ const MAKERS: &[Make] = &[
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
         let odd = g.rng.one_in(8).then_some(u32::MAX);
         Action::ViewerScrolled { pane: g.file_pane(), top: odd.unwrap_or(top), most, page }
+    },
+    |g| {
+        let one = |g: &mut Gen, id| crate::insets::Inset {
+            id,
+            after: g.rng.below(300) as u32,
+            rows: if g.rng.one_in(8) { u32::MAX } else { g.rng.below(9) as u32 },
+        };
+        let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
+        Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
         use crate::viewer::Read;
@@ -2635,7 +2712,8 @@ const MAKERS: &[Make] = &[
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
     },
-    |g| Action::SettingsRead {
+    |g| {
+        Action::SettingsRead {
         text: g
             .rng
             .pick(&[
@@ -2644,6 +2722,7 @@ const MAKERS: &[Make] = &[
                 "{",
                 r#"{"tasks_view": "project", "default_agent": "codex"}"#,
                 r#"{"x": 1}"#,
+                r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
                 r#"{"editor": {"vim": true}}"#,
@@ -2654,6 +2733,7 @@ const MAKERS: &[Make] = &[
             ])
             .into(),
         written: g.rng.coin(),
+    }
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -3811,12 +3891,14 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings
+            | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::CallGo { .. }
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
@@ -6614,6 +6696,8 @@ impl Run {
         let repos_before = matches!(action, Action::ReorderDrop).then(|| repo_set(m));
         // No answer applies to a card other than the one, at the revision, on show before it.
         let on_show_before = m.on_show();
+        // Or, for an agent's message, its row in its sender's conversation.
+        let row_before = matches!(action, Action::SessionSendDecide { draft, .. } if m.draft_row(draft).is_some());
         let sort_item = |m: &Model| match &action {
             Action::SortItem { id, .. } => m.filed.get(*id).cloned(),
             _ => None,
@@ -6638,11 +6722,18 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = buffer.line_of(after.1) as u32;
+            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            // Or an inset's words fill the view.
+            let end = view.top.saturating_add(view.page.max(1) - 1);
+            let inset = |at: u32| match view.insets.at(at) {
+                crate::insets::Shown::Inset { index, .. } => view.insets.get(index).map(|inset| inset.after),
+                _ => None,
+            };
+            let filled = inset(view.top).is_some() && inset(view.top) == inset(end);
             let pinned = view.most.is_some_and(|most| view.top >= most);
             ensure!(
-                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned,
-                "{action:?}: the caret's line {line} off show, top {} page {} most {:?}",
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned || filled,
+                "{action:?}: the caret's row {line} off show, top {} page {} most {:?}",
                 view.top,
                 view.page,
                 view.most
@@ -6691,7 +6782,7 @@ impl Run {
                 _ => None,
             };
             ensure!(
-                target.is_none() || target == on_show_before,
+                target.is_none() || target == on_show_before || row_before,
                 "{action:?} applied to {target:?}, not the card on show {on_show_before:?}"
             );
         }
@@ -6743,12 +6834,14 @@ impl Run {
             ensure!(main == into, "left the overview of {was:?} for tab {main}, not {into}");
         }
         // Only the user's own act opens Decisions: ⌘J, or Done (its key, the header's, or yes to its
-        // question) that hid its workspace (#642: what needs you next shows instead).
+        // question) that hid its workspace (#642: what needs you next shows instead), or a proposed
+        // setting's row.
         let opened = !decisions_before && m.decisions.is_some();
         let done = matches!(action, Action::TaskDone { .. } | Action::TaskDoneAsked { .. })
             || (action == Action::QuitConfirm && done_asked.is_some());
         let hid = done && m.finish.offer.as_ref().is_some_and(|offer| offer.hid == Some(true));
-        let by_user = action == Action::DecisionsOpen || hid;
+        let row = matches!(action, Action::CallGo { go: crate::model::call_rows::Go::Setting { .. } });
+        let by_user = action == Action::DecisionsOpen || hid || row;
         ensure!(!opened || (origin == Origin::User && by_user), "{action:?} from {origin:?} opened Decisions");
         // The user's click on the item the drawer shows collapses it, as ⌘⇧R.
         if let (Action::RailSelect { item }, None) = (&action, &refused) {
@@ -7536,9 +7629,12 @@ impl Run {
             ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
         }
         // A started task is never re-routed, but by the user's Run here (to this Mac). Tasks read
-        // again from their files are as their files say.
+        // again from their files are as their files say. One started here with the flag off is this Mac's.
+        let off = !m.features.on(Feature::Workers);
+        let started_here =
+            |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
         let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. });
-        for (id, machine) in started.iter().filter(|_| !moves) {
+        for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
         }
@@ -7594,7 +7690,10 @@ impl Run {
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
         let opens = |action: Option<&Action>| {
-            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+            matches!(
+                action,
+                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+            )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
@@ -7968,9 +8067,63 @@ impl Run {
                     let flag = matches!(action, Action::SetFeatures { .. });
                     ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
                 }
+                // A provider's command runs on the user's word alone, as the settings name it; one set up at a time, one that can be.
+                Effect::HostsRead { provider, .. } => {
+                    let reading = m.hosts.of.get(provider).is_some_and(|l| l.reading);
+                    let known = m.workers_reach.providers.contains_key(provider);
+                    // Asked for, or read again as the making or deletion the user asked for ends.
+                    let asked = user && matches!(action, Action::HostsRead { .. });
+                    let made = origin == Origin::System
+                        && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
+                    ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
+                }
+                Effect::HostSignIn { pane, host } => {
+                    let opened = effects.contains(&Effect::Opened(*pane));
+                    let asked = user && matches!(action, Action::HostSignIn { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostClone { host, .. } => {
+                    let asked = user && matches!(action, Action::CloneChoose { .. });
+                    let there = m.hosts.cloning.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    ensure!(asked && there, "{origin:?}'s {action:?} cloned on {host:?}")
+                }
+                Effect::HostSignCheck { host, .. } => {
+                    ensure!(m.workers_reach.providers.contains_key(&host.provider), "asked {host:?}, no provider's")
+                }
+                Effect::HostCreate { provider, .. } => {
+                    let making = m.hosts.making.contains(provider);
+                    ensure!(user && matches!(action, Action::HostDo { .. }) && making, "{origin:?} made a machine")
+                }
+                Effect::HostDelete { host, .. } => {
+                    let going = m.hosts.deleting.as_ref() == Some(host);
+                    let busy = m.host_worker(host).is_some_and(|w| {
+                        let job = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(crate::workers::Job::resumes);
+                        w.state(m.now) == crate::workers::State::Busy
+                            || w.lease_left(m.now).is_some_and(|ms| ms > 0)
+                            || (w.link == WorkerLink::Up && m.worker_tasks(w.id).iter().any(job))
+                    });
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && going && !busy,
+                        "{origin:?}'s {action:?} deleted {host:?}"
+                    )
+                }
+                Effect::HostConnect { host, .. } => {
+                    let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
+                    let fit = host.ready && host.os == Os::Linux;
+                    ensure!(
+                        user && matches!(action, Action::HostDo { .. }) && at && fit,
+                        "{origin:?}'s {action:?} set up {host:?}"
+                    )
+                }
                 Effect::WorkerForget(worker) => {
                     let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
-                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                    // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
+                    let ended = matches!(
+                        action,
+                        Action::HostStepped { .. } | Action::HostDone { .. } | Action::HostsSaid { .. }
+                    );
+                    let ended = ended && origin == Origin::System;
+                    ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
                 }
                 // A job dropped for *Run here*: the user's alone; the task then on this Mac, keeping none.
                 Effect::WorkerJobDrop(task) => {
@@ -8815,7 +8968,9 @@ impl Run {
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                    // At the clock's very end its cap is now: ended as it starts.
+                    let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
+                    ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
@@ -9045,7 +9200,7 @@ impl Run {
                     );
                 }
                 // The seal plays for the user's own Done, of a task now done and put away.
-                Effect::Seal { task } => {
+                Effect::Seal { task, .. } => {
                     let sealed = m.tasks.get(*task).is_some_and(|t| t.state == State::Done) && m.put_away(*task);
                     ensure!(
                         user && matches!(
@@ -9395,7 +9550,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    ensure!((count(&first), count(&last)) == (2, 2), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations.
+                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
@@ -9749,6 +9905,7 @@ const MODES: &[(Mode, Setup)] = &[
                 controls: vec![("top:fill".into(), [1300.0, 0.0, 28.0, 22.0])],
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
+                motion: Vec::new(),
             },
         ],
     ),
@@ -9887,6 +10044,7 @@ fn code(sent: &Envelope) -> String {
         "Tokens",
         "ModelTokens",
         "Worker",
+        "HostId",
         "Vitals",
         "Job",
         "Rect",
@@ -9894,6 +10052,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("then", "crate::later::Then"),
+        ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
         ("family", "crate::ax_mode::Family"),
         ("answer", "copy_ask::Answer"),
@@ -9965,6 +10124,9 @@ fn code(sent: &Envelope) -> String {
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("ask", "crate::hosts::Ask"),
+        ("by", "crate::settings"),
+        ("fields", "crate::settings"),
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
@@ -10241,6 +10403,11 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            // What a call's pane showed, inside `go`.
+            _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
+                out += &format!("crate::model::call_rows::Opened::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
@@ -10346,6 +10513,7 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
+        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()
@@ -15798,6 +15966,21 @@ fn seed_196_a_hidden_tabs_chat_pane_closed_keeps_the_keys() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::TalkToggle.sent_by(Origin::User),
         Action::CloseTab { index: Some(0) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A worker's task read again as its agent starts here with the flag off is this Mac's (seed 38, with the
+/// providers' makers).
+#[test]
+fn seed_38_a_task_started_here_with_the_flag_off_is_this_macs() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom".into() }.sent_by(Origin::User),
+        Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+        restore_tasks("[{\"id\":1,\"title\":\"deploy\",\"state\":\"done\",\"priority\":2,\"machine\":1}]", 0)
+            .sent_by(Origin::System),
+        set_features(&["whisper"]).sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 61 }.sent_by(Origin::System),
     ])
     .unwrap();
 }

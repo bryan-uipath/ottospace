@@ -110,6 +110,9 @@ pub struct Cursor {
     /// Codex `task_evidence` and `session_send` calls with no output yet, by opaque call id: their
     /// reply names the piece or draft their row draws. At most `MAX_OPEN`.
     proofs: BTreeSet<String>,
+    /// Codex calls whose row leads somewhere (`call_rows::go`), with no output yet: only their reply
+    /// says one was refused. At most `MAX_OPEN`.
+    goes: BTreeSet<String>,
     /// Edit calls carry their change (`What::ToolStart.diff`), every call its gist and a call's
     /// end its output (`gist`, `output`).
     edits: bool,
@@ -231,6 +234,12 @@ pub enum What {
         text: ottospace_core::transcript::Text,
         /// The images a user's message carried, as its record has them.
         images: Vec<Image>,
+    },
+    /// Another session's message by Claude Code's own tool (`SendMessage`): the name that session
+    /// goes by, and its words. Only for a cursor `with_words`, as `Words`.
+    Peer {
+        name: ottospace_core::transcript::Text,
+        text: ottospace_core::transcript::Text,
     },
     /// `diff`: an edit's change, and `gist`: what its row shows, only for a cursor `with_edits`.
     ToolStart {

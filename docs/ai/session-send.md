@@ -16,6 +16,10 @@ the person's decision to pass it on.
 Goal: A drafts the message; the person sees it with its context and sends it in one key, or says
 no. Nothing reaches B without that key.
 
+Claude Code's own `SendMessage` goes around all of this: it writes to the other session's socket,
+with no draft and no key. ottospace cannot stop it, but draws it in the recipient's conversation
+("From another session “name”", `Event::Peer`), never as the user's words.
+
 ## Rules it answers to
 
 - **Human attention.** A draft waiting joins ⌘J's where-next list in the Decisions workspace, as
@@ -66,6 +70,11 @@ task's state changes for it.
 
 No Edit in v1: the person's edits would need their own place outside the fence, and filling B's
 composer would send A's words as the user's. Decline and ask A for another draft instead.
+
+**On its row too** (owner, 2026-12-22: "i tend to just answer the decisions inline"): while it
+waits, the call's row in A's conversation has `why`, what Send does, and Send (or Copy) and Decline
+(`chat_page::DraftAsks`). The core takes them only from the person, while A's conversation shows the
+row. The card is to go with the Decisions pane.
 
 ### 3. Delivery
 

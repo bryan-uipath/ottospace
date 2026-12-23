@@ -7,10 +7,10 @@ name: Build web
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
 
 permissions: {}
 

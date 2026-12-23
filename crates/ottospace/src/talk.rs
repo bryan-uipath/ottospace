@@ -439,14 +439,32 @@ impl Workspace {
             }
             return true;
         }
+        // A waiting draft's button, as its click: `chat-draft:<key>:<draft>:send`.
+        if kind == "chat-draft" {
+            let mut parts = name.rsplitn(3, ':');
+            let choice = parts.next().and_then(ottospace_core::drafts::Choice::named);
+            let draft = parts.next().and_then(|id| id.parse().ok());
+            if let (Some(choice), Some(draft)) = (choice, draft) {
+                self.dispatch(Action::SessionSendDecide { draft, choice }, self.input, window, cx);
+            }
+            return true;
+        }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if kind == "chat-row" || kind == "chat-group" || kind == "chat-file" {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
                 match kind {
+                    // A call's row that leads somewhere, as its click.
+                    "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    // Its piece beside, as its click.
+                    "chat-proof" => {
+                        if let Some(row) = self.proof_row(subject, id) {
+                            self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                        }
+                    }
                     "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
@@ -969,7 +987,9 @@ impl Workspace {
         let button =
             div()
                 .id("talk-model")
-                .flex_none()
+                // Short of room it is cut, never the mode after it.
+                .min_w_0()
+                .truncate()
                 .ml(px(-4.))
                 .px_1()
                 .rounded_sm()
@@ -984,7 +1004,7 @@ impl Workspace {
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button);
-        let row = row.children(self.effort_button(subject, cx)).child(div().min_w_0().truncate().child(after));
+        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
         Some(div().child(row))
     }
 
@@ -1135,8 +1155,6 @@ impl Workspace {
         // Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(subject, cx);
         let done = finish.pop_if(|_| self.model.finish(subject).is_some_and(|b| b.done));
-        // The agent goes on, its rail item with it.
-        let close = self.drawer_collapse("talk:talk-close", cx);
         // One line, the rest on hover with the facts.
         let tip: gpui::SharedString = match facts.is_empty() {
             true => title.clone().into(),
@@ -1167,8 +1185,7 @@ impl Workspace {
                     .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
-            .child(self.drawer_pull_button(cx))
-            .child(close);
+            .children(self.drawer_arrows(subject, cx));
         let prompt = prompt.map(|prompt| {
             let line = div().flex_1().min_w_0().truncate().child(prompt);
             div()
@@ -1250,8 +1267,7 @@ impl Workspace {
             .child(back)
             .child(muted("›".into()))
             .child(kind)
-            .child(self.drawer_pull_button(cx))
-            .child(self.drawer_collapse("talk:talk-close", cx));
+            .children(self.drawer_arrows(subject, cx));
         let task = div().flex_1().min_w_0().truncate().child(format!("Task: {}", face.about));
         let task = div().h(px(18.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(task);
         let status = transcript.and_then(|t| t.sub_status(&face.id)).unwrap_or_default();

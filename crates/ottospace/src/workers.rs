@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
+use ottospace_core::hosts::{Ask, Host, HostId, Step};
 use ottospace_core::runner::RunnerId;
+use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
     self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
@@ -23,12 +25,13 @@ use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
 use ottospace_link::limits::{ConnId, Gate, Limits};
 use ottospace_link::msg::{ToMain, ToWorker, WorkerHello};
-use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Step, WINDOW_MS};
+use ottospace_link::pairing::{MainPairing, Notice, PairingWindow, Pin, PinState, Step as PairingStep, WINDOW_MS};
 use ottospace_link::reconnect::{Accept, Greeted, Greeting, Reconciled};
 use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
+mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
 
@@ -129,6 +132,8 @@ pub(crate) struct Link {
     /// The tasks running on workers.
     pub(crate) jobs: job::Jobs,
     renewed: Option<Instant>,
+    /// The providers' machines set up as workers, and their links' forwards.
+    pub(crate) hosts: hosts::Machines,
 }
 
 impl Default for Link {
@@ -158,6 +163,7 @@ impl Default for Link {
             nics: None,
             jobs: job::Jobs::default(),
             renewed: None,
+            hosts: hosts::Machines::default(),
         }
     }
 }
@@ -423,6 +429,7 @@ impl Workspace {
                 ids.into_iter().for_each(|id| drop(self.workers.close(id)));
                 (self.workers.listening, self.workers.window) = (Vec::new(), None);
             }
+            self.workers.hosts.drop_forwards();
             return;
         };
         if self.workers.book.is_none() {
@@ -456,6 +463,7 @@ impl Workspace {
             self.workers.nics = Some((Instant::now(), nics));
         }
         self.keep_listening();
+        self.tick_hosts(window, cx);
         let news: Vec<In> = self.workers.rx.try_iter().collect();
         for news in news {
             match news {
@@ -771,7 +779,7 @@ impl Workspace {
     }
 
     /// The pairing's steps: what to send, what the pane shows, the pin to write.
-    fn pair_steps(&mut self, conn: ConnId, step: Step, window: &Window, cx: &mut Context<Self>) {
+    fn pair_steps(&mut self, conn: ConnId, step: PairingStep, window: &Window, cx: &mut Context<Self>) {
         let mut steps = vec![step];
         while let Some(step) = steps.pop() {
             self.workers.send(conn, step.send);
@@ -814,7 +822,14 @@ impl Workspace {
                     // Paired again (its user forgot this Mac): it keeps its name, so its `%` tag.
                     let old = self.workers.book.as_ref().and_then(|b| b.find(&pin.peer)).filter(|p| !p.revoked);
                     let name = old.map_or_else(|| name.clone(), |p| p.name.clone());
-                    let paired = Paired { name, os: hello.os.clone(), arch: hello.arch.clone(), pin, revoked: false };
+                    let paired = Paired {
+                        name,
+                        os: hello.os.clone(),
+                        arch: hello.arch.clone(),
+                        pin,
+                        revoked: false,
+                        host: None,
+                    };
                     let Some(book) = self.workers.book.as_mut() else { return };
                     let before = book.paired.clone();
                     book.remove(&paired.pin.peer);
@@ -963,6 +978,106 @@ impl Workspace {
             let step = PairStep::Failed { why: why.into() };
             self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
         }
+    }
+
+    /// The providers' news, and a forward for each machine set up, while the port it leads to is open.
+    fn tick_hosts(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
+        let providers = &self.model.workers_reach.providers;
+        let with = |host: &HostId| Some((host.clone(), providers.get(&host.provider)?.clone()));
+        let wanted: Vec<_> = paired.filter_map(|p| p.host.as_ref().and_then(with)).collect();
+        match &self.workers.keys {
+            // This Mac's own port, never another program's.
+            Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
+                let (port, main) = (self.model.workers_reach.port(), keys.public());
+                self.workers.hosts.keep(&wanted, port, main);
+            }
+            _ => self.workers.hosts.drop_forwards(),
+        }
+        for news in self.workers.hosts.news() {
+            let action = match news {
+                hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
+                hosts::News::Signed(host, ask, signed) => Action::HostSigned { host, ask, signed },
+                hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::Done(ask, result) => Action::HostDone { ask, result },
+                hosts::News::SetUp(host, ssh, news) => {
+                    // Given up meanwhile (the flag off, its settings changed): no pin is kept.
+                    let now = self.model.workers_reach.providers.get(&host.provider);
+                    if now.is_none_or(|p| p.ssh != ssh)
+                        || self.model.hosts.connecting.as_ref().is_none_or(|(id, _)| *id != host)
+                    {
+                        continue;
+                    }
+                    let step = match news {
+                        hosts::SetUp::At(stage) => Step::At(stage),
+                        hosts::SetUp::Failed(why) => Step::Failed { why },
+                        hosts::SetUp::Joined(joined) => match self.host_joined(*joined) {
+                            Ok(worker) => Step::Joined { worker },
+                            Err(why) => Step::Failed { why },
+                        },
+                    };
+                    Action::HostStepped { host, step }
+                }
+            };
+            self.dispatch(action, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// A machine's worker pinned here, as it pinned this Mac over SSH: a name of its own, or, set up
+    /// again, the one it had. Another worker this machine was (made anew) goes.
+    fn host_joined(&mut self, joined: hosts::Joined) -> Result<Worker, String> {
+        let now = now_ms();
+        let book = self.workers.book.as_mut().ok_or("the paired workers were not read")?;
+        let old = book.find(&joined.key).filter(|p| !p.revoked).map(|p| p.name.clone());
+        // The name of the worker it was (another key) is free: the core removes that one.
+        let id = Some(&joined.host.id);
+        let others = book.paired.iter().filter(|p| !p.revoked && p.host.as_ref() != id);
+        let mut taken: Vec<&str> = others.map(|p| p.name.as_str()).collect();
+        taken.extend(self.model.workers.iter().filter(|w| w.host.as_ref() != id).map(|w| w.name.as_str()));
+        let name = old.unwrap_or_else(|| core_workers::unique_name(&core_workers::tag_name(&joined.host.name), &taken));
+        let pin = Pin { peer: joined.key, pairing: joined.pairing, state: PinState::Active, written: now };
+        let host = Some(joined.host.id);
+        let paired = Paired { name, os: joined.os, arch: joined.arch, pin, revoked: false, host };
+        let before = book.paired.clone();
+        book.remove(&joined.key);
+        let worker = restored(&paired, now);
+        book.paired.push(paired);
+        if book.save().is_err() {
+            book.paired = before;
+            return Err("this Mac could not keep the worker's key".into());
+        }
+        Ok(worker)
+    }
+
+    /// `Effect::HostConnect`: this Mac's key first (a Keychain prompt now, when the user asked), then
+    /// the machine set up over SSH.
+    pub(crate) fn host_connect(&mut self, host: Host, window: &Window, cx: &mut Context<Self>) {
+        let home = config::get().home.clone();
+        let loaded = home.map_or(Err("no home folder".into()), |home| self.workers.load_keys(&home, true));
+        let main = self.workers.keys.as_ref().map(Keypair::public);
+        let provider = self.model.workers_reach.providers.get(&host.id.provider).cloned();
+        match (loaded, main, provider) {
+            (Ok(()), Some(main), Some(provider)) => {
+                self.workers.hosts.connect(hosts::Setup { host, provider, main, name: this_mac() })
+            }
+            (loaded, ..) => {
+                let why = format!("This Mac's key: {}", loaded.err().unwrap_or_default());
+                let step = Step::Failed { why };
+                self.dispatch(Action::HostStepped { host: host.id, step }, Origin::System, window, cx);
+            }
+        }
+    }
+
+    /// `Effect::HostSignIn`: the worker's `login claude` there, in a terminal of the user's. Failed
+    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    pub(crate) fn sign_in_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
+        // The program's folder first on the login shell's `PATH`; each word a parameter.
+        const RUN: &str = r#"export PATH="$1:$PATH"; shift; "$@" || { echo; echo "Not signed in. Press return to close."; read -r _; }"#;
+        let provider = self.model.workers_reach.providers.get(&host.provider);
+        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host));
+        let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
+        crate::Terminal::run(RUN, argv.unwrap_or_else(failed), vars, None)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1126,10 +1241,50 @@ impl Workspace {
             "networks": networks,
             "reachable": !self.workers.reach(&self.model.workers_reach).is_empty(),
             "pairing": pairing,
+            "hosts": self.hosts_state(),
             "typed": self.workers.code.len(),
             "workers": workers,
         })
     }
+}
+
+impl Workspace {
+    /// The providers' machines in the state, a test run's alone: their names are the user's.
+    fn hosts_state(&self) -> serde_json::Value {
+        let providers = &self.model.workers_reach.providers;
+        if std::env::var_os("OTTOSPACE_E2E").is_none() || providers.is_empty() {
+            return serde_json::Value::Null;
+        }
+        let h = &self.model.hosts;
+        let row = |a: &Host| {
+            let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
+            let signed = h.signed.get(&a.id).and_then(|s| s.yes);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed })
+        };
+        let provider = |(key, provider): (&String, &Provider)| {
+            let of = h.of.get(key).cloned().unwrap_or_default();
+            let list: Option<Vec<_>> = of.list.map(|list| list.iter().map(row).collect());
+            serde_json::json!({ "name": provider.title(key), "list": list, "reading": of.reading, "making": h.making.contains(key),
+                    "unmade": h.unmade.get(key), "why": of.why })
+        };
+        serde_json::json!({
+            "providers": providers.iter().map(provider).collect::<Vec<_>>(),
+            "asked": h.asked.as_ref().map(|ask| match ask {
+                Ask::Connect(_) => "connect",
+                Ask::Create(_) => "create",
+                Ask::Delete(_) => "delete",
+            }),
+            "deleting": h.deleting.is_some(),
+            "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
+            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
+            "failed": h.failed.as_ref().map(|(_, why)| why),
+        })
+    }
+}
+
+/// Where a machine's forward leads.
+pub(crate) fn loopback(port: u16) -> SocketAddr {
+    (std::net::Ipv4Addr::LOCALHOST, port).into()
 }
 
 /// A kept worker as the core lists it: its link not up yet.
@@ -1146,6 +1301,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        host: p.host.clone(),
     }
 }
 

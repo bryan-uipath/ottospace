@@ -61,6 +61,9 @@ pub enum Motion {
     /// `gg`, `G`: the first line or the last; with a count, that line.
     Top,
     Bottom,
+    /// `%`: the bracket that pairs with the one at the caret, or the line's next; with a count,
+    /// that far into the file (`50%`).
+    Pair,
 }
 
 /// Where Insert mode starts: `i`, `a`, `I`, `A`, `o`, `O`.
@@ -96,6 +99,12 @@ pub enum Command {
         forward: bool,
         count: Option<u32>,
     },
+    /// `gm`: a comment on the caret's line, or Visual's.
+    Comment,
+    /// `]n`, `[n`: the caret to the next comment, or the one before.
+    CommentStep {
+        forward: bool,
+    },
     /// None of vim's here: what was typed is dropped.
     Unbound,
 }
@@ -106,6 +115,8 @@ pub struct Vim {
     pub mode: Mode,
     count: Option<u32>,
     g: bool,
+    /// `]` (true) or `[` typed: `n` is next.
+    bracket: Option<bool>,
     /// `/` (true) or `?` typed, and what follows it until ↵.
     typing: Option<(bool, String)>,
     /// The last search and its way, for `n` and `N`.
@@ -153,6 +164,14 @@ impl Vim {
             }
             return Command::Pending;
         }
+        if let Some(forward) = self.bracket.take() {
+            self.count = None;
+            return match key {
+                "n" => Command::CommentStep { forward },
+                "escape" => Command::Cleared,
+                _ => Command::Unbound,
+            };
+        }
         let count = self.count;
         let digit = key.parse::<u32>().ok().filter(|_| key.len() == 1);
         match (digit, key) {
@@ -171,6 +190,10 @@ impl Vim {
                 self.g = true;
                 return Command::Pending;
             }
+            (_, "]" | "[") if !self.g => {
+                self.bracket = Some(key == "]");
+                return Command::Pending;
+            }
             (_, "/" | "?") if !self.g => {
                 self.typing = Some((key == "/", String::new()));
                 return Command::Pending;
@@ -181,6 +204,7 @@ impl Vim {
         self.count = None;
         let motion = match key {
             "g" if g => Motion::Top,
+            "m" if g => return Command::Comment,
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,
@@ -194,6 +218,7 @@ impl Vim {
             "$" => Motion::LineEnd,
             "enter" | "+" => Motion::NextLine,
             "G" => Motion::Bottom,
+            "%" => Motion::Pair,
             "i" => return Command::Insert(Enter::Before),
             "a" => return Command::Insert(Enter::After),
             "I" => return Command::Insert(Enter::LineFirst),
@@ -212,13 +237,14 @@ impl Vim {
 
     /// Drops what is typed of a command (another pane took the keys).
     pub fn clear(&mut self) {
-        (self.count, self.g, self.typing) = (None, false, None);
+        (self.count, self.g, self.bracket, self.typing) = (None, false, None, None);
     }
 
-    /// What is typed so far, for the status bar: `12`, `g`, `3g`.
+    /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`.
     pub fn pending(&self) -> Option<String> {
         let count = self.count.map(|n| n.to_string()).unwrap_or_default();
-        let shown = format!("{count}{}", if self.g { "g" } else { "" });
+        let bracket = self.bracket.map_or("", |forward| if forward { "]" } else { "[" });
+        let shown = format!("{count}{}{bracket}", if self.g { "g" } else { "" });
         (!shown.is_empty() && self.typing.is_none()).then_some(shown)
     }
 
@@ -324,11 +350,40 @@ pub fn moved(
             let to = named.unwrap_or(if motion == Motion::Top { 0 } else { last }).min(last);
             first_non_blank(buffer, to)
         }
+        // `50%`: a line by its share of the file, as vim rounds it; past 100, none.
+        Motion::Pair if let Some(share) = count => match share {
+            1..=100 => first_non_blank(buffer, ((share as usize * (last + 1)).div_ceil(100)) - 1),
+            _ => at,
+        },
+        Motion::Pair => pair(buffer, at).unwrap_or(at),
     };
     // A motion from a line of the text stops at its last line's end, not on the empty line after
     // a final break (`w` at the last word); one from that empty line (`o` made it) stays there.
     let to = if line <= last { to.min(buffer.line_start(last) + buffer.line(last).len()) } else { to };
     (normal_at(buffer, to), None)
+}
+
+/// The bracket that pairs with the first of `()[]{}` from `at` to its line's end, by nesting
+/// alone (one in a string counts). `None`: no bracket there, or no pair.
+fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
+    const PAIRS: [(u8, u8); 3] = [(b'(', b')'), (b'[', b']'), (b'{', b'}')];
+    let text = buffer.text().as_bytes();
+    let line = buffer.line_of(at);
+    let end = buffer.line_start(line) + buffer.line(line).len();
+    let of = |c: u8| PAIRS.into_iter().find(|(open, close)| c == *open || c == *close);
+    let from = (at..end).find(|i| of(text[*i]).is_some())?;
+    let (open, close) = of(text[from])?;
+    let (this, other) = if text[from] == open { (open, close) } else { (close, open) };
+    let mut deep = 0usize;
+    let mut closes = |i: &usize| {
+        match text[*i] {
+            c if c == this => deep += 1,
+            c if c == other => deep -= 1,
+            _ => {}
+        }
+        deep == 0
+    };
+    if this == open { (from..text.len()).find(&mut closes) } else { (0..=from).rev().find(&mut closes) }
 }
 
 /// A character's kind for word motions, by its first `char`: 0 blank, 1 punctuation, 2 a word's
@@ -469,6 +524,39 @@ mod tests {
         assert_eq!(press(&mut vim, &["g", "x"]), [Command::Pending, Command::Unbound]);
         assert_eq!((vim.pending(), vim.press("q")), (None, Command::Unbound));
         assert_eq!(vim.press("n"), Command::Unbound, "no search yet");
+    }
+
+    #[test]
+    fn gm_and_bracket_n_are_the_comments_and_another_key_drops_them() {
+        let mut vim = Vim::default();
+        assert_eq!(press(&mut vim, &["g", "m"]), [Command::Pending, Command::Comment]);
+        assert_eq!(vim.press("]"), Command::Pending);
+        assert_eq!(vim.pending().as_deref(), Some("]"));
+        assert_eq!(vim.press("n"), Command::CommentStep { forward: true });
+        assert_eq!(press(&mut vim, &["[", "n"])[1], Command::CommentStep { forward: false });
+        assert_eq!(press(&mut vim, &["]", "escape"]), [Command::Pending, Command::Cleared]);
+        assert_eq!(press(&mut vim, &["]", "j"]), [Command::Pending, Command::Unbound]);
+        assert_eq!(vim.press("j"), Command::Move { motion: Motion::Down, count: None });
+    }
+
+    #[test]
+    fn percent_goes_to_the_other_bracket_or_that_far_into_the_file() {
+        let b = Buffer::new("é if (a[(1)] == b) {\n    x(\n}\n");
+        let at = |s: &str| b.text().find(s).unwrap();
+        // From the line's next bracket, nested ones skipped, and back.
+        assert_eq!(go(&b, 0, Motion::Pair, None), at(") {"));
+        assert_eq!(go(&b, at(") {"), Motion::Pair, None), at("(a"));
+        assert_eq!(
+            (go(&b, at("[("), Motion::Pair, None), go(&b, at("] =="), Motion::Pair, None)),
+            (at("] =="), at("[("))
+        );
+        assert_eq!((go(&b, at("{"), Motion::Pair, None), go(&b, at("}"), Motion::Pair, None)), (at("}"), at("{")));
+        // No pair, or no bracket on the line: it stays.
+        assert_eq!(go(&b, at("x("), Motion::Pair, None), at("x("));
+        let none = Buffer::new("ab\n(c)\n");
+        assert_eq!(go(&none, 0, Motion::Pair, None), 0);
+        let ten = Buffer::new(&"x\n".repeat(10));
+        assert_eq!([1, 50, 100, 101].map(|n| go(&ten, 4, Motion::Pair, Some(n))), [0, 8, 18, 4]);
     }
 
     #[test]

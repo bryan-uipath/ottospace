@@ -156,6 +156,11 @@ impl AppUse {
     }
 }
 
+/// A web page's name in a task's record of its uses: its address may carry a token.
+pub const WEB_PAGE: &str = "a web page";
+/// An app's with no name.
+pub const NO_NAME: &str = "an app";
+
 /// The key of an app pane's record in `layout.json` that keeps a level the user picked.
 pub const KEY: &str = "agent_mode";
 
@@ -358,6 +363,10 @@ pub struct AgentMode {
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
+    /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
+    /// the row of the call that asked still knows its pane (`Model::opened_pane`).
+    #[serde(skip)]
+    pub landed: BTreeMap<PaneId, (String, String)>,
 }
 
 impl Default for AgentMode {
@@ -375,6 +384,7 @@ impl Default for AgentMode {
             profiles_unread: false,
             public_only: false,
             opened: BTreeMap::new(),
+            landed: BTreeMap::new(),
         }
     }
 }

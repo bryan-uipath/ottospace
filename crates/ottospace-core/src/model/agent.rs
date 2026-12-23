@@ -38,6 +38,7 @@ impl Model {
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
         self.agent.opened.retain(|pane, _| apps.contains(pane));
+        self.agent.landed.retain(|pane, _| apps.contains(pane));
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
             let level = self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
@@ -464,8 +465,8 @@ impl Model {
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),
             // Its address is never in a transcript: it may carry a token.
-            Some(Kind::Web { .. }) => "a web page".to_string(),
-            _ => "an app".to_string(),
+            Some(Kind::Web { .. }) => agent_mode::WEB_PAGE.to_string(),
+            _ => agent_mode::NO_NAME.to_string(),
         };
         let failed = refused.is_some();
         let label = format!("{} {app}", what.verb());

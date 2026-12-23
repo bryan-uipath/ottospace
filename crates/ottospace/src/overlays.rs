@@ -129,8 +129,10 @@ impl Workspace {
         let open = self.model.on_left.filter(|_| !pinned);
         let (left, right) = (open.is_some(), drawer.is_some());
         let none_kept = self.slides.left_drawn.is_none();
+        // Pinned and open is all the way in: unpinned, it stays where it is, not slid in again.
+        let left_in = self.model.on_left.is_some();
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.step(left, calm || pinned || (!left && none_kept), SLIDE_MS),
+            self.slides.left.step(left_in, calm || pinned || (!left && none_kept), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
         );
         if left_moves || right_moves {

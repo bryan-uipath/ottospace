@@ -30,7 +30,7 @@ broad: done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back
 broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 
 # Read by no e2e test.
-^(docs|site)/|^(README|AGENTS|CLAUDE)\.md$|^LICENSE$|^\.gitignore$          -
+^(docs|site)/|^(README|AGENTS|CLAUDE|DEVELOPMENT|ARCHITECTURE)\.md$|^LICENSE$|^\.gitignore$          -
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
 ^\.github/workflows/                                                         -
 ^sdk/                                                                        -
@@ -43,6 +43,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window|the_user_grants_an_app
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
+^crates/ottospace-core/src/hosts\.rs                                           machines
 ^crates/ottospace-link/                                                       machines
 ^crates/ottospace-worker-core/                                                -
 ^crates/ottospace-worker/                                                     machines
@@ -65,6 +66,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-sessions/src/search\.rs$                                   session_search
 
 # By area. Paths are the shell's (crates/ottospace/src) and the core's (crates/ottospace-core/src).
+/src/motion\.rs$      bug_the_brief|a_city_rises_once|city_glides_into
 /src/(.*/)?(layout|layout_file|restore|workbook|motion|divider|reorder)(\.rs|/)      split|layout|resize|divider|swap|drop|dragged|drag_|header|workbook|restart|quitting|restored|tabs_keep|kept_between|dragged_along|row_dragged
 /src/(.*/)?(stacks|pane_tabs|talk_panes)(\.rs|/)                                               tab_keys|tab_strip|split|drop|focus_and_close|tabs_keep|tabs_in_panes
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
@@ -125,6 +127,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?scrollbar(\.rs|/)                                                 scrollbar|scrolls|fades|long_list|wheel
 /src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
+/src/model/call_rows\.rs                                                    a_pane_a_call_opened|a_task_a_call_filed
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
 /src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
 /src/(.*/)?ask_(panel|bar)\.rs                                               ask_sends_words|says_anything|ask_steps|an_ask_closed
@@ -143,7 +146,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
-/src/(.*/)?(viewer|viewer_picture|diff_comments|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|vim_edit)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
+/src/(.*/)?(viewer|viewer_picture|diff_comments|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|vim_edit)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
