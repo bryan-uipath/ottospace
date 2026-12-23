@@ -14647,6 +14647,7 @@ fn no_feed_no_timeline() {
     assert_eq!(reply, json!({"ok": true, "configured": false}), "nothing but that");
     // `calendar_call` answers only in a test run; an agent cannot learn it from the guide.
     assert!(!include_str!("../skill/guide.md").contains("calendar_call"));
+    assert!(!include_str!("../skill/socket.md").contains("calendar_call"));
 }
 
 #[test]

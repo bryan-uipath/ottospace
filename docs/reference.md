@@ -2539,16 +2539,16 @@ its last 10 s (`freeze_saved`), `/usr/bin/sample` reads it for 2 s, and `--pictu
 of its window, all in `<home>/freezes/` and never in the log. Then say which mended it: a move, ⌘-Tab
 away and back, or a resize.
 
-`ottospace skill` prints every request with an example, and what the state fields mean. Fields are
-in `Request` in [`crates/ottospace/src/control.rs`](../crates/ottospace/src/control.rs). Unknown commands and
+`ottospace skill --socket` prints every request with an example, and what the state fields mean
+([socket.md](../crates/ottospace/skill/socket.md)). Fields are in `Request` in [`crates/ottospace/src/control.rs`](../crates/ottospace/src/control.rs). Unknown commands and
 fields are refused.
 
 The `alias` above is for a source build. An installed `ottospace` is on your `PATH` already.
 
 ## Agent skill
 
-`ottospace skill` prints a guide for coding agents: the requests, the state fields, and rules for
-using them safely. To make it a Claude Code skill, install the stub that points at it:
+`ottospace skill` prints a guide for coding agents: the MCP tools, each with an example call, and rules
+for using them safely; an agent without them is pointed at `ottospace ctl` and `ottospace skill --socket`. To make it a Claude Code skill, install the stub that points at it:
 
 ```sh
 mkdir -p ~/.claude/skills/ottospace
@@ -2556,7 +2556,7 @@ ottospace skill --stub > ~/.claude/skills/ottospace/SKILL.md
 ```
 
 The stub tells the agent to run `ottospace skill`, so the guide always matches the installed
-version. A test checks that every request shown in the guide is one the app accepts.
+version. Tests check that every call shown in the guide is one its tool and the app accept.
 
 The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/guide.md).
 
