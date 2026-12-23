@@ -505,6 +505,13 @@ impl Viewer {
         self.page.saturating_sub(FOOT_ROWS).max(1)
     }
 
+    /// `row` put `CONTEXT` rows under the top, as far as the view goes. `Some`: its new top.
+    pub(crate) fn lead(&mut self, row: u32) -> Option<u32> {
+        let top = self.insets.shown(row).saturating_sub(CONTEXT);
+        let top = self.most.map_or(top, |most| top.min(most));
+        (std::mem::replace(&mut self.top, top) != top).then_some(top)
+    }
+
     /// Drops what is typed of a command.
     pub(crate) fn drop_typed(&mut self) {
         (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);

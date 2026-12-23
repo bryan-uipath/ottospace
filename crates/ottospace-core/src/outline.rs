@@ -7,12 +7,14 @@ pub struct Part {
     /// As its language says it: `fn`, `impl`, `class`.
     pub kind: &'static str,
     pub name: String,
-    /// Its first and last line, from 0.
+    /// The line it starts on, from 0: where to go for it.
+    pub at: u32,
+    /// Its first and last line; in a diff from what its first line replaced.
     pub lines: [u32; 2],
     /// Lines added and removed in it, in a diff.
     pub changed: [u32; 2],
     /// The one it is in, by place.
-    up: Option<usize>,
+    pub up: Option<usize>,
 }
 
 /// A file's parts, each after the one it is in.
@@ -22,7 +24,7 @@ pub struct Outline(Vec<Part>);
 impl Outline {
     /// `kind` `name`, in `up`, after every part before it in the file: its place.
     pub fn push(&mut self, kind: &'static str, name: String, lines: [u32; 2], up: Option<usize>) -> usize {
-        self.0.push(Part { kind, name, lines, changed: [0; 2], up });
+        self.0.push(Part { kind, name, at: lines[0], lines, changed: [0; 2], up });
         self.0.len() - 1
     }
 
@@ -30,6 +32,7 @@ impl Outline {
     pub fn on_rows(mut self, to: &[u32], place: impl Fn([u32; 2]) -> ([u32; 2], [u32; 2])) -> Self {
         for part in &mut self.0 {
             let row = |line: u32| to.get(line as usize).or(to.last()).copied().unwrap_or_default();
+            part.at = row(part.at);
             (part.lines, part.changed) = place(part.lines.map(row));
         }
         self
@@ -64,11 +67,6 @@ impl Outline {
     pub fn within(&self, up: Option<usize>) -> Vec<usize> {
         (0..self.0.len()).filter(|n| self.0[*n].up == up).collect()
     }
-
-    /// The part `at` is in, if any.
-    pub fn up(&self, at: usize) -> Option<usize> {
-        self.0.get(at)?.up
-    }
 }
 
 #[cfg(test)]
@@ -96,7 +94,7 @@ mod tests {
             assert_eq!(of(o.around(line), &o), says, "line {line}");
         }
         assert_eq!((of(o.within(None), &o), of(o.within(Some(0)), &o)), ("m c d".into(), "S S".into()));
-        assert_eq!((of(o.within(Some(2)), &o), o.up(4), o.up(0)), ("a b".into(), Some(2), None));
+        assert_eq!((of(o.within(Some(2)), &o), o.0[4].up, o.0[0].up), ("a b".into(), Some(2), None));
         assert_eq!(Outline::default().around(0), Vec::<usize>::new());
     }
 }

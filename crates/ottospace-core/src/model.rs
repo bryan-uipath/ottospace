@@ -7992,6 +7992,7 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
+            Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                 Some(editing::SHELLS_ALONE)
             }

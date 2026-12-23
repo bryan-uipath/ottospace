@@ -552,6 +552,10 @@ impl Model {
     /// An item's words as drawn. Swap names what the other slot holds (its window's title: drawn,
     /// never in the state), or `Swap` alone with two slots of the app; Re-sort names the app.
     pub fn menu_label(&self, item: Item) -> String {
+        // Its list, up to a review's every file, not read again for each of its items.
+        if let Some(MenuOf::Crumb(pane, at)) = self.row_menu.as_ref().map(|menu| &menu.row) {
+            return self.crumb_label(*pane, *at, item);
+        }
         let Some((menu, items)) = self.row_menu() else { return item.label().into() };
         let swaps = items.iter().filter(|item| matches!(item, Item::SlotSwap(_))).count();
         let app = match menu.row {
@@ -638,15 +642,12 @@ impl Model {
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
             }
-            // Its colour's name, the agent's own checked: `✓ teal`.
-            Item::CrumbPart(_) | Item::CrumbFile(_) => match menu.row {
-                MenuOf::Crumb(pane, at) => self.crumb_label(pane, at, item),
-                _ => String::new(),
-            },
+            Item::CrumbPart(_) | Item::CrumbFile(_) => String::new(),
             Item::Front(at) => {
                 let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
                 self.front_label(*pane, *field, at)
             }
+            // Its colour's name, the agent's own checked: `✓ teal`.
             Item::AgentColour(colour) => {
                 let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
@@ -779,6 +780,9 @@ impl Model {
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
     pub fn row_menu_why(&self, index: usize) -> Option<&'static str> {
+        if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Crumb(..))) {
+            return None;
+        }
         match self.row_menu_action(Some(index))? {
             Action::WorktreeDelete { path } => self.worktree_busy(&path),
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {

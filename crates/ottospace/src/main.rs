@@ -3470,8 +3470,13 @@ impl Workspace {
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::MenuOpen { row } => {
-                    if self.dots_at(row).is_some() {
-                        self.open_row_menu(row.clone(), true, window, cx);
+                    // Its breadcrumb had no room: the `…` after it.
+                    let row = match row {
+                        MenuOf::Crumb(pane, at) if self.dots_at(row).is_none() => MenuOf::Crumb(*pane, at + 1),
+                        row => row.clone(),
+                    };
+                    if self.dots_at(&row).is_some() {
+                        self.open_row_menu(row, true, window, cx);
                     }
                 }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),

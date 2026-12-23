@@ -27139,6 +27139,21 @@ fn a_files_breadcrumbs_list_its_parts_and_go_to_one() {
     let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
     let reply = otto.user_click(at(item, 0.5, 0.5));
     assert_eq!(view(&reply, 2)["cursor"], caret(125));
+    // A file of no parts leaves the app at rest: nothing is sent for it again and again.
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# A made-up note\n").unwrap();
+    otto.call(json!({"cmd": "open_file", "path": note.to_str().unwrap()}));
+    otto.wait_for("the note read", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let read = s["viewers"].as_object()?.values().any(|v| v["body"] == "markdown");
+        read.then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = || otto.call(json!({"cmd": "state"}))["frame"]["seq"].as_u64().unwrap();
+    let before = sent();
+    std::thread::sleep(Duration::from_secs(1));
+    let after = sent();
+    assert!(after - before < 10, "{} actions in a second at rest", after - before);
 }
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies

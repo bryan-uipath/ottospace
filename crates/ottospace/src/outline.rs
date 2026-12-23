@@ -60,8 +60,11 @@ fn name(node: Node, text: &str) -> Option<String> {
         },
         _ => {
             let mut at = field("declarator")?;
-            while let Some(inner) = at.child_by_field_name("declarator") {
-                at = inner;
+            loop {
+                // A C++ reference's has no field.
+                let inner = at.named_child(0).filter(|_| at.kind() == "reference_declarator");
+                let Some(next) = at.child_by_field_name("declarator").or(inner) else { break };
+                at = next;
             }
             said(at)?.to_string()
         }
@@ -122,11 +125,14 @@ pub(crate) fn of_patch(path: &str, patch: &Patch) -> [Outline; 2] {
             }
         }
         let is = |at: usize, of: Sign| matches!(&patch.rows[at], Row::Line { sign, .. } if *sign == of);
-        // Its rows, and how many of them changed. What its first line replaced is its own too.
+        // Its rows, and how many changed. What its first line replaced is its own too; what replaced its last, counted.
         let place = |[first, last]: [u32; 2]| {
             let over = (0..first).rev().take_while(|at| is(*at as usize, Sign::Removed)).count() as u32;
             let first = first - if is(first as usize, Sign::Added) { over } else { 0 };
-            let count = |sign| (first..=last).filter(|at| is(*at as usize, sign)).count() as u32;
+            let under =
+                (last + 1..patch.rows.len() as u32).take_while(|at| is(*at as usize, Sign::Added)).count() as u32;
+            let end = last + if is(last as usize, Sign::Removed) { under } else { 0 };
+            let count = |sign| (first..=end).filter(|at| is(*at as usize, sign)).count() as u32;
             ([first, last], [Sign::Added, Sign::Removed].map(count))
         };
         let tree = syntax::parse(lang, &text, deadline);
@@ -147,7 +153,7 @@ mod tests {
         let all = outline(&tree, text);
         let one = |n: usize| all.get(n).map(|part| format!("{} {}", part.kind, part.name)).unwrap_or_default();
         let path = |n: usize| {
-            let ups: Vec<_> = std::iter::successors(Some(n), |n| all.up(*n)).map(one).collect();
+            let ups: Vec<_> = std::iter::successors(Some(n), |n| all.get(*n)?.up).map(one).collect();
             ups.into_iter().rev().collect::<Vec<_>>().join(" > ")
         };
         (0..all.len()).map(path).collect()
@@ -163,6 +169,12 @@ mod tests {
         };
         assert_eq!(said(&now), [("a".into(), [0, 4], [2, 1]), ("c".into(), [5, 8], [1, 1])]);
         assert_eq!(said(&was), [("a".into(), [0, 4], [2, 1]), ("b".into(), [5, 8], [1, 1])]);
+        // One line for another: both sides say both.
+        let [now, was] =
+            of_patch("a.rs", &ottospace_core::review::parse("@@ -1 +1 @@\n-fn a() {}\n+fn b() {}\n").whole());
+        assert_eq!(said(&now), [("b".into(), [0, 1], [1, 1])]);
+        assert_eq!(said(&was), [("a".into(), [0, 0], [1, 1])]);
+        assert_eq!(now.get(0).map(|part| part.at), Some(1), "gone to where it is said");
         // Two new ones in a row: each its own lines.
         let [now, _] =
             of_patch("a.rs", &ottospace_core::review::parse("@@ -1 +1,3 @@\n x!();\n+fn a() {}\n+fn b() {}\n").whole());
@@ -187,8 +199,8 @@ mod tests {
             ("a.c", "struct s { int a; };\nstatic char *f(int a) { struct s b; }\n", "struct s|function f"),
             (
                 "a.cpp",
-                "namespace n { class A { void go() {} }; }\n",
-                "namespace n|namespace n > class A|namespace n > class A > function go",
+                "namespace n { class A { void go() {} }; }\nA& A::take(int n) {}\n",
+                "namespace n|namespace n > class A|namespace n > class A > function go|function A::take",
             ),
             ("a.java", "class A { A() {} void go() {} }\n", "class A|class A > constructor A|class A > method go"),
             (

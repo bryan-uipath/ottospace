@@ -1210,7 +1210,8 @@ impl Workspace {
                 cx.notify();
             }
             let outline = view.outline();
-            if !Arc::ptr_eq(&outline, &view.outlined) {
+            // By value too: an empty one is new each time, and sent each tick would never let the app rest.
+            if !Arc::ptr_eq(&outline, &view.outlined) && outline != view.outlined {
                 view.outlined = outline.clone();
                 actions.push(Action::ViewerOutline { pane: *id, of: outline });
             }

@@ -449,7 +449,7 @@ impl Model {
         if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
             return self.whitespace_turn(effects);
         }
-        if key == "s" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
+        if self.crumbs_keyed(key) {
             self.viewers.entry(id).and_modify(Viewer::drop_typed);
             return self.crumbs_ask(id, effects);
         }
@@ -544,12 +544,7 @@ impl Model {
         };
         if let Some(at) = at {
             (view.change, view.past) = (Some(at), None);
-            let top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
-            let top = view.most.map_or(top, |most| top.min(most));
-            if top != view.top {
-                view.top = top;
-                effects.push(Effect::ViewerScroll { pane: id, top });
-            }
+            effects.extend(view.lead(at).map(|top| Effect::ViewerScroll { pane: id, top }));
             return;
         }
         let again = view.past == Some(forward);

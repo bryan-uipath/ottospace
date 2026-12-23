@@ -54,15 +54,20 @@ impl Model {
         Some((rel, matches!(self.review_shown(pane), Some((_, Some(_))))))
     }
 
-    /// The outline of the page viewer `pane` shows, and the parts of it the line looked at is in.
+    /// The outline of the page viewer `pane` shows.
+    fn crumb_outline(&self, pane: PaneId) -> Option<&Outline> {
+        self.viewers.get(&pane).map(|view| &view.outline[usize::from(view.before)])
+    }
+
+    /// That outline, and the parts of it the line looked at is in.
     fn crumb_parts(&self, pane: PaneId) -> Option<(&Outline, Vec<usize>)> {
         let view = self.viewers.get(&pane)?;
-        let outline = &view.outline[usize::from(view.before)];
+        let outline = self.crumb_outline(pane)?;
         // The caret's line; out of sight, the first on show.
         let caret = view.caret.as_ref().zip(self.viewer_buffer(pane)).map(|(c, b)| b.line_of(c.head) as u32);
-        let caret = caret.or(view.select.map(|[_, cursor]| cursor));
+        let caret = caret.or(view.select.map(|[_, cursor]| cursor)).or(view.change);
         let on = |row: &u32| (view.top..view.top + view.page.max(1)).contains(&view.insets.shown(*row));
-        let row = caret.filter(on).unwrap_or(view.here());
+        let row = caret.filter(on).unwrap_or(view.insets.row(view.top));
         (!outline.is_empty()).then(|| (outline, outline.around(row)))
     }
 
@@ -83,7 +88,7 @@ impl Model {
     }
 
     fn crumb_files(&self, pane: PaneId) -> &[File] {
-        let list = self.review_shown(pane).and_then(|(list, _)| self.reviews.get(&list));
+        let list = self.viewers.get(&pane).and_then(|view| self.reviews.get(&view.opener?));
         list.map_or(&[], |review| review.files())
     }
 
@@ -103,15 +108,13 @@ impl Model {
         let (words, [added, removed]) = match item {
             Item::CrumbFile(n) => {
                 let Some(file) = self.crumb_files(pane).get(usize::from(n)) else { return String::new() };
-                let mut under = file.path.as_str();
-                for _ in 0..=at {
-                    under = under.split_once('/').map_or(under, |(_, rest)| rest);
-                }
+                let under = file.path.splitn(usize::from(at) + 2, '/').last().unwrap_or_default();
                 (under.to_string(), [file.added, file.removed])
             }
             Item::CrumbPart(n) => {
-                let part = self.crumb_parts(pane).and_then(|(outline, _)| outline.get(usize::from(n)));
-                let Some(part) = part else { return String::new() };
+                let Some(part) = self.crumb_outline(pane).and_then(|outline| outline.get(usize::from(n))) else {
+                    return String::new();
+                };
                 (format!("{} {}", part.kind, part.name), part.changed)
             }
             _ => return String::new(),
@@ -123,13 +126,18 @@ impl Model {
     /// `gs`: the list of the innermost breadcrumb open, the keys in it.
     pub(super) fn crumbs_ask(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let crumbs = self.crumbs(pane);
-        let (dirs, parts) = (crumbs.dirs.len(), crumbs.parts.len());
-        // `…` only where no part is around the line.
-        let more = parts > 1 && crumbs.parts.last().is_some_and(|word| word == "…");
-        let last = (dirs + parts).saturating_sub(1 + usize::from(more));
-        if parts > 0 || (crumbs.lists && dirs > 0) {
+        // The innermost part's; `…` where none is around the line.
+        let on = self.crumb_parts(pane).map_or(0, |(_, on)| on.len().max(1));
+        if on > 0 || (crumbs.lists && !crumbs.dirs.is_empty()) {
+            let last = (crumbs.dirs.len() + on).saturating_sub(1);
             effects.push(Effect::MenuOpen { row: MenuOf::Crumb(pane, last as u16) });
         }
+    }
+
+    /// `key` is a diff's `gs`: the user's alone. (A file typed into: `edit_keyed`.)
+    pub(super) fn crumbs_keyed(&self, key: &str) -> bool {
+        let view = self.keyboard_viewer().and_then(|id| self.viewers.get(&id));
+        key == "s" && view.is_some_and(|view| view.diff && view.pending.after_g())
     }
 
     /// An item of a breadcrumb's list taken: its file's diff opens, or its first line is gone to.
@@ -143,8 +151,8 @@ impl Model {
                 }
             }
             Item::CrumbPart(n) => {
-                let part = self.crumb_parts(pane).and_then(|(outline, _)| outline.get(usize::from(n)));
-                if let Some(row) = part.map(|part| part.lines[0]) {
+                let part = self.crumb_outline(pane).and_then(|outline| outline.get(usize::from(n)));
+                if let Some(row) = part.map(|part| part.at) {
                     self.row_go(pane, row, effects);
                 }
             }
@@ -156,14 +164,12 @@ impl Model {
     /// rows under the top if it was not.
     fn row_go(&mut self, pane: PaneId, row: u32, effects: &mut Vec<Effect>) {
         let head = self.viewer_buffer(pane).map(|buffer| vim_edit::first_non_blank(buffer, row as usize));
+        if let Some((_, doc)) = self.view_doc(pane) {
+            doc.after = None;
+        }
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         view.drop_typed();
-        (view.select, view.thread) = (None, None);
-        // Folded there: open, that row staying where it is.
-        let folded = view.stretches().iter().position(|[first, last]| (first..=last).contains(&&row));
-        if folded.is_some_and(|n| view.folded.remove(&n)) {
-            view.hold = Some(row);
-        }
+        (view.select, view.thread, view.past) = (None, None, None);
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
@@ -173,16 +179,16 @@ impl Model {
             }
             _ => view.change = Some(row),
         }
-        let at = view.insets.shown(row);
-        let clear = view.top.saturating_add(crate::viewer::CONTEXT)..view.top.saturating_add(view.clear());
-        if clear.contains(&at) {
-            return;
+        // Folded there: open, that row staying where it is, before the view is moved by its rows.
+        let folded = view.stretches().iter().position(|[first, last]| (first..=last).contains(&&row));
+        if folded.is_some_and(|n| view.folded.remove(&n)) {
+            view.hold = Some(row);
+            self.settle_folds(effects);
         }
-        let top = at.saturating_sub(crate::viewer::CONTEXT);
-        let top = view.most.map_or(top, |most| top.min(most));
-        if top != view.top {
-            view.top = top;
-            effects.push(Effect::ViewerScroll { pane, top });
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let clear = view.top.saturating_add(crate::viewer::CONTEXT)..view.top.saturating_add(view.clear());
+        if !clear.contains(&view.insets.shown(row)) {
+            effects.extend(view.lead(row).map(|top| Effect::ViewerScroll { pane, top }));
         }
     }
 }
@@ -258,13 +264,29 @@ mod tests {
         assert_eq!(m.crumbs(id).parts, ["mod a", "fn c"]);
     }
 
+    /// The change just under those on show is not looked at: the first row on show is.
+    #[test]
+    fn a_change_out_of_sight_is_not_the_line_looked_at() {
+        let (mut m, id) = opened();
+        keys(&mut m, &["]", "c"]);
+        m.update(Action::ViewerScrolled { pane: id, top: 25, most: 40, page: 20 }.sent_by(Origin::User));
+        assert_eq!(m.crumbs(id).parts, ["mod a", "…"]);
+    }
+
     #[test]
     fn a_part_folded_away_opens_when_gone_to() {
         let (mut m, id) = opened();
         keys(&mut m, &["z", "M"]);
         open(&mut m, id, 1);
-        m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         let view = m.viewer(id).unwrap();
+        for effect in effects {
+            assert!(
+                !matches!(effect, Effect::ViewerScroll { top, .. } if top != view.top),
+                "{effect:?}, at {}",
+                view.top
+            );
+        }
         assert_eq!(view.insets.folds(), [[0, 9], [49, 59]]);
         let at = view.insets.shown(30);
         assert!((view.top..view.top + view.page).contains(&at), "row 30 at {at}, {} at the top", view.top);
@@ -277,6 +299,9 @@ mod tests {
         let row = Action::RowMenu { row: MenuOf::Crumb(id, 1), dots: None, keys: true };
         m.update(row.sent_by(Origin::Socket));
         assert!(m.row_menu().is_none());
+        m.update(Action::ViewerKey { key: "g".into() }.sent_by(Origin::Socket));
+        let said = m.update(Action::ViewerKey { key: "s".into() }.sent_by(Origin::Socket));
+        assert!(!said.iter().any(|effect| matches!(effect, Effect::MenuOpen { .. })), "{said:?}");
         open(&mut m, id, 1);
         m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::Socket));
         assert_eq!((m.row_menu().is_some(), m.viewer(id).and_then(|v| v.change)), (true, Some(13)));
