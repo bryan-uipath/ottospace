@@ -828,6 +828,37 @@ mod tests {
     }
 
     #[test]
+    fn an_app_that_starts_with_a_splash_has_its_own_window_brought_too() {
+        let (mut m, _) = two();
+        let to = Frame::new(-1920., 30., 1920., 1050.);
+        let sized = |id, w, h| {
+            let mut window = window(id, "Zoom");
+            (window.frame.w, window.frame.h) = (w, h);
+            window
+        };
+        m.side_rail.pin_apps(&["Zoom".into()]);
+        // Clicked again over the splash: it is still followed.
+        user(&mut m, app("Zoom"));
+        assert_eq!(moved(&windows(&mut m, vec![sized(1, 300., 200.)])), [(1, to)]);
+        user(&mut m, app("Zoom"));
+        // The splash gone, its window comes; its app then puts it where it last was: brought back.
+        assert_eq!(moved(&windows(&mut m, vec![])), []);
+        assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), [(2, to)]);
+        assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), [(2, to)]);
+        // A dialog of it is left alone; later, so is the window: the user's to move.
+        let mut there = sized(2, 900., 600.);
+        there.frame = to;
+        windows(&mut m, vec![there.clone()]);
+        assert_eq!(moved(&windows(&mut m, vec![sized(3, 200., 100.), there])), []);
+        assert_eq!(moved(&windows(&mut m, vec![sized(2, 900., 600.)])), []);
+        for _ in 0..20 {
+            windows(&mut m, vec![sized(2, 900., 600.)]);
+        }
+        assert!(!m.desktop().waits());
+        assert_eq!(moved(&windows(&mut m, vec![sized(4, 1200., 900.)])), []);
+    }
+
+    #[test]
     fn only_the_user_moves_it_and_only_the_shell_says_where_the_pointer_is() {
         let (m, _) = two();
         let why = |act, origin| m.refusal(&Action::SideRail(act), origin);

@@ -17,6 +17,8 @@ use crate::{Workspace, control};
 
 /// How often the windows are read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// While an opened app's window is waited for.
+const READ_WAITING: Duration = Duration::from_millis(500);
 /// How long the window server may take to list a window where it was moved.
 const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
@@ -51,7 +53,8 @@ impl Workspace {
     /// Reads the desktop's windows when it is time, off this thread, and tells the core when they
     /// changed (or an opened app's placement waits on them). Never in a test run.
     pub(crate) fn poll_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let due = self.desktop.last.is_none_or(|at| at.elapsed() >= READ_EVERY);
+        let every = if self.model.desktop().waits() { READ_WAITING } else { READ_EVERY };
+        let due = self.desktop.last.is_none_or(|at| at.elapsed() >= every);
         let Some(only) = movable(self.host_only) else { return };
         if !due || self.desktop.busy {
             return;
@@ -111,7 +114,8 @@ impl Workspace {
             let mut refused = false;
             for m in &moves {
                 if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame, by_user) {
-                    refused = true;
+                    // A splash gone meanwhile refused nothing.
+                    refused |= ottospace_mac::on_screen::windows().iter().any(|w| w.id == m.window);
                     crate::event_log::event(
                         "window_move_failed",
                         serde_json::json!({ "window": m.window, "why": why }),
