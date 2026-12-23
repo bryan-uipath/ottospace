@@ -34540,6 +34540,7 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         (t["live"] == true && t["turn"].is_null()).then_some(())
     });
     // The user's pick in its row's menu.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:1"), 0.3, 0.3);
     for action in ["down", "up"] {
         otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
@@ -34579,10 +34580,10 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         let c = rig.chat();
         (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 2).then_some(())
     });
-    let rows = otto.wait_for("the page's rows", |o| {
-        Some(o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["moves"].clone()).filter(|m| m.is_array())
-    });
-    assert_eq!(rows, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]));
+    let entries = rig.chat()["transcript"]["entries"].as_array().cloned().unwrap_or_default();
+    let moves: Vec<Value> = entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone()).collect();
+    let went = json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]);
+    assert_eq!(json!(moves), went, "{entries:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
 }
 

@@ -2096,11 +2096,6 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
-            // A move's rows: how far each is, never its branch or why.
-            "moves": view.rows.iter().filter_map(|row| match row {
-                Row::Notice { notice: ottospace_core::transcript::Notice::Move { stage, .. }, .. } => Some(json!(stage)),
-                _ => None,
-            }).collect::<Vec<_>>(),
             "working": view.working.is_some(),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
