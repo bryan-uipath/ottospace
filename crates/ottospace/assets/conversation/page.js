@@ -817,9 +817,9 @@
     if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
     else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
-    if (won && won.count) desc.appendChild(el("span", "win-n", won.count[0] + " of " + won.count[1]));
     d.appendChild(desc);
-    d.appendChild(el("span", "dur"));
+    // Where a call's time is: how far into the run.
+    d.appendChild(el("span", "dur", won && won.count ? won.count[0] + " of " + won.count[1] : null));
     return d;
   }
 

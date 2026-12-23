@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui::{Div, Window, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb};
+use ottospace_core::model::overlay::slide;
 use ottospace_core::motion::Anim;
-use ottospace_core::seal::ease_out;
 
 use crate::motion::Clock;
 use crate::{Workspace, dial};
@@ -61,7 +61,7 @@ impl Workspace {
     /// The sweep over the bar, left to right, its top edge the brightest.
     pub(crate) fn all_clear_sweep(&self) -> Option<Div> {
         let share = self.all_clear.at.filter(|_| !dial::calm()).map(|at| at / SWEEP).filter(|share| *share < 1.)?;
-        let head = ease_out(share) * (1. + TAIL);
+        let head = slide(share, 1.) * (1. + TAIL);
         let fade = ((1. - share) / 0.2).min(1.);
         let [tail, middle, front] = NEON.map(|hue| gpui::Hsla::from(rgb(hue)));
         let part = |from: f32, wide: f32, a: gpui::Hsla, b: gpui::Hsla| {
