@@ -31,18 +31,28 @@
   .ln.cur .no { color:var(--text); } .car { background:var(--text); color:#000 !important; }
   .kw{color:#c792ea}.st{color:#a5d6a7}.fn{color:#82aaff}.cm{color:#6b7280}
   .chip { margin-left:16px; font:11px/16px var(--ui); height:16px; margin-top:2px; padding:0 7px; border-radius:8px; background:var(--sel); color:var(--o); cursor:pointer; }
+  /* Where the caret is: the file's path, then what holds it in the file. A folder gives way first. */
+  .top { position:relative; z-index:3; } #crumbs { display:flex; align-items:center; flex:0 1 auto; min-width:0; }
+  .cr { padding:2px 4px; border-radius:4px; cursor:pointer; color:var(--text); flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; } .cr.dir { flex-shrink:30; color:var(--muted); }
+  .cr:hover, .cr.on { background:var(--sel); color:var(--text); } .sl { color:var(--dim); flex:none; } .cr i { font-style:normal; color:#c792ea; }
+  #menu { position:absolute; top:30px; min-width:210px; max-height:300px; overflow:auto; padding:4px; background:var(--raised); border:1px solid var(--border2); border-radius:8px; box-shadow:0 12px 32px #000c; z-index:4; }
+  #menu div { display:flex; gap:10px; padding:2px 8px; border-radius:4px; cursor:pointer; color:var(--text); } #menu div.on { background:var(--sel); }
+  #menu span { flex:1; } #menu i { font-style:normal; color:#c792ea; }
   /* The other side's lines: the page opens onto the floor under it, as for a comment. */
   .gap { overflow:hidden; position:relative; background:var(--floor); transition:height .22s cubic-bezier(.2,.9,.3,1); cursor:pointer; }
   .gap::before, .gap::after { content:""; position:absolute; left:0; right:0; pointer-events:none; z-index:1; }
   .gap::before { top:0; height:10px; background:linear-gradient(#000a,#0004 35%,transparent); }
   .gap::after { bottom:0; height:7px; background:linear-gradient(transparent,#0007); }
   .gap .in { padding:6px 0; } .gap .ln.chg { background:none; } .gap .ln > span { opacity:.8; }
+  .run { overflow:hidden; transition:height .22s cubic-bezier(.2,.9,.3,1); }
+  .fold { color:var(--muted); background:var(--raised); cursor:pointer; font:11.5px/20px var(--ui); } .fold:hover { color:var(--text); }
+  .tuck { position:absolute; left:5px; width:16px; z-index:1; font-size:11px; color:var(--muted); cursor:pointer; opacity:0; } .run:hover .tuck { opacity:1; }
   .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
   .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:86px; }
   .win { container-type:inline-size; }
-  @container (max-width:560px) { .k { display:none; } }
+  @container (max-width:640px) { .k, #sum, .cr.dir, .cr.dir + .sl { display:none; } }
   @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
-  @media (prefers-reduced-motion:reduce) { .gap { transition:none; } .doc.flip { animation:none; } }
+  @media (prefers-reduced-motion:reduce) { .gap, .run { transition:none; } .doc.flip { animation:none; } }
 </style>
 </head>
 <body>
@@ -51,7 +61,8 @@
   <p>Click the editor, then use the keys. The page is one side of the change, whole; the other side's lines lie under it. Made-up code.</p>
   <div class="cols">
     <div class="win" tabindex="0" id="win">
-      <div class="bar"><b id="name"></b><span id="sum"></span><span class="sp"></span>
+      <div class="bar top"><span id="crumbs"></span><span id="sum"></span><span class="sp"></span>
+        <span class="tabs"><span id="only"></span></span>
         <span class="tabs"><span id="after">After</span><span id="before">Before</span></span></div>
       <div class="doc" id="doc"></div>
       <div class="bar"><span id="foot"></span><span class="sp"></span><span class="mode">NORMAL</span></div>
@@ -66,8 +77,13 @@
       <h2>Before and after</h2>
       <table>
         <tr><td><kbd>gb</kbd></td><td>flip the page; your line stays where it is on screen</td></tr>
-        <tr><td><kbd>za</kbd></td><td>open or close the lines under this change (or click)</td></tr>
-        <tr><td><kbd>zM</kbd> <kbd>zR</kbd></td><td>close all, open all</td></tr>
+        <tr><td><kbd>za</kbd></td><td>fold or unfold what the caret is on: the lines under a change, or unchanged lines (or click)</td></tr>
+        <tr><td><kbd>zM</kbd> <kbd>zR</kbd></td><td>only the changes; everything open</td></tr>
+      </table>
+      <h2>Where you are, at the top</h2>
+      <table>
+        <tr><td>click a part</td><td>a folder: its changed files. A type or function: those beside it, with what changed in each</td></tr>
+        <tr><td><kbd>gs</kbd></td><td>the same by keys: <kbd>h</kbd> <kbd>l</kbd> along the path, <kbd>j</kbd> <kbd>k</kbd> in the list, <kbd>↵</kbd> goes, <kbd>esc</kbd></td></tr>
       </table>
       <h2>In the text</h2>
       <table>
@@ -81,7 +97,7 @@
 <script>
 // A diff as text: ' ' both sides, '-' before only, '+' after only.
 const FILES = [
-{ name:'src/retry.rs', text:` use std::collections::HashMap;
+{ name:'crates/relay/src/retry.rs', text:` use std::collections::HashMap;
 +use std::time::Duration;
  
  /// Retries a request until it lands.
@@ -159,7 +175,7 @@ const FILES = [
      }
  }
 ` },
-{ name:'src/clock.rs', text:` //! A made-up clock.
+{ name:'crates/relay/src/clock.rs', text:` //! A made-up clock.
  
  pub struct Clock {
      now: u64,
@@ -177,7 +193,7 @@ const FILES = [
      }
  }
 ` } ];
-const BIG = 6;  // more lines than this start closed: a chip says how many
+const NEAR = 3; // unchanged lines a fold leaves beside a change
 const $ = id => document.getElementById(id), doc = $('doc'), win = $('win');
 
 // Each file: rows with their number on each side, and its changes.
@@ -191,7 +207,7 @@ for (const f of FILES) {
     f.rows.push(r); if (c) c[k].push(r);
   }
   for (const c of f.changes) {
-    c.shut = { after:c['-'].length > BIG, before:c['+'].length > BIG };
+    c.shut = { after:false, before:false }; // all open to start with
     // The words changed: what is left between two paired lines' shared start and end.
     if (c['-'].length && c['+'].length) c['-'].forEach((x, i) => {
       const y = c['+'][i]; if (!y) return;
@@ -202,9 +218,26 @@ for (const f of FILES) {
     });
   }
 }
+// The unchanged stretches worth folding, all open to start with. A folded one is one row, `mark`.
+for (const f of FILES) {
+  f.runs = [];
+  for (let i = 0; i < f.rows.length; i++) {
+    if (f.rows[i].c) continue;
+    let j = i; while (j < f.rows.length && !f.rows[j].c) j++;
+    const from = i ? i + NEAR : 0, to = j < f.rows.length ? j - NEAR : j;
+    if (to - from > 1) {
+      const run = { at:f.runs.length, rows:f.rows.slice(from, to), shut:false }, a = run.rows[0];
+      run.mark = { k:' ', t:'', run, before:a.before, after:a.after, mark:true };
+      for (const r of run.rows) r.run = run;
+      f.runs.push(run);
+    }
+    i = j;
+  }
+}
 let F = 0, side = 'after', cur = 0, col = 0, keys = '', said = '', armed = 0, anim = 0;
 const file = () => FILES[F], own = () => side === 'after' ? '+' : '-', other = () => side === 'after' ? '-' : '+';
-const page = () => file().rows.filter(r => r[side]);
+const rows = () => file().rows.flatMap(r => !r.run || !r.run.shut ? [r] : r === r.run.rows[0] ? [r.run.mark] : []);
+const page = () => rows().filter(r => r[side]);
 const gapH = c => c.shut[side] ? 0 : c[other()].length * 20 + 12;
 
 function paint(t, m, at) {
@@ -234,12 +267,19 @@ function seat(c) {
   const rows = file().rows, i = rows.indexOf(c[other()].at(-1));
   const next = rows.slice(i + 1).find(r => r[side]); return next ? p.indexOf(next) : p.length - 1;
 }
-function draw(open) {
-  const p = page(), h = here(), f = file(); col = Math.max(0, col);
+function draw(open, moved) {
+  led = true; const p = page(), h = here(), f = file(); col = Math.max(0, col);
   let html = '', n = 0;
   const gap = c => c[other()].length ? `<div class="gap${c === h ? ' here' : ''}" data-c="${c.at}" style="height:${gapH(c)}px"><div class="in">${c[other()].map(r => lineHtml(r, false, -1, false)).join('')}</div></div>` : '';
   // Removed lines lie over what took their place; on the before page, added ones lie under it.
-  for (const r of f.rows) {
+  for (const r of rows()) {
+    if (r.mark) { // the row that stands for them, and them on their way out
+      const i = n++, y = r.run;
+      html += `<div class="ln fold${i === cur ? ' cur' : ''}" data-r="${y.at}"><span class="no">▸</span><span>${i === cur ? '<span class="car"> </span>' : ' '}${y.rows.length} unchanged lines</span></div>`
+        + `<div class="run" data-run="${y.at}" style="height:0">${moved === y ? y.rows.map(r => lineHtml(r, false, -1, false)).join('') : ''}</div>`;
+      continue;
+    }
+    if (r.run && r === r.run.rows[0]) html += `<div class="run" data-run="${r.run.at}" style="height:${r.run.rows.length * 20}px"><span class="tuck" data-r="${r.run.at}" title="Fold these lines (za)">▾</span>`;
     const c = r.c, first = c && r === (c['-'][0] || c['+'][0]);
     if (first && side === 'after') html += gap(c);
     if (r[side]) {
@@ -248,22 +288,84 @@ function draw(open) {
       html += lineHtml(r, i === cur, Math.min(col, Math.max(0, r.t.length - 1)), c && c === h, chip);
     }
     if (side === 'before' && c && r === (c['+'].at(-1) || c['-'].at(-1))) html += gap(c);
+    if (r.run && r === r.run.rows.at(-1)) html += '</div>';
   }
   doc.innerHTML = html;
   if (open) { // its height goes on from what it was
     const g = doc.querySelector(`.gap[data-c="${open.at}"]`), to = gapH(open);
     if (g) { g.style.height = (to ? 0 : open[other()].length * 20 + 12) + 'px'; g.offsetHeight; g.style.height = to + 'px'; }
   }
+  if (moved) {
+    const e = doc.querySelector(`[data-run="${moved.at}"]`), full = moved.rows.length * 20;
+    e.style.height = (moved.shut ? full : 0) + 'px'; e.offsetHeight; e.style.height = (moved.shut ? 0 : full) + 'px';
+  }
+  const only = f.runs.length && f.runs.every(r => r.shut); $('only').textContent = only ? 'Whole file' : 'Only changes';
   const add = f.rows.filter(r => r.k === '+').length, del = f.rows.filter(r => r.k === '-').length;
-  $('name').textContent = f.name; $('sum').innerHTML = `<span class="plus">+${add}</span> <span class="minus">−${del}</span>`;
+  crumbs(); $('sum').innerHTML = `<span class="plus">+${add}</span> <span class="minus">−${del}</span>`;
   $('after').className = side === 'after' ? 'on' : ''; $('before').className = side === 'before' ? 'on' : '';
   const k = h ? `<b>Change ${h.at + 1} of ${f.changes.length}</b>` : `${f.changes.length} changes`;
-  $('foot').innerHTML = said || `${k} <span class="k">&nbsp; <kbd>]c</kbd> next &nbsp; <kbd>gb</kbd> ${side === 'after' ? 'before' : 'after'}${h && h[other()].length ? ` &nbsp; <kbd>za</kbd> ${h.shut[side] ? 'open' : 'close'} ${other() === '-' ? 'removed' : 'added'} lines` : ''}</span>`;
+  $('foot').innerHTML = said || `${k} <span class="k">&nbsp; <kbd>]c</kbd> next &nbsp; <kbd>gb</kbd> ${side === 'after' ? 'before' : 'after'}${h && h[other()].length ? ` &nbsp; <kbd>za</kbd> ${h.shut[side] ? 'open' : 'close'} ${other() === '-' ? 'removed' : 'added'} lines` : !h && p[cur].run ? ` &nbsp; <kbd>za</kbd> ${p[cur].mark ? 'unfold' : 'fold'}` : ''}</span>`;
+}
+// What holds each line of a side: a type, an `impl`, a function; found by its closing brace's indent.
+function parts(f, sd) {
+  f.parts ??= {}; if (f.parts[sd]) return f.parts[sd];
+  const ls = f.rows.filter(r => r[sd]), out = [];
+  ls.forEach((r, i) => {
+    const m = r.t.match(/^(\s*)(?:pub )?(fn|impl|struct|enum) (\w+)/); if (!m) return;
+    let j = i; while (j < ls.length && !ls[j].t.startsWith(m[1] + '}')) j++;
+    const span = ls.slice(i, j + 1), up = out.findLast(x => x.last >= r[sd]) || null;
+    out.push({ kind:m[2], name:m[3], first:r[sd], last:ls[j][sd], up, row:r, plus:0, minus:0, span });
+  });
+  return f.parts[sd] = out;
+}
+// Lines added and removed in it, on either side of the change.
+function sums(x, f) {
+  const c = x.row.c, own = c && c[x.row.k][0] === x.row; // what its first line replaced is its own too
+  const a = f.rows.indexOf(own ? c['-'][0] ?? x.row : x.row), b = f.rows.indexOf(x.span.at(-1)); let y = 0, n = 0;
+  for (const r of f.rows.slice(a, b + 1)) { y += r.k === '+'; n += r.k === '-'; }
+  return [y, n];
+}
+const tally = ([y, n]) => (y ? `<em class="plus" style="font-style:normal">+${y}</em>` : '') + (n ? `<em class="minus" style="font-style:normal">−${n}</em>` : '');
+// The line it speaks of: the caret's, or once that is scrolled out of sight the first on show.
+function looked() {
+  const p = page(), y = topOf(cur), s = doc.scrollTop; if (led || y >= s - 10 && y < s + doc.clientHeight - 10) return p[cur];
+  let i = 0; while (i < p.length - 1 && topOf(i) < s) i++; return p[i];
+}
+let led = true;   // a motion was last, not the wheel
+let menu = null; // { at: which part, pick: which row }
+function trail() {
+  const f = file(), dirs = f.name.split('/'), base = dirs.pop(), r = looked(), ps = parts(f, side), chain = [];
+  let x = ps.findLast(x => x.first <= r[side] && x.last >= r[side]); while (x) { chain.unshift(x); x = x.up; }
+  const files = under => FILES.map((g, i) => ({ html:`<span>${g.name.slice(under.length)}</span>`, sum:[g.rows.filter(r => r.k === '+').length, g.rows.filter(r => r.k === '-').length], on:g === f, go:() => open(i, 0) })).filter((_, i) => FILES[i].name.startsWith(under));
+  const beside = up => ps.filter(y => y.up === up).map(y => ({ html:`<span><i>${y.kind}</i> ${y.name}</span>`, sum:sums(y, f), on:chain.includes(y), go:() => at(y) }));
+  const out = dirs.map((d, i) => ({ cls:'dir', html:d, items:files(dirs.slice(0, i + 1).join('/') + '/') }));
+  out.push({ html:base, items:files(dirs.join('/') + '/') });
+  for (const y of chain) out.push({ html:`<i>${y.kind}</i> ${y.name}`, items:beside(y.up) });
+  const inner = beside(chain.at(-1) ?? null); if (inner.length) out.push({ html:'…', items:inner });
+  return out;
+}
+function at(x) { if (x.row.run?.shut) x.row.run.shut = false; cur = page().indexOf(x.row); col = 0; draw(); scrollTo(topOf(cur) - doc.clientHeight * .28); }
+function crumbs() {
+  const t = trail(), n = file().name.split('/').length;
+  $('crumbs').innerHTML = t.map((c, i) => `<span class="cr ${c.cls || ''}${menu?.at === i ? ' on' : ''}" title="${file().name}" data-m="${i}">${c.html}</span>`).reduce((a, h, i) => a + `<span class="sl">${i < n ? '/' : '›'}</span>` + h);
+  $('menu')?.remove(); if (!menu) return;
+  const el = document.createElement('div'), on = $('crumbs').querySelector('.on'); el.id = 'menu';
+  el.innerHTML = t[menu.at].items.map((x, i) => `<div class="${i === menu.pick ? 'on' : ''}" data-i="${i}">${x.html}${tally(x.sum)}</div>`).join('');
+  win.querySelector('.top').append(el); el.style.left = Math.min(on.offsetLeft, win.clientWidth - el.offsetWidth - 8) + 'px';
+  el.querySelector('.on')?.scrollIntoView({ block:'nearest' });
+}
+function list(i) { const t = trail(); i = Math.max(0, Math.min(t.length - 1, i)); menu = { at:i, pick:Math.max(0, t[i].items.findIndex(x => x.on)) }; crumbs(); }
+function pick(i) { const x = trail()[menu.at].items[i]; menu = null; crumbs(); x?.go(); }
+function menuKey(k) {
+  const n = trail()[menu.at].items.length;
+  if (k === 'Escape') { menu = null; crumbs(); } else if (k === 'Enter') pick(menu.pick);
+  else if (k === 'h' || k === 'ArrowLeft') list(menu.at - 1); else if (k === 'l' || k === 'ArrowRight') list(menu.at + 1);
+  else if (k === 'j' || k === 'ArrowDown') { menu.pick = Math.min(n - 1, menu.pick + 1); crumbs(); } else if (k === 'k' || k === 'ArrowUp') { menu.pick = Math.max(0, menu.pick - 1); crumbs(); }
 }
 // Where the caret's row is in the document, by the heights to come (a gap may be on its way).
 function topOf(i) {
   let y = 6, n = 0;
-  for (const r of file().rows) {
+  for (const r of rows()) {
     const c = r.c;
     if (side === 'after' && c && r === (c['-'][0] || c['+'][0]) && c['-'].length) y += gapH(c);
     if (r[side]) { if (n++ === i) return y; y += 20; }
@@ -304,23 +406,42 @@ function flip() {
   doc.classList.remove('flip'); doc.offsetWidth; doc.classList.add('flip');
 }
 function fold(c) { if (!c || !c[other()].length) return; const y = topOf(cur) - doc.scrollTop; c.shut[side] = !c.shut[side]; draw(c); if (y < 0) doc.scrollTop = topOf(cur) - y; else if (c === here()) show(true); }
-function all(shut) { for (const c of file().changes) c.shut[side] = shut; draw(); show(); }
+// An unchanged stretch: the caret goes to the row that stands for it, and back to its first line.
+function tuck(y, shut = !y.shut) {
+  const r = page()[cur]; y.shut = shut; const p = page();
+  cur = Math.max(0, p.indexOf(r.run === y ? shut ? y.mark : y.rows[0] : r)); draw(null, y); show();
+}
+// `zM`: only the changes, their removed lines still open. `zR`: everything open.
+function all(shut) {
+  const r = page()[cur]; for (const y of file().runs) y.shut = shut;
+  if (!shut) for (const c of file().changes) c.shut[side] = false;
+  cur = Math.max(0, page().indexOf(r.run ? shut ? r.run.mark : r.mark ? r.run.rows[0] : r : r)); draw(); show();
+}
 function press(k) {
   const was = keys; keys += k; const m = keys.match(/^(\d*)(.*)$/), n = +m[1] || 1, s = m[2];
   const done = f => { keys = ''; said = ''; if (!/^[\][]c$/.test(s)) armed = 0; f(); };
   const map = { j:() => go(cur + n), k:() => go(cur - n), ArrowDown:() => go(cur + n), ArrowUp:() => go(cur - n), G:() => go(m[1] ? n - 1 : 1e9), gg:() => go(0),
     h:() => { col = Math.max(0, col - n); draw(); }, l:() => { col = Math.min(page()[cur].t.length - 1, col + n); draw(); },
     ']c':() => change(n), '[c':() => change(-n), ']f':() => F + 1 < FILES.length && open(F + 1, 0), '[f':() => F && open(F - 1, 0),
-    gb:flip, za:() => fold(here()), zM:() => all(true), zR:() => all(false), '^d':() => go(cur + 14), '^u':() => go(cur - 14) };
+    gs:() => { const t = trail(); list(t.length - (t.at(-1).html === '…' && t.length > file().name.split('/').length + 1 ? 2 : 1)); },
+    gb:flip, za:() => { const r = page()[cur], h = here(); if (h) fold(h); else if (r.run) tuck(r.run); }, zM:() => all(true), zR:() => all(false), '^d':() => go(cur + 14), '^u':() => go(cur - 14) };
   if (map[s]) done(map[s]); else if (s && !/^[gz\][]$/.test(s)) { keys = ''; if (was) press(k); }
 }
 win.addEventListener('keydown', e => {
   if (e.metaKey || e.altKey || ['Shift', 'Control', 'Tab'].includes(e.key)) return;
   if (e.ctrlKey && !'du'.includes(e.key)) return;
-  e.preventDefault(); if (e.key === 'Escape') { keys = said = ''; armed = 0; draw(); return; }
+  e.preventDefault(); if (menu) return menuKey(e.key); if (e.key === 'Escape') { keys = said = ''; armed = 0; draw(); return; }
   press(e.ctrlKey ? '^' + e.key : e.key);
 });
-doc.addEventListener('click', e => { const c = e.target.closest('[data-c]'); if (c) fold(file().changes[+c.dataset.c]); });
+doc.addEventListener('wheel', () => { led = false; cancelAnimationFrame(anim); }, { passive:true });
+doc.addEventListener('scroll', () => { if (!menu) crumbs(); });
+win.querySelector('.top').addEventListener('click', e => {
+  const m = e.target.closest('[data-m]'), i = e.target.closest('[data-i]');
+  if (i) pick(+i.dataset.i); else if (m) { if (menu?.at === +m.dataset.m) { menu = null; crumbs(); } else list(+m.dataset.m); }
+});
+doc.addEventListener('pointerdown', () => { if (menu) { menu = null; crumbs(); } });
+$('only').onclick = () => all(!file().runs.every(r => r.shut));
+doc.addEventListener('click', e => { const y = e.target.closest('[data-r]'); if (y) return tuck(file().runs[+y.dataset.r]); const c = e.target.closest('[data-c]'); if (c) fold(file().changes[+c.dataset.c]); });
 $('after').onclick = () => side === 'before' && flip(); $('before').onclick = () => side === 'after' && flip();
 draw(); win.focus({ preventScroll:true });
 </script>
