@@ -40,7 +40,7 @@ ottospace            # opens on the Repos list
 | Select in a code viewer (`editor`) | Click, drag, ⇧-click, double-click a word; arrows move (⌥ words, ⌘ ends, ⇧ extends); ⌘A all, ⌘C copies, Esc clears |
 | Edit a file in its viewer (`editor`) | Type; ⌫ (⌥ or ⌃W word, ⌘ line), ⌘X ⌘V, ⌘Z / ⇧⌘Z; ⌘S saves (● unsaved); changed on disk meanwhile: Keep mine, Take theirs or Show diff; + in the gutter comments |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
-| Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page; again goes back and forth |
+| Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page, or its header's ⋯; again goes back and forth |
 | Open a web page right / below (web bundle) | ⌘B / ⌘⇧B, type its address (or a file's `/path`), ↵. ‹ › ↻ in its header, ↗ opens it (a local file too) in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘O: the File Explorer (⌘⇧O below). `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
