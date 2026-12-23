@@ -29,6 +29,7 @@ use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
+use ottospace_core::vim_edit::Mode;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -42,8 +43,9 @@ use crate::viewer_picture::{self, Picture};
 
 /// One line of code or text, and one step of a markdown view (`Viewer::top`), in points.
 pub const LINE: f32 = 18.;
-/// The caret bar's width, in points.
+/// The caret bar's width, in points; a block's past a line's end (a space of the code font).
 const CARET_W: f32 = 2.;
+const BLOCK_W: f32 = 7.;
 /// How wide the glow is that says which way a caret scrolled out of sight is.
 const GLOW_W: f32 = 36.;
 /// How far a comment's or a conflict's foot reaches up from the view's bottom edge.
@@ -193,6 +195,10 @@ struct Motion {
     opening: RefCell<Vec<(u32, Glide)>>,
     /// Insets closing, no longer laid out: how tall each still is.
     closing: RefCell<Vec<(Said, Glide)>>,
+    /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), and
+    /// the block's width: the character under it, as its row was laid out.
+    shape: Cell<Glide>,
+    block: Cell<f32>,
 }
 
 /// An inset, its lines' numbers and its words.
@@ -230,7 +236,16 @@ impl Motion {
         let top = self.set.get().is_some() && self.top.get().moving(now);
         let opens = self.opening.borrow().iter().any(|(_, glide)| glide.moving(now))
             || self.closing.borrow().iter().any(|(_, glide)| glide.moving(now));
-        top || opens || self.left.get().moving(now) || self.ride.get().moving(now)
+        top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
+    }
+
+    /// The caret's box with its top-left at `[x, y]`'s bar: as wide as its shape `s` makes it, a
+    /// bar centred on `x`, a block from it.
+    fn caret_box(&self, origin: Point<Pixels>, [x, y]: [f32; 2], s: f32) -> Bounds<Pixels> {
+        let s = s.clamp(0., 1.2);
+        let width = CARET_W + (self.block.get().max(CARET_W) - CARET_W) * s;
+        let left = x - CARET_W / 2. * (1. - s.min(1.));
+        Bounds::new(origin + point(px(left), px(y)), gpui::size(px(width), px(LINE)))
     }
 
     /// The caret drawn this frame, from the text area's top-left corner.
@@ -659,6 +674,13 @@ pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     }
 }
 
+/// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
+fn alt_typed(event: &KeyDownEvent) -> Option<String> {
+    let m = event.keystroke.modifiers;
+    let typed = event.keystroke.key_char.as_deref().filter(|_| m.alt && !m.platform && !m.control)?;
+    (typed.chars().count() == 1 && !typed.chars().any(char::is_control)).then(|| typed.to_string())
+}
+
 impl Workspace {
     /// When `sync_viewers` next looks for a change on disk: the main loop sleeps until then.
     pub(crate) fn viewers_due(&self) -> Option<Instant> {
@@ -1041,6 +1063,22 @@ impl Workspace {
             }
         }
         m.row.set(self.model.viewer(id).map_or(0, |v| v.insets.shown(m.line.get())) as f32 * LINE);
+        // The caret's shape by vim's mode: a block, else a bar; the change eases, at once at first.
+        let block = match self.model.viewer_mode(id) {
+            Some(mode) if mode != Mode::Insert => 1.,
+            _ => 0.,
+        };
+        let mut shape = m.shape.get();
+        if shape.to() != block {
+            match m.still.get() || m.aimed.get().is_none() {
+                true => shape.snap(block),
+                false => {
+                    let springs = crate::config::live().developer.springs();
+                    shape.aim(block, now, springs.spring, springs.zeta)
+                }
+            }
+            m.shape.set(shape);
+        }
         m.aimed.set(Some(aim));
         // Sideways: the caret kept in sight on every key (once laid out), not only a move.
         let mut left = m.left.get();
@@ -1131,9 +1169,12 @@ impl Workspace {
         if self.model.keyboard_editor().is_some() {
             let m = event.keystroke.modifiers;
             let scrolls = m.control || matches!(event.keystroke.key.as_str(), "escape" | "pageup" | "pagedown");
+            // Vim's Normal and Visual modes (`editor.vim`): every key is named, letters are commands.
+            let commands = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id)).is_some();
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
-                .or_else(|| scrolls.then(|| key_name(event)).flatten());
+                .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
+                .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
             let id = self.model.keyboard_viewer();
             self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
@@ -1203,6 +1244,8 @@ impl Workspace {
             return slot.into_any_element();
         }
         let line = at.min(u32::MAX as usize) as u32;
+        let vim = self.model.viewer_mode(id).is_some();
+        let tip = if vim { "Comment on this line  gm" } else { "Comment on this line" };
         slot.id(ElementId::Name(format!("viewer-plus:{id}").into()))
             .flex()
             .items_center()
@@ -1210,7 +1253,7 @@ impl Workspace {
             .rounded_sm()
             .hover(|d| d.bg(rgb(theme::SELECTED)))
             .cursor_pointer()
-            .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Comment on this line".into()))))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
             .child(gpui::svg().path("icons/comment.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
             .child(crate::shown_mark(&self.marks, crate::Mark::ViewerPlus(id)))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1428,8 +1471,9 @@ impl Workspace {
                             }
                             let y = shown as f32 * LINE + insets.shift(at as u32);
                             let rides = insets.shift(motion.line.get());
+                            let visual = this.model.viewer_visual(id);
                             let lit = (caret.as_ref().zip(this.model.viewer_buffer(id)))
-                                .map(|(c, b)| (lit_row(b, c, at), Rc::<str>::from(line.as_str())));
+                                .map(|(c, b)| (lit_row(b, c, at, visual.as_ref()), Rc::<str>::from(line.as_str())));
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
@@ -1559,7 +1603,9 @@ impl Workspace {
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         // The input method talks to an editable viewer with the keyboard while no field has it.
-        let ime = (self.model.keyboard_editor() == Some(id) && self.model.field().is_none()).then(|| {
+        // Not in vim's Normal or Visual mode: there letters are commands, never text.
+        let typing = self.model.viewer_mode(id).is_none_or(|mode| mode == Mode::Insert);
+        let ime = (self.model.keyboard_editor() == Some(id) && self.model.field().is_none() && typing).then(|| {
             let (focus, workspace) = (self.focus.clone(), cx.entity());
             canvas(
                 |_, _, _| {},
@@ -1574,7 +1620,8 @@ impl Workspace {
         let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));
         let front = self.front_bar(id, cx);
-        pane.children(ime).child(body).children(motion).children(front).children(foot).into_any_element()
+        let mode = self.vim_foot(id, foot.is_some());
+        pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot).into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
@@ -1603,14 +1650,17 @@ impl Workspace {
                     Bounds::new(origin + point(px(x - CARET_W / 2.), px(y)), gpui::size(px(CARET_W), px(LINE)))
                 };
                 // It rides with its line while an inset over it opens or closes.
-                let along = |[x, y]: [f32; 2]| bar([x, y + shift]);
-                let drawn = along(m.head());
+                let along = |[x, y]: [f32; 2], s: f32| m.caret_box(origin, [x, y + shift], s);
+                // A block lets its character show through.
+                let s = m.shape.get().at(now);
+                let drawn = along(m.head(), s);
+                let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * s.clamp(0., 1.));
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
                 let strength = crate::config::live().developer.springs().trail;
                 window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
                     for (at, t) in &trail {
-                        let step = along(*at);
+                        let step = bar([at[0], at[1] + shift]);
                         let thin = px(LINE * (1. - t) * 0.35);
                         let step = Bounds::from_corners(
                             step.origin + point(px(0.), thin),
@@ -1622,7 +1672,7 @@ impl Workspace {
                                 .opacity(strength * (glide::TRAIL_FAINT + (1. - glide::TRAIL_FAINT) * t)),
                         ));
                     }
-                    window.paint_quad(gpui::fill(drawn, rgb(theme::PRIMARY)));
+                    window.paint_quad(gpui::fill(drawn, ink));
                 });
                 // Scrolled out of sight (or under a foot): a faint glow at the edge it is past, over its
                 // column. Placed by the list: a comment taller than the view leaves no row to go by.
@@ -1650,8 +1700,8 @@ impl Workspace {
                         noted.borrow_mut().insert(crate::Mark::ViewerGlow(id), glow);
                     }
                 }
-                // Where it lands: its ride's end, over the view as it will rest; once its row shows.
-                let landed = bar(m.ride.get().to());
+                // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
+                let landed = m.caret_box(origin, m.ride.get().to(), m.shape.get().to());
                 if m.head.get() {
                     caret_at.set(Some(landed));
                 }
@@ -1662,7 +1712,7 @@ impl Workspace {
                     }
                     noted.insert(crate::Mark::ViewerDrawn(id), drawn);
                     if let Some((tail, _)) = trail.first() {
-                        noted.insert(crate::Mark::ViewerTrail(id), along(*tail).union(&drawn));
+                        noted.insert(crate::Mark::ViewerTrail(id), bar([tail[0], tail[1] + shift]).union(&drawn));
                     }
                 }
             }
@@ -1674,6 +1724,23 @@ impl Workspace {
             }
         };
         canvas(|_, _, _| {}, paint).absolute().size_full()
+    }
+
+    /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed;
+    /// `over` a foot (a conflict's, the comments'), above it.
+    fn vim_foot(&self, id: PaneId, over: bool) -> Option<gpui::Div> {
+        let mode = self.model.viewer_mode(id)?;
+        let colour = match mode {
+            Mode::Normal => theme::MUTED,
+            Mode::Insert => theme::PRIMARY,
+            Mode::Visual | Mode::VisualLine => theme::VISUAL,
+        };
+        let search = self.model.viewer_search(id).map(|typed| {
+            div().px_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(format!("{typed}▏"))
+        });
+        let foot =
+            div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
+        Some(foot.children(search).child(crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour))))
     }
 
     /// A sideways wheel or swipe over viewer `id`'s text (`editor`): it follows at once, no further
@@ -2030,20 +2097,44 @@ struct Lit {
     forward: bool,
     /// The input method's text being composed: underlined.
     marked: Option<std::ops::Range<usize>>,
+    /// The end of the character under the caret: a block covers it.
+    block_end: Option<usize>,
+    /// Vim's Visual selection on the row (`editor.vim`), drawn in place of the caret's.
+    visual: Option<Visual>,
 }
 
-fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
-    let (start, sel) = (buffer.line_start(row), caret.selection());
+/// Visual mode's selection on a row: its bytes, its line break, of whole lines.
+#[derive(Clone)]
+struct Visual {
+    selected: Option<std::ops::Range<usize>>,
+    broken: bool,
+    lines: bool,
+}
+
+/// `visual`: Visual mode's selection (`Model::viewer_selection`), and whether it is of lines.
+fn lit_row(buffer: &Buffer, caret: &Caret, row: usize, visual: Option<&(std::ops::Range<usize>, bool)>) -> Lit {
+    let start = buffer.line_start(row);
     let end = start + buffer.line(row).len();
-    let (from, to) = (sel.start.max(start), sel.end.min(end));
+    let on = |sel: &std::ops::Range<usize>| {
+        let (from, to) = (sel.start.max(start), sel.end.min(end));
+        ((from < to).then(|| from - start..to - start), sel.start <= end && sel.end > end)
+    };
+    let sel = if visual.is_some() { caret.head..caret.head } else { caret.selection() };
+    let (selected, broken) = on(&sel);
     Lit {
-        selected: (from < to).then(|| from - start..to - start),
-        broken: sel.start <= end && sel.end > end,
+        selected,
+        broken,
         caret: (buffer.line_of(caret.head) == row).then(|| caret.head - start),
         forward: caret.head == sel.end,
         marked: caret.marked.as_ref().and_then(|m| {
             let (from, to) = (m.start.max(start), m.end.min(end));
             (from < to).then(|| from - start..to - start)
+        }),
+        block_end: (buffer.line_of(caret.head) == row)
+            .then(|| ottospace_core::vim_edit::next(buffer, caret.head).min(end) - start),
+        visual: visual.map(|(sel, lines)| {
+            let (selected, broken) = on(sel);
+            Visual { selected, broken, lines: *lines }
         }),
     }
 }
@@ -2105,10 +2196,29 @@ fn lit_canvas(
         m.widest.set(m.widest.get().max(width + f32::from(start - row.left()) + m.shown_left.get()));
         if let Some(head) = lit.caret {
             m.head.set(true);
+            // A block as wide as its character; past the line's end, a space's.
+            let block = (lit.block_end.filter(|end| *end > head).and_then(x).zip(x(head)))
+                .map_or(BLOCK_W, |(to, from)| f32::from(to - from));
+            m.block.set(block);
             let laid = x(head).map_or(0., |p| f32::from(p - start));
             if (laid - m.x.get()).abs() > 0.5 {
                 m.x.set(laid);
                 m.remeasure.set(true);
+            }
+        }
+        // Visual mode's selection (`editor.vim`): strong, still while the caret glides; of lines,
+        // the row across.
+        if let Some(visual) = &lit.visual {
+            let colour = gpui::Hsla::from(rgb(theme::VISUAL)).opacity(if focused { 0.34 } else { 0.18 });
+            let span = match (visual.lines, &visual.selected) {
+                (true, _) if visual.selected.is_some() || visual.broken => Some((row.left(), row.right())),
+                (false, Some(range)) => x(range.start).zip(x(range.end)),
+                _ => None,
+            };
+            let nub = x(len).filter(|_| visual.broken && !visual.lines).map(|end| (end, end + px(6.)));
+            for (from, to) in span.into_iter().chain(nub) {
+                let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+                window.paint_quad(gpui::fill(lit, colour));
             }
         }
         let colour = rgb(if focused { theme::SELECTION } else { theme::SELECTED });

@@ -6399,6 +6399,7 @@ mod review;
 pub mod slots;
 mod transcribe;
 mod viewer;
+mod vim_edit;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7104,6 +7105,9 @@ pub struct Model {
     /// `Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
+    /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
+    #[serde(skip)]
+    pub(crate) vim: bool,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7457,6 +7461,7 @@ impl Default for Model {
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
+            vim: false,
             saves: 0,
             diff_comments: Vec::new(),
             next_comment: 0,
@@ -16071,6 +16076,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
+            self.vim = started.editor.vim;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16105,6 +16111,7 @@ impl Model {
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         self.set_reach(settings.workers.clone().unwrap_or_default());
+        self.vim = settings.editor.vim;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
