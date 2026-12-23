@@ -17,7 +17,6 @@ to start it. Do not start it yourself.
 
 ## A pull request's build
 
-Before telling the user to run `osi install pr <n>`, run `osi list` (`osi list --lite` for a lite
-install). It only reads, and judges each open pull request's latest commit as `osi install` would.
+Before telling the user to run `osi install pr <n>`, run `osi list`. It only reads, and judges each open pull request's latest commit as `osi install` would.
 Recommend the install only when that pull request reads `ready`; otherwise say what it reads
 (`queued`, `running`, `failed (…)`, `no build`).
