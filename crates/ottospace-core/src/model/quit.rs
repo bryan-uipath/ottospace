@@ -89,6 +89,7 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
+            && self.review.is_none()
     }
 }
 
@@ -184,10 +185,12 @@ impl Model {
         // A workspace's comments: one row, by its name.
         let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
         // The user's own too: nothing else keeps them.
-        let unsent = |c: &&super::diff_comments::DiffComment| c.waits() || c.to == super::threads::Audience::Me;
-        for comment in self.diff_comments.iter().filter(unsent) {
-            if !spaces.contains(&&comment.space) {
-                spaces.push(&comment.space);
+        let unsent =
+            |c: &&super::diff_comments::DiffComment| c.waits() || c.for_pr() || c.to == super::threads::Audience::Me;
+        let own = self.diff_comments.iter().filter(unsent).map(|c| &c.space);
+        for space in own.chain(self.pr_replies.iter().map(|reply| &reply.space)) {
+            if !spaces.contains(&space) {
+                spaces.push(space);
             }
         }
         match editing {

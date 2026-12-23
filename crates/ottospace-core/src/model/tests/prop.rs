@@ -2613,14 +2613,14 @@ const MAKERS: &[Make] = &[
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
         let quote = (0..=n + u32::from(g.rng.one_in(6))).map(|i| format!("+line {i}")).collect();
         let lines = g.rng.coin().then_some([a + 1, a + n + 1]);
-        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines }
+        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines, on: None }
     },
     |g| {
         let moved = (0..g.rng.below(3))
             .map(|_| {
                 let at = g.rng.below(50) as u32;
                 let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
-                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None }
+                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None, on: None }
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
@@ -2643,12 +2643,20 @@ const MAKERS: &[Make] = &[
             more: 0,
             quote: None,
         };
-        Action::SetPrThreads { of, threads: vec![thread] }
+        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin() }
     },
     |g| {
         let at = g.rng.below(50) as u32;
         let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
+    |_| Action::ReviewSubmit,
+    |_| Action::ReviewDiscard,
+    |g| {
+        use crate::model::pr_post::Outcome;
+        let left = g.rng.coin().then(|| "R".to_string());
+        let failed = Outcome::Failed { why: "gh failed".into(), left };
+        Action::ReviewPosted { outcome: g.rng.pick(&[Outcome::Posted, Outcome::Earlier, failed]).clone() }
     },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
@@ -2662,6 +2670,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::Close,
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
+            ThreadAct::To(Audience::Pr),
             ThreadAct::Tall,
         ]);
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
@@ -5157,6 +5166,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -8224,6 +8234,11 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
+                // Posted by the user's yes alone, one at a time.
+                Effect::ReviewPost { submission, .. } => ensure!(
+                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
+                    "{origin:?}'s {action:?} posted a review"
+                ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -9887,6 +9902,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
+        ("outcome", "crate::model::pr_post::Outcome"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),

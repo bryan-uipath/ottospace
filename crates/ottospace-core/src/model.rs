@@ -259,6 +259,8 @@ pub struct Confirm {
     /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
     /// terminals in `running` end with it.
     pub done: Option<TaskId>,
+    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it.
+    pub review: Option<pr_post::Submission>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -318,10 +320,12 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
+            _ if self.review.is_some() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
         let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
             true => (Look::Destroys, &["⌘", "↵"]),
+            false if self.deliberate() => (Look::Primary, &["⌘", "↵"]),
             false => (Look::Primary, &["↵"]),
         };
         [
@@ -356,12 +360,20 @@ impl Confirm {
         if self.routine.is_some() {
             return "Delete this routine?".into();
         }
+        if let Some(review) = &self.review {
+            return format!("Submit review to PR #{}?", review.of.number);
+        }
         "Quit ottospace?".into()
     }
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
     pub fn destroys(&self) -> bool {
         self.delete.is_some() || !self.delete_all.is_empty() || self.discard.is_some() || self.routine.is_some()
+    }
+
+    /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
+    pub fn deliberate(&self) -> bool {
+        self.destroys() || self.review.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -2494,6 +2506,8 @@ pub enum Action {
         rows: [u32; 2],
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
+        /// Those as a pull request's, at its commit (`pr_threads::spot`).
+        on: Option<crate::pr_threads::Lines>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
@@ -2505,11 +2519,22 @@ pub enum Action {
     SetPrThreads {
         of: pr_comments::Of,
         threads: Vec<crate::pr_threads::Thread>,
+        /// The user opened it.
+        mine: bool,
     },
     /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
     PrThreadsPlaced {
         pane: PaneId,
         placed: Vec<pr_comments::Placed>,
+    },
+    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote for a pull request
+    /// as one review. Only the user's.
+    ReviewSubmit,
+    /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
+    ReviewDiscard,
+    /// What came of `Effect::ReviewPost`. The shell's alone.
+    ReviewPosted {
+        outcome: pr_post::Outcome,
     },
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
@@ -4620,6 +4645,9 @@ impl Action {
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
             | Action::PrThreadsPlaced { .. }
+            | Action::ReviewSubmit
+            | Action::ReviewDiscard
+            | Action::ReviewPosted { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -4727,6 +4755,7 @@ impl Action {
             | Action::AskRouted { .. }
             | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
+            Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
@@ -4786,6 +4815,7 @@ impl Action {
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
             | Action::PrThreadsPlaced { .. }
+            | Action::ReviewPosted { .. }
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -5697,6 +5727,12 @@ pub enum Effect {
     CommentsAnchor {
         pane: PaneId,
     },
+    /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
+    /// `left`: ours GitHub may hold from before, settled first.
+    ReviewPost {
+        submission: pr_post::Submission,
+        left: Option<pr_post::Left>,
+    },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
         url: String,
@@ -6376,6 +6412,7 @@ mod pick;
 pub mod pickers;
 mod place_box;
 pub mod pr_comments;
+pub mod pr_post;
 mod profile_rules;
 pub mod quick;
 pub mod quick_look;
@@ -7116,7 +7153,14 @@ pub struct Model {
     /// The threads of each pull request a viewer shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
-    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>)>,
+    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>, bool)>,
+    /// The user's answers to them, not posted.
+    #[serde(skip)]
+    pub(crate) pr_replies: Vec<pr_post::Reply>,
+    /// The review on its way to GitHub.
+    pub posting: Option<pr_post::Submission>,
+    #[serde(skip)]
+    pub(crate) review_left: Vec<pr_post::Left>,
     #[serde(skip)]
     pub(crate) comment_quote: Option<diff_comments::Quote>,
     /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
@@ -7468,6 +7512,9 @@ impl Default for Model {
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
+            pr_replies: Vec::new(),
+            posting: None,
+            review_left: Vec::new(),
             next_comment: 0,
             comment_quote: None,
             comments_discarded: Vec::new(),
@@ -8156,6 +8203,8 @@ impl Model {
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
+            Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+            Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -8262,6 +8311,9 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.dismiss.is_some()) =>
             {
                 Some(agents::USERS_ALONE)
+            }
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.review.is_some()) => {
+                Some(pr_post::USERS_ALONE)
             }
             // "Done, and close its workspace?" too: Done is theirs.
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.done.is_some()) => {
@@ -8831,6 +8883,7 @@ impl Model {
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_pr_threads();
+        self.settle_pr_replies();
         self.settle_diff_comments();
         self.settle_threads();
         self.settle_reorder();
@@ -9300,6 +9353,9 @@ impl Model {
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
+        // "Submit review?" goes once it would post anything else than it shows.
+        let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
+        let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -9320,6 +9376,7 @@ impl Model {
                 None if confirm.discard.is_some() => discardable,
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
+                None if confirm.review.is_some() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -11136,6 +11193,11 @@ impl Model {
                     effects.push(Effect::TrashRoutine { file });
                 }
             }
+            // Yes to "Submit review?".
+            Action::QuitConfirm if let Some(review) = self.confirm.as_ref().and_then(|c| c.review.clone()) => {
+                self.confirm = None;
+                self.review_post(review, effects);
+            }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
                 let paths = self.confirm.take().map(|c| c.delete_all).unwrap_or_default();
@@ -11280,9 +11342,14 @@ impl Model {
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
+            Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
+                self.comment_quote(pane, rows, quote, lines, on)
+            }
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
-            Action::SetPrThreads { of, threads } => self.set_pr_threads(of, threads, effects),
+            Action::SetPrThreads { of, threads, mine } => self.set_pr_threads(of, threads, mine, effects),
+            Action::ReviewSubmit => self.review_submit(effects),
+            Action::ReviewDiscard => self.review_discard(),
+            Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
@@ -17445,6 +17512,9 @@ mod tests {
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
         Action::PrThreadsPlaced { .. },
+        Action::ReviewSubmit,
+        Action::ReviewDiscard,
+        Action::ReviewPosted { .. },
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
@@ -18130,13 +18200,17 @@ mod tests {
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
             Action::ChangesPr { number: None },
-            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
+            Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
                 of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
                 threads: Vec::new(),
+                mine: true,
             },
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
+            Action::ReviewSubmit,
+            Action::ReviewDiscard,
+            Action::ReviewPosted { outcome: pr_post::Outcome::Posted },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
@@ -19338,6 +19412,8 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
+                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
@@ -29910,6 +29986,8 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
+                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo

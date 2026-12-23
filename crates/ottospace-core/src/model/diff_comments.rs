@@ -5,12 +5,14 @@
 
 use serde::Serialize;
 
+use super::pr_post::{Reply, Spot};
 use super::spaces::Owner;
 use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::marks::MarkInput;
+use crate::pr_threads::Lines;
 use crate::talk::Subject;
 use crate::viewer::Viewer;
 use crate::vim::{self, Press};
@@ -63,9 +65,12 @@ pub struct DiffComment {
     pub lines: Option<[u32; 2]>,
     /// Its rows are no longer in the file as quoted: drawn where they were, said so, as it is sent.
     pub outdated: bool,
-    /// A pull request's thread (`pr_comments`): read only.
+    /// A pull request's thread (`pr_comments`).
     #[serde(skip)]
     pub github: Option<super::pr_comments::Remote>,
+    /// Where it would be posted (`pr_post`), if its diff is a pull request's.
+    #[serde(skip)]
+    pub spot: Option<Spot>,
 }
 
 /// The shell's quote of a viewer's selection (`Effect::CommentQuote`), for the comment written on it.
@@ -75,6 +80,7 @@ pub(crate) struct Quote {
     rows: [u32; 2],
     quote: Vec<String>,
     lines: Option<[u32; 2]>,
+    pub(super) spot: Option<Spot>,
 }
 
 /// Where a comment is after its file was read again (`Effect::CommentsAnchor`).
@@ -84,6 +90,8 @@ pub struct Anchored {
     /// `None`: its quote is nowhere in the file now.
     pub rows: Option<[u32; 2]>,
     pub lines: Option<[u32; 2]>,
+    /// Those as a pull request's (`comment_spot`).
+    pub on: Option<Lines>,
 }
 
 /// The tray's × a moment ago: Undo brings them back until `until`. In the state: how many.
@@ -93,6 +101,9 @@ pub struct Discarded {
     pub(crate) space: Owner,
     #[serde(skip)]
     comments: Vec<DiffComment>,
+    /// Answers to a pull request's threads.
+    #[serde(skip)]
+    replies: Vec<Reply>,
     pub count: usize,
     pub until: u64,
 }
@@ -206,7 +217,13 @@ impl Model {
             return Vec::new();
         };
         let Some(space) = self.pane_space(pane) else { return Vec::new() };
-        let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.of(space, path, view)).collect();
+        // The user's for a pull request, on any commit of it: written on, found again on the next.
+        let pr = |c: &DiffComment| {
+            let here = c.for_pr() && view.diff && c.space == *space && c.path == *path;
+            let on = c.spot.as_ref().filter(|_| here).zip(self.viewer_pr(pane));
+            on.is_some_and(|(spot, of)| super::pr_post::same_pr(&spot.of, &of))
+        };
+        let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.of(space, path, view) || pr(c)).collect();
         // The user's own before a pull request's on the same rows.
         on.sort_by_key(|c| (c.rows, c.github.is_some()));
         on
@@ -320,6 +337,9 @@ impl Model {
             }
             old = None;
         }
+        if old.is_some_and(|c| self.being_posted(c)) {
+            return Vec::new();
+        }
         if let Some(c) = old.filter(|c| c.sent == c.said.len()) {
             let (thread, mut effects) = (c.id, Vec::new());
             self.thread_act(id, thread, super::threads::ThreadAct::Reply, &mut effects);
@@ -344,14 +364,26 @@ impl Model {
     }
 
     /// The shell's quote of `rows` in viewer `pane`, for the comment being written there.
-    pub(super) fn comment_quote(&mut self, pane: PaneId, rows: [u32; 2], quote: Vec<String>, lines: Option<[u32; 2]>) {
+    pub(super) fn comment_quote(
+        &mut self,
+        pane: PaneId,
+        rows: [u32; 2],
+        quote: Vec<String>,
+        lines: Option<[u32; 2]>,
+        on: Option<Lines>,
+    ) {
         let writing = matches!(&self.mark_input, Some(MarkInput::Comment { pane: on, .. }) if *on == pane);
         let picked = self.viewers.get(&pane).and_then(Viewer::selected) == Some(rows);
         // At most a row each, of at most a comment's length: never more of the file than it shows.
         let fits = quote.len() as u64 == u64::from(rows[1] - rows[0]) + 1;
         if writing && picked && fits {
             let quote = quote.iter().map(|row| quoted(row)).collect();
-            self.comment_quote = Some(Quote { pane, rows, quote, lines });
+            let spot = self.comment_spot(pane, on);
+            self.comment_quote = Some(Quote { pane, rows, quote, lines, spot });
+            let first = on.is_some() && self.posts_first(pane);
+            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut().filter(|_| first) {
+                *to = Audience::Pr;
+            }
         }
     }
 
@@ -359,7 +391,9 @@ impl Model {
     pub(super) fn comments_anchored(&mut self, pane: PaneId, moved: Vec<Anchored>) {
         let ids: Vec<u32> = self.viewer_comments(pane).iter().map(|c| c.id).collect();
         let rows = self.viewers.get(&pane).map_or(0, Viewer::rows);
+        let from = self.viewers.get(&pane).and_then(base);
         for to in moved.into_iter().filter(|to| ids.contains(&to.id)) {
+            let spot = self.comment_spot(pane, to.on);
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == to.id) else { continue };
             match to.rows.filter(|[a, b]| a <= b && *b < rows) {
                 Some(at) => (c.rows, c.lines, c.outdated) = (at, to.lines, false),
@@ -367,6 +401,12 @@ impl Model {
                 None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
             }
+            // On a diff that is no longer its pull request's: it stays that one's, on no line of it.
+            if c.for_pr() {
+                c.base = from.clone();
+            }
+            let lost = c.spot.take().map(|was| Spot { lines: None, ..was });
+            c.spot = spot.or(lost);
         }
     }
 
@@ -432,6 +472,10 @@ impl Model {
     pub(crate) fn comment_keep(&mut self, pane: PaneId, comment: Option<u32>, reply: bool, to: Audience, words: &str) {
         self.mark_input = None;
         let text = words.trim();
+        if let Some(id) = comment.filter(|id| self.diff_comments.iter().any(|c| c.id == *id && c.github.is_some())) {
+            self.reply_keep(id, text);
+            return self.thread_kept(pane, id);
+        }
         let old = comment.and_then(|id| self.diff_comments.iter_mut().find(|c| c.id == id));
         // A thread's answer: its rows and its first words stay.
         if let Some(c) = old.filter(|c| reply || c.said.len() > 1) {
@@ -458,8 +502,8 @@ impl Model {
         self.next_comment += 1;
         let id = comment.unwrap_or(self.next_comment);
         let quoted = self.comment_quote.take().filter(|q| q.pane == pane && q.rows == rows);
-        let (quote, lines) = quoted.map_or((Vec::new(), None), |q| (q.quote, q.lines));
-        self.diff_comments.push(DiffComment { id, rows, said: vec![text.into()], to, quote, lines, ..place });
+        let (quote, lines, spot) = quoted.map_or((Vec::new(), None, None), |q| (q.quote, q.lines, q.spot));
+        self.diff_comments.push(DiffComment { id, rows, said: vec![text.into()], to, quote, lines, spot, ..place });
         self.thread_kept(pane, id);
     }
 
@@ -486,6 +530,7 @@ impl Model {
             lines: None,
             outdated: false,
             github: None,
+            spot: None,
         })
     }
 
@@ -628,17 +673,19 @@ impl Model {
             c.said.truncate(c.sent);
         }
         self.diff_comments.retain(|c| !c.said.is_empty());
-        self.comments_stash(space, gone);
+        self.comments_stash(space, gone, Vec::new());
     }
 
     /// `comments`, gone or cut, as they were: Undo brings them back so.
-    pub(super) fn comments_stash(&mut self, space: Owner, mut comments: Vec<DiffComment>) {
-        if comments.is_empty() {
+    pub(super) fn comments_stash(&mut self, space: Owner, mut comments: Vec<DiffComment>, mut replies: Vec<Reply>) {
+        if comments.is_empty() && replies.is_empty() {
             return;
         }
         // One Undo for all of a while: a thread with all each act took from it.
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == space) {
-            for was in self.comments_discarded.remove(at).comments {
+            let was = self.comments_discarded.remove(at);
+            replies.extend(was.replies);
+            for was in was.comments {
                 match comments.iter_mut().find(|c| c.id == was.id) {
                     Some(c) => c.take_back(was),
                     None => comments.push(was),
@@ -646,13 +693,22 @@ impl Model {
             }
         }
         let until = self.now.saturating_add(crate::tasks::NOTICE_MS);
-        self.comments_discarded.push(Discarded { space, count: comments.len(), comments, until });
+        let count = comments.len() + replies.len();
+        self.comments_discarded.push(Discarded { space, count, comments, replies, until });
     }
 
     /// The tray's Undo: the workspace on show's comments discarded back.
     pub(super) fn comments_undo(&mut self, effects: &mut Vec<Effect>) {
         if let Some(at) = self.comments_discarded.iter().position(|gone| gone.space == *self.space()) {
-            for was in self.comments_discarded.remove(at).comments {
+            let was = self.comments_discarded.remove(at);
+            // Answered again since: that answer stays.
+            for reply in was.replies {
+                if !self.pr_replies.iter().any(|on| (&on.space, &on.thread) == (&reply.space, &reply.thread)) {
+                    self.pr_replies.push(reply);
+                }
+            }
+            self.redraw_replies();
+            for was in was.comments {
                 // Cut, not closed: what was answered or sent since stays.
                 match self.diff_comments.iter_mut().find(|c| c.id == was.id) {
                     Some(c) => c.take_back(was),
@@ -969,7 +1025,7 @@ mod tests {
         assert_eq!(asked, [Effect::CommentQuote { pane, rows }]);
         let quote = (rows[0]..=rows[1]).map(|row| format!("+row {row}")).collect();
         let lines = Some([rows[0] + 1, rows[1] + 1]);
-        m.update(Action::DiffCommentQuote { pane, rows, quote, lines }.sent_by(Origin::System));
+        m.update(Action::DiffCommentQuote { pane, rows, quote, lines, on: None }.sent_by(Origin::System));
         write(m, words);
         keys(m, &["escape"]);
     }
@@ -988,8 +1044,8 @@ mod tests {
         comment(&mut m, pane, [9, 9], "second");
         let ids: Vec<u32> = m.viewer_comments(pane).iter().map(|c| c.id).collect();
         let moved = vec![
-            Anchored { id: ids[0], rows: Some([5, 6]), lines: Some([6, 7]) },
-            Anchored { id: ids[1], rows: None, lines: None },
+            Anchored { id: ids[0], rows: Some([5, 6]), lines: Some([6, 7]), on: None },
+            Anchored { id: ids[1], rows: None, lines: None, on: None },
         ];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let now: Vec<_> = m.viewer_comments(pane).iter().map(|c| (c.rows, c.outdated)).collect();
@@ -1002,7 +1058,7 @@ mod tests {
         // A file now shorter: at its end.
         let read = Read::Diff { rows: 6, hunks: vec![0], added: 3, removed: 1, cut: false };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
-        let moved = vec![Anchored { id: ids[1], rows: None, lines: None }];
+        let moved = vec![Anchored { id: ids[1], rows: None, lines: None, on: None }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         assert_eq!(m.drawn_comments(pane).iter().map(|c| c.rows).collect::<Vec<_>>(), [[5, 5]]);
         m.update(Action::Thread { pane, thread: ids[1], act: crate::model::threads::ThreadAct::Close });

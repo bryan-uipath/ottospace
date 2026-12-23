@@ -27096,12 +27096,10 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
 }
 
-/// A pull request's review threads (`pr_threads`), from the stand-in gh of `scripts/shots/pr-threads`: on
-/// their lines in its diff, resolved ones folded, outdated ones not there; read only, never in the state.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_pull_requests_review_threads_show_in_its_diff() {
-    let root = support::temp(&format!("ottospace-e2e-pr-threads-{}", std::process::id()));
+/// The changed file of a made-up pull request, its diff open: the folder, its checkout and the app. Its gh is
+/// the stand-in of `scripts/shots/pr-threads`, which keeps what it is sent beside it.
+fn pull_request(name: &str, features: &str) -> (std::path::PathBuf, std::path::PathBuf, Otto) {
+    let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let app = root.join("notes");
     std::fs::create_dir_all(app.join("src")).unwrap();
     let app = app.canonicalize().unwrap();
@@ -27109,28 +27107,23 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     let gh = root.join("gh");
     let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/pr-threads/gh");
     std::fs::copy(stand_in, &gh).unwrap();
-    let commit = |text: &str| {
-        std::fs::write(app.join("src/store.rs"), text).unwrap();
-        git(&app, &["add", "."]);
-        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "made up"]);
-    };
     let head = "//! A made-up store of notes.\n\npub struct Store {\n";
     let new = "}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n";
     let take = "\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n";
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
-    commit(&format!("{head}    next: u32,\n{new}}}\n"));
+    store_commit(&app, &format!("{head}    next: u32,\n{new}}}\n"));
     git(&app, &["checkout", "-q", "-b", "store-take"]);
-    commit(&format!("{head}    pub next: u32,\n{new}{take}}}\n"));
+    store_commit(&app, &format!("{head}    pub next: u32,\n{new}{take}}}\n"));
     let env = [
         ("OTTOSPACE_REPOS", app.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "editor,pr_threads"),
+        ("OTTOSPACE_FEATURES", features),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
     ];
-    let otto = Otto::launch_with("pr-threads", &env);
+    let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.user_key("cmd-shift-g");
     let row = otto.wait_for("the changed file", |o| {
@@ -27138,6 +27131,22 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
         (bar["branch"] == "read" && bar["rows"][0]["row"].is_array()).then(|| bar["rows"][0]["row"].clone())
     });
     otto.user_click(centre(&row));
+    (root, app, otto)
+}
+
+/// The made-up store `text` as `app`'s next commit.
+fn store_commit(app: &Path, text: &str) {
+    std::fs::write(app.join("src/store.rs"), text).unwrap();
+    git(app, &["add", "."]);
+    git(app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "made up"]);
+}
+
+/// A pull request's review threads (`pr_threads`), from the stand-in gh of `scripts/shots/pr-threads`: on
+/// their lines in its diff, resolved ones folded, outdated ones not there; read only, never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pull_requests_review_threads_show_in_its_diff() {
+    let (_root, app, otto) = pull_request("pr-threads", "editor,pr_threads");
     let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
     let all =
         otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
@@ -27174,8 +27183,74 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     let [a, b] = of_line[..] else { panic!("{chips:?}") };
     assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0], "chips over each other: {chips:?}");
     // A commit not pushed: the lines are no longer those GitHub numbered.
-    commit(&format!("// more\n{head}    pub next: u32,\n{new}{take}}}\n"));
+    store_commit(&app, "// more\n");
     otto.wait_for("no threads", |o| (threads(o) == json!([])).then_some(()));
+}
+
+/// What the user writes on a pull request's diff (`pr_post`), against the stand-in gh: a thread answered and a
+/// new comment, posted together as one review only by Submit review and its ⌘↵; refused, all of it kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_review_is_posted_from_a_pull_requests_diff() {
+    let (root, _app, otto) = pull_request("pr-post", "editor,pr_threads,pr_post");
+    let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();
+    let said = |o: &Otto| threads(o).iter().map(|t| t["said"].as_u64().unwrap()).sum::<u64>();
+    otto.wait_for("four threads", |o| (threads(o).len() == 4).then_some(()));
+    // As the user: a client's pointer is refused while a comment is typed.
+    let look = |o: &Otto| o.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
+    let tray = |what: &str| {
+        centre(&otto.wait_for(what, |o| {
+            let drawn = look(o);
+            let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
+            view["tray"][what].is_array().then(|| view["tray"][what].clone())
+        }))
+    };
+    let posted = || std::fs::read_to_string(root.join("posted")).unwrap_or_default();
+    // The last thread answered, then a comment on the first line: the pull request's, as another opened it.
+    otto.user_key("] n ] n ] n ] n r a n s w e r enter");
+    assert_eq!((said(&otto), posted()), (6, String::new()));
+    let reply = otto.user_key("escape V j o j c S E C R E T enter escape");
+    let new = reply["state"]["diff_comments"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(new["to"], "pr", "{new}");
+    assert!(!reply.to_string().contains("SECRET"), "words in the state");
+    // Asked first: a client answers nothing, ↵ alone neither.
+    std::fs::write(root.join("refuse"), "").unwrap();
+    otto.user_click(tray("submit"));
+    let asked = look(&otto);
+    assert_eq!(asked["state"]["confirm"]["review"], json!({"number": 5, "comments": 2}), "{asked}");
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-enter"}).to_string());
+    assert_eq!(refused["ok"], false, "{refused}");
+    otto.user_key("enter");
+    assert_eq!(posted(), "");
+    // GitHub refuses it: taken back whole, and all of it kept.
+    otto.user_key("cmd-enter");
+    otto.wait_for("the refusal", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["posting"].is_null() && posted().contains("deletePull")).then_some(())
+    });
+    assert_eq!((said(&otto), root.join("posted.done").exists()), (7, false));
+    // Again: posted, and read back as GitHub's.
+    std::fs::remove_file(root.join("refuse")).unwrap();
+    std::fs::remove_file(root.join("posted")).unwrap();
+    otto.user_click(tray("submit"));
+    otto.user_key("cmd-enter");
+    otto.wait_for("the review on GitHub", |o| {
+        let going = o.call(json!({"cmd": "state"}))["state"]["posting"].clone();
+        (going.is_null() && root.join("posted.done").exists() && (threads(o).len(), said(o)) == (5, 7)).then_some(())
+    });
+    let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let input = |n: usize| sent[n]["variables"]["input"].clone();
+    assert_eq!(sent.len(), 4, "looked, made, answered, submitted: {sent:?}");
+    assert_eq!(input(1)["threads"][0]["body"], "SECRET");
+    assert_eq!(input(1)["threads"][0]["path"], "src/store.rs");
+    assert_eq!(
+        (input(2)["pullRequestReviewThreadId"].clone(), input(2)["body"].clone()),
+        (json!("A"), json!("answer"))
+    );
+    assert_eq!(input(3)["event"], "COMMENT");
+    // Nothing is left to post.
+    let drawn = look(&otto);
+    let (_, view) = drawn["viewers"].as_object().unwrap().iter().next().unwrap();
+    assert!(view["tray"]["submit"].is_null(), "{view}");
 }
 
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a

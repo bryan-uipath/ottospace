@@ -1,12 +1,15 @@
 //! The review threads of each pull request whose diff is open, read with `gh api graphql` on a
-//! thread of its own: read-only, a fixed query, its variables a listed pull request's. What they
-//! mean and where they go is the core's (`pr_threads`, `model::pr_comments`).
+//! thread of its own: a fixed query, its variables a listed pull request's. What they mean and
+//! where they go is the core's (`pr_threads`, `model::pr_comments`). The user's reviews are posted
+//! on the same thread (`review_post`), so no read is older than what was posted.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use ottospace_core::model::Action;
 use ottospace_core::model::pr_comments::Of;
+use ottospace_core::model::pr_post::{Left, Outcome, Submission};
 use ottospace_core::pr_threads::{self, MAX_THREADS, PAGES, Thread};
 use ottospace_core::prs::MAX_BYTES;
 
@@ -15,24 +18,48 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// How often an open diff's threads are read again.
 const EVERY: Duration = Duration::from_secs(60);
 
+enum Job {
+    Read(Of),
+    Post(Box<Submission>, Option<Left>),
+}
+
+/// What a job came to: the threads read; none: that read failed, and what was drawn stays.
+struct Done {
+    posted: Option<Outcome>,
+    of: Of,
+    threads: Option<(Vec<Thread>, bool)>,
+}
+
 pub struct Reader {
-    jobs: Sender<Of>,
-    /// What was read; none: that read failed, and what was drawn stays.
-    reads: Receiver<(Of, Option<Vec<Thread>>)>,
+    jobs: Sender<Job>,
+    reads: Receiver<Done>,
     /// Each pull request on show and when its last read ended; none: one is on its way.
     asked: Vec<(Of, Option<Instant>)>,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        let (jobs, inbox) = channel::<Of>();
+        let (jobs, inbox) = channel::<Job>();
         let (done, reads) = channel();
         std::thread::spawn(move || {
             let mut gh: Option<PathBuf> = None;
-            for of in inbox {
+            for job in inbox {
                 gh = gh.or_else(|| crate::prs::gh().ok());
+                let (posted, of) = match job {
+                    Job::Read(of) => (None, of),
+                    Job::Post(submission, left) => {
+                        let outcome = match &gh {
+                            Some(gh) => crate::review_post::post(gh, &submission, left.as_ref()),
+                            None => Outcome::Failed {
+                                why: "gh is not here or not signed in".into(),
+                                left: left.map(|left| left.review),
+                            },
+                        };
+                        (Some(outcome), submission.of)
+                    }
+                };
                 let threads = gh.as_ref().and_then(|gh| read(gh, &of));
-                if done.send((of, threads)).is_err() {
+                if done.send(Done { posted, of, threads }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -41,13 +68,20 @@ impl Reader {
         Self { jobs, reads, asked: Vec::new() }
     }
 
-    /// What was read since the last look, that is still asked for.
-    pub fn take(&mut self) -> Vec<(Of, Option<Vec<Thread>>)> {
-        let reads: Vec<_> = self.reads.try_iter().collect();
-        for (of, _) in &reads {
-            self.asked.iter_mut().filter(|(asked, _)| asked == of).for_each(|(_, at)| *at = Some(Instant::now()));
+    /// What was posted and read since the last look.
+    pub fn take(&mut self) -> Vec<Action> {
+        let mut all = Vec::new();
+        for Done { posted, of, threads } in self.reads.try_iter() {
+            self.asked.iter_mut().filter(|(asked, _)| *asked == of).for_each(|(_, at)| *at = Some(Instant::now()));
+            all.extend(posted.map(|outcome| Action::ReviewPosted { outcome }));
+            all.extend(threads.map(|(threads, mine)| Action::SetPrThreads { of, threads, mine }));
         }
-        reads
+        all
+    }
+
+    /// `Effect::ReviewPost`.
+    pub fn post(&self, submission: Submission, left: Option<Left>) {
+        let _ = self.jobs.send(Job::Post(Box::new(submission), left));
     }
 
     /// Asks for each of `viewed` at once when new there, then `EVERY` after its last read.
@@ -62,13 +96,13 @@ impl Reader {
                 Some(at) => self.asked[at].1 = None,
                 None => self.asked.push((of.clone(), None)),
             }
-            let _ = self.jobs.send(of);
+            let _ = self.jobs.send(Job::Read(of));
         }
     }
 }
 
 /// Every page of `of`'s threads. None: gh failed, or the pull request is at another commit now.
-fn read(gh: &std::path::Path, of: &Of) -> Option<Vec<Thread>> {
+fn read(gh: &std::path::Path, of: &Of) -> Option<(Vec<Thread>, bool)> {
     let (owner, name) = of.slug.split_once('/')?;
     let (mut threads, mut after): (Vec<Thread>, Option<String>) = (Vec::new(), None);
     let mut sizes = PAGES.into_iter();
@@ -94,7 +128,7 @@ fn read(gh: &std::path::Path, of: &Of) -> Option<Vec<Thread>> {
         // A page that starts where it did would never end.
         if page.next.is_none() || page.next == after || threads.len() >= MAX_THREADS {
             threads.truncate(MAX_THREADS);
-            return Some(threads);
+            return Some((threads, page.mine));
         }
         after = page.next;
     }

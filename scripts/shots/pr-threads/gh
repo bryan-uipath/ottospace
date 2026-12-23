@@ -1,5 +1,6 @@
 #!/bin/sh
 # A stand-in for gh: logged in; #5 is the checked-out branch's, at its commit, with five review threads.
+# A review sent to it is kept beside it, a request a line (`posted`), and shows once submitted.
 [ "$1" = auth ] && exit 0
 kept=$(dirname "$0")/head
 if [ "$1" = pr ]; then
@@ -7,11 +8,30 @@ if [ "$1" = pr ]; then
   printf '[{"number":5,"title":"Made-up 5","headRefName":"store-take","baseRefName":"main","headRefOid":"%s","headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,"url":"https://github.com/o/notes/pull/5"}]\n' "$(cat "$kept")"
   exit 0
 fi
+posted=$(dirname "$0")/posted
+case "$*" in *--input*)
+  asked=$(cat); printf '%s\n' "$asked" >> "$posted"
+  case "$asked" in
+    *submitPullRequestReview*) [ -e "$(dirname "$0")/refuse" ] && { echo '{"errors":[{"type":"X","message":"Made-up refusal."}]}'; exit 1; }
+      touch "$posted.done"; echo '{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}' ;;
+    *deletePullRequestReview*) echo '{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"R"}}}}' ;;
+    *addPullRequestReviewThreadReply*) echo '{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C"}}}}' ;;
+    *addPullRequestReview*) echo '{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R","comments":{"totalCount":1}}}}}' ;;
+    *headRefOid*) printf '{"data":{"repository":{"pullRequest":{"id":"P","headRefOid":"%s","reviews":{"nodes":[]}}}}}\n' "$(cat "$kept")" ;;
+    *) echo '{"data":{"node":{"state":"PENDING"}}}' ;;
+  esac
+  exit 0 ;;
+esac
 said() { printf '{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}' "$1" "$2"; }
 thread() { printf '{"id":"%s","isResolved":%s,"isOutdated":%s,"path":"src/store.rs","line":%s,"startLine":%s,"diffSide":"%s","startDiffSide":%s,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":%s,"nodes":[%s]}}' "$@"; }
-a=$(thread A false false 14 13 RIGHT '"RIGHT"' '+        self.next - 1' 2 "$(said ada-lovelace 'Should this check for overflow? The count only grows, and a store that runs for years would wrap to an id it already gave away.'),$(said grace 'A u32 is enough here, but a test that says so would help.')")
+answer= more= n=2
+if [ -e "$posted.done" ]; then
+  answer=,$(said you 'Added one in store_test.rs.') n=3
+  more=,$(thread F false false 13 null RIGHT null '+        self.next += 1;' 1 "$(said you 'checked_add here, so it panics instead of wrapping.')")
+fi
+a=$(thread A false false 14 13 RIGHT '"RIGHT"' '+        self.next - 1' $n "$(said ada-lovelace 'Should this check for overflow? The count only grows, and a store that runs for years would wrap to an id it already gave away.'),$(said grace 'A u32 is enough here, but a test that says so would help.')$answer")
 b=$(thread B false false 4 null LEFT null '-    next: u32,' 1 "$(said grace 'Why make it public?')")
 c=$(thread C true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said ada-lovelace 'Settled long ago.')")
 d=$(thread D false true null null RIGHT null '+old' 1 "$(said grace 'On lines that are gone.')")
 e=$(thread E true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said grace 'Settled too.')")
-printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s,%s,%s,%s,%s]}}}}}\n' "$(cat "$kept")" "$a" "$b" "$c" "$d" "$e"
+printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s,%s,%s,%s,%s%s]}}}}}\n' "$(cat "$kept")" "$a" "$b" "$c" "$d" "$e" "$more"
