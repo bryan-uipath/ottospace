@@ -1,10 +1,9 @@
 # The code city dragged down past its lowest in a tall pane, then 60 points back up: it follows
-# the pointer at once. The city's empty pane beside two terminals. 400 made-up files.
+# the pointer at once. The city's empty pane beside a terminal. 400 made-up files.
 {"tree":"repos/app","files":400}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
 {"cmd":"open_repo","path":"{ROOT}/repos/app"}
-{"cmd":"split","axis":"right","kind":"terminal"}
 {"cmd":"split","axis":"right","kind":"empty"}
 {"until":"city.picture"}
 {"settle":800}

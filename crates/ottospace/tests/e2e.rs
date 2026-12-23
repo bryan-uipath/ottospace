@@ -29967,7 +29967,9 @@ fn the_users_pointer_moves_the_citys_camera() {
         std::fs::write(app.join(file), "x".repeat(bytes)).unwrap();
     }
     let app = app.canonicalize().unwrap();
-    let home = user_folder("city-camera", &json!({"repos": [app], "restore_layout": false}).to_string());
+    // Framed low, as in a tall pane: its lowest lift is above the default framing's.
+    let settings = json!({"repos": [app], "restore_layout": false, "developer": {"city_frame": 0.8}});
+    let home = user_folder("city-camera", &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
     let otto = Otto::launch_with("city-camera", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
