@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, fill, point, prelude::*, px};
 use ottospace_core::model::{Owner, PaneId};
-use ottospace_core::motion::Anim;
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::seal::{self, Frame};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::theme;
@@ -23,11 +23,11 @@ const GROUND: f32 = 44.;
 /// A piece of confetti, in points.
 const PIECE: (f32, f32) = (7., 4.);
 
-/// One playing: the task done (none: a decision answered), under Reduce Motion or not, its clock
-/// from its first frame, where, and the workspace it is over: another shown, it ends.
+/// One playing: the task done (none: a decision answered), how long it lasts (ms) and its
+/// clock from its first frame, where, and the workspace it is over: another shown, it ends.
 struct Sealing {
     task: Option<TaskId>,
-    calm: bool,
+    lasts: f32,
     clock: Clock,
     at: Bounds<Pixels>,
     over: Owner,
@@ -52,17 +52,20 @@ impl Workspace {
     /// A Decisions card was answered: over the card's pane, the next card under it already taking
     /// keys. None under Reduce Motion: the next card is there at once.
     pub(crate) fn card_seal_start(&mut self, pane: PaneId) {
-        self.seal_over(None, self.controls.bounds(&format!("pane:{pane}")).filter(|_| !crate::dial::calm()));
+        if crate::dial::calm() {
+            return crate::motion::gave_up(Anim::Answer, None, Why::ReduceMotion);
+        }
+        self.seal_over(None, self.controls.bounds(&format!("pane:{pane}")));
     }
 
     fn seal_over(&mut self, task: Option<TaskId>, at: Option<Bounds<Pixels>>) {
         let over = self.model.space().clone();
         let Some(at) = at else { return };
         self.seals.now.retain(|playing| playing.task.is_some() != task.is_some());
-        let (done, calm) = (task.is_some(), crate::dial::calm());
-        let lasts = Duration::from_secs_f32(seal::lasts(done, calm) / 1000.);
-        let clock = Clock::new(if done { Anim::Done } else { Anim::Answer }, None, lasts).fades();
-        self.seals.now.push(Sealing { task, calm, clock, at, over });
+        let (done, lasts) = (task.is_some(), seal::lasts(task.is_some(), crate::dial::calm()));
+        let over_ms = Duration::from_secs_f32(lasts / 1000.);
+        let clock = Clock::new(if done { Anim::Done } else { Anim::Answer }, None, over_ms).fades();
+        self.seals.now.push(Sealing { task, lasts, clock, at, over });
     }
 
     /// The seals' frame now, over everything; none at rest. Asks for the next while one plays.
@@ -75,12 +78,16 @@ impl Workspace {
             if !sealing.clock.playing() {
                 sealing.clock.begin(Instant::now());
             }
-            let (task, at, calm) = (sealing.task, sealing.at, sealing.calm);
+            let (task, at) = (sealing.task, sealing.at);
             // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
             let plays = sealing.over == *model.space() && task.is_none_or(|task| model.seal_plays(task));
             let share = if plays { sealing.clock.frame(window) } else { None };
-            let t = share.map(|share| share * seal::lasts(task.is_some(), calm));
-            let Some(frame) = t.and_then(|t| seal::frame(t, task.is_some(), calm)) else { return false };
+            let Some(share) = share else { return false };
+            let Some(frame) = seal::frame(share * sealing.lasts, task.is_some(), crate::dial::calm()) else {
+                // Reduce Motion turned on past its shorter end.
+                sealing.clock.stop(Why::ReduceMotion);
+                return false;
+            };
             *frames += 1;
             *confetti_frames += u64::from(!frame.confetti.is_empty());
             let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {

@@ -207,6 +207,37 @@ impl Slide {
     }
 }
 
+/// A value easing to where it should be, from where it was drawn when that last changed: as long
+/// each way, sent back midway too.
+#[derive(Default)]
+pub(crate) struct Ease(Option<(f32, Clock)>);
+
+impl Ease {
+    /// It goes from `from` now, for `ms`.
+    pub(crate) fn go(&mut self, anim: Anim, from: f32, ms: f32) {
+        self.go_at(Instant::now(), anim, from, ms);
+    }
+
+    fn go_at(&mut self, now: Instant, anim: Anim, from: f32, ms: f32) {
+        // One over with no frame since ended: it is not turned.
+        let playing = self.0.take().and_then(|(_, mut clock)| clock.step(now, false).is_some().then_some(clock));
+        let mut clock = playing.unwrap_or_else(|| Clock::new(anim, None, Duration::from_secs_f32(ms / 1000.)));
+        clock.turn(now);
+        self.0 = Some((from, clock));
+    }
+
+    /// Where it is this frame on its way to `to`, and whether it still moves: then it asks for the next.
+    pub(crate) fn frame(&mut self, to: f32, window: &Window) -> (f32, bool) {
+        match self.0.as_mut().and_then(|(from, clock)| Some((*from, clock.frame(window)?))) {
+            Some((from, share)) => (from + (to - from) * slide(share, 1.), true),
+            None => {
+                self.0 = None;
+                (to, false)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +308,20 @@ mod tests {
         use Phase::{End, Start, Turn};
         let noted: Vec<Phase> = phases().iter().map(|(phase, _)| *phase).collect();
         assert_eq!(noted, [Start, Turn, End, Start, End, Start, End, Start]);
+    }
+
+    #[test]
+    fn an_ease_sent_back_turns_and_one_over_unseen_starts_again() {
+        let (t, mut ease) = (Instant::now(), Ease::default());
+        let step = |ease: &mut Ease, at| ease.0.as_mut().and_then(|(_, clock)| clock.step(at, false));
+        ease.go_at(t, Anim::Toast, 0., 400.);
+        assert_eq!(step(&mut ease, t), Some(0.));
+        ease.go_at(t + OVER / 2, Anim::Toast, 0.5, 400.);
+        assert_eq!(step(&mut ease, t + OVER), Some(0.5), "as long back");
+        ease.go_at(t + OVER * 3, Anim::Toast, 0.5, 400.);
+        assert_eq!(step(&mut ease, t + OVER * 3), Some(0.));
+        use Phase::{End, Start, Turn};
+        assert_eq!(phases().iter().map(|(phase, _)| *phase).collect::<Vec<_>>(), [Start, Turn, End, Start]);
     }
 
     #[test]

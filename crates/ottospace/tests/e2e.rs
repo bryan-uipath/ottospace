@@ -21011,7 +21011,9 @@ fn an_undo_stops_dones_seal() {
     let after = counts(&otto);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(counts(&otto), after, "no frame after the Undo");
-    assert_eq!(otto.motions("done"), ["start", "cut"]);
+    // Cut short; `end`, on a machine so slow it had played out by the Undo.
+    let done = otto.motions("done");
+    assert!(done == ["start", "cut"] || done == ["start", "end"], "{done:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

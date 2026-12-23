@@ -6,7 +6,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, Bounds, ClickEvent, Context, Div, SharedString, Window, div, point, prelude::*, px, size};
 use ottospace_core::ax::Frame;
@@ -16,7 +15,7 @@ use ottospace_core::notice::{self, Kind, Notice, Offer};
 
 use ottospace_mac::recovery::to_frame;
 
-use crate::motion::Clock;
+use crate::motion::Ease;
 use crate::{Mark, STATUS_BAR, TOLD_FOR, Workspace, ax, calendar, float_panel, mark, on_screen, toast};
 
 /// A card's click handler.
@@ -25,8 +24,7 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The toast as it moves: in or gone, and how far it has got.
 pub(crate) struct Toast {
     open: bool,
-    /// While it moves: where it was when it last began to, and its clock from then.
-    going: Option<(f32, Clock)>,
+    going: Ease,
     /// How far in it is this frame: 0 gone, 1 at rest.
     shown: f32,
     /// Its cards and how many more. Kept while it goes: it still shows them.
@@ -69,7 +67,7 @@ impl Default for Toast {
     fn default() -> Self {
         let (at, in_panel, panel_at) = (Cell::new(None), ((Vec::new(), 0), None), Vec::new());
         let (last, hover) = ((Vec::new(), 0), None);
-        let (open, going, shown, frames) = (false, None, 0., 0);
+        let (open, going, shown, frames) = (false, Ease::default(), 0., 0);
         Self { open, going, shown, last, frames, at, hover, in_panel, panel_at }
     }
 }
@@ -228,25 +226,11 @@ impl Workspace {
         toast.hover.take_if(|hover| !stack.0.iter().any(|card| same(card, hover)));
         if open != toast.open {
             toast.open = open;
-            match &mut toast.going {
-                Some((from, clock)) => {
-                    *from = toast.shown;
-                    clock.turn(Instant::now());
-                }
-                None => {
-                    let mut clock = Clock::new(Anim::Toast, None, Duration::from_secs_f32(notice::OPEN_MS / 1000.));
-                    clock.begin(Instant::now());
-                    toast.going = Some((toast.shown, clock));
-                }
-            }
+            toast.going.go(Anim::Toast, toast.shown, notice::OPEN_MS);
         }
-        let share = toast.going.as_mut().and_then(|(from, clock)| Some((*from, clock.frame(window)?)));
-        if let Some((from, share)) = share {
-            toast.shown = notice::shown_in(from, open, share * notice::OPEN_MS, false);
-            toast.frames += 1;
-        } else {
-            (toast.going, toast.shown) = (None, if open { 1. } else { 0. });
-        }
+        let (shown, moves) = toast.going.frame(if open { 1. } else { 0. }, window);
+        toast.shown = shown;
+        toast.frames += u64::from(moves);
         if open {
             toast.last = stack;
         } else if toast.shown == 0. {
