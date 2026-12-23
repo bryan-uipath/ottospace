@@ -23444,7 +23444,8 @@ fn a_tasks_workspace_lists_the_web_profiles_it_may_use() {
         "{workspace}"
     );
     // At reach `public` this Mac is past it, and the refusal says which setting; at `network`, a
-    // `.local` host is not refused for where it is.
+    // local address is not refused for where it is (never a `.local` name: looking one up leaves
+    // macOS's Local Network dialog over the screen).
     let go = |url: &str| otto.raw(&json!({"cmd": "web_go", "pane": page, "url": url, "pass": pass}).to_string());
     let refused = go("http://127.0.0.1:9/");
     assert!(
@@ -23457,7 +23458,7 @@ fn a_tasks_workspace_lists_the_web_profiles_it_may_use() {
         let workspace = o.raw(&json!({"cmd": "workspace", "pass": pass}).to_string());
         (workspace["profiles"][0]["reach"] == "network").then_some(())
     });
-    let went = go("http://made-up.local/");
+    let went = go("http://10.0.0.1/");
     assert!(!went["error"].as_str().is_some_and(|e| e.contains("reach")), "{went}");
     let panes = workspace["tabs"].as_array().unwrap().iter().flat_map(|t| t["panes"].as_array().unwrap().clone());
     let listed = panes.clone().find(|p| p["id"] == page).expect("the page");
