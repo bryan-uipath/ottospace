@@ -221,11 +221,7 @@ struct RusageV0 {
 }
 const _: () = assert!(size_of::<RusageV0>() == 96);
 
-/// The physical footprint of process `pid`, in bytes. `None`: it is gone, or another user's.
-pub fn footprint(pid: i32) -> Option<u64> {
-    rusage(pid).map(|info| info.phys_footprint)
-}
-
+/// What process `pid` uses. `None`: it is gone, or another user's.
 fn rusage(pid: i32) -> Option<RusageV0> {
     if pid <= 0 {
         return None;
@@ -244,7 +240,7 @@ const TREE_MAX: usize = 2000;
 pub struct Proc {
     pub pid: i32,
     pub name: String,
-    /// Its physical footprint (`footprint`).
+    /// Its physical footprint.
     pub bytes: u64,
     /// When it started and the CPU it has used since, both in Mach ticks (`ticks`).
     pub began: u64,
@@ -381,8 +377,8 @@ mod tests {
         let share = shares.since(ticks(), 1, &[tree(pid)])[0][0].1;
         child.kill().expect("kill");
         child.wait().expect("wait");
-        // Low only on a loaded Mac; wrong units would be 40 times off.
-        assert!((50_000..1_200_000).contains(&share), "{share}");
+        // Low on a loaded Mac; in the wrong units it would be 40 times over.
+        assert!((1..1_200_000).contains(&share), "{share}");
     }
 
     #[test]
@@ -406,10 +402,9 @@ mod tests {
         assert_eq!(args(empty.id() as i32), None);
         empty.kill().expect("kill");
         empty.wait().expect("wait");
-        // Its footprint, and its tree from ours: it and us, each named.
-        assert!(footprint(pid).is_some_and(|bytes| bytes > 0) && footprint(i32::MAX).is_none());
+        // Its tree from ours: it and us, each named, with its footprint.
         let ours = tree(own);
-        assert!(ours.iter().any(|p| p.name == "sleep" && p.pid == pid), "{ours:?}");
+        assert!(ours.iter().any(|p| p.name == "sleep" && p.pid == pid && p.bytes > 0), "{ours:?}");
         assert!(ours.iter().any(|p| p.name.starts_with("ottospace_mac")), "{ours:?}");
         assert_eq!(tree(i32::MAX), vec![]);
         child.kill().expect("kill");

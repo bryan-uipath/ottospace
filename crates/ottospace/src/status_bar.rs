@@ -102,8 +102,6 @@ const USAGE_EVERY: Duration = Duration::from_secs(2);
 
 /// The memory a space's total moves by before the Mem hover is sent again: what it says (`0.4 GB`).
 const HEAVY_STEP: u64 = 100_000_000;
-/// The same for a space's CPU, in millionths of the Mac's: 5%, so a steady build wakes nothing.
-const BUSY_STEP: u64 = 50_000;
 
 /// What a sample says: the Mac's load, and the spaces using the most memory and the most CPU.
 type Sample = (Usage, Vec<Heavy>, Vec<Heavy>);
@@ -147,10 +145,10 @@ impl UsageReader {
                 let heavy = status_bar::heaviest(&bytes, status_bar::HEAVY);
                 let busy = status_bar::heaviest(&cpu, status_bar::BUSY);
                 // Only what is shown changing is sent: the bar's text and dots, the hover's spaces, sizes and programs.
-                let lines = |list: &[Heavy], step: u64| {
-                    list.iter().map(|h| (h.space.clone(), h.amount / step, h.programs.clone())).collect::<Vec<_>>()
+                let lines = |list: &[Heavy], said: fn(u64) -> u64| {
+                    list.iter().map(|h| (h.space.clone(), said(h.amount), h.programs.clone())).collect::<Vec<_>>()
                 };
-                let lines = (lines(&heavy, HEAVY_STEP), lines(&busy, BUSY_STEP));
+                let lines = (lines(&heavy, |bytes| bytes / HEAVY_STEP), lines(&busy, status_bar::percent));
                 let shown = Some((usage.parts(), usage.memory, heats(&usage.cores), lines));
                 if sent != shown {
                     sent = shown;
