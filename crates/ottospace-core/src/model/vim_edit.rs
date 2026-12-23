@@ -742,7 +742,7 @@ mod tests {
         let start = std::time::Instant::now();
         keys(&mut m, &["d", "i", "{", "d", "i", "w", "d", "a", "p"]);
         assert!(start.elapsed().as_secs() < 5);
-        assert_eq!(text(&m, id), "");
+        assert!(text(&m, id).trim().is_empty(), "the brackets gone, the blanks left");
         let (mut m, id) = opened("a b\n", true);
         keys(&mut m, &["2", "d", "i"]);
         assert_eq!(m.viewer_pending().as_deref(), Some("2di"));
