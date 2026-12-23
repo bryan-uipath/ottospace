@@ -2,8 +2,8 @@
 
 Step 12 of [agents.md](agents.md). Decided with the owner on 2026-12-22 (task 467), from two independent
 designs. Built: the member, kept apart, the apart round's rules (`call`, `model/rounds.rs`), and its view
-(`board`, `model/lanes.rs`: tabs, board, whose card docks), which nothing starts yet. The rest is planned, in
-the order at the end.
+(`board`, `model/lanes.rs`: tabs, board, whose card docks), and the box that starts it (`model/call_box.rs`, flag
+`calls`). The rest is planned, in the order at the end.
 
 `@bob @alice why is login slow? fix it` calls two agents; the agent in the picker is the mediator.
 
@@ -31,7 +31,9 @@ the order at the end.
   another tab is picked. A draft on the shown tab keeps the composer: the asking tab says `needs you`.
   An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
-- Open: the tabs with four members in a narrow drawer (they may drop their second line).
+  Its `@` picker is the mediator's: a pick changes no tag. A call needs a listed repository and this Mac; only the
+  user's own line makes one. Else ↵ says why, and the line stays.
+- Four members' tabs in a narrow drawer drop their second line.
 
 ## A member is a task
 
@@ -116,7 +118,7 @@ the call began, so another's note does not reach it.
 
 1. A task may be a member of another, kept apart from the list; then its cards and state on its task.
 2. A new worktree may start from a checkout.
-3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done.
+3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done. Built.
 4. The board and cross-talk. Before it ships: replay five finished tasks, apart alone against apart plus
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself, native and page.

@@ -118,7 +118,7 @@ impl Workspace {
             id: "compose-folder-clear".into(),
             text: format!("runs in {}", ottospace_core::transcript::clean(folder)),
         });
-        let lines = self.box_says();
+        let (lines, call) = (self.box_says(), m.compose_call());
         // Where, who, when (`later`), and a project once some task has one: each what ↵ uses, as the
         // native pickers.
         let choices = m.compose_choices();
@@ -137,7 +137,7 @@ impl Workspace {
             hint: m.compose_status().unwrap_or_default(),
             images: m.compose_images().iter().map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
-            start: Some(crate::new_task::start_label(when.as_deref()).into()),
+            start: Some(crate::new_task::start_label(when.as_deref(), call.is_some()).into()),
             task: Some(TaskBox {
                 idle: false,
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
@@ -152,6 +152,7 @@ impl Workspace {
                 } else {
                     m.compose_spans().into_iter().map(|s| (u(s.range.start), u(s.range.end), s.mark)).collect()
                 },
+                call,
             }),
             ..Default::default()
         }

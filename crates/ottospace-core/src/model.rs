@@ -6472,6 +6472,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod call_box;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -10365,6 +10366,11 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
+                if let Some(why) = self.call_refused() {
+                    self.compose_note = Some(why.into());
+                    return;
+                }
+                let called = self.compose_draft().filter(|draft| self.box_calls(draft)).map(|draft| draft.agents);
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10402,6 +10408,10 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if let Some(agents) = called {
+                        // Never too many: `call_refused`.
+                        let _ = self.call_file(id, agents);
                     }
                     self.compose = None;
                     self.compose_reset();
@@ -13270,6 +13280,10 @@ impl Model {
         let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
+        // A call's tags are its members: the picker's agent is the mediator.
+        if self.box_calls(draft) {
+            (draft.agent, draft.effort) = (None, None);
+        }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
         // A routine's or an agent's file is written here.
@@ -13296,7 +13310,8 @@ impl Model {
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, listed, pointed, known).agent;
+        let read = compose::read(line, listed, pointed, known);
+        let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -13627,6 +13642,10 @@ impl Model {
                 self.compose_picked.machine = name;
             }
             _ => self.compose_picked.agent = name,
+        }
+        // The mediator's: a call's tags are its members, and stay.
+        if matches!(mark, '@' | '!') && self.compose_draft().is_some_and(|draft| self.box_calls(&draft)) {
+            return;
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
         let Some(text) = self.compose_untagged(mark) else { return };

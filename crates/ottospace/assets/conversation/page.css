@@ -421,6 +421,8 @@ body.ask #slip { display: flex; justify-content: center; }
 .rounds > span { border-top: 3px solid var(--border-2); padding-top: 5px; font: 11px/14px var(--mono); color: var(--muted); }
 .rounds > .done { border-color: var(--ok); }
 .rounds > .on { border-color: var(--brand-hi); color: var(--fg); }
+.rounds small { display: block; margin-top: 2px; font: 12px/16px var(--sans); }
+.cfoot .cost { flex: none; color: var(--fg-2); white-space: nowrap; }
 .posts { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); }
 .posts .post { border: 0 solid var(--who); border-left-width: 2px; border-radius: 0; padding: 0 0 0 10px; white-space: normal; }
 .post b { font-weight: 500; color: var(--who); }

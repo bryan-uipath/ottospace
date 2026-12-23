@@ -747,7 +747,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   row, a drop or ⌥-click writes them for you. The task keeps the name without them. A name
   with a line break or a tab in it cannot be in the line: it is left out, and the box says so.
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
-  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). `@agent` and
+  counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
+  `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -1915,6 +1917,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 | `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
+| `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

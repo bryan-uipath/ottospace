@@ -573,7 +573,7 @@ impl Workspace {
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
     fn compose_button(&self, quick: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let when = self.model.compose_choices().and_then(|c| c.when);
-        let label = if quick { "File ↵" } else { start_label(when.as_deref()) };
+        let label = if quick { "File ↵" } else { start_label(when.as_deref(), self.model.compose_call().is_some()) };
         ui::button("compose-start", ui::Button::Primary(label.into()), ui::State::Rest)
             .flex_none()
             .whitespace_nowrap()
@@ -669,9 +669,29 @@ impl Workspace {
                 .children(self.agent_picker(cx))
                 .child(self.compose_button(quick, cx)),
         };
+        // A call's steps, as the page draws them: who does what, and what it costs by the status line.
+        let call = self.model.compose_call();
+        let steps = call.as_ref().map(|call| {
+            let step = |(name, what): &(&'static str, String)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .border_t_2()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .pt_1()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child(*name)
+                    .child(div().child(what.clone()))
+            };
+            let steps = div().relative().px_3().pb_2().flex().gap_1p5().children(call.steps.iter().map(step));
+            steps.child(self.controls.mark("compose-call"))
+        });
+        let cost = call.map(|call| div().flex_none().text_color(rgb(theme::TEXT)).child(call.cost));
         let field = ui::well(div().flex().flex_col())
             .child(line)
             .children(attached)
+            .children(steps)
             .child(edge.child(self.controls.mark("compose-edge")))
             .children(self.dictate_ring(crate::dictate::Spot::Compose));
         // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
@@ -724,6 +744,7 @@ impl Workspace {
             .gap_2()
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .children(cost)
             // One line, whatever it says: what is under it never moves. Too long, its trailing
             // keys go, then words of what ↵ does (the core says which), never part of a word.
             .child(
@@ -929,6 +950,10 @@ impl Workspace {
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>) -> &'static str {
-    if when.is_some_and(|when| when != "now") { "Later ↵" } else { "Start ↵" }
+pub(crate) fn start_label(when: Option<&str>, call: bool) -> &'static str {
+    match when.is_some_and(|when| when != "now") {
+        true => "Later ↵",
+        false if call => "Start call ↵",
+        false => "Start ↵",
+    }
 }

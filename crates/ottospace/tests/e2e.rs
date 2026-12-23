@@ -19914,6 +19914,22 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
 /// with its own fixtures (`bob/turn1.jsonl`) and record (`record/bob`), chosen by its worktree's
 /// name. One with a `hold` among them starts once `go-<who>` is in the root.
 fn call_started(name: &str, fixtures: &[(&str, String)], extra: &[(String, String)]) -> (Otto, PathBuf) {
+    let (root, env) = call_setup(name, fixtures, extra);
+    let members = json!([{"name": "bob", "seat": "making"}, {"name": "alice", "seat": "making"}]);
+    let task = json!({"id": 1, "title": "why is login slow?", "state": "captured", "priority": 3,
+        "repo": root.join("repos/app").canonicalize().unwrap(), "created": 1_794_800_000_000_u64, "colour": 0,
+        "board": {"phase": "filed", "members": members}});
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    let otto = launch_env(name, &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.wait_for("the task's row", |o| o.control_opt("task:1")), 0.3, 0.3));
+    otto.user_click(at(otto.wait_for("Start", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    (otto, root)
+}
+
+/// A repository `app`, the saved agents bob and alice, and a stand-in `claude` for each agent of a call.
+fn call_setup(name: &str, fixtures: &[(&str, String)], extra: &[(String, String)]) -> (PathBuf, Vec<(String, String)>) {
     use std::os::unix::fs::PermissionsExt;
     let (root, _, mut env) = native_setup(name, &[], &[("OTTOSPACE_E2E_WEB", "1")]);
     for (file, body) in fixtures {
@@ -19943,19 +19959,46 @@ exec "$ROOT/bin/stand-in" "$@"
         let text = format!("---\nrunner: claude\n---\n\nYou are {who}.\n");
         std::fs::write(root.join(format!("home/agents/{who}.md")), text).unwrap();
     }
-    let members = json!([{"name": "bob", "seat": "making"}, {"name": "alice", "seat": "making"}]);
-    let task = json!({"id": 1, "title": "why is login slow?", "state": "captured", "priority": 3,
-        "repo": app.canonicalize().unwrap(), "created": 1_794_800_000_000_u64, "colour": 0,
-        "board": {"phase": "filed", "members": members}});
-    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     env.extend(extra.iter().cloned());
+    (root, env)
+}
+
+/// Two tags in the new-task box (`calls` flag): it says the call before ↵, in the page's box; ↵ gives each
+/// agent its worktree and words, then the mediator is told both answers. With one tag it says no call.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
+    let fixtures = [
+        ("bob/turn1.jsonl", said("38 queries for each login.")),
+        ("alice/turn1.jsonl", said("The bcrypt cost is 14.")),
+        ("host/turn1.jsonl", said("Fixed both.")),
+    ];
+    let name = "call-box";
+    let (root, env) = call_setup(name, &fixtures, &[("OTTOSPACE_FEATURES".into(), "calls".into())]);
     let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.user_click(at(otto.wait_for("the task's row", |o| o.control_opt("task:1")), 0.3, 0.3));
-    otto.user_click(at(otto.wait_for("Start", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
-    (otto, root)
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let drawn = |o: &Otto, id: &str| state(o)["compose_rects"].get(id).cloned();
+    otto.user_key("cmd-n");
+    otto.wait_for("the box", |o| drawn(o, "compose-start"));
+    otto.user_key("@ b o b space > a p p space s l o w space l o g i n");
+    otto.wait_for("one tag read", |o| drawn(o, "compose-start"));
+    assert!(drawn(&otto, "compose-call").is_none(), "one agent is no call");
+    otto.user_key("space @ a l i c e space");
+    let steps = rect(&otto.wait_for("the call's steps", |o| drawn(o, "compose-call")));
+    assert!(steps[3] > 20., "{steps:?}");
+    otto.user_key("enter");
+    let stdin = |who: &str| std::fs::read_to_string(root.join(format!("record/{who}/stdin"))).unwrap_or_default();
+    let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
+    let over = otto.wait_for("the mediator's answer", |o| Some(board(o)).filter(|b| b["open"] == false));
+    assert_eq!(over["posts"], 2, "{over}");
+    for who in ["bob", "alice"] {
+        assert!(stdin(who).contains("slow login"), "{who}: {}", stdin(who));
+    }
+    assert!(stdin("host").contains("38 queries") && stdin("host").contains("bcrypt cost"), "{}", stdin("host"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A turn that asks to run `command`: its card's ticket is its process's first, so any two's are the same.

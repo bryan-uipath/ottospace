@@ -1186,6 +1186,10 @@
       field.appendChild(slot);
     } else if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
+    if (t.call) {
+      const steps = c.appendChild(ctl(el("div", "rounds"), "compose-call"));
+      for (const [name, what] of t.call.steps) steps.appendChild(el("span", null, name)).appendChild(el("small", null, what));
+    }
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
     const tools = ctl(el("div", "tools"), "compose-edge");
     for (const tool of t.tools) {
@@ -1227,6 +1231,7 @@
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
     c.appendChild(tools);
     const cf = el("div", "cfoot");
+    if (t.call) cf.appendChild(el("span", "cost", t.call.cost));
     cf.appendChild(el("span", "hint", f.hint));
     c.appendChild(cf);
     return c;

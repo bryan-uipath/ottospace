@@ -6462,6 +6462,7 @@ impl Workspace {
                     "compose-edge",
                     "compose-tags",
                     "compose-start",
+                    "compose-call",
                     "picker:#",
                     "picker:>",
                     "picker:%",
