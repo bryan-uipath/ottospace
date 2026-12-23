@@ -109,5 +109,9 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    told why, and a failed picture (`CommentPictured { image: None }`) ends the wait. None starts
    while `capture.keep_images` is off. Read back from its session file, a message drops its notes
    (`capture::without_comments`).
-6. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
+6. **On the task's first message** (Bryan, 2026-12-23: "it'd be useful to also show the attached
+   artifact"): the marked picture of each capture the task was filed with (💬, ✎, a bug report), a
+   thumbnail under the user's words, big on a click (`chat_page::pictures`). Drawn only: the agent
+   reads the brief, as before.
+7. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
    on the canary.

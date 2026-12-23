@@ -1169,6 +1169,16 @@ pub struct SubAgent<'a> {
     pub id: &'a str,
     pub station: Option<Station>,
     pub at: Option<&'a str>,
+    pub work: Option<Work>,
+}
+
+/// What a call does to its file, for the rows on its roof in the code city.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// `now`: it runs, or ended less than `HOLD_MS` ago (most reads are too short to see).
+    Read { now: bool },
+    /// Lines, as its card counts them.
+    Edit { added: usize, removed: usize },
 }
 
 /// The most running shell calls whose lines are kept.
@@ -1357,16 +1367,38 @@ impl Transcript {
 
     /// The sub-agents its agent runs now (its own `Agent`/`Task` calls), each with its newest
     /// running call: its station and, a file's, its label (for the code city's small icons).
-    pub fn sub_agents(&self) -> Vec<SubAgent<'_>> {
+    pub fn sub_agents(&self, now: u64) -> Vec<SubAgent<'_>> {
         let running = self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id));
         running
             .map(|face| {
                 let newest = self.activity.newest_of(Some(&face.id));
                 let station = newest.map(|(_, station, _)| station);
                 let at = newest.filter(|(_, station, _)| *station == Station::Files).map(|(.., label)| label);
-                SubAgent { id: &face.id, station, at }
+                let work = at.and_then(|at| self.work(at, now, |by| by == Some(&face.id)));
+                SubAgent { id: &face.id, station, at, work }
             })
             .collect()
+    }
+
+    /// What the newest call at the file `label` does to it, of those started by one `by` takes (a
+    /// call's parent; none: the agent itself). A call that failed did nothing.
+    pub fn work(&self, label: &str, now: u64, by: impl Fn(Option<&str>) -> bool) -> Option<Work> {
+        self.items.iter().rev().find_map(|item| match &item.entry {
+            Entry::Tool { parent, label: at, tool, state, diff, ended, .. }
+                if at == label && *state != Call::Failed && by(parent.as_deref()) =>
+            {
+                match (diff, tool.as_str()) {
+                    // A patch of several files is labelled by its first.
+                    (Some(diff), _) => diff.files.first().map(|f| Work::Edit { added: f.added, removed: f.removed }),
+                    (None, "Read") => {
+                        let held = ended.is_some_and(|at| now < at + crate::activity::HOLD_MS);
+                        Some(Work::Read { now: *state == Call::Running || held })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
     }
 
     /// The sub-agents `of` started (`None`: the agent's own) for the header's faces: the running
@@ -3054,6 +3086,63 @@ mod tests {
         transcript.send("secret words", 0);
         let summary = serde_json::to_string(&transcript.summary()).unwrap();
         assert!(!summary.contains("secret"), "{summary}");
+    }
+
+    #[test]
+    fn a_files_work_is_its_newest_calls() {
+        let mut t = Transcript { watched: true, ..Transcript::default() };
+        let start = |id: &str, parent: Option<&str>, tool: &str, diff| Event::ToolStart {
+            id: id.into(),
+            parent: parent.map(str::to_string),
+            tool: tool.into(),
+            station: crate::activity::Station::Files,
+            label: "a.rs".into(),
+            detail: Text::default(),
+            diff,
+            gist: None,
+        };
+        let input = serde_json::json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b\nc"});
+        let edit = || crate::diff::claude("Edit", &input);
+        let any = |_: Option<&str>| true;
+        assert_eq!(t.work("a.rs", 0, any), None);
+        t.fold(start("r", None, "Read", None), 1);
+        assert_eq!((t.work("a.rs", 9, any), t.work("b.rs", 9, any)), (Some(Work::Read { now: true }), None));
+        t.fold(start("s", Some("sub"), "Edit", edit()), 2);
+        let edited = Some(Work::Edit { added: 2, removed: 1 });
+        assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), edited);
+        // The agent's own is still its read.
+        assert_eq!(t.work("a.rs", 9, |by| by.is_none()), Some(Work::Read { now: true }));
+        // An edit that failed changed nothing.
+        t.fold(Event::ToolEnd { id: "s".into(), failed: true, output: None }, 3);
+        assert_eq!(t.work("a.rs", 9, any), Some(Work::Read { now: true }));
+        assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), None);
+        // A patch of several files: the first's lines alone, the file it is labelled by.
+        let mut patch = edit().unwrap();
+        patch.files.push(crate::diff::File { removed: 90, ..patch.files[0].clone() });
+        t.fold(start("p", None, "Edit", Some(patch)), 4);
+        assert_eq!(t.work("a.rs", 9, any), edited);
+    }
+
+    #[test]
+    fn a_read_plays_until_just_after_it_ends() {
+        let mut t = Transcript { live: true, ..Transcript::default() };
+        t.fold(
+            Event::ToolStart {
+                id: "r".into(),
+                parent: None,
+                tool: "Read".into(),
+                station: crate::activity::Station::Files,
+                label: "a.rs".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: None,
+            },
+            1_000,
+        );
+        t.fold(Event::ToolEnd { id: "r".into(), failed: false, output: None }, 2_000);
+        let at = |now| t.work("a.rs", now, |_| true);
+        assert_eq!(at(2_000 + crate::activity::HOLD_MS - 1), Some(Work::Read { now: true }));
+        assert_eq!(at(2_000 + crate::activity::HOLD_MS), Some(Work::Read { now: false }));
     }
 
     /// An edit's card stays with its call; the state has its counts, never a line or its path.
