@@ -510,6 +510,7 @@ mod tests {
             drilled: None,
             repo: None,
             place: None,
+            elsewhere: false,
             now: 2_000,
             calm: false,
             still: true,
