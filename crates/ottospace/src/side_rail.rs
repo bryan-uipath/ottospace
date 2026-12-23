@@ -428,7 +428,8 @@ impl Workspace {
             5 => self.side_rail_grid_view(cx),
             _ => self.side_rail_view(window, cx),
         };
-        view.unwrap_or_else(|| div().into_any_element())
+        // A panel has no workspace around it to take the colour of its text from: it would be black.
+        div().size_full().text_color(rgb(theme::TEXT)).children(view).into_any_element()
     }
 
     /// In a test run: the rail over the window, at its side.
