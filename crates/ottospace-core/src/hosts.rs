@@ -90,11 +90,29 @@ pub struct Listing {
     pub why: Option<String>,
 }
 
-/// Whether Claude is signed in on a machine: the last ask, and the last answer (`None`: none yet).
+/// What the user signs in to on a machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Login {
+    Claude,
+    /// That machine's `gh`: its private repositories' clones, and what a task there does with it.
+    GitHub,
+}
+
+impl Login {
+    pub fn title(self) -> &'static str {
+        match self {
+            Login::Claude => "Sign in to Claude",
+            Login::GitHub => "Sign in to GitHub",
+        }
+    }
+}
+
+/// What is signed in on a machine: the last ask, and the last answers (`None`: none yet; `gh` not there).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
     pub ask: u64,
-    pub yes: Option<bool>,
+    pub claude: Option<bool>,
+    pub github: Option<bool>,
 }
 
 /// The providers' machines as the Machines pane shows them.
@@ -113,7 +131,7 @@ pub struct Hosts {
     pub deleting: Option<HostId>,
     /// How that deletion's command ended: the list read now says whether the machine is gone.
     pub ended: Option<Result<(), String>>,
-    /// Whether Claude is signed in on one set up, by its last ask: an older one's answer is not taken.
+    /// What is signed in on one set up, by its last ask: an older one's answer is not taken.
     pub signed: BTreeMap<HostId, SignedIn>,
     /// How many asks so far.
     pub sign_asks: u64,

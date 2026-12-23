@@ -2041,10 +2041,18 @@ const MAKERS: &[Make] = &[
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
-    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostSignIn {
+        host: g.host_id(),
+        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+    },
     |g| Action::HostClone { host: g.host_id() },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
-    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostSigned {
+        host: g.host_id(),
+        ask: g.m.hosts.sign_asks,
+        claude: g.rng.coin().then(|| g.rng.coin()),
+        github: g.rng.coin().then(|| g.rng.coin()),
+    },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -8009,7 +8017,7 @@ impl Run {
                         && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
                     ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
                 }
-                Effect::HostSignIn { pane, host } => {
+                Effect::HostSignIn { pane, host, .. } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
@@ -10055,6 +10063,7 @@ fn code(sent: &Envelope) -> String {
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
         ("ask", "crate::hosts::Ask"),
+        ("login", "crate::hosts::Login"),
         ("by", "crate::settings"),
         ("fields", "crate::settings"),
         ("os", "Os"),

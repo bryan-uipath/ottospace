@@ -130,7 +130,9 @@ fn fetch(remote: &Remote, to: &Path, gone: &AtomicBool) -> Result<(), String> {
     clone::GIT_PLACES.iter().for_each(|name| drop(command.env_remove(name)));
     let Err(said) = finish(command, gone, TIMEOUT)? else { return Ok(()) };
     if !gh && (said.contains("could not read Username") || said.contains("could not read Password")) {
-        return Err("no such public repository; for a private one, sign gh in there (gh auth login)".into());
+        return Err(
+            "no such public repository; for a private one, sign in to GitHub there first (gh auth login)".into()
+        );
     }
     Err(Failure::Said(said).explain(remote, ""))
 }
