@@ -308,7 +308,7 @@ impl Model {
         if self.leaving(w.id) {
             return Err(format!("{} is being deleted", w.name));
         }
-        let alias = repo.map(|name| self.repo_of(name).unwrap_or(name));
+        let alias = repo.map(|name| self.alias_there(w, name));
         let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
         workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
     }
@@ -687,7 +687,7 @@ impl Model {
     /// Mac does not have.
     pub(crate) fn worker_alias(&self, name: &str) -> bool {
         let on = self.features.on(crate::features::Feature::Workers);
-        on && self.workers.iter().any(|w| w.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+        on && self.workers.iter().any(|w| w.shares(name))
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -703,7 +703,9 @@ impl Model {
         let workers: Vec<Worker> = staying.cloned().collect();
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // A worktree's `>name` asks for its repository: a worker grants a repository by its name.
-        let alias = draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name));
+        let tagged = self.box_machine(draft);
+        let there = |name| tagged.map_or_else(|| self.repo_of(name).unwrap_or(name), |w| self.alias_there(w, name));
+        let alias = draft.repo.as_deref().map(there);
         // The newest task of the repository (a worker's: of its alias) says where it last ran: this Mac too.
         let of_repo = |t: &&crate::tasks::Task| match (&path, alias) {
             (Some(path), _) => t.repo.as_deref() == Some(path.as_str()),
@@ -732,7 +734,7 @@ impl Model {
     /// Each paired worker as the box lists it: its name, its state and how many folders it shares.
     pub(super) fn machine_rows(&self) -> impl Iterator<Item = (&str, String)> {
         self.workers.iter().filter(|_| self.machines_offered()).map(|w| {
-            let folders = match w.aliases.len() {
+            let folders = match w.folders {
                 // Not heard from since the app started: not known.
                 0 if w.link != Link::Up => String::new(),
                 1 => " · 1 folder".to_string(),
@@ -750,36 +752,48 @@ impl Model {
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
     /// there too, else the only one shared. A folder of this Mac the user took is not there: none.
     pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
-        if self.compose_folder().is_some() {
+        // Not `compose_folder`: that asks for this very folder.
+        if self.taken_named().is_some() {
             return None;
         }
         let at = self.box_shared_place().0;
-        let of = |r: &&crate::repos::Repo| {
-            at.as_deref().is_some_and(|at| r.path == at || r.worktrees.iter().any(|w| w.path == at))
-        };
+        let of = |r: &&crate::repos::Repo| super::worktrees::paths(r).any(|path| Some(path) == at.as_deref());
         let here = self.repos.iter().find(of).map(|r| r.name.as_str());
         let same = here.and_then(|name| worker.aliases.iter().find(|a| a.eq_ignore_ascii_case(name)));
-        let only = worker.aliases.first().filter(|_| worker.aliases.len() == 1);
+        let only = worker.aliases.first().filter(|_| worker.folders == 1);
         same.or(only).cloned()
+    }
+
+    /// Whether the open box's line may name a machine: not a routine's or an agent's.
+    pub(super) fn box_machines(&self) -> bool {
+        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+    }
+
+    /// Whether the box's line names a machine: one still paired, or picked and removed since.
+    pub(super) fn box_sends(&self) -> bool {
+        self.compose_draft().is_some_and(|draft| draft.machine.is_some())
+    }
+
+    /// `name` (a `>` tag's) as `worker` grants it: its own alias first, else a worktree's repository.
+    pub(super) fn alias_there<'a>(&'a self, worker: &Worker, name: &'a str) -> &'a str {
+        if worker.shares(name) { name } else { self.repo_of(name).unwrap_or(name) }
     }
 
     /// Why the box's line cannot run on the machine it names, and what to do: said at ↵, as it never runs
     /// here instead. `None`: it can, or it names none.
     pub(super) fn box_refused(&self) -> Option<String> {
-        // A routine's or an agent's line is written to a file here: it runs nowhere yet.
-        if self.compose_routine || self.compose_agent.is_some() {
-            return None;
-        }
         let draft = self.compose_draft()?;
-        let worker = self.box_machine(&draft)?;
+        let name = draft.machine.as_ref()?;
         // A client's words, or its ↵: only the user's own line goes to another machine.
         if !self.by_user || self.compose_theirs {
-            return Some(format!("only a line you wrote runs on {}: write it again, or pick this Mac", worker.name));
+            return Some(format!("only a line you wrote runs on {name}: write it again, or pick this Mac"));
         }
-        let choice = self.machine_for(&draft);
-        if choice.machine.is_some() {
-            return None;
+        if self.compose_picked.theirs {
+            return Some(format!("an agent changed its folder, agent or effort: pick {name} again to clear them"));
         }
+        let Some(worker) = self.box_machine(&draft) else {
+            return Some(format!("{name} is no longer paired: pick another machine"));
+        };
         let name = &worker.name;
         if self.leaving(worker.id) {
             return Some(format!("{name} is being deleted: pick another machine"));
@@ -787,26 +801,25 @@ impl Model {
         if worker.link != Link::Up && worker.runners.is_empty() {
             return Some(format!("{name} has not connected yet: try again once it is online"));
         }
-        let shares = |repo: &String| worker.shares(self.repo_of(repo).unwrap_or(repo));
-        if draft.repo.as_ref().is_some_and(shares) {
-            // Its folder is there: what is missing is the agent. `→ this Mac · atlas has no codex`.
-            let why = choice.reason.split_once(" · ").map_or("cannot run it", |(_, why)| why);
-            return Some(format!("{why}: pick another agent or machine"));
+        let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
+        let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
+        let why = workers::unfit(worker, &ask)?;
+        // Its folder is there: what is missing is the agent.
+        if alias.is_some_and(|alias| worker.shares(alias)) {
+            return Some(format!("{name} {why}: pick another agent or machine"));
         }
-        Some(match worker.aliases.as_slice() {
-            [] => format!("{name} shares no folder yet: clone or share one in Machines"),
-            [first, rest @ ..] => {
-                let more = if rest.len() > 2 { ", …" } else { "" };
-                let some: Vec<String> =
-                    std::iter::once(first).chain(rest.iter().take(2)).map(|a| format!(">{a}")).collect();
-                let missing = draft.repo.map_or(String::new(), |repo| format!(" has no {repo}:"));
-                let picks = some.join(", ");
-                if missing.is_empty() {
-                    format!("{name}: pick its folder: {picks}{more}")
-                } else {
-                    format!("{name}{missing} pick {picks}{more}")
-                }
-            }
+        if worker.folders == 0 {
+            return Some(format!("{name} shares no folder yet: clone or share one in Machines"));
+        }
+        if worker.aliases.is_empty() {
+            return Some(format!("{name} shares no folder a > tag can name: rename one there"));
+        }
+        let some: Vec<String> = worker.aliases.iter().take(3).map(|alias| format!(">{alias}")).collect();
+        let more = if worker.aliases.len() > 3 { ", …" } else { "" };
+        let picks = some.join(", ");
+        Some(match &draft.repo {
+            Some(repo) => format!("{name} has no {repo}: pick {picks}{more}"),
+            None => format!("{name}: pick its folder: {picks}{more}"),
         })
     }
 
@@ -1826,6 +1839,7 @@ mod tests {
     fn a_line_for_a_machine_that_cannot_take_it_is_kept_and_says_why() {
         let mut m = paired();
         m.workers[0].aliases = vec!["spike".into(), "hello".into()];
+        m.workers[0].folders = 2;
         m.repos = vec![repo("app"), repo("hello")];
         m.known.names.agents = vec!["claude".into(), "codex".into()];
         let submit = |m: &mut Model, text: &str| {
@@ -1846,6 +1860,7 @@ mod tests {
         let line = "what is here %atlas >hello @codex";
         assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
         m.workers[0].aliases.clear();
+        m.workers[0].folders = 0;
         let line = "what is here %atlas";
         assert_eq!(submit(&mut m, line), kept("atlas shares no folder yet: clone or share one in Machines", line));
         // Not heard from since the app started: what it has is not known.
@@ -1854,7 +1869,7 @@ mod tests {
         assert_eq!(submit(&mut m, line), kept("atlas has not connected yet: try again once it is online", line));
         m.workers[0] = up;
         // The only folder it shares needs no naming.
-        m.workers[0].aliases = vec!["hello".into()];
+        (m.workers[0].aliases, m.workers[0].folders) = (vec!["hello".into()], 1);
         assert_eq!(submit(&mut m, "what is here %atlas"), (1, None, None));
         let task = m.tasks.list.last().expect("filed");
         assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("hello")));
@@ -1868,6 +1883,7 @@ mod tests {
         assert!(!m.compose_pickers().contains(&'%') && m.dropdown().is_none(), "none paired: a % is text");
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m.workers[0].aliases = vec!["hello".into(), "spike".into()];
+        m.workers[0].folders = 2;
         m.update(Action::OpenCompose { text: "tidy".into() });
         assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
         let names = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|r| r.name).collect::<Vec<_>>();
@@ -1885,6 +1901,7 @@ mod tests {
         // Typed, its name is completed; this Mac picked takes the tag out.
         m.update(Action::OpenCompose { text: "tidy %at".into() });
         assert_eq!(m.dropdown().map(|menu| menu.mark), Some('%'));
+        m.update(Action::CloseCompose);
         m.update(Action::OpenCompose { text: "tidy %atlas".into() });
         m.update(Action::ComposePick { mark: '%', name: None });
         assert_eq!(m.compose_line().map(|l| l.trim().to_string()).as_deref(), Some("tidy"));
@@ -1907,6 +1924,19 @@ mod tests {
         assert!(m.tasks.list.is_empty() && m.compose.is_some(), "its ↵");
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!(m.tasks.list.last().and_then(|t| t.machine), Some(WorkerId(9)), "the user's");
+        // What it picked before the user named the machine goes when the user picks it.
+        let mut m = paired();
+        m.known.names.agents = vec!["claude".into(), "codex".into()];
+        m.update(Action::OpenCompose { text: "tidy %atlas".into() });
+        m.compose_picked.agent = Some("codex".into());
+        m.compose_picked.theirs = true;
+        m.update(Action::ComposeSubmit { open: true });
+        assert!(m.compose_note().is_some_and(|why| why.starts_with("an agent changed")), "{:?}", m.compose_note());
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!((m.compose_picked.agent.as_ref(), m.compose_picked.theirs), (None, false));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposePick { mark: '!', name: Some("high".into()) }.sent_by(Origin::Socket));
+        assert!(m.compose_picked.theirs, "a client's pick is kept as its own");
         let mut m = paired();
         m.repos = vec![repo("app")];
         m.update(Action::OpenCompose { text: "tidy %atlas >app".into() }.sent_by(Origin::Socket));
@@ -1915,6 +1945,97 @@ mod tests {
         m.update(Action::ComposePick { mark: '%', name: None });
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
+    }
+
+    /// A folder taken for this Mac, a `>` nobody has, or more folders than have a tag: asked for, never guessed.
+    #[test]
+    fn a_machines_folder_is_guessed_only_when_nothing_else_was_asked() {
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.workers[0].aliases = vec!["hello".into()];
+        // Its `./` folder is the repository's this Mac has: the box asks for it as it reads the machine's.
+        m.update(Action::OpenCompose { text: "read ./docs/ ".into() });
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        let taken = super::super::Taken { typed: "./docs/".into(), place: "/code/app/docs".into(), repo: None };
+        m.compose_folder = Some(taken);
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None);
+        assert_eq!(
+            m.box_refused(),
+            Some("only a line you wrote runs on atlas: write it again, or pick this Mac".into())
+        );
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.compose_note(), Some("atlas: pick its folder: >hello"));
+        let said = |m: &mut Model, text: &str| {
+            m.update(Action::CloseCompose);
+            m.update(Action::OpenCompose { text: text.into() });
+            m.update(Action::ComposeSubmit { open: true });
+            m.compose_note().map(str::to_string)
+        };
+        assert_eq!(said(&mut m, "fix it %atlas >web").as_deref(), Some("atlas: pick its folder: >hello"));
+        m.workers[0].folders = 2;
+        assert_eq!(said(&mut m, "fix it %atlas").as_deref(), Some("atlas: pick its folder: >hello"));
+        m.workers[0].aliases.clear();
+        let none = "atlas shares no folder a > tag can name: rename one there";
+        assert_eq!(said(&mut m, "fix it %atlas").as_deref(), Some(none));
+        assert!(m.tasks.list.is_empty());
+    }
+
+    /// Picked, then removed in Machines: said, never this Mac by itself.
+    #[test]
+    fn a_picked_machine_that_was_removed_is_not_this_mac() {
+        let mut m = paired();
+        m.update(Action::OpenCompose { text: "replace %s and %PATH%".into() });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_line().map(String::as_str), Some("replace %s and %PATH%"), "the user's words stay");
+        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("atlas"));
+        m.update(Action::ComposeSubmit { open: true });
+        let said = Some("atlas is no longer paired: pick another machine");
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, said));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None));
+        assert!(!m.tag_keys().any(|(key, _)| key == "%"), "none paired");
+    }
+
+    /// The quick note's ⌘↵ starts it, so it says why too; a routine's line is written here, whatever it names.
+    #[test]
+    fn the_other_boxes_never_send_or_start_a_machines_line_by_mistake() {
+        let mut m = paired();
+        m.workers[0].aliases.push("spike".into());
+        m.workers[0].folders = 2;
+        m.update(Action::QuickOpen { now: 600_000, word: "10:00".into(), transcript: None });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix it %atlas ".into()) });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("atlas: pick its folder: >app, >spike")));
+        let mut m = paired();
+        m.update(Action::OpenCompose { text: "check it %atlas".into() });
+        m.compose_routine = true;
+        assert!(m.compose_draft().is_some_and(|d| d.machine.is_none() && d.repo.is_none()));
+        assert!(!m.box_sends() && !m.compose_pickers().contains(&'%'));
+    }
+
+    /// A folder of the worker's named as a worktree here is that folder; its task gets a workspace of its own.
+    #[test]
+    fn a_workers_own_folder_name_wins_over_a_worktree_here() {
+        let mut m = paired();
+        let mut app = repo("app");
+        app.worktrees.push(crate::repos::Worktree {
+            name: "staging".into(),
+            path: "/code/.wt/staging".into(),
+            branch: None,
+            locked: false,
+        });
+        m.repos = vec![app];
+        m.workers[0].aliases.push("staging".into());
+        m.workers[0].folders = 2;
+        m.repo_dirs.worktrees = Some("/code/.wt".into());
+        m.update(Action::OpenCompose { text: "tidy %atlas >staging".into() });
+        assert!(m.compose_joined().is_none() && m.box_worktree().is_none());
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("staging")));
     }
 
     /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,

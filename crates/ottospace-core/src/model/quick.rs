@@ -125,6 +125,10 @@ impl Model {
                 Enter::Add => {}
             }
         }
+        if let Some(why) = self.box_refused() {
+            self.compose_note = Some(why);
+            return;
+        }
         let line = self.compose_line().cloned().unwrap_or_default();
         let Some(quick) = self.quick.clone() else { return };
         // Its ✎'s captures name it when nothing is typed, as a draft's do.

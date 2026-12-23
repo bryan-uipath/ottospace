@@ -6366,6 +6366,7 @@ impl Workspace {
                     "compose-start",
                     "picker:#",
                     "picker:>",
+                    "picker:%",
                     "picker:@",
                     "picker:!",
                     "picker:~",

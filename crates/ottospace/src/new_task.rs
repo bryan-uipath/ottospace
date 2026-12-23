@@ -10,7 +10,7 @@ use gpui::{
     Pixels, Point, Window, div, prelude::*, px, rgb,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
-use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
+use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, dialog, new_task_key, ui};
@@ -271,7 +271,7 @@ impl Workspace {
     /// The tags a line may hold, under it: each mark in a small cap, then its word, e.g. [>] repo.
     /// A click types the mark at the cursor, as the user's key would, and its dropdown opens.
     fn tag_caps(&self, cx: &mut Context<Self>) -> Div {
-        let tags = TAG_KEYS.iter().map(|&(key, word)| {
+        let tags = self.model.tag_keys().map(|(key, word)| {
             let mark = key.chars().next().filter(|_| key.chars().count() == 1);
             let id = format!("compose:tag:{key}");
             div()

@@ -50,7 +50,8 @@ impl Model {
             return vec!['#'];
         }
         // A machine once one is paired, and not for a routine's or an agent's line: their files are written here.
-        let machine = self.machines_offered() && !self.compose_routine && self.compose_agent.is_none();
+        // One picked and removed since still shows, to pick another.
+        let machine = self.box_machines() || self.compose_picked.machine.is_some();
         let shown = |mark: &char| match mark {
             '%' => machine,
             '!' => !self.compose_efforts().is_empty(),
@@ -92,7 +93,7 @@ impl Model {
             Some(level) => format!("{level} effort"),
             None => "effort".into(),
         });
-        let machine = self.box_machine(&draft).map_or_else(|| HERE.to_string(), |w| w.name.clone());
+        let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
         let machine = self.compose_pickers().contains(&'%').then_some(machine);
         Some(Choices { project: draft.project, place, machine, agent: plan.agent, default, effort, when })
     }

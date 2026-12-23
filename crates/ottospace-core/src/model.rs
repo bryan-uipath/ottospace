@@ -441,6 +441,8 @@ pub(crate) struct Picked {
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
     pub(crate) when: crate::later::Clock,
+    /// A client made one of them: none goes to a worker so (`box_refused`).
+    pub(crate) theirs: bool,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -469,7 +471,9 @@ pub fn fit_status(status: &str, fits: impl Fn(&str) -> bool) -> String {
 pub const PICKS: usize = 4;
 
 /// What a line in the new-task box may hold, shown under it while the box is open.
-pub const TAG_HINT: &str = "#project · >repo · @agent · %machine · /path · $skill · ^open · p1–p9";
+pub const TAG_HINT: &str = "#project · >repo · @agent · /path · $skill · ^open · p1–p9";
+/// With a worker paired.
+const TAG_HINT_MACHINE: &str = "#project · >repo · @agent · %machine · /path · $skill · ^open · p1–p9";
 
 /// The same, as the shell draws it: each key's cap and its word. A one-character key is a mark
 /// a click types (`ComposeTag`).
@@ -10300,7 +10304,7 @@ impl Model {
             Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. }
                 if !self.composing() => {}
             Action::ComposeTag { .. } if !self.composing() => {}
-            Action::ComposeTag { mark } if TAG_KEYS.iter().any(|(key, _)| key.chars().eq([mark])) => {
+            Action::ComposeTag { mark } if self.tag_keys().any(|(key, _)| key.chars().eq([mark])) => {
                 // A mark typed: its dropdown, not a picker's list.
                 self.compose_picker = None;
                 // In place of the selection, spaced from the words either side: `fix|bug` becomes
@@ -13100,10 +13104,12 @@ impl Model {
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
-        // A machine still paired; with no folder named, the one it would take.
-        let machine = machine.clone().filter(|name| self.worker_named(name).is_some());
-        draft.machine = draft.machine.take().or(machine);
-        if draft.repo.is_none() {
+        // A routine's or an agent's file is written here.
+        let here = self.compose_routine || self.compose_agent.is_some();
+        draft.machine = draft.machine.take().or_else(|| machine.clone()).filter(|_| !here);
+        // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
+        let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
+        if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
             draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
         }
     }
@@ -13213,12 +13219,16 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
+        let taken = self.taken_named()?;
+        (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
+    }
+
+    /// The folder taken, while the line names it, whichever repository a `./` one is in.
+    fn taken_named(&self) -> Option<&Taken> {
         let (taken, line) = (self.compose_folder.as_ref()?, self.compose_line()?);
         let folder = taken.typed.as_str();
         let bare = folder.strip_suffix('/').unwrap_or(folder);
-        let named = compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare);
-        let same = !compose::relative(folder) || self.compose_repo() == taken.repo;
-        (named && same).then_some(taken)
+        compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare).then_some(taken)
     }
 
     /// What the shell's listing for `folder` in `line` is good for: the folder, and the
@@ -13395,8 +13405,7 @@ impl Model {
             return;
         }
         // Only the user sends work to another machine, and says which folder, agent and effort it has there.
-        let sent = || self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some());
-        if !self.by_user && (mark == '%' || sent()) {
+        if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
         // Only a name its picker lists.
@@ -13412,6 +13421,7 @@ impl Model {
             self.compose_picked.when = clock.unwrap_or_default();
             return;
         }
+        self.compose_picked.theirs |= !self.by_user;
         // The default agent is no choice: none is kept for it.
         let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
         // The quick note keeps its project as its own (its pill's × too).
@@ -13431,9 +13441,14 @@ impl Model {
             }
             ('!', _) => self.compose_picked.effort = name,
             ('%', _) => {
+                // What a client picked is not sent there: chosen again.
+                if name.is_some() && std::mem::take(&mut self.compose_picked.theirs) {
+                    let picked = &mut self.compose_picked;
+                    (picked.repo, picked.agent, picked.effort) = (None, None, None);
+                }
                 // A folder picked for the machine before, not on this one: chosen again.
                 let has = |repo: &String| match name.as_deref().and_then(|name| self.worker_named(name)) {
-                    Some(worker) => worker.shares(repo),
+                    Some(worker) => worker.shares(self.alias_there(worker, repo)),
                     None => self.repo_named(repo).is_some(),
                 };
                 if !self.compose_picked.repo.as_ref().is_none_or(has) {
@@ -13459,7 +13474,9 @@ impl Model {
         let (line, mut text, mut at) = (field.text(), String::new(), 0);
         let tag = |word: &str| {
             let word = word.trim_end_matches(compose::clause_end);
-            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
+            // A `%PATH%` that names no worker is the user's text.
+            let named = |rest: &str| mark != '%' || self.worker_named(rest).is_some();
+            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest) && named(rest))
         };
         // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
         let level = |word: &str| {
@@ -13505,7 +13522,7 @@ impl Model {
         let starts = self.quick.is_none()
             && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
         // On a worker: the folder it shares, by name.
-        if self.box_machine(&draft).is_some() {
+        if draft.machine.is_some() {
             return Some(Plan { agent, starts, dir: draft.repo, branch: None });
         }
         if let Some(folder) = self.compose_folder() {
@@ -13591,10 +13608,17 @@ impl Model {
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
+    /// The tags the box's line may hold: `%machine` once a worker is paired.
+    pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let machines = self.box_machines();
+        TAG_KEYS.into_iter().filter(move |(key, _)| *key != "%" || machines)
+    }
+
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
     /// dropdown teaches the rest.
     pub fn compose_hint(&self) -> Option<&'static str> {
-        self.compose_line().filter(|_| self.compose_sheet).map(|_| TAG_HINT)
+        let hint = if self.box_machines() { TAG_HINT_MACHINE } else { TAG_HINT };
+        self.compose_line().filter(|_| self.compose_sheet).map(|_| hint)
     }
 
     /// The folder the shell lists next, as typed (`~/`, `./src/`): that of the path at the
@@ -13627,7 +13651,7 @@ impl Model {
         let before = &field.text()[..field.cursor()];
         let (mark, typed) = compose::completing(before)?;
         // With no worker paired a `%` is the user's text.
-        if mark == '%' && !self.machines_offered() {
+        if mark == '%' && !self.box_machines() {
             return None;
         }
         Some((compose::completion(before, "").0.start, mark, typed))
@@ -13932,7 +13956,10 @@ impl Model {
         // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
         // its routing checked: a worktree's `>name` is its repository's (`machine_for`).
         let alias = match machine {
-            Some(_) => draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name).to_string()),
+            Some(id) => {
+                let worker = self.workers.iter().find(|w| w.id == id);
+                worker.zip(draft.repo.as_deref()).map(|(w, name)| self.alias_there(w, name).to_string())
+            }
             None => draft.repo.clone().filter(|_| path.is_none()),
         };
         self.tasks.set_alias(id, alias);
@@ -14768,7 +14795,8 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        self.joins().filter(|_| !(self.compose_worktree && self.compose_where().is_some()))
+        // A worker's task gets its own: this workspace's folder is not where it runs.
+        self.joins().filter(|_| !self.box_sends() && !(self.compose_worktree && self.compose_where().is_some()))
     }
 
     /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
@@ -14776,7 +14804,7 @@ impl Model {
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
         // On a worker it runs in the folder shared there.
-        if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) {
+        if self.box_sends() {
             return None;
         }
         if let Some(choice) = self.compose_worktree() {
@@ -24872,7 +24900,7 @@ mod tests {
         assert_eq!((m.compose_hint(), m.keys), (None, true));
         m.update(Action::CloseKeys);
         // Each key of the hint is in its text.
-        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT.contains(&format!("{key}{word}")) || *key == "p1"));
+        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT_MACHINE.contains(&format!("{key}{word}")) || *key == "p1"));
         // A row to take: ↵ takes it, and the line says so.
         keys(&mut m, "fix zoom >");
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
