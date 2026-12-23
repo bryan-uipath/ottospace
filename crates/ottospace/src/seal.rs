@@ -111,7 +111,7 @@ fn paint_seal(frame: &Frame, style: Style, bounds: Bounds<Pixels>, window: &mut 
             Style::Sunset => paint_sun(frame, c, window),
             Style::Neon | Style::Hybrid => paint_ring(frame, c, window),
         }
-        paint_tick(frame, c, if style == Style::Sunset { theme::TEXT } else { CYAN }, window);
+        paint_tick(frame, c, if style == Style::Sunset { crate::look::hex(theme::TEXT) } else { CYAN }, window);
     }
     for (n, piece) in frame.confetti.iter().enumerate() {
         paint_piece(n, piece, c, window);
