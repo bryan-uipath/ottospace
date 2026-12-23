@@ -2397,6 +2397,11 @@ pub enum Action {
         pane: PaneId,
         at: Option<u32>,
     },
+    /// A diff's page is the file as it was (`before`), or as it is.
+    DiffSide {
+        pane: PaneId,
+        before: bool,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -4701,6 +4706,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
             | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -5405,6 +5411,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
             | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5942,7 +5949,7 @@ pub enum Effect {
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
         pane: PaneId,
-        was: Vec<[u32; 2]>,
+        was: crate::insets::Insets,
         held: u32,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
@@ -10399,8 +10406,8 @@ impl Model {
                 // A draft with captures needs no title typed: key, circle, ↵.
                 let untitled = self.draft(&line).title.is_empty();
                 let named = self.capture_title().filter(|_| untitled);
-                // A new worktree only by the user's own ↵ that starts it.
-                let worktree = self.box_worktree().filter(|_| self.compose_worktree && open && self.by_user);
+                // A new worktree only by the user's own ↵, or their ⌘⇧↵: made at its start (`chosen_worktree`).
+                let worktree = self.box_worktree().filter(|_| self.compose_worktree && self.by_user);
                 // A time on the clock (`later`): filed, armed as it is, and started then by itself.
                 let when = self.compose_picked.when;
                 let at =
@@ -10430,14 +10437,20 @@ impl Model {
                     self.capture_keep(id, effects);
                     match (at, worktree) {
                         (Some(at), new) => {
-                            // Also with a new worktree: "this checkout" picked later is this one.
-                            if shares {
-                                self.share_place(id);
-                            }
                             let fresh = new.map(worktrees::NewWorktree::fresh);
+                            self.keep_place(id, shares, fresh.as_ref());
                             self.later_file(id, crate::later::Later::start_at(at, fresh), effects);
                             let text = format!("Later · {}", when.label(self.now, &self.zone));
                             effects.push(Effect::Notice { text });
+                        }
+                        // For later: where the box said, kept for the user's start.
+                        (None, new) if !open && self.by_user => {
+                            let fresh =
+                                new.map(worktrees::NewWorktree::fresh).filter(|_| !self.on_worker(&Subject::Task(id)));
+                            self.keep_place(id, shares, fresh.as_ref());
+                            if let Some(task) = self.tasks.get_mut(id) {
+                                task.set_new_worktree(fresh);
+                            }
                         }
                         // A worker's task makes no worktree here: it runs in the worker's folder.
                         (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
@@ -11545,6 +11558,7 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
+            Action::DiffSide { pane, before } => self.diff_side(pane, before),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
@@ -13701,6 +13715,12 @@ impl Model {
         Some(text)
     }
 
+    /// Whether a runner here starts `agent`.
+    pub(crate) fn launches(&self, agent: &str) -> bool {
+        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
+        agents::launch(Some(agent), default, models, saved, String::new()).is_some()
+    }
+
     /// What ↵ in the new-task box would do with the line as it is: start this agent, in this
     /// repository (none: the home folder), on its branch; or in the folder taken from the
     /// dropdown, which wins. `None`: the box is closed.
@@ -13709,8 +13729,7 @@ impl Model {
         let default = self.default_agent();
         let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
         // The quick note box's ↵ files it: nothing starts.
-        let starts = self.quick.is_none()
-            && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
+        let starts = self.quick.is_none() && self.launches(&agent);
         // On a worker: the folder it shares, by name.
         if draft.machine.is_some() {
             return Some(Plan { agent, starts, dir: draft.repo, branch: None });
@@ -13780,7 +13799,13 @@ impl Model {
         }
         // Terse: the pickers above it say who, where and on which branch.
         if self.quick.is_some() {
-            return Some("↵ file for later · ⌘↵ start now · Esc".into());
+            let place = match self.compose_worktree() {
+                Some(choice) if choice.new => format!(" in a new worktree of {}", choice.repo),
+                Some(_) if self.compose_joined().is_some() && !self.compose_elsewhere() => BINDS_TOO.into(),
+                Some(choice) => format!(" in {}", choice.repo),
+                None => String::new(),
+            };
+            return Some(format!("↵ file for later · ⌘↵ start now{place} · Esc"));
         }
         if !plan.starts {
             return Some("↵ file; nothing starts · Esc".into());
@@ -14987,8 +15012,10 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        // A worker's task gets its own: this workspace's folder is not where it runs.
-        self.joins().filter(|_| !self.box_sends() && !(self.compose_worktree && self.compose_where().is_some()))
+        // A quick note with no choice to show gets its own; so does a worker's task: this workspace's
+        // folder is not where it runs.
+        let own = self.box_sends() || self.quick.is_some() && self.compose_where().is_none();
+        self.joins().filter(|_| !own && !(self.compose_worktree && self.compose_where().is_some()))
     }
 
     /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
@@ -15066,6 +15093,24 @@ impl Model {
         let (repo, folder) = self.shared_place();
         if let Some(task) = self.tasks.get_mut(id).filter(|task| task.dir().is_none()) {
             (task.repo, task.folder) = (repo, folder);
+        }
+    }
+
+    /// A task filed for later keeps the box's place: the repository its start makes a new worktree of,
+    /// never the worktree it was filed from (another task's, which its Done removes); else, with
+    /// `shares`, the workspace's folder or repository.
+    fn keep_place(&mut self, id: TaskId, shares: bool, fresh: Option<&crate::later::Fresh>) {
+        if self.on_worker(&Subject::Task(id)) {
+            return;
+        }
+        match fresh {
+            Some(fresh) => {
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.repo = Some(fresh.repo.clone());
+                }
+            }
+            None if shares => self.share_place(id),
+            None => {}
         }
     }
 
@@ -17849,6 +17894,7 @@ mod tests {
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
         Action::DiffFold { .. },
+        Action::DiffSide { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -18545,6 +18591,7 @@ mod tests {
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::DiffFold { pane: 1, at: None },
+            Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
@@ -22995,6 +23042,144 @@ mod tests {
         assert!(m.compose_worktree().is_some_and(|choice| choice.new));
         m.update(Action::ComposeEnter);
         assert_eq!((m.space(), row(&m)), (&task_space(2), vec![Owner::Home, task_space(1), app, task_space(2)]));
+    }
+
+    /// `app` (`branched`) in its workspace, with a folder for worktrees.
+    fn in_app() -> Model {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::ComposeEscape);
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m
+    }
+
+    fn worktrees_asked(effects: &[Effect]) -> usize {
+        effects.iter().filter(|e| matches!(e, Effect::AddWorktree { repo, .. } if repo == "/code/app")).count()
+    }
+
+    /// ⌘⇧↵ dropped the box's worktree choice and its place: the task later started in the home folder.
+    #[test]
+    fn a_task_filed_for_later_keeps_the_boxs_worktree_choice() {
+        let later = |m: &mut Model, new: bool| {
+            m.update(Action::OpenCompose { text: "fix the zoom".into() });
+            m.update(Action::ComposeWorktree { new: Some(new) });
+            let effects = m.update(Action::ComposeSubmit { open: false });
+            let task = m.tasks.list.last().cloned().expect("filed");
+            assert_eq!((worktrees_asked(&effects), started_in(&effects, task.id)), (0, None), "nothing starts");
+            assert_eq!((task.fresh.is_some(), task.repo.as_deref()), (new, Some("/code/app")));
+            task.id
+        };
+        let start = |m: &mut Model, id| {
+            let mut effects = m.update(Action::TaskTalk { id });
+            effects.extend(m.update(Action::TalkStart));
+            effects
+        };
+        let mut m = in_app();
+        let id = later(&mut m, true);
+        let effects = start(&mut m, id);
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, id)), (1, None), "its worktree first");
+        assert_eq!(m.space_worktree(&task_space(id)), Some("/code/app"), "its workspace's, until it is made");
+        let id = later(&mut m, false);
+        let effects = start(&mut m, id);
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, id)), (0, Some(Some("/code/app".into()))));
+        // No folder for worktrees by then: said, and nothing starts, however often: never in its checkout.
+        let id = later(&mut m, true);
+        m.update(Action::SetRepoDirs { dirs: repos::RepoDirs::default() });
+        let effects = start(&mut m, id);
+        assert!(effects.iter().any(|e| matches!(e, Effect::Notice { text } if text.starts_with("Not started"))));
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, id)), (0, None));
+        assert_eq!(started_in(&m.update(Action::TalkStart), id), None);
+        // A client's keeps no choice of the user's.
+        let mut m = in_app();
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::Socket));
+        assert!(m.tasks.list.last().is_some_and(|task| task.fresh.is_none() && task.repo.is_none()));
+    }
+
+    /// Review of #1400: filed from another task's worktree, it is the repository's, not that worktree's
+    /// (its Done kept it for this one); with a time, the user's early start makes its worktree too;
+    /// a message typed meanwhile waits for its agent.
+    #[test]
+    fn a_task_filed_for_later_is_not_tied_to_the_worktree_it_was_filed_from() {
+        let mut m = in_app();
+        let mut repos = branched();
+        let worktree = repos::Worktree {
+            name: "brisk-otter".into(),
+            path: "/w/app/brisk-otter".into(),
+            branch: Some("brisk-otter".into()),
+            locked: false,
+        };
+        repos[0].worktrees.push(worktree);
+        m.update(Action::SetRepos { repos });
+        m.update(Action::RepoClick { path: "/w/app/brisk-otter".into(), axis: Right });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "follow up".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.repo.as_deref(), task.fresh.map(|f| f.repo)), (Some("/code/app"), Some("/code/app".into())));
+        // Opened, a message typed, then started: it waits for the worktree's agent.
+        let subject = Subject::Task(task.id);
+        m.update(Action::TaskTalk { id: task.id });
+        m.chat_mut(&subject).expect("its chat").queued = Some("and the docs".into());
+        m.update(Action::TalkStart);
+        let queued = |m: &Model| m.chat(&subject).and_then(|chat| chat.queued.clone());
+        assert!(m.worktree_making(task.id));
+        assert_eq!(queued(&m).as_deref(), Some("and the docs"));
+        m.making.clear();
+        m.settle_chats();
+        assert_eq!(queued(&m), None, "none made: back in its composer");
+        // With a time: started before it, in its new worktree, and never by itself after.
+        m.update(Action::SetLaterArms { arms: vec![] }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "tidy up".into() });
+        m.update(Action::ComposePick { mark: '~', name: Some("in 1 hour".into()) });
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.repo.as_deref(), task.later.is_some()), (Some("/code/app"), true));
+        m.update(Action::TaskTalk { id: task.id });
+        let effects = m.update(Action::TalkStart);
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, task.id)), (1, None));
+        assert!(m.tasks.get(task.id).is_some_and(|task| task.later.is_none()));
+    }
+
+    /// The quick note's ⌘↵ had no choice: it started in the home folder, whatever was on show.
+    #[test]
+    fn a_quick_notes_start_offers_the_worktree_choice_and_its_enter_only_files() {
+        let note = |m: &mut Model| {
+            m.update(Action::QuickOpen { now: 1, word: "k3f9a2c41b7d".into(), transcript: None });
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("ask about it".into()) });
+        };
+        let last = |m: &Model| m.tasks.list.last().map(|task| task.id).unwrap_or_default();
+        let mut m = in_app();
+        let here = m.space().clone();
+        note(&mut m);
+        assert_eq!(m.compose_where(), Some("new worktree"));
+        let said = "↵ file for later · ⌘↵ start now in a new worktree of app · Esc";
+        assert_eq!(m.compose_status().as_deref(), Some(said));
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, last(&m))), (1, None));
+        assert_eq!(*m.space(), task_space(last(&m)));
+        // "This checkout" joins the workspace, as the new-task box's.
+        m.update(Action::SpaceOpen { space: here });
+        note(&mut m);
+        m.update(Action::ComposeWorktree { new: None });
+        assert_eq!(m.compose_status().as_deref(), Some("↵ file for later · ⌘↵ start now in this workspace · Esc"));
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((worktrees_asked(&effects), started_in(&effects, last(&m))), (0, Some(Some("/code/app".into()))));
+        // ↵ files the note alone: no place, nothing started.
+        note(&mut m);
+        let effects = m.update(Action::ComposeEnter);
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((&task.fresh, &task.repo, worktrees_asked(&effects)), (&None, &None, 0));
+        // No repository there: nothing to choose, and ⌘↵ starts it in its own space.
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        note(&mut m);
+        assert_eq!((m.compose_where(), m.compose_joined()), (None, None));
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(*m.space(), task_space(1));
     }
 
     #[test]

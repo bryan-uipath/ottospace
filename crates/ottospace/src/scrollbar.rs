@@ -107,7 +107,7 @@ impl Bars {
     /// A vertical wheel over it is not turned sideways: it goes on to the list around it.
     pub fn across(&self, id: &str, mut row: Stateful<Div>, fade: Fade) -> Div {
         let handle = self.0.borrow_mut().entry(id.into()).or_default().handle.clone();
-        let bar = self.bar_of(id, Axis::Across, &handle, fade, false, |extent| extent.offset, |_| {});
+        let bar = self.bar_of(id, Axis::Across, &handle, fade, false, |extent| extent.offset);
         row.style().restrict_scroll_to_axis = Some(true);
         div().relative().child(row.track_scroll(&handle)).child(bar)
     }
@@ -123,7 +123,7 @@ impl Bars {
     }
 
     fn down(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, fade: Fade, pages: bool) -> Div {
-        let bar = self.bar_of(id, Axis::Down, handle, fade, pages, |extent| extent.offset, |_| {});
+        let bar = self.bar_of(id, Axis::Down, handle, fade, pages, |extent| extent.offset);
         div().relative().flex_1().min_h_0().flex().flex_col().child(list).child(bar)
     }
 
@@ -134,28 +134,12 @@ impl Bars {
     pub fn tracked_row(&self, id: &str, row: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
         let wheels = self.0.borrow_mut().entry(id.into()).or_default().wheels.clone();
         let counted = wheels.clone();
-        let bar = self.bar_of(id, Axis::Across, handle, Fade::to(bg), false, move |_| counted.get(), |_| {});
+        let bar = self.bar_of(id, Axis::Across, handle, Fade::to(bg), false, move |_| counted.get());
         let wheeled = move |_: &ScrollWheelEvent, window: &mut Window, _: &mut App| {
             wheels.set(wheels.get() + 1.);
             window.refresh();
         };
         div().relative().flex_shrink().min_w_0().h_full().flex().child(row).child(bar).on_scroll_wheel(wheeled)
-    }
-
-    /// The bar and fades of a list under `handle`, alone, over its parent. `pinned`: the list
-    /// keeps to its end (a chat on its latest), so growing there is no scroll that shows the bar.
-    /// `moved`: after the bar scrolled it (a drag, a page).
-    pub fn follow(
-        &self,
-        id: &str,
-        axis: Axis,
-        handle: &ScrollHandle,
-        fade: Fade,
-        pinned: bool,
-        moved: impl Fn(&mut App) + 'static,
-    ) -> AnyElement {
-        let by = move |extent: Extent| if pinned { extent.offset - extent.max_offset() } else { extent.offset };
-        self.bar_of(id, axis, handle, fade, true, by, moved)
     }
 
     /// The bar of a list under `handle`: `by`, the number whose change shows it.
@@ -168,17 +152,13 @@ impl Bars {
         fade: Fade,
         pages: bool,
         by: impl Fn(Extent) -> f32 + 'static,
-        moved: impl Fn(&mut App) + 'static,
     ) -> AnyElement {
         let (read, write) = (handle.clone(), handle.clone());
         let read = move || {
             let extent = extent(&read, axis);
             (extent, by(extent))
         };
-        let scroll = move |offset, cx: &mut App| {
-            scroll_to(&write, axis, offset);
-            moved(cx);
-        };
+        let scroll = move |offset, _: &mut App| scroll_to(&write, axis, offset);
         self.overlay(id, axis, pages, Some(fade), read, scroll)
     }
 
@@ -216,8 +196,7 @@ impl Bars {
         canvas(
             move |area, window, _| {
                 let (extent, moved_by) = read();
-                let within = fade.map_or(0., |fade| fade.within);
-                let (edges, faded) = (extent.beyond(within), extent.faded(within));
+                let (edges, faded) = (extent.beyond(), extent.faded());
                 // Only an area that fades is listed: a terminal's lines run to its edges.
                 if let Some(bar) = laid.0.borrow_mut().get_mut(&laid_id).filter(|_| fade.is_some()) {
                     bar.faded = Some((axis, edges.0, edges.1));
@@ -415,14 +394,13 @@ impl Bars {
 }
 
 /// How an area's edges fade: into `bg`, the colour behind it, its outer corners rounded by
-/// `radius` (start, end) as its container's, where more than `within` lies beyond (`Extent::beyond`).
+/// `radius` (start, end) as its container's, where more lies beyond (`Extent::beyond`).
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
     pub bg: u32,
     /// How much shows through `bg`: 0 opaque; a see-through pane's `1 - opacity` (`city_behind`).
     pub through: f32,
     pub radius: (f32, f32),
-    pub within: f32,
 }
 
 impl Fade {
