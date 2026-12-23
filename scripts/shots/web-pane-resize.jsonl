@@ -1,0 +1,17 @@
+# A web page's pane grows as the one beside it closes, then halves in a split: its letters are
+# never stretched while Chromium lays the page out again. Its page is long, so that takes a while.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"~/report/index.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2500}
+{"shot":"before"}
+{"record":"start"}
+{"sleep_ms":300}
+{"cmd":"close","pane":1}
+{"sleep_ms":1000}
+{"cmd":"split","kind":"terminal"}
+{"sleep_ms":1000}
+{"record":"stop"}
+{"shot":"after"}

@@ -7,6 +7,9 @@
 /// share one, so the caret's place on screen is itself that spring.
 pub const SPRING: f32 = 50.;
 pub const TAIL: f32 = 26.;
+/// An inset's opening and closing: softer, and critically damped, as every line under it rides on it.
+pub const OPENING: f32 = 26.;
+pub const OPENING_ZETA: f32 = 1.;
 /// Every spring's damping: a touch under critical, so a move lands past its place by under 4% of
 /// its distance (a page's shows; a line's, under a point, does not), then settles.
 pub const ZETA: f32 = 0.72;
@@ -206,6 +209,14 @@ impl Ride {
     }
 }
 
+/// How far out of a view `height` tall a caret at `y`, `tall` itself, was scrolled: less than 0
+/// above it, more below, whole (1) once a caret's height past the edge; 0 while any of it shows.
+pub fn away(y: f32, height: f32, tall: f32) -> f32 {
+    let (above, below) = (-(y + tall), y - height);
+    let share = |out: f32| (out / tall.max(1.)).clamp(0., 1.);
+    share(below) - share(above)
+}
+
 /// `at` kept within `view`, a thing `size` big: never past its right or bottom edge, nor left or
 /// above it.
 fn inside(at: [f32; 2], view: [f32; 2], size: [f32; 2]) -> [f32; 2] {
@@ -280,6 +291,13 @@ mod tests {
             assert!((now - at).abs() < 1e-3 && (now_speed - speed).abs() < 1e-2, "to {to}: no jump, no restart");
         }
         assert_eq!(g.at(2000), 0.);
+    }
+
+    #[test]
+    fn a_caret_scrolled_out_of_the_view_says_which_way_it_is() {
+        for (y, want) in [(0., 0.), (-17., 0.), (-27., -0.5), (-900., -1.), (99., 0.), (109., 0.5), (900., 1.)] {
+            assert_eq!(away(y, 100., 18.), want, "{y}");
+        }
     }
 
     #[test]

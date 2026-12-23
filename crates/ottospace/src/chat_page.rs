@@ -337,7 +337,8 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 fn row_id(row: &Row) -> u64 {
     match row {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
-        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
+        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
+        Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
         Row::Message(message) => message.id,
     }
@@ -1944,6 +1945,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "says": count(|row| matches!(row, Row::Say { .. })),
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
+            // Runs of the task's uses of an app pane.
+            "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),

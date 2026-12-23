@@ -50,6 +50,15 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .you .shot:hover { opacity: .85; }
 .you .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uses { display: grid; grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 0 12px; font: 12px var(--sans); color: var(--muted); }
+.uses .ic { width: 14px; height: 14px; color: var(--brand-hi); }
+.uses .app { color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uses .steps { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.uses .step { border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; white-space: nowrap; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+.uses .step.acts { color: var(--fg-2); border-color: var(--border-2); }
+.uses .pane { font: 11px var(--mono); color: var(--subtle); white-space: nowrap; }
+.uses .why { grid-column: 2 / -1; color: var(--err); overflow-wrap: anywhere; }
+.uses.refused .ic { color: var(--err); }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
 .rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: var(--border); }

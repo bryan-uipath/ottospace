@@ -10,7 +10,7 @@
 {"click":"slot-dots:2"}
 {"settle":300}
 {"shot":"menu"}
-{"click":"row-menu:0"}
+{"cmd":"key","keys":"up enter","as":"user"}
 {"until":"cookie_import.stage","is":"picking"}
 {"settle":300}
 {"shot":"dialog"}

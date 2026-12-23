@@ -17,6 +17,7 @@
 
 mod autostart;
 mod client;
+mod clone;
 mod control;
 mod convert;
 #[cfg(unix)]
@@ -47,6 +48,7 @@ fn main() {
         ["guard", "--", program, rest @ ..] => guard::guard(program, rest),
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
         ["join"] => home::Home::find().and_then(|home| join::join(&home)),
+        ["clone"] => home::Home::find().and_then(|home| clone::clone(&home)),
         ["carry"] => home::Home::find().and_then(|home| join::carry(&home)),
         ["run"] => home::Home::find().and_then(|home| run::run(&home)),
         ["status"] => home::Home::find().and_then(|home| control::status(&home)),

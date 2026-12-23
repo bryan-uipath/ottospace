@@ -1392,6 +1392,9 @@ impl Worker<'_> {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));
                         }
+                        if next.only_adds(&self.policy) {
+                            self.approvals.rebase(next.rev);
+                        }
                         self.policy = next;
                         self.hello_changed();
                         self.policy_changed();
