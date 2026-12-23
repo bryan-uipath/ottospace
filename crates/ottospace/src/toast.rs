@@ -17,8 +17,6 @@ use ottospace_core::{notice, theme};
 use crate::look::rgb;
 use crate::ui;
 
-use crate::look::rgb;
-
 /// How wide a card is, and the gap to the window's edge and between cards, in points.
 const WIDTH: f32 = 380.;
 const GAP: f32 = 8.;
