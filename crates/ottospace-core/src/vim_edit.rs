@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
+use crate::vim_object::Object;
 use crate::vim_op::{Op, Over};
 
 /// Who has the keys: Normal's commands, typing, or a selection grown by motions.
@@ -132,6 +133,12 @@ pub enum Command {
         redo: bool,
         count: Option<u32>,
     },
+    /// Visual's `iw`, `a(`: that selected.
+    Select {
+        object: Object,
+        around: bool,
+        count: Option<u32>,
+    },
     /// Visual's `o`: its other end moves next.
     OtherEnd,
     /// `gm`: a comment on the caret's line, or Visual's.
@@ -189,10 +196,18 @@ impl Vim {
     pub fn press(&mut self, key: &str) -> Command {
         // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
         let free = !self.g && !self.z && self.find.is_none() && self.bracket.is_none() && self.typing.is_none();
-        // Text objects are not built yet: `dap` does nothing, never a `p`.
-        if self.object.take().is_some() {
-            (self.op, self.count) = (None, None);
-            return if key == "escape" { Command::Cleared } else { Command::Unbound };
+        if let Some(by) = self.object.take() {
+            let (op, count, around) = (self.op.take(), self.count.take(), by == 'a');
+            // `das`: no such object yet, and never an `s`.
+            let Some(object) = Object::of(key) else {
+                return if key == "escape" { Command::Cleared } else { Command::Unbound };
+            };
+            return match op {
+                Some((op, before)) => {
+                    Command::Operate { op, over: Over::Object { object, around }, count: product(before, count) }
+                }
+                None => Command::Select { object, around, count },
+            };
         }
         if free && matches!(key, "i" | "a") && (self.op.is_some() || self.mode.visual()) {
             self.object = key.chars().next();
@@ -204,12 +219,7 @@ impl Vim {
             }
         }
         let Some((op, before)) = self.op else { return self.keyed(key) };
-        // `2d3w`: six words.
-        let times = |after: Option<u32>| match (before, after) {
-            (None, after) => after,
-            (before, None) => before,
-            (Some(a), Some(b)) => Some(a.saturating_mul(b).min(MAX_COUNT)),
-        };
+        let times = |after| product(before, after);
         if free && Op::of(key) == Some(op) {
             self.op = None;
             return Command::Operate { op, over: Over::Lines, count: times(self.count.take()) };
@@ -441,6 +451,14 @@ impl Vim {
     /// The search being typed, `/` or `?` first, for the pane's foot.
     pub fn search(&self) -> Option<String> {
         self.typing.as_ref().map(|(forward, text)| format!("{}{text}", if *forward { '/' } else { '?' }))
+    }
+}
+
+/// `2d3w`: six words.
+fn product(before: Option<u32>, after: Option<u32>) -> Option<u32> {
+    match (before, after) {
+        (Some(a), Some(b)) => Some(a.saturating_mul(b).min(MAX_COUNT)),
+        _ => before.or(after),
     }
 }
 
