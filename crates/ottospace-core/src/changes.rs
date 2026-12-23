@@ -43,6 +43,9 @@ pub struct Local {
     pub from: Option<String>,
     #[serde(default)]
     pub conflict: bool,
+    /// The file as it was then (its time and size): another once it is saved again.
+    #[serde(default)]
+    pub stamp: Option<u64>,
 }
 
 /// `git status --porcelain=v1 -z`: `XY path`, a rename's old path after it. `X` is the index's
@@ -74,6 +77,7 @@ pub fn parse_status(out: &str) -> Vec<Local> {
             status,
             from: from.clone().filter(|_| matches!(side, b'R' | b'C')),
             conflict: false,
+            stamp: None,
         };
         if (x, y) == (b'?', b'?') {
             files.push(local(Area::Untracked, Status::Added, y));
@@ -109,8 +113,9 @@ pub struct Changes {
     /// The workspace's checkout the locals were read in.
     pub root: Option<String>,
     pub locals: Locals,
-    /// Rows opened, by area and path: dimmed and ticked.
-    pub read: std::collections::BTreeSet<(Area, String)>,
+    /// Rows the user marked done, by area and path, each as it was then: changed since, it is not
+    /// (`Model::changes_done`).
+    pub done: std::collections::BTreeMap<Row, Seen>,
     /// The base the user picked for the branch group (`Model::changes_choices`), while its branch
     /// is checked out; the change read from it, the section's own (review lists keep theirs).
     pub pick: Option<Picked>,
@@ -232,12 +237,19 @@ pub(crate) fn pick_bases(base: &str) -> Vec<String> {
 /// A row of the section: a file, by area and path.
 pub type Row = (Area, String);
 
+/// A row's change as it was marked done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Local(Local),
+    Branch(crate::review::File),
+}
+
 /// The section's rows in the state: each one's area and status, never a path.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StateRow {
     pub area: Area,
     pub status: Status,
-    pub read: bool,
+    pub done: bool,
 }
 
 /// A line of an area's tree: a folder, or a file (its index among the paths given), each with its depth.

@@ -2660,6 +2660,8 @@ const MAKERS: &[Make] = &[
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ReviewDone { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ChangesDone { row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
     |g| {
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
@@ -2758,6 +2760,7 @@ const MAKERS: &[Make] = &[
                 status: statuses[g.rng.below(statuses.len())],
                 from: g.rng.coin().then(|| paths[g.rng.below(paths.len())].to_string()),
                 conflict: g.rng.coin(),
+                stamp: g.rng.coin().then_some(1),
             })
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }

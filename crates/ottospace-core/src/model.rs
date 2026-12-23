@@ -2503,6 +2503,15 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
+    /// The box of row `row` of review list `pane`, clicked: its file done, or not.
+    ReviewDone {
+        pane: PaneId,
+        row: usize,
+    },
+    /// Row `row` of the Changes section marked done, or not: its box, or Space.
+    ChangesDone {
+        row: usize,
+    },
     /// Row `row` of the Changes section (`changes::Model::changes_files`), clicked: its diff beside.
     ChangesOpen {
         row: usize,
@@ -4666,6 +4675,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
@@ -4928,6 +4939,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
             | Action::FocusEditClose
@@ -11418,6 +11431,8 @@ impl Model {
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
+            Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
@@ -17591,6 +17606,8 @@ mod tests {
         Action::ReviewListed { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
+        Action::ReviewDone { .. },
+        Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
@@ -18287,6 +18304,8 @@ mod tests {
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
+            Action::ReviewDone { pane: 1, row: 0 },
+            Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
             Action::ChangesPr { number: None },

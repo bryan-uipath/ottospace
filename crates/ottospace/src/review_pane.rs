@@ -3,6 +3,7 @@
 //! hardened, only in a checkout Repos lists) on a thread of its own, and draws the rows. Never a
 //! path in the state outside a test run.
 
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
@@ -17,6 +18,16 @@ const DIFF_TIME: Duration = Duration::from_secs(10);
 const DIFF_BYTES: u64 = 8 << 20;
 /// One row, in points.
 const ROW: f32 = 22.;
+
+/// A changed file's box, the user's to tick and clear, its hover saying what a click does.
+pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<gpui::Div> {
+    let tip = if done { "Done: click to clear (Space)" } else { "Mark as done (Space)" };
+    crate::conversation::task_box(done)
+        .mt_0()
+        .cursor_pointer()
+        .id(id)
+        .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+}
 
 pub struct Job {
     root: String,
@@ -171,8 +182,12 @@ impl Workspace {
         if m.platform || m.control || m.alt || m.function {
             return false;
         }
+        // Held, Space marks a file once.
+        if event.is_held && key.key == "space" {
+            return true;
+        }
         let name = match key.key.as_str() {
-            "up" | "down" | "enter" => key.key.clone(),
+            "up" | "down" | "enter" | "space" => key.key.clone(),
             _ => match key.key_char.as_deref() {
                 Some(typed) if typed.chars().count() == 1 => typed.to_string(),
                 _ => return false,
@@ -191,7 +206,7 @@ impl Workspace {
         let Some(review) = self.model.review(id) else { return div().into_any_element() };
         let rows = std::rc::Rc::new(review.rows());
         let files = std::rc::Rc::new(review.files().to_vec());
-        let read = std::rc::Rc::new(review.read.clone());
+        let done = std::rc::Rc::new(review.done.keys().cloned().collect::<HashSet<_>>());
         let selected = review.selected_at(&rows);
         let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
@@ -214,7 +229,11 @@ impl Workspace {
             Listing::Read { files, base, cut } => {
                 let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
                 let more = if *cut { "+" } else { "" };
-                format!("{name} · from {base} · {}{more} files · +{added} −{removed}", files.len())
+                let done = match review.done.len() {
+                    0 => String::new(),
+                    n => format!(" · {n} done"),
+                };
+                format!("{name} · from {base} · {}{more} files · +{added} −{removed}{done}", files.len())
             }
             _ => name,
         };
@@ -262,7 +281,7 @@ impl Workspace {
                                 .child(format!("{count} generated {}", if *count == 1 { "file" } else { "files" })),
                             Entry::File { at: file, away } => {
                                 let file = &files[*file];
-                                let ticked = read.contains(&file.path);
+                                let done = done.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
                                 let letter = match file.status {
                                     Status::Added => "A",
@@ -281,12 +300,18 @@ impl Workspace {
                                         .child(div().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
                                         .child(div().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)))
                                 };
-                                row.text_color(rgb(if ticked { theme::MUTED } else { theme::TEXT }))
-                                    .child(div().flex_none().w(px(10.)).text_color(rgb(theme::PICK)).child(if ticked {
-                                        "✓"
-                                    } else {
-                                        ""
-                                    }))
+                                row.text_color(rgb(if done { theme::MUTED } else { theme::TEXT }))
+                                    .child(done_box(("review-done", at), done).on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.dispatch(
+                                                Action::ReviewDone { pane: id, row: at },
+                                                this.input,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )))
                                     .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(colour)).child(letter))
                                     .child(crate::cut_text(shown).flex_1())
                                     .child(counts.flex_none().text_xs())
@@ -364,7 +389,7 @@ impl Workspace {
                         "removed": file.removed,
                         "binary": file.binary,
                         "away": away,
-                        "read": review.read.contains(&file.path),
+                        "done": review.done.contains_key(&file.path),
                         "path": test.then(|| file.path.clone()),
                     })
                 }
@@ -375,7 +400,7 @@ impl Workspace {
                 "files": files.len(),
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
-                "read": review.read.len(),
+                "done": review.done.len(),
             })
         };
         let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())

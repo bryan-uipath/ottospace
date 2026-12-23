@@ -495,8 +495,8 @@ impl Change {
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
-    /// The files whose diff was opened from the list: ticked.
-    pub read: std::collections::BTreeSet<String>,
+    /// The files the user marked done, each as it was then: changed since, it is not.
+    pub done: std::collections::BTreeMap<String, File>,
     /// The generated files shown.
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
@@ -505,7 +505,7 @@ pub struct Review {
 
 impl Default for Review {
     fn default() -> Self {
-        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
+        Review { change: Default::default(), selected: None, done: Default::default(), open: false, bracket: None }
     }
 }
 
@@ -546,6 +546,15 @@ impl Review {
             Entry::Folder(_) => None,
             Entry::File { at, .. } => Some(Pick::File(self.files().get(*at)?.path.clone())),
             Entry::Generated { .. } => Some(Pick::Generated),
+        }
+    }
+
+    /// File `pick` done as it is now, or not done.
+    pub fn turn_done(&mut self, pick: &Pick) {
+        let Pick::File(path) = pick else { return };
+        let Some(file) = self.files().iter().find(|file| file.path == *path).cloned() else { return };
+        if self.done.remove(path).is_none() {
+            self.done.insert(path.clone(), file);
         }
     }
 

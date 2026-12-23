@@ -2,7 +2,7 @@
 //! and a row opened. Pure parts in `crate::changes`.
 
 use super::{Action, Effect, Kind, Model, PaneId};
-use crate::changes::{Area, Changes, Chip, Choice, Local, Locals, MAX_LOCAL, Picked, Row, StateRow};
+use crate::changes::{Area, Changes, Chip, Choice, Local, Locals, MAX_LOCAL, Picked, Row, Seen, StateRow};
 use crate::explorer::{listable, natural};
 use crate::review::{Base, Listing, Status};
 
@@ -131,8 +131,8 @@ impl Model {
         if number != self.changes_bar.pr {
             self.changes_bar.pr = number;
             (self.changes_bar.pick, self.changes_bar.gone) = (None, None);
-            // Another change: its files unread, even of one path.
-            self.changes_bar.read.retain(|row| row.0 != Area::Branch);
+            // Another change: none of its files done, even of one path.
+            self.changes_bar.done.retain(|row, _| row.0 != Area::Branch);
         }
     }
 
@@ -273,17 +273,41 @@ impl Model {
         }
     }
 
+    /// Row `row`'s change as it is now.
+    fn changes_seen(&self, (area, path): &Row) -> Option<Seen> {
+        if *area == Area::Branch {
+            let file = self.changes_branch()?.files().iter().find(|f| f.path == *path)?;
+            return Some(Seen::Branch(file.clone()));
+        }
+        let Locals::Read(files) = &self.changes_bar.locals else { return None };
+        files.iter().find(|f| (f.area, &f.path) == (*area, path)).cloned().map(Seen::Local)
+    }
+
+    /// Whether the user marked `row` done, its change the same since.
+    pub fn changes_done(&self, row: &Row) -> bool {
+        self.changes_bar.done.get(row).is_some_and(|seen| self.changes_seen(row).as_ref() == Some(seen))
+    }
+
+    /// Row `at` of the section done, or not: its box, or Space on it. Nothing opens.
+    pub(crate) fn changes_turn_done(&mut self, at: usize) {
+        let Some((row, _)) = self.changes_files().into_iter().nth(at) else { return };
+        if self.changes_done(&row) {
+            self.changes_bar.done.remove(&row);
+        } else if let Some(seen) = self.changes_seen(&row) {
+            self.changes_bar.done.insert(row, seen);
+        }
+    }
+
     /// The section's rows as the state gives them.
     pub fn changes_rows(&self) -> Vec<StateRow> {
-        let read = |row: &Row| self.changes_bar.read.contains(row);
         (self.changes_files().into_iter())
-            .map(|(row, status)| StateRow { area: row.0, status, read: read(&row) })
+            .map(|(row, status)| StateRow { area: row.0, status, done: self.changes_done(&row) })
             .collect()
     }
 
     /// The shell read the uncommitted files of `root` (none: git could not). Another checkout's is
-    /// taken as the section's now: its ticks go. A local row gone takes its tick with it (a new
-    /// change to the file is unread), and asks the branch's change again: a commit moved it there.
+    /// taken as the section's now: none is done. A local row gone is done no more (a new
+    /// change to the file is another), and asks the branch's change again: a commit moved it there.
     pub(crate) fn changes_read(&mut self, root: String, files: Option<Vec<Local>>) {
         if self.changes_bar.root.as_deref() != Some(root.as_str()) {
             self.changes_bar = Changes { root: Some(root), ..Default::default() };
@@ -300,7 +324,7 @@ impl Model {
                 _ => false,
             };
             let rows: std::collections::BTreeSet<Row> = files.iter().map(|f| (f.area, f.path.clone())).collect();
-            self.changes_bar.read.retain(|row| row.0 == Area::Branch || rows.contains(row));
+            self.changes_bar.done.retain(|row, _| row.0 == Area::Branch || rows.contains(row));
             if gone {
                 self.changes_opened();
             }
@@ -319,14 +343,13 @@ impl Model {
         }
     }
 
-    /// A row of the section, by its place: ticked, and its file in the viewer beside the focused
+    /// A row of the section, by its place: its file in the viewer beside the focused
     /// pane. A staged change's diff from the last commit (`git diff --cached`), an unstaged one's from
     /// the index (`git diff`), an untracked file as it is, a branch file's diff from the branch's base.
     pub(crate) fn changes_open(&mut self, at: usize, effects: &mut Vec<Effect>) {
         let Some(root) = self.changes_root().map(str::to_string) else { return };
         let Some(((area, path), _)) = self.changes_files().into_iter().nth(at) else { return };
         let full = format!("{}/{path}", root.trim_end_matches('/'));
-        self.changes_bar.read.insert((area, path.clone()));
         // Every row opens beside one pane, so its viewer is reused: a viewer focused by the last
         // row stands for the pane that opened it.
         let opener =
@@ -397,7 +420,14 @@ mod tests {
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
         m.update(Action::ToggleSection { section: Section::Changes });
         assert_eq!(m.sidebar(), Some(Section::Changes));
-        let local = |path: &str, area, status| Local { path: path.into(), area, status, from: None, conflict: false };
+        let local = |path: &str, area, status| Local {
+            path: path.into(),
+            area,
+            status,
+            from: None,
+            conflict: false,
+            stamp: None,
+        };
         let files = vec![
             local("src/b.rs", Area::Unstaged, Status::Modified),
             local("src/a.rs", Area::Staged, Status::Added),
@@ -440,6 +470,7 @@ mod tests {
             status: Status::Renamed,
             from: Some("src/old.rs".into()),
             conflict: false,
+            stamp: None,
         };
         let copied = Local {
             path: "src/copy.rs".into(),
@@ -447,6 +478,7 @@ mod tests {
             status: Status::Added,
             from: Some("src/old.rs".into()),
             conflict: false,
+            stamp: None,
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![moved, copied]) }.sent_by(Origin::System));
         assert_eq!(m.changes_from(&(Area::Staged, "src/new.rs".into())), Some("src/old.rs"));
@@ -496,8 +528,7 @@ mod tests {
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert!(!view.diff, "an untracked file has no diff from HEAD");
         assert_eq!(m.panes.len(), panes + 1, "one viewer, reused");
-        let read: Vec<bool> = m.changes_rows().iter().map(|r| r.read).collect();
-        assert_eq!(read, [true, true, true, true, false]);
+        assert!(m.changes_rows().iter().all(|r| !r.done), "opened is not done");
     }
 
     /// An untracked file that fills an empty pane takes the keyboard, from the drawer too.
@@ -516,12 +547,36 @@ mod tests {
         assert_eq!((m.focused, m.talk.as_ref().map(|t| t.keys)), (Some(anchor), Some(false)));
     }
 
-    /// A local row gone takes its tick (a new change to it is unread) and asks the branch again:
+    /// A row marked done is so until cleared, or its change is another: the file saved again, a
+    /// commit more on a branch's.
+    #[test]
+    fn a_row_is_done_until_cleared_or_changed() {
+        let mut m = opened();
+        let done = |m: &Model| m.changes_rows().iter().map(|r| r.done).collect::<Vec<_>>();
+        let panes = m.panes.len();
+        m.update(Action::ChangesDone { row: 1 });
+        m.update(Action::ChangesDone { row: 3 });
+        assert_eq!((done(&m), m.panes.len()), (vec![false, true, false, true, false], panes));
+        let Locals::Read(mut files) = m.changes_bar.locals.clone() else { panic!("read") };
+        let read = |files: &[Local]| {
+            Action::SetChanges { root: ROOT.into(), locals: Some(files.to_vec()) }.sent_by(Origin::System)
+        };
+        m.update(read(&files));
+        assert_eq!(done(&m), [false, true, false, true, false], "read again, the same");
+        files.iter_mut().for_each(|file| file.stamp = Some(1));
+        m.update(read(&files));
+        assert_eq!(done(&m), [false, false, false, true, false], "saved again");
+        m.update(Action::ChangesDone { row: 1 });
+        m.update(Action::ChangesDone { row: 3 });
+        assert_eq!(done(&m), [false, true, false, false, false], "marked again, and one cleared");
+    }
+
+    /// A local row gone is done no more (a new change to it is another) and asks the branch again:
     /// a commit moved it there.
     #[test]
-    fn a_row_gone_loses_its_tick_and_asks_the_branch_again() {
+    fn a_row_gone_is_done_no_more_and_asks_the_branch_again() {
         let mut m = opened();
-        m.update(Action::ChangesOpen { row: 0 });
+        m.update(Action::ChangesDone { row: 0 });
         let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
         let before = asking(&m);
         let b = Local {
@@ -530,26 +585,33 @@ mod tests {
             status: Status::Modified,
             from: None,
             conflict: false,
+            stamp: None,
         };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![b]) }.sent_by(Origin::System));
-        assert!(m.changes_bar.read.is_empty());
+        assert!(m.changes_bar.done.is_empty());
         assert_ne!(asking(&m), before, "the branch's change asked again");
-        let a =
-            Local { path: "src/a.rs".into(), area: Area::Staged, status: Status::Added, from: None, conflict: false };
+        let a = Local {
+            path: "src/a.rs".into(),
+            area: Area::Staged,
+            status: Status::Added,
+            from: None,
+            conflict: false,
+            stamp: None,
+        };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![a]) }.sent_by(Origin::System));
-        assert!(!m.changes_rows()[0].read, "back, unread");
+        assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
-    /// A read of another checkout is the section's now: the ticks go. A client says no change.
+    /// A read of another checkout is the section's now: none is done. A client says no change.
     #[test]
-    fn another_checkouts_read_drops_the_ticks_and_a_client_reads_none() {
+    fn another_checkouts_read_drops_what_was_done_and_a_client_reads_none() {
         let mut m = opened();
-        m.update(Action::ChangesOpen { row: 0 });
+        m.update(Action::ChangesDone { row: 0 });
         let evil = Action::SetChanges { root: ROOT.into(), locals: Some(vec![]) };
         m.update(evil.sent_by(Origin::Socket));
         assert_eq!(m.changes_rows().len(), 5, "a client's read is refused");
         m.update(Action::SetChanges { root: "/code/other".into(), locals: Some(vec![]) }.sent_by(Origin::System));
-        assert!(m.changes_bar.read.is_empty());
+        assert!(m.changes_bar.done.is_empty());
         assert_eq!(m.changes_rows().len(), 2, "the other checkout is not on show: only the branch's");
     }
 
@@ -563,7 +625,6 @@ mod tests {
         assert_eq!((m.sidebar(), m.list, m.list_rows().len()), (Some(Section::Changes), Some(1), 5));
         let effects = m.update(Action::ListChoose { axis: Axis::Right });
         assert!(effects.iter().any(|e| matches!(e, Effect::ViewFile { .. })), "{effects:?}");
-        assert_eq!(m.changes_rows().iter().filter(|r| r.read).count(), 1);
     }
 
     /// A row the user chose closes the overlay, as any pick does, also into the viewer it reuses.
@@ -584,8 +645,14 @@ mod tests {
     #[test]
     fn a_conflicts_row_reads_from_head() {
         let mut m = opened();
-        let c =
-            Local { path: "c.rs".into(), area: Area::Unstaged, status: Status::Modified, from: None, conflict: true };
+        let c = Local {
+            path: "c.rs".into(),
+            area: Area::Unstaged,
+            status: Status::Modified,
+            from: None,
+            conflict: true,
+            stamp: None,
+        };
         m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![c]) }.sent_by(Origin::System));
         m.update(Action::ChangesOpen { row: 0 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
@@ -865,10 +932,12 @@ mod tests {
         m.update(Action::ChangesOpen { row: at });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
         assert_eq!(view.base.and_then(|b| b.head), Some(OID.to_string()), "its diff to the commit");
-        // Its own goes back, the other's ticks gone; so does #686 leaving the open list.
+        m.update(Action::ChangesDone { row: at });
+        assert!(m.changes_rows()[at].done);
+        // Its own goes back, none of the other's done; so does #686 leaving the open list.
         m.update(Action::ChangesPr { number: Some(685) });
         assert_eq!((m.changes_bar.pr, m.changes_bar.own.is_none()), (None, true));
-        assert!(!m.changes_bar.read.iter().any(|row| row.0 == Area::Branch), "another change: unread");
+        assert!(m.changes_bar.done.is_empty(), "another change: not done");
         m.update(Action::ChangesPr { number: Some(686) });
         prs_at(&mut m, "feature", &listed[..1]);
         assert_eq!((m.changes_bar.pr, m.changes_pr().map(|pr| pr.number)), (None, Some(685)));

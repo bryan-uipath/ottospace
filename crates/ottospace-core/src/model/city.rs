@@ -2858,7 +2858,6 @@ src/main.rs:9:loop
         let list = m.reviews.keys().next().copied().unwrap_or_default();
         assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
         let review = m.review(list).cloned().unwrap_or_default();
-        assert!(review.read.contains("src/new.rs"));
         assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
         assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
         // A folded generated file: its rows open, so the list's cursor is on it.
