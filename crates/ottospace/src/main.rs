@@ -2961,11 +2961,11 @@ impl Workspace {
                         let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
                             let file = config::settings_file().map_err(std::io::Error::other);
                             file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
-                        } else if let Some(host) = effects.iter().find_map(|effect| match effect {
-                            Effect::HostSignIn { pane, host } if pane == id => Some(host),
+                        } else if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostSignIn { pane, host, login } if pane == id => Some((host, *login)),
                             _ => None,
                         }) {
-                            self.sign_in_terminal(host, &vars)
+                            self.sign_in_terminal(host, login, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
@@ -3124,6 +3124,9 @@ impl Workspace {
                 }
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
+                Effect::WebPaints { pane } => {
+                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
+                }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
@@ -11620,6 +11623,7 @@ Open the conversation (⌘⇧R)"
             // The Mac's load, what's next, and who's working.
             .children(segments.usage)
             .children(segments.meeting)
+            .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.awake)
@@ -12598,15 +12602,16 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden, unless a task records it
-        // (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
+        // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
-                let painting = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, painting, keyboard == Some(p.id)))
+                // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
+                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
             }
             _ => None,
         });
